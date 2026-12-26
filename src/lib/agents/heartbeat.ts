@@ -6,6 +6,7 @@ import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
 import { loadAutomationDir, type AutomationFileEntry } from '#shared/models/Automation/loadAutomationDir.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { heartbeatBrief, currentHeartbeatBrief } from './heartbeatBrief.ts'
 
 type Paths = Pick<typeof Config, 'DIR_AUTOMATIONS' | 'DIR_STATE' | 'DIR_BASE'>
 export const heartbeatCommand = 'agent:heartbeat'
@@ -20,12 +21,7 @@ every: 5m
 status: active
 ---
 
-Look for timely work within my role.
-
-Review my commitments, open to-dos, reminders, projects, responsibilities in About Me and material shared with me.
-Notice upcoming commitments, changed facts and opportunities that need attention.
-Suggest a next step when the owner wants to decide first. Otherwise make useful progress within my authority.
-Leave existing assignments to Projects. Stay quiet when there is nothing useful to do.
+${heartbeatBrief}
 `
 }
 
@@ -49,7 +45,7 @@ export async function readHeartbeat(config: Paths, name?: string): Promise<Heart
   const { automation } = entry
   return {
     name: automation.name,
-    brief: automation.brief,
+    brief: currentHeartbeatBrief(automation.brief),
     timeZone: automation.trigger.kind === 'at' ? (automation.trigger.zone ?? 'local') : undefined,
     status: automation.isRunnable(PlainDate.today()) ? 'active' : automation.status === 'paused' ? 'paused' : 'expired',
     revision: hash(JSON.stringify(automation)),

@@ -41,6 +41,7 @@ import { requestPackages } from './software/client.ts'
 import { createAgentSoftware } from './software/manager.ts'
 import { entry, remember } from './software/state.ts'
 import { pressRelations } from './types.ts'
+import { defaultWorkPolicy } from './workPolicy.ts'
 
 async function fixture() {
   const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'sky-agents-test-')))
@@ -113,7 +114,7 @@ test('one private notebook per agent with a durable start and stop target', asyn
         1,
         ['start', 'stop'],
         roots,
-        { name: report.agents[0]?.name, role: brief.role },
+        { name: report.agents[0]?.name, role: brief.role, workPolicy: defaultWorkPolicy },
         true,
         true,
         [[brief.role, 'UTC']],
@@ -129,8 +130,7 @@ test('A display change keeps registration and guest routing, saves work limits a
   const { host, config, operations, close, runtime } = await fixture()
   try {
     const workPolicy = {
-      version: 1 as const,
-      autonomous: true,
+      version: 2 as const,
       checkFirst: false,
       initiative: true,
       monitorFolders: true,

@@ -14,7 +14,8 @@ import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import * as assets from '#lib/agents/image.ts'
 import * as software from '#lib/agents/software/activity.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
-import { pressRelations, waitForGoAhead, waitForRequest, type AgentSummary } from '#lib/agents/types.ts'
+import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
+import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { draftActivity } from '#lib/workstreams/assignment.ts'
 import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
@@ -450,7 +451,7 @@ test(
         )
       assert({
         given: 'a partial report before any draft exists',
-        should: 'keep the raw table off older owners, bind photos to the feedback version and preserve the schedule',
+        should: 'keep the raw table off older owners, bind photos to the feedback version and allow immediate progress',
         actual: [
           sample.status,
           sample.resumeAt,
@@ -460,7 +461,7 @@ test(
           (await photo(sample.revision)).status,
           (await photo(sample.steeringRevision!)).status,
         ],
-        expected: ['queued', today + ' 09:05', '', photoReport, undefined, 404, 200],
+        expected: ['queued', undefined, '', photoReport, undefined, 404, 200],
       })
       const address = server.address()
       if (!address || typeof address === 'string') throw new Error('No test address')
@@ -504,7 +505,7 @@ test(
           ],
           404,
           [['Atlas lamp', 'research']],
-          { summary, notes, resumeAt: today + ' 09:05' },
+          { summary, notes, resumeAt: now },
           'waiting',
           0,
           0,
@@ -1384,7 +1385,13 @@ test('Work explains a pause or an on-request role without starting a check', asy
     switches.heartbeatPaused = true
     const paused = await read()
     switches.heartbeatPaused = false
-    await writeFile(profile, waitForRequest)
+    store.agentConfigFile = path.join(path.dirname(profile), 'test-config.jsonc')
+    await writeFile(
+      store.agentConfigFile,
+      JSON.stringify({
+        agent: { name, role: pressRelations.role, workPolicy: { ...defaultWorkPolicy, initiative: false } },
+      }),
+    )
     const waiting = await read()
     assert({
       given: 'an owner opening Work with a paused automation, then an explicit wait preference',
@@ -1413,7 +1420,14 @@ test('an agent asked for suggestions only waits for an owner answer, even after 
     truncated: false,
   }
   try {
-    await writeFile(profile, duty + ' ' + waitForGoAhead)
+    await writeFile(profile, duty)
+    store.agentConfigFile = path.join(path.dirname(profile), 'test-config.jsonc')
+    await writeFile(
+      store.agentConfigFile,
+      JSON.stringify({
+        agent: { name, role: pressRelations.role, workPolicy: { ...defaultWorkPolicy, checkFirst: true } },
+      }),
+    )
     store.sharedSources = async () => [source]
     const proposal = await scanInitiative(
       {
@@ -1545,6 +1559,8 @@ test(
         artifactEvidence: ['Welcome to the library.'],
         sourceEvidence: [{ sourceId: 'profile', quote: instruction }],
         missingInputs: [],
+        requiresOwnerReview: true,
+        executions: [],
         requiresExternalResult: false,
       },
     )
@@ -1642,6 +1658,8 @@ test('drafting and verification use the guest Reasoning role and only this assig
       sourceEvidence: [{ sourceId: 'brief', quote: answer }],
       rationale: 'The date matches the brief.',
       missingInputs: [],
+      requiresOwnerReview: true,
+      executions: [],
       requiresExternalResult: false,
     },
   )
@@ -1995,6 +2013,8 @@ test('agent chat, private drafting and the independent check can cite a shared t
       sourceEvidence: [{ sourceId: excerpt.id, quote: answer }],
       rationale: 'The date matches the transcript.',
       missingInputs: [],
+      requiresOwnerReview: true,
+      executions: [],
       requiresExternalResult: false,
     },
   )

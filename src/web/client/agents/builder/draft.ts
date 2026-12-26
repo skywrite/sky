@@ -58,7 +58,6 @@ export function migrate(previous: PreviousDraft): Draft {
   d.images = previous.images ?? d.images
   d.suggest = answers.initiative?.choice !== 0
   d.checkFirst = answers.approvals?.choice === 1
-  delete d.finalReview
   const role = previous.role ?? tailored?.role
   if (role) d.edits.role = role
   if (answers.name?.choice === 'own') d.edits.name = answers.name.text

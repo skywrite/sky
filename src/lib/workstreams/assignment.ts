@@ -2,7 +2,7 @@ import type { SharedSource } from '#lib/agents/collectionSources.ts'
 import { recentMessages } from '#lib/agents/deliveredMessages.ts'
 import { formatLessonsPrompt, readAgentLessons } from '#lib/agents/lessons.ts'
 import { productReview } from '#lib/agents/productReview.ts'
-import { legacyPolicy } from '#lib/agents/types.ts'
+import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { draftAssignment, WorkstreamReview } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
@@ -22,17 +22,6 @@ export const assignmentPrefix = 'agent-assignment:'
 export const draftActivity = 'draft'
 export function isAssignment(work: Workstream) {
   return Boolean(work.assignment && work.creationOperationId?.startsWith(assignmentPrefix))
-}
-
-// Freeze only what the assignment already had. Today's registration applies to new work.
-export function assignmentPolicySnapshot(assignment: NonNullable<Workstream['assignment']>) {
-  return (
-    assignment.workPolicy ?? {
-      ...legacyPolicy(assignment.profile),
-      autonomous: !!assignment.autonomous,
-      autoComplete: !!assignment.autoComplete,
-    }
-  )
 }
 
 export function isHealthInvestigation(work: Workstream) {
@@ -155,8 +144,8 @@ export function lastPreview(work: Workstream, runs: WorkstreamRun[]) {
  * Retry, an answer or new feedback starts a new count. */
 const attempts = 4
 export function continueLimit(work: Workstream, runs: WorkstreamRun[]) {
-  // Autonomous work already has a daily attempt budget and an unchanged input can only run once per scan.
-  if (work.assignment?.autonomous) return
+  // Ordinary assignments use the daily budget and the operational monitor. Keep repair attempts bounded.
+  if (!isHealthInvestigation(work)) return
   const latest = latestFirst(runs).slice(0, attempts)
   const action = lastOwnerAction(work)
   // Permit one check of a tested repair. Another interruption has its own run ID
@@ -204,11 +193,11 @@ export async function assignmentLessons(store: WorkstreamStore): Promise<string>
 }
 
 // A short answer needs the question it answered. Keep agent-authored questions out of the cited sources.
-export function assignmentContext(work: Workstream) {
+export function assignmentContext(work: Workstream, policy = defaultWorkPolicy) {
   return {
     profile: work.assignment?.profile,
-    autoComplete: work.assignment?.autoComplete,
-    workPolicy: work.assignment?.workPolicy,
+    autoComplete: policy.autoComplete && !isHealthInvestigation(work),
+    workPolicy: policy,
     approachApproved: work.history.some((h) => h.kind === 'approveApproach' && h.actor === 'human'),
     initiativeSource: work.assignment?.initiativeSource,
     heartbeat: work.assignment?.heartbeat,
@@ -284,7 +273,7 @@ export async function assignmentReview(
       }
     : await generate(
         {
-          ...assignmentContext(work),
+          ...assignmentContext(work, checks?.workPolicy),
           projectId: work.id,
           progress: work.assignment?.progress,
           projectTodos: plannedTodos(work),
@@ -305,7 +294,7 @@ export async function assignmentReview(
         checks,
       )
   const { summary } = result
-  if (work.assignment?.autonomous && readyTodos(work, result.todos, checks?.actions?.pending).length) {
+  if (!isHealthInvestigation(work) && readyTodos(work, result.todos, checks?.actions?.pending).length) {
     if (result.question && !result.progress)
       result.progress = { notes: 'Keep this question open. Continue the ready project to-dos.' }
     if (result.progress?.waitForAction) {

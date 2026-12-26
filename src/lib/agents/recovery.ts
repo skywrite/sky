@@ -53,11 +53,7 @@ export function recoverableQuestion(work: WorkstreamRecord) {
     return
   const task = work.activities.find((a) => a.id === draftActivity)
   if (task?.kind !== 'action' || task.subworkstreamId || task.executor !== 'sky' || !awaitingEvidence(task)) return
-  if (
-    !assignment.resourceWait &&
-    !(assignment.autonomous && work.activities.some((a) => a.assignmentTodo && a.state === 'ready'))
-  )
-    return
+  if (!assignment.resourceWait && !work.activities.some((a) => a.assignmentTodo && a.state === 'ready')) return
   return task
 }
 
@@ -71,11 +67,11 @@ export async function reconsiderQuestion(
 ): Promise<{ state: 'queued' | 'waiting' | 'reset'; message: string } | undefined> {
   const task = recoverableQuestion(work)
   if (!task || assignmentHold(work, task, grant) || resumeHold(work, now)) return
-  const delegated = work.assignment!.autonomous && grant.mode === 'drive'
+  const delegated = grant.mode === 'drive' && !!grant.actionPolicies[draftActivity]
   const wait = work.assignment!.resourceWait
   let reason: string
   // Without a broker receipt, every referenced action is still pending.
-  if (delegated && readyTodos(work, undefined, () => true).length) {
+  if (readyTodos(work, undefined, () => true).length) {
     reason = 'Other to-dos are ready while the question stays open.'
   } else {
     if (!wait || !canCommissionMission(work)) return

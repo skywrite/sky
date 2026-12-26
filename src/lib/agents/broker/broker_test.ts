@@ -19,7 +19,7 @@ import { createAgentsHost } from '../host.ts'
 import { machine } from '../runtime.ts'
 import { connect } from '../software/channel.ts'
 import { beginInstallation, entry, reconcile, record } from '../software/state.ts'
-import { delegatedWork, pressRelations, verifiedCompletion } from '../types.ts'
+import { pressRelations } from '../types.ts'
 import { activityQuery } from './activity.ts'
 import { audit, sample } from './auditor.ts'
 import { isDiscoverableFormField, webDecision } from './browser.ts'
@@ -941,7 +941,7 @@ test('The assignment journal, host grant and Needs You share one exact proposal 
     const money = createMoneyStore({ dataDir: join(f.owner, 'money') })
     await money.saveAgentGrant(f.b.key, { level: 'propose' })
     const host = broker(f.host, f.b, f.open, undefined, money)
-    const profile = ['Review the catalog.', '### Approvals', delegatedWork, verifiedCompletion].join('\n\n')
+    const profile = 'Review the catalog.'
     await withAssignment(
       'Request approval for a lamp.',
       async (store, id) => {

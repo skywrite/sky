@@ -1,7 +1,7 @@
 import { Button, Checkbox, Stack } from '@mantine/core'
 import { useState } from 'react'
-import { legacyPolicy, policySummary, type AgentSummary } from '#lib/agents/types.ts'
-import type { WorkPolicy } from '#lib/agents/workPolicy.ts'
+import { policySummary, type AgentSummary } from '#lib/agents/types.ts'
+import { defaultWorkPolicy, type WorkPolicy } from '#lib/agents/workPolicy.ts'
 import { request } from '../request.ts'
 
 function settingsSummary(policy: WorkPolicy) {
@@ -22,7 +22,7 @@ export function WorkPolicySettings({
   refresh: () => void
   onSaved: (message: string) => void
 }) {
-  const initial = agent.workPolicy ?? legacyPolicy(agent.responsibilities)
+  const initial = agent.workPolicy ?? defaultWorkPolicy
   const [draft, setDraft] = useState<WorkPolicy>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -45,7 +45,7 @@ export function WorkPolicySettings({
       onSaved(
         result.pending
           ? 'Saved. Start the agent to update its notebook.'
-          : 'Saved. Existing assignments keep their settings until changed in Work.',
+          : 'Saved. The agent will use these settings on its next run.',
       )
       refresh()
     } catch (e) {
@@ -56,31 +56,16 @@ export function WorkPolicySettings({
   }
   return (
     <div className="sky-as-block">
-      <div className="sky-as-block-head">Autonomy &amp; Review</div>
+      <div className="sky-as-block-head">Initiative &amp; Review</div>
       <div className="sky-as-block-pad">
         <Stack gap="sm">
-          <p>
-            {agent.workPolicy ? 'New assignments' : 'Starting brief estimate · Legacy profile'} —{' '}
-            {settingsSummary(initial)}
-          </p>
+          <p>{settingsSummary(initial)}</p>
           {!draft ? (
             <Button variant="default" onClick={() => setDraft(initial)}>
               Review settings
             </Button>
           ) : (
             <>
-              <Checkbox
-                label="Carry out assignments with granted tools"
-                checked={draft.autonomous}
-                disabled={busy}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    autonomous: e.currentTarget.checked,
-                    ...(!e.currentTarget.checked && { autoComplete: false, automaticCheckout: false }),
-                  })
-                }
-              />
               <Checkbox
                 label="Let Heartbeat start work within this role"
                 checked={draft.initiative}
@@ -89,7 +74,6 @@ export function WorkPolicySettings({
                   setDraft({
                     ...draft,
                     initiative: e.currentTarget.checked,
-                    monitorFolders: e.currentTarget.checked && draft.monitorFolders,
                   })
                 }
               />
@@ -108,19 +92,19 @@ export function WorkPolicySettings({
               <Checkbox
                 label="Finish verified work without final review"
                 checked={draft.autoComplete}
-                disabled={busy || !draft.autonomous}
+                disabled={busy}
                 onChange={(e) => setDraft({ ...draft, autoComplete: e.currentTarget.checked })}
               />
               <Checkbox
                 label="Allow automatic checkout within Money rules"
                 checked={draft.automaticCheckout}
-                disabled={busy || !draft.autonomous}
+                disabled={busy}
                 onChange={(e) => setDraft({ ...draft, automaticCheckout: e.currentTarget.checked })}
               />
               <p>After saving — {settingsSummary(draft)}</p>
               <p>
-                Heartbeat and the checkout limit apply across the agent. Existing assignments keep their plan until you
-                apply these settings in Work. Resource grants stay unchanged.
+                Approval before starting applies to new work. Final review and checkout settings apply on the next
+                attempt. Existing approval requests, resource access and spending limits stay in place.
               </p>
               {error && <div role="alert">{error}</div>}
               <div className="sky-agent-buttons">

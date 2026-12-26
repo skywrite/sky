@@ -2,8 +2,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentDocument } from '#lib/agents/document.ts'
+import { workPolicy } from '#lib/agents/managedGuest.ts'
 import type { TerminalHarness } from '#lib/agents/terminal/mod.ts'
-import type { WorkPolicy } from '#lib/agents/workPolicy.ts'
+import { defaultWorkPolicy, type WorkPolicy } from '#lib/agents/workPolicy.ts'
 import { assessAssignment, draftAssignment } from '#lib/workstreams/ai.ts'
 import { assignmentChecks, type OutcomeProbe } from '#lib/workstreams/assignmentChecks.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
@@ -14,7 +15,6 @@ export const now = '2025-06-01 12:00'
 export const profile = 'You investigate software issues and verify results.'
 
 export type AssignmentTrialOptions = {
-  autonomous?: boolean
   workPolicy?: Partial<WorkPolicy>
 }
 
@@ -30,23 +30,17 @@ export async function withAssignment<T>(
   try {
     await mkdir(join(root, 'me'))
     await writeFile(join(root, 'me/about.md'), about)
-    if (options?.autonomous !== undefined || options?.workPolicy !== undefined) {
-      const autonomous = options.workPolicy?.autonomous ?? Boolean(options.autonomous)
-      const workPolicy: WorkPolicy = {
-        version: 1,
-        autonomous,
-        initiative: options.workPolicy?.initiative ?? autonomous,
-        checkFirst: options.workPolicy?.checkFirst ?? false,
-        autoComplete: options.workPolicy?.autoComplete ?? autonomous,
-        automaticCheckout: options.workPolicy?.automaticCheckout ?? false,
-        monitorFolders: options.workPolicy?.monitorFolders ?? false,
-      }
-      store.agentConfigFile = join(root, 'config.jsonc')
-      await writeFile(
-        store.agentConfigFile,
-        JSON.stringify({ agent: { name: 'Atlas', role: 'Evaluator', workPolicy } }),
-      )
-    }
+    store.agentConfigFile = join(root, 'config.jsonc')
+    await writeFile(
+      store.agentConfigFile,
+      JSON.stringify({
+        agent: {
+          name: 'Atlas',
+          role: 'Evaluator',
+          ...(options?.workPolicy && { workPolicy: { ...defaultWorkPolicy, ...options.workPolicy } }),
+        },
+      }),
+    )
     const host = guestAssignments({
       store,
       now: () => now,
@@ -84,8 +78,8 @@ export function trial(
       const work = (await store.get(id))!
       const grant = await store.getGrant(id)
       const signal = AbortSignal.timeout(300000)
-      const autonomous = Boolean(work.assignment?.autonomous)
-      const terminal = assignmentTerminal(store, work, grant.revision, run, false, undefined, autonomous)
+      const policy = workPolicy(store.agentConfigFile)
+      const terminal = assignmentTerminal(store, work, grant.revision, run)
       const checks = assignmentChecks({
         work,
         activity: work.activities[0],
@@ -95,6 +89,7 @@ export function trial(
         assess: assessAssignment,
         signal,
         terminal,
+        workPolicy: policy,
         probe,
         shared: [],
         search: async () => [],
@@ -106,8 +101,8 @@ export function trial(
           brief,
           title: 'Atlas',
           attachedDocument,
-          autoComplete: work.assignment?.autoComplete,
-          workPolicy: work.assignment?.workPolicy,
+          autoComplete: policy.autoComplete,
+          workPolicy: policy,
         },
         signal,
         checks,

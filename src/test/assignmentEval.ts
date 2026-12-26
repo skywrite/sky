@@ -91,9 +91,7 @@ for (const scenario of cases) {
         },
         scenario.attachedDocument,
         undefined,
-        scenario.autonomous !== undefined || scenario.workPolicy !== undefined
-          ? { autonomous: scenario.autonomous, workPolicy: scenario.workPolicy }
-          : undefined,
+        { workPolicy: scenario.workPolicy },
       ),
     )
     const result = score(scenario, count, run.draft, run.question)

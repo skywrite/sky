@@ -30,16 +30,9 @@ export interface ReviewPhoto {
 
 export function activeDefaultsSummary(draft: Draft): string {
   const mode =
-    draft.finalReview === undefined
-      ? 'Private drafts'
-      : draft.suggest
-        ? draft.checkFirst
-          ? 'Autonomous (checks approach first)'
-          : 'Autonomous'
-        : draft.checkFirst
-          ? 'On request (checks approach first)'
-          : 'On request'
-  const completion = draft.finalReview === false ? 'Auto-completes verified work' : 'Requires final review'
+    (draft.suggest ? 'Starts work from the brief' : 'Starts on request') +
+    (draft.checkFirst ? ' (checks approach first)' : '')
+  const completion = draft.finalReview ? 'Requires final review' : 'Auto-completes verified work'
   const checkout = draft.automaticPurchases ? 'Automatic checkout rules on' : ''
   let models = 'Separate AI connections'
   if (draft.shared) {
@@ -229,8 +222,8 @@ export function ReviewStep({
       <button className="builder-review-row" disabled={busy} onClick={() => setPanel('approval')}>
         Your Approval
         <span>
-          {draft.checkFirst ? 'Check the approach with me before drafting. ' : ''}
-          {draft.finalReview !== false ? 'Review the final result. ' : 'Finish verified work independently. '}
+          {draft.checkFirst ? 'Check the approach with me before starting. ' : ''}
+          {draft.finalReview ? 'Review the final result. ' : 'Finish verified work independently. '}
           {approval || 'Set review expectations'}
         </span>
       </button>
@@ -375,20 +368,20 @@ export function ReviewStep({
             />
             <Checkbox
               label="Watch linked folders"
-              checked={!!draft.monitorFolders}
+              checked={draft.monitorFolders ?? true}
               disabled={!draft.suggest}
               description="Heartbeat checks for changes to readable folders that include future files. Describe the work to do in the brief."
               onChange={(e) => update({ monitorFolders: e.currentTarget.checked })}
             />
             <Checkbox
-              label="Check the approach before drafting"
+              label="Approve the approach before work starts"
               checked={draft.checkFirst}
               description="Ask before starting work. You can decide separately whether to review the result."
               onChange={(e) => update({ checkFirst: e.currentTarget.checked })}
             />
             <Checkbox
               label="Require final review"
-              checked={draft.finalReview !== false}
+              checked={!!draft.finalReview}
               description="Keep verified results open for your review. Permissions and approvals for each action always apply."
               onChange={(e) => update({ finalReview: e.currentTarget.checked })}
             />

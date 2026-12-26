@@ -8,7 +8,6 @@ import { folderRequest } from '../folders/broker.ts'
 import type { FolderAction } from '../folders/protocol.ts'
 import { AgentError, type AgentsHost } from '../host.ts'
 import type { Binding } from '../software/connection.ts'
-import { assignmentPolicy } from '../types.ts'
 import { openSession } from './accounts.ts'
 import { browser, webDecision } from './browser.ts'
 import {
@@ -153,11 +152,10 @@ export function broker(
   function locked<T>(operation: (state: Policy, accounts: Account[], automatic: boolean) => Promise<T>) {
     return host.withAgent(b.key, async (current) => {
       if (current.registration !== b.registration) throw new AgentError(changed)
-      const p = current.workPolicy ?? assignmentPolicy(current.responsibilities ?? '')
       return operation(
         await policy(local, b.registration),
         visible(await registry(b.owner), b),
-        p.autonomous && p.automaticCheckout,
+        current.workPolicy?.automaticCheckout === true,
       )
     })
   }

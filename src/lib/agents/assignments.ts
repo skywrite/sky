@@ -24,7 +24,7 @@ const revise = z.strictObject({ action: z.literal('revise'), ...review, feedback
 const steer = z.strictObject({ action: z.literal('steer'), ...review, feedback: note })
 
 // Attachments enter the guest through the checked chat channel. A recovered handoff
-// can only create or revise a private draft, never approve one.
+// can create or revise work. It cannot grant approval.
 const attachment = { document: agentDocument.optional() }
 export const ChatHandoff = z.discriminatedUnion('action', [assign.extend(attachment), revise.extend(attachment), steer])
 export type ChatHandoff = z.infer<typeof ChatHandoff>
@@ -33,7 +33,6 @@ export const AssignmentCommand = z.discriminatedUnion('action', [
   assign,
   revise,
   z.strictObject({ action: z.literal('approveApproach'), ...review }),
-  z.strictObject({ action: z.literal('adoptPolicy'), ...review, policy: WorkPolicy }),
   z.strictObject({ action: z.literal('dismiss'), ...review }),
   z.strictObject({
     action: z.literal('choose'),
@@ -76,7 +75,6 @@ const Details = Summary.extend({
   preview: AssignmentPreview.optional(),
   products: ProductList.optional(),
   policy: WorkPolicy.optional(),
-  availablePolicy: WorkPolicy.optional(),
   invitations: z.array(z.strictObject({ revision: review.revision, summary: z.string().max(160) })).optional(),
   choices: z
     .array(z.strictObject({ index: z.number().int().nonnegative(), choice: z.enum(['pass', 'research']) }))

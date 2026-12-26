@@ -21,6 +21,7 @@ import type { LessonCommand } from './lessons.ts'
 import { maintenanceNotices, type ReadMaintenance, type Reachability } from './maintenance/notices.ts'
 import type { MaintenanceReport } from './maintenance/report.ts'
 import type { UpdateAnswer, UpdateReview } from './maintenance/review.ts'
+import { migrateBuiltBrief, storedWorkPolicy } from './policyMigration.ts'
 import {
   maxPortraitBytes,
   portraitPath,
@@ -61,7 +62,7 @@ import {
   type AgentSummary,
   type NotebookAgent,
 } from './types.ts'
-import { WorkPolicy } from './workPolicy.ts'
+import { defaultWorkPolicy, WorkPolicy } from './workPolicy.ts'
 
 export const agentBrief = z.strictObject({
   outcome: z.string().trim().min(1).max(1000).optional(),
@@ -78,7 +79,7 @@ export const agentBrief = z.strictObject({
 })
 const keyPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const preferences = agentBrief.pick({ name: true, role: true }).extend({
-  workPolicy: WorkPolicy.optional(),
+  workPolicy: storedWorkPolicy.optional(),
   revision: z.number().int().nonnegative(),
   plan: planSchema.optional(),
   hidePortrait: z.boolean().optional(),
@@ -121,7 +122,7 @@ async function codingModels() {
 }
 
 const recordSchema = agentBrief.extend({
-  workPolicy: WorkPolicy.optional(),
+  workPolicy: storedWorkPolicy.optional(),
   codingModel: z.string().optional(),
   useForReasoning: z.boolean().optional(),
   plan: planSchema.optional(),
@@ -259,9 +260,13 @@ export function createAgentsHost(
     if (record.key !== key) throw new AgentError('The saved agent does not match its folder.')
     // agent.json is written once. Its identity also covers agents created before deletion was available.
     const overrides = await readJson(settingsFile(roots))
+    const saved = overrides ? preferences.parse(overrides) : undefined
+    const original = migrateBuiltBrief(record.responsibilities)
     return {
       ...record,
-      ...(overrides ? preferences.parse(overrides) : {}),
+      ...saved,
+      responsibilities: original?.text ?? record.responsibilities,
+      workPolicy: saved?.workPolicy ?? record.workPolicy ?? original?.policy ?? defaultWorkPolicy,
       registration: [info.ino, info.birthtimeMs, record.port].join('-'),
     }
   }
@@ -711,7 +716,7 @@ export function createAgentsHost(
           const portrait = !photo && setup?.portrait && (await portraitAvailable().catch(() => false))
           const record = {
             ...brief,
-            ...(setup?.workPolicy && { workPolicy: WorkPolicy.parse(setup.workPolicy) }),
+            workPolicy: WorkPolicy.parse(setup?.workPolicy ?? defaultWorkPolicy),
             ...(plan && { plan }),
             ...(setup?.codingModel && { codingModel: setup.codingModel }),
             ...(setup?.codingModel && setup.useForReasoning && { useForReasoning: true }),

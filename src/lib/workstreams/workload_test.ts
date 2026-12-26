@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import * as config from '#config'
 import { receivedIndex } from '#lib/agents/collectionSources.ts'
-import { delegatedWork, verifiedCompletion } from '#lib/agents/types.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { guestAssignments } from '#service/handler/agents/assignments.ts'
 import { createWorkstreamsHost } from '#service/handler/workstreams/createWorkstreamsHost.ts'
@@ -188,7 +187,12 @@ test('An agent checkpoints its own work and continues on schedule across a resta
               ],
             }
           if (inputs.length === 2)
-            return { draft: '', question: 'Include the sample?', summary: 'Checked all other items.' }
+            return {
+              draft: '',
+              question: 'Include the sample?',
+              summary: 'Checked all other items.',
+              todos: [{ title: todo, done: false, blockedBy: 'owner' }],
+            }
           return {
             draft: 'Ready for review.',
             question: '',
@@ -546,7 +550,7 @@ test('failed attempts and missing decision keys cannot make the queue spin or st
     await f.close()
   }
 })
-test('work that is cut off continues by itself, asks after four times in a row and never holds up the rest', async () => {
+test('work that is cut off continues by itself, keeps retrying within the daily budget and never holds up the rest', async () => {
   const f = await fixture()
   const limits = new Map<AbortSignal, AbortController>()
   const timer = spyOn(AbortSignal, 'timeout').mockImplementation(() => {
@@ -590,12 +594,12 @@ test('work that is cut off continues by itself, asks after four times in a row a
     const plan = await f.plan()
     const byHand = await runWorkstream({ ...f.runtime(), ...f.execution, id, now: '2026-01-13 09:00' })
     long = false
-    await guest.submit('atlas', { action: 'retry', id, revision: (await guest.details(id))!.revision })
+    await host.wakeAssignments!()
     await pass
     await look()
     assert({
-      given: 'an assignment that runs out of time in four scans, over two days, before the owner runs it and retries',
-      should: 'finish the other work first, continue three times, then wait for the owner and start a new count',
+      given: 'an assignment that runs out of time across several scans and two days',
+      should: 'finish the other work and continue automatically under its actual budget',
       actual: [
         f.calls,
         unattended,
@@ -606,21 +610,21 @@ test('work that is cut off continues by itself, asks after four times in a row a
         seen,
       ],
       expected: [
-        [third, second, third, third, third, third, third],
-        4,
-        true,
+        [third, second, third, third, third, third, third, third],
+        5,
+        false,
         'interrupted',
         [
           [0, 2],
           [0, 1],
           [0, 1],
           [0, 1],
-          [0, 0],
+          [0, 1],
         ],
-        5,
+        6,
         [
           ['queued', true, false],
-          ['failed', true, true],
+          ['queued', true, false],
           ['review', false, false],
         ],
       ],
@@ -814,10 +818,7 @@ test('an owner handoff immediately wakes the same supervised queue without waiti
 test('Projects drains ready work fairly without a timer, honors a daily budget and resumes after reset', async () => {
   const f = await fixture()
   try {
-    await f.put(
-      path.join(f.book, 'me/about.md'),
-      [profile, '### Approvals', delegatedWork, verifiedCompletion].join('\n\n'),
-    )
+    await f.put(path.join(f.book, 'me/about.md'), profile)
     await f.put(
       f.settings,
       JSON.stringify({ agent: { name: 'Atlas', role: 'Writer', work: { minutes: 15, missions: 2, runsPerDay: 2 } } }),
@@ -857,10 +858,7 @@ test('Projects drains ready work fairly without a timer, honors a daily budget a
 test('Bounded scans yield after their limit or time budget while preserving round-robin fairness across passes', async () => {
   const f = await fixture()
   try {
-    await f.put(
-      path.join(f.book, 'me/about.md'),
-      [profile, '### Approvals', delegatedWork, verifiedCompletion].join('\n\n'),
-    )
+    await f.put(path.join(f.book, 'me/about.md'), profile)
     const a = await f.assign(second)
     const b = await f.assign(third)
     const c = await f.assign(first)

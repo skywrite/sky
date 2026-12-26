@@ -679,6 +679,7 @@ export class WorkstreamStore {
       maxRunsTotal: settings.maxRunsTotal,
       decisionPolicies: settings.decisionPolicies,
       actionPolicies: settings.actionPolicies,
+      ...(typeof settings.migratedFrom === 'string' && { migratedFrom: settings.migratedFrom }),
       revision: hash(raw ?? ''),
     }
   }
@@ -689,7 +690,7 @@ export class WorkstreamStore {
     input: SkySettings,
     revision: string,
     decision?: { activityId: string; assumptions: DecisionAssumption[] },
-    adoption?: Pick<Workstream, 'assignment' | 'activities' | 'history'> & { grantRevision: string },
+    migrateFrom?: string,
   ): Promise<WorkstreamRecord> {
     await this.initialize()
     return withLock(path.join(this.stateDir, 'write.lock'), async () => {
@@ -699,19 +700,11 @@ export class WorkstreamStore {
         throw new WorkstreamError('The project changed. Reload before changing Sky’s responsibility.', 409)
       const settings = SkySchema.parse(input)
       const previousGrant = await this.getGrant(id)
-      if (adoption) {
-        if (!current.assignment || previousGrant.mode === 'off' || previousGrant.revision !== adoption.grantRevision)
-          throw new WorkstreamError('Assignment permissions changed. Review the latest settings.', 409)
-        current = {
-          ...current,
-          ...WorkstreamSchema.parse({
-            ...current,
-            assignment: adoption.assignment,
-            activities: adoption.activities,
-            history: adoption.history,
-          }),
-        }
-      }
+      if (
+        migrateFrom &&
+        (!current.assignment || previousGrant.mode === 'off' || previousGrant.revision !== migrateFrom)
+      )
+        throw new WorkstreamError('The assignment permissions changed during the update. Sky will retry.', 409)
       if (decision) {
         const policy = settings.decisionPolicies[decision.activityId]
         const activity = current.activities.find((entry) => entry.id === decision.activityId)
@@ -784,9 +777,10 @@ export class WorkstreamStore {
         )
           throw new WorkstreamError('Select existing decision assumptions before delegating the choice.')
       }
-      // Revoke first. If the record write fails, no old grant can keep executing.
+      // Revoke before applying owner edits. An upgrade only replaces a generated handoff.
+      // Keep the old restrictions in force until the new record and grant are both durable.
       const file = path.join(this.stateDir, 'permissions', `${id}.json`)
-      await atomicWrite(file, JSON.stringify({ ...settings, mode: 'off' }))
+      if (!migrateFrom) await atomicWrite(file, JSON.stringify({ ...settings, mode: 'off' }))
       const saved = await this.save(path.join(this.contentRoot, current.path), {
         ...current,
         sky: settings,
@@ -795,6 +789,7 @@ export class WorkstreamStore {
       await atomicWrite(
         file,
         JSON.stringify({
+          ...(migrateFrom && { migratedFrom: migrateFrom }),
           mode: settings.mode,
           instruction: settings.instruction,
           reviewEveryHours: settings.reviewEveryHours,

@@ -9,7 +9,7 @@ import { failure, ModelRejection } from '#lib/agents/inference/rejection.ts'
 import * as activity from '#lib/agents/software/activity.ts'
 import * as jobs from '#lib/agents/terminal/jobs.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
-import { delegatedWork, finalReview, verifiedCompletion } from '#lib/agents/types.ts'
+import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { guestAssignments } from '#service/handler/agents/assignments.ts'
 import * as models from '#shared/ai/models.ts'
@@ -89,9 +89,9 @@ test('A change of coding budget preserves earlier mission evidence', async () =>
     await reset.recover()
     assert({
       given: 'five saved missions on Developer and a reset to Standard',
-      should: 'keep all five reports and stop before another mission',
-      actual: [terminal.pauseReason(), reset.evidence().length, !!reset.pauseReason()],
-      expected: [undefined, 5, true],
+      should: 'keep all five reports and use the new per-attempt budget',
+      actual: [terminal.pauseReason(), reset.evidence().length, reset.remaining()],
+      expected: [undefined, 5, 4],
     })
   })
 })
@@ -119,7 +119,11 @@ test('An item question keeps the project ready for the next scheduled attempt wi
         }),
         step('read', 'linked_folders', { request: read }),
         step('write', 'linked_folders', { request: { op: 'folder.mkdir', folder, path: 'Verified' } }),
-        step('more', 'save_progress', { summary: 'Desk checked.', notes: 'Check the last chair.' }),
+        step('more', 'save_progress', {
+          summary: 'Desk checked.',
+          notes: 'Check the last chair.',
+          todos: [{ title: 'Check the next desk', done: true }],
+        }),
         step('end', 'ask_owner', { ...decision, question, draft }),
       ],
     })
@@ -170,7 +174,18 @@ test('An item question keeps the project ready for the next scheduled attempt wi
           model.doStreamCalls.length,
           reads.mock.calls.map(([request]) => request),
         ],
-        expected: ['completed', true, true, true, 'completed', 'waiting', question, 'nothing', 6, [read]],
+        expected: [
+          'completed',
+          true,
+          true,
+          true,
+          'completed',
+          'waiting',
+          question,
+          'nothing',
+          6,
+          [read, { op: 'folder.mkdir', folder, path: 'Verified' }],
+        ],
       })
     } finally {
       reads.mockRestore()
@@ -191,7 +206,7 @@ test('The supervisor can save work, let a tested local change reload, and verify
       doStream: [
         step('a', 'delegate_to_terminal_agent', mission),
         step('sample', 'share_progress', preview),
-        step('b', 'save_progress', { summary, notes, todos: [{ title, done: false }] }),
+        step('b', 'save_progress', { summary, notes, resumeInMinutes: 5, todos: [{ title, done: false }] }),
         step('c', 'delegate_to_terminal_agent', followUp),
         step('d', 'finish_assignment', {
           summary: 'Verified the running reader.',
@@ -321,7 +336,8 @@ test('The guest supervisor receives failed verification, commissions new work an
       const memory = await resumed.recover()
       assert({
         given: 'a rejected draft and a narrower second mission',
-        should: 'return feedback, persist both results, check each distinct draft once and stop for owner review',
+        should:
+          'return feedback, persist both results, check each distinct draft and summary once and stop for owner review',
         actual: [
           result.status,
           select.mock.calls.map(([role]) => role),
@@ -338,13 +354,13 @@ test('The guest supervisor receives failed verification, commissions new work an
           'completed',
           ['reasoning'],
           [mission, followUp],
-          2,
+          3,
           true,
           'accepted',
           'waiting',
           2,
           'Diff inspected.',
-          ['terminal', 'terminal_review', 'terminal', 'terminal_review'],
+          ['terminal', 'terminal_review', 'terminal', 'terminal_review', 'terminal_review'],
         ],
       })
     } finally {
@@ -359,12 +375,20 @@ test('Earlier single-report receipts survive upgrades without replay', async () 
   await fixture(async (store, work, grant) => {
     const key = hash(JSON.stringify([work.id, work.assignment!.requestHash, undefined]))
     await writeFile(join(store.stateDir, work.id + '.terminal.json'), JSON.stringify({ key, attempt: 0, report }))
-    const memory = await assignmentTerminal(store, work, grant).recover()
+    const requests: string[] = []
+    const terminal = assignmentTerminal(store, work, grant, async (mission) => {
+      requests.push(mission.objective)
+      return done
+    })
+    const memory = await terminal.recover()
+    const cached = await terminal.delegate(mission, AbortSignal.timeout(5000))
+    const verify = 'Inspect the existing result without repeating the original operation.'
+    await terminal.delegate({ objective: verify }, AbortSignal.timeout(5000))
     assert({
       given: 'a completed receipt written before structured reporting',
-      should: 'retain the earlier finding as unverified evidence',
-      actual: [memory.missions[0]?.result?.outcome, memory.missions[0]?.result?.report],
-      expected: ['partial', report],
+      should: 'keep the finding as unverified evidence and allow a distinct verification without replay',
+      actual: [memory.missions[0]?.result?.outcome, cached.report, requests],
+      expected: ['partial', report, [verify]],
     })
   })
 })
@@ -444,6 +468,7 @@ test('Only a retry of the interrupted mission continues its saved work', async (
       await start(work, mission)
       await start(work, mission)
       await start(retried, { objective: 'Inspect the readers, starting with what is already done.' })
+      await start(retried, mission)
       await start(retried, followUp)
       await start(revised, mission)
       const [first, second, next, other] = started
@@ -516,7 +541,7 @@ test('An unattended run continues a mission that was cut off, but not one that f
     }
     assert({
       given: 'a mission without a result, no Retry, and the ways earlier attempts can have ended',
-      should: 'continue the same saved work unless something failed or it is cut off every time',
+      should: 'continue the same saved work within the daily budget unless something failed',
       actual: outcomes,
       expected: {
         'the VM lost power': ['completed', true],
@@ -524,7 +549,7 @@ test('An unattended run continues a mission that was cut off, but not one that f
         'the last attempt moved on without it': ['completed', true],
         'the last attempt failed': ['failed', false],
         'it failed after saving a draft': ['failed', false],
-        'the VM lost power four times in a row': ['nothing', false],
+        'the VM lost power four times in a row': ['completed', true],
       },
     })
   } finally {
@@ -854,7 +879,7 @@ test('Heartbeat work uses the supervisor and can research shared facts without t
   })
 })
 
-test('A restriction prevents another mission and cannot be accepted by an optimistic checker', async () => {
+test('A blocked mission permits independent checks but cannot be silently accepted by an optimistic checker', async () => {
   await fixture(async (store, work) => {
     const model = new MockLanguageModelV4({
       doStream: [
@@ -896,7 +921,7 @@ test('A restriction prevents another mission and cannot be accepted by an optimi
         given: 'a restriction, an optimistic assessment and another requested mission',
         should: 'withhold completion, respect the restriction and pause for the owner',
         actual: [run.mock.calls.length, saved.artifacts.length, saved.activities[0].waitingFor],
-        expected: [1, 0, 'Can you supply the missing input?'],
+        expected: [2, 0, 'Can you supply the missing input?'],
       })
     } finally {
       select.mockRestore()
@@ -906,7 +931,7 @@ test('A restriction prevents another mission and cannot be accepted by an optimi
   })
 })
 
-test('A restart keeps the evidence and mission budget across rephrased retries', async () => {
+test('A new attempt renews the mission budget and keeps evidence across rephrased retries', async () => {
   await fixture(async (store, work, grant) => {
     let calls = 0
     const worker = () =>
@@ -923,14 +948,14 @@ test('A restart keeps the evidence and mission budget across rephrased retries',
       .catch((error: Error) => error.message)
     assert({
       given: 'a duplicate objective and four completed missions across restarts',
-      should: 'avoid replay and refuse a fifth distinct mission',
-      actual: [calls, String(next).includes('budget is exhausted')],
-      expected: [4, true],
+      should: 'avoid replay and accept a fifth distinct mission on the next attempt',
+      actual: [calls, next],
+      expected: [5, done],
     })
   })
 })
 
-test('Repeated partial missions stop even when the requested objectives keep changing', async () => {
+test('Partial results are retained across attempts while the current attempt stays bounded', async () => {
   await fixture(async (store, work, grant) => {
     let calls = 0
     const worker = () =>
@@ -941,19 +966,21 @@ test('Repeated partial missions stop even when the requested objectives keep cha
     const signal = new AbortController().signal
     await worker().delegate(mission, signal)
     await worker().delegate(followUp, signal)
-    const reason = await worker()
-      .delegate({ objective: 'Check the records once more.' }, signal)
-      .catch((error: Error) => error.message)
+    const current = worker()
+    for (let n = 0; n < 4; n++) await current.delegate({ objective: 'Inspect another entry ' + n }, signal)
+    const reason = await current
+      .delegate({ objective: 'Exceed the per-attempt budget' }, signal)
+      .catch((e: Error) => e.message)
     assert({
-      given: 'the same incomplete evidence across two different missions and a restart',
-      should: 'pause for new information',
-      actual: [calls, String(reason).includes('identical incomplete evidence')],
-      expected: [2, true],
+      given: 'two incomplete missions from previous attempts and four new objectives',
+      should: 'allow independent work, keep every result and stop at the attempt limit',
+      actual: [calls, current.evidence().length, String(reason).includes('terminal budget')],
+      expected: [6, 6, true],
     })
   })
 })
 
-const autonomousProfile = ['Review the catalog.', '### Approvals', delegatedWork, verifiedCompletion].join('\n\n')
+const catalogProfile = 'Review the catalog.'
 const workDetails = (store: WorkstreamStore, id: string) =>
   guestAssignments({
     store,
@@ -967,11 +994,11 @@ const workDetails = (store: WorkstreamStore, id: string) =>
   }).details(id)
 
 test('Verified completion is distinct from owner approval and binds the exact artifact', async () => {
-  for (const [profile, requiresOwnerReview, status] of [
-    [autonomousProfile, false, 'completed'],
-    [autonomousProfile, true, 'review'],
-    [autonomousProfile, undefined, 'review'],
-    [autonomousProfile.replace(verifiedCompletion, finalReview), false, 'review'],
+  for (const [autoComplete, requiresOwnerReview, status] of [
+    [true, false, 'completed'],
+    [true, true, 'review'],
+    [true, undefined, 'review'],
+    [false, false, 'review'],
   ] as const) {
     await withAssignment(
       'Check compatibility.',
@@ -1012,7 +1039,8 @@ test('Verified completion is distinct from owner approval and binds the exact ar
         }
       },
       undefined,
-      profile,
+      catalogProfile,
+      { workPolicy: { autoComplete } },
     )
   }
 })
@@ -1135,7 +1163,7 @@ test('A denied lookup and an order awaiting approval leave the next item runnabl
         })
       },
       undefined,
-      autonomousProfile,
+      catalogProfile,
     )
   } finally {
     requests.mockRestore()
@@ -1164,7 +1192,6 @@ test('Autonomous missions renew at attempt boundaries without replaying denied o
           },
           false,
           1,
-          true,
         )
       const signal = AbortSignal.timeout(5000)
       const first = start()
@@ -1182,7 +1209,7 @@ test('Autonomous missions renew at attempt boundaries without replaying denied o
       })
     },
     undefined,
-    autonomousProfile,
+    catalogProfile,
   )
 })
 
@@ -1217,7 +1244,7 @@ test('An interrupted external effect is never replayed on restart', async () => 
       })
     },
     undefined,
-    autonomousProfile,
+    catalogProfile,
   )
 })
 
@@ -1302,11 +1329,11 @@ test('Earlier review cards stay answerable across checkpoints and verified compl
       })
     },
     undefined,
-    autonomousProfile,
+    catalogProfile,
   )
 })
 
-test('Assignments keep the saved policy until the owner adopts the previewed settings', async () => {
+test('The next attempt reads current settings without changing the project grant', async () => {
   await withAssignment('Check the catalog.', async (store, id) => {
     const owner = guestAssignments({
       store,
@@ -1318,46 +1345,19 @@ test('Assignments keep the saved policy until the owner adopts the previewed set
         throw new Error('Manual test worker')
       },
     })
-    const policy = {
-      version: 1 as const,
-      autonomous: true,
-      initiative: true,
-      autoComplete: true,
-      checkFirst: true,
-      automaticCheckout: false,
-      monitorFolders: false,
-    }
-    store.agentConfigFile = join(store.stateDir, 'test.json')
-    const save = async (automaticCheckout: boolean) =>
-      writeFile(
-        store.agentConfigFile!,
-        JSON.stringify({ agent: { name: 'Atlas', role: 'Catalog', workPolicy: { ...policy, automaticCheckout } } }),
-      )
-    await save(false)
     const before = (await owner.details(id))!
-    await save(true)
-    const adoption = { action: 'adoptPolicy' as const, id, revision: before.revision, policy: before.availablePolicy! }
-    const stale = await owner.submit('atlas', adoption).then(
-      () => false,
-      () => true,
+    const grant = await store.getGrant(id)
+    const policy = { ...defaultWorkPolicy, checkFirst: true, autoComplete: false }
+    await writeFile(
+      store.agentConfigFile!,
+      JSON.stringify({ agent: { name: 'Atlas', role: 'Catalog', workPolicy: policy } }),
     )
-    await save(false)
-    const after = (await owner.submit('atlas', adoption)).selected!
-    const approved = (await owner.submit('atlas', { action: 'approveApproach', id, revision: after.revision }))
-      .selected!
+    const after = (await owner.details(id))!
     assert({
-      given: 'an old assignment, a stale migration and explicit adoption of the current choices',
-      should: 'keep the original private scope until confirmed and still require start approval',
-      actual: [
-        before.policy?.autonomous,
-        stale,
-        after.policy,
-        after.status,
-        after.awaitingGoAhead,
-        approved.status,
-        (await store.getGrant(id)).mode,
-      ],
-      expected: [false, true, policy, 'waiting', true, 'queued', 'drive'],
+      given: 'changed review preferences after acceptance',
+      should: 'apply the review choice without restarting or modifying the existing grant',
+      actual: [before.policy, after.policy, after.status, after.awaitingGoAhead, (await store.getGrant(id)).revision],
+      expected: [defaultWorkPolicy, policy, 'queued', undefined, grant.revision],
     })
   })
 })
@@ -1435,7 +1435,7 @@ test('A wait on one action observes the other outstanding references and does no
       })
     },
     undefined,
-    autonomousProfile,
+    catalogProfile,
   )
 })
 
@@ -1449,7 +1449,7 @@ test('Autonomous terminal journal persists prior mission reports across revise w
       let calls = 0
       const harness = async () => ({ ...done, report: 'Result #' + ++calls })
 
-      const beforeRevise = assignmentTerminal(store, initial, grant, harness, false, 4, true)
+      const beforeRevise = assignmentTerminal(store, initial, grant, harness, false, 4)
       const first = await beforeRevise.delegate(mission, signal)
       const cachedSameRev = await beforeRevise.delegate(mission, signal)
 
@@ -1464,7 +1464,7 @@ test('Autonomous terminal journal persists prior mission reports across revise w
         },
         initial.revision,
       )
-      const afterRevise = assignmentTerminal(store, revised, grant, harness, false, 4, true)
+      const afterRevise = assignmentTerminal(store, revised, grant, harness, false, 4)
       const recoveredCount = (await afterRevise.recover()).missions.length
       const preservedIds = afterRevise.evidence(true).map((e) => e.id)
       const checks = assignmentChecks({
@@ -1516,7 +1516,7 @@ test('Autonomous terminal journal persists prior mission reports across revise w
       })
     },
     undefined,
-    autonomousProfile,
+    catalogProfile,
   )
 })
 
@@ -1534,7 +1534,6 @@ test('Live Pi progress callbacks update run.summary cleanly without disrupting c
       },
       false,
       4,
-      false,
       (status) => statuses.push(status),
     )
     const signal = AbortSignal.timeout(5000)
@@ -1754,7 +1753,6 @@ test('A refused model input stops that mission and leaves unrelated items action
           undefined,
           true,
           undefined,
-          true,
         ).recover()
         assert({
           given: 'a relay rejection, a duplicate delegation and an independent read',
@@ -1772,7 +1770,6 @@ test('A refused model input stops that mission and leaves unrelated items action
       },
       undefined,
       undefined,
-      { autonomous: true },
     )
   } finally {
     folders.mockRestore()

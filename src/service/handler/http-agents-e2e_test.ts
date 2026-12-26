@@ -9,7 +9,7 @@ import type { InterviewReply, InterviewRequest } from '#lib/agents/interview.ts'
 import { addAgentLesson, applyAgentLessonCommand, readAgentLessonsDocument } from '#lib/agents/lessons.ts'
 import { plans } from '#lib/agents/resources.ts'
 import type { SoftwareReport } from '#lib/agents/software/policy.ts'
-import { agentKey, pressRelations, waitForRequest, type AgentSummary } from '#lib/agents/types.ts'
+import { agentKey, pressRelations, type AgentSummary } from '#lib/agents/types.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
@@ -593,15 +593,15 @@ test(
       await button('Save profile').click()
       await page.getByRole('heading', { name: 'Nova', exact: true }).waitFor()
       await button('Review settings').click()
-      await page.getByLabel('Carry out assignments with granted tools').check()
+      const executionToggle = await page.getByLabel('Carry out assignments with granted tools').count()
       await page.getByLabel('Approve the approach before work starts').check()
       await button('Save these settings').click()
-      await page.getByText(/New assignments — Delegated work · Confirm approach/).waitFor()
+      await page.getByText(/Confirm approach · Finish after verification/).waitFor()
       assert({
-        given: 'the owner chooses delegated work with a start hold',
+        given: 'the owner asks to approve new work',
         should: 'save those choices while leaving checkout subject to review',
-        actual: [row.workPolicy?.autonomous, row.workPolicy?.checkFirst, row.workPolicy?.automaticCheckout],
-        expected: [true, true, false],
+        actual: [executionToggle, row.workPolicy?.checkFirst, row.workPolicy?.automaticCheckout],
+        expected: [0, true, false],
       })
       const lessonsBlock = page.locator('[aria-label="Lessons Learned"]')
       await lessonsBlock.getByText('Always keep summaries concise.').waitFor()
@@ -1809,13 +1809,12 @@ test(
         actual: created,
         expected: {
           workPolicy: {
-            version: 1,
-            autonomous: true,
+            version: 2,
             autoComplete: true,
             initiative: false,
             checkFirst: false,
             automaticCheckout: false,
-            monitorFolders: false,
+            monitorFolders: true,
           },
           portrait: true,
           appearance,
@@ -1838,7 +1837,7 @@ test(
         should: 'submit Markdown and open the created profile with a separate notebook',
         actual: [
           rows[0]?.success.includes('Confirm the date.'),
-          rows[0]?.responsibilities.includes(waitForRequest),
+          !rows[0]?.responsibilities.includes('### Initiative'),
           rows[0]?.outcome === reply.brief.outcome && !JSON.stringify(rows[0]).includes('sample count'),
           await page.title(),
           await notebook.getAttribute('href'),

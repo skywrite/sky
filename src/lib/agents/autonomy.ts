@@ -39,7 +39,6 @@ import { assignmentLimits, workPolicy } from './managedGuest.ts'
 import { migrateAgentState } from './migrations.ts'
 import { probeGuestResource, recoverAssignments, type ResourceProbe } from './recovery.ts'
 import { terminalGuest } from './terminal/mod.ts'
-import { checkApproach, waitForGoAhead, waitForRequest } from './types.ts'
 
 const Checkpoint = z.object({
   scope: digest,
@@ -64,8 +63,6 @@ const Checkpoint = z.object({
 type Checkpoint = z.infer<typeof Checkpoint>
 const reviewFile = (dir: string) => path.join(dir, 'initiative.json')
 const assignmentLock = (dir: string) => path.join(dir, 'assignments.lock')
-const budgets = (profile: string, store: WorkstreamStore) =>
-  assignmentLimits(workPolicy(profile, store.agentConfigFile).autonomous, store.agentConfigFile)
 const scopeOf = (agent: AgentIdentity, profile: string, heartbeat: Heartbeat, store: WorkstreamStore) =>
   hash(
     JSON.stringify([
@@ -74,11 +71,11 @@ const scopeOf = (agent: AgentIdentity, profile: string, heartbeat: Heartbeat, st
       profile,
       heartbeat.name,
       heartbeat.brief,
-      workPolicy(profile, store.agentConfigFile),
+      workPolicy(store.agentConfigFile),
     ]),
   )
-const atLimit = (review: Checkpoint, profile: string, store: WorkstreamStore) => {
-  const { checksPerDay, startsPerDay } = budgets(profile, store)
+const atLimit = (review: Checkpoint, store: WorkstreamStore) => {
+  const { checksPerDay, startsPerDay } = assignmentLimits(store.agentConfigFile)
   return review.checks >= checksPerDay || review.starts >= startsPerDay
 }
 
@@ -97,15 +94,15 @@ const expired = 'Heartbeat has ended. Edit its end date in the agent’s Automat
 /** Read the same checkpoint and limits the planner uses. Never turn a status read into a planning call. */
 export async function heartbeatPlanning(store: WorkstreamStore, agent: AgentIdentity, job: Heartbeat) {
   const profile = await agentProfile(store)
-  const policy = workPolicy(profile, store.agentConfigFile)
-  const limits = budgets(profile, store)
+  const policy = workPolicy(store.agentConfigFile)
+  const limits = assignmentLimits(store.agentConfigFile)
   const review = await checkpoint(store.stateDir)
   const today = review?.day === store.today() ? review : undefined
   const current = review?.scope === scopeOf(agent, profile, job, store) ? review : undefined
   const next = current?.nextDuty
   return {
-    initiative: policy.initiative && !job.brief.includes(waitForRequest),
-    checkFirst: needsApproval(profile, job.brief, store),
+    initiative: policy.initiative,
+    checkFirst: policy.checkFirst,
     monitorFolders: policy.monitorFolders,
     checks: today?.checks ?? 0,
     starts: today?.starts ?? 0,
@@ -133,7 +130,7 @@ export async function initiativeStatus(
   if (job.status !== 'active') return job.status === 'paused' ? paused : expired
   const profile = await agentProfile(store).catch(() => undefined)
   if (!profile) return 'Add a role and responsibilities in the agent’s Settings → About Me.'
-  if (!workPolicy(profile, store.agentConfigFile).initiative || job.brief.includes(waitForRequest)) {
+  if (!workPolicy(store.agentConfigFile).initiative) {
     const review = await checkpoint(store.stateDir)
     if (review?.scope === scopeOf(agent, profile, job, store) && review.pendingHealth?.retryAt)
       return review.summary.slice(0, 800)
@@ -142,7 +139,7 @@ export async function initiativeStatus(
   const review = await checkpoint(store.stateDir)
   if (review?.scope !== scopeOf(agent, profile, job, store))
     return empty ? 'Heartbeat will check the agent’s responsibilities on its next run.' : undefined
-  if (atLimit(review, profile, store) && review.day === store.today() && !review.pending && !review.pendingHealth)
+  if (atLimit(review, store) && review.day === store.today() && !review.pending && !review.pendingHealth)
     return limitReached
   if (empty || review.retryAt || review.pendingHealth?.retryAt) return review.summary.slice(0, 800)
 }
@@ -294,11 +291,6 @@ type ReviewInput = {
   save: () => Promise<void>
 }
 
-const needsApproval = (profile: string, heartbeat: string, store: WorkstreamStore) =>
-  workPolicy(profile, store.agentConfigFile).checkFirst ||
-  heartbeat.includes(waitForGoAhead) ||
-  heartbeat.includes(checkApproach)
-
 async function unassignedIncident(store: WorkstreamStore, issues: OperationalIssue[]) {
   for (const issue of issues) {
     try {
@@ -317,7 +309,11 @@ async function investigate(
   { profile, heartbeat, review, save }: Omit<ReviewInput, 'documents' | 'clock'>,
   current: () => Promise<boolean>,
 ): Promise<HeartbeatResult | undefined> {
-  if (!host.issues || (!review.pendingHealth && review.starts >= budgets(profile, host.store).startsPerDay)) return
+  if (
+    !host.issues ||
+    (!review.pendingHealth && review.starts >= assignmentLimits(host.store.agentConfigFile).startsPerDay)
+  )
+    return
   const issues = await host.issues()
   if (!issues) return
   const { store } = host
@@ -357,7 +353,7 @@ async function investigate(
       '\n\nDiagnose the recurring failure in this VM. If it persists, make a reversible repair as the guest user. ' +
       'Verify the original operation on retry. Report the cause, changes, evidence and how to undo the repair. ' +
       'If it has already recovered, confirm that without making changes.'
-    const askFirst = needsApproval(profile, heartbeat, host.store)
+    const askFirst = workPolicy(host.store.agentConfigFile).checkFirst
     if (!pending) review.starts++
     review.pendingHealth = { id: issue.id, message: reason }
     review.summary = 'Starting “' + title + '”.'
@@ -426,6 +422,12 @@ async function applyDecision(
   )
     throw new WorkstreamError('The proposed task did not match its source. No new assignment was started.')
 
+  const startReview = task.startReviewQuote
+  if (startReview && !profile.includes(startReview) && !heartbeat.includes(startReview))
+    throw new WorkstreamError(
+      'The proposed start approval did not match an owner instruction. Heartbeat will check again.',
+    )
+
   // Source identity survives an edit. A repeated proposal cannot reopen canceled or revoked work.
   const triggeredOccasion = Boolean(review.occasion && review.occasionTrigger)
   const recurringQuote = recurrenceWords.test(task.quote)
@@ -470,7 +472,7 @@ async function applyDecision(
   review.summary = 'Starting “' + task.title + '”.'
   review.pending = { decision, version: source?.version }
   await save()
-  const askFirst = task.askFirst || needsApproval(profile, heartbeat, host.store)
+  const askFirst = !!startReview || workPolicy(host.store.agentConfigFile).checkFirst
   const result = await acceptAssignment(
     { ...host, now: () => review.checkedAt },
     { requestId, title: task.title, brief, ...(task.due && task.quote.includes(task.due) && { due: task.due }) },
@@ -484,8 +486,8 @@ async function applyDecision(
     },
   )
   if (source) review.seen[source.id] = source.version
-  // Another duty may be due at the same time. Recheck on the next tick until planning goes quiet.
-  if (workPolicy(profile, store.agentConfigFile).autonomous) review.reviewedDuties = false
+  // Revisit standing duties until the planner is done. A shared source has its own change trigger.
+  review.reviewedDuties = !!source
   review.summary = (askFirst ? 'Proposed “' : 'Queued “') + task.title + '”. ' + summary
   return result.id
 }
@@ -524,7 +526,7 @@ async function reviewInitiative(
       return health
     }
   }
-  if (!workPolicy(profile, store.agentConfigFile).initiative || job.brief.includes(waitForRequest)) {
+  if (!workPolicy(store.agentConfigFile).initiative) {
     await wakeWaitingForMessages(host)
     return quiet(waiting)
   }
@@ -533,7 +535,7 @@ async function reviewInitiative(
     return quiet('Waiting to retry. ' + saved?.summary)
   }
   delete review.retryAt
-  if (!review.pending && atLimit(review, profile, store)) {
+  if (!review.pending && atLimit(review, store)) {
     await wakeWaitingForMessages(host)
     return quiet(limitReached)
   }
@@ -548,7 +550,7 @@ async function reviewInitiative(
     review.occasionTrigger = schedule ? 'schedule' : 'nextDuty'
   }
   let foldersChanged = false
-  if (!review.pending && workPolicy(profile, store.agentConfigFile).monitorFolders) {
+  if (!review.pending && workPolicy(store.agentConfigFile).monitorFolders) {
     const observed = await host.folderVersion?.().catch(() => undefined)
     if (observed && observed !== review.folderVersion) {
       foldersChanged = true
@@ -616,7 +618,7 @@ async function reviewInitiative(
           ...(lessonsPrompt ? { lessons: lessonsPrompt } : {}),
           reviewDuties: !review.reviewedDuties,
           foldersChanged,
-          workPolicy: workPolicy(profile, store.agentConfigFile),
+          workPolicy: workPolicy(store.agentConfigFile),
         },
         AbortSignal.timeout(60_000),
       )

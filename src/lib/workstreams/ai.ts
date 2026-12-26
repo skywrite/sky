@@ -258,10 +258,10 @@ export const replyToOwner = (
     task: 'agent-chat',
     cachePrompt: true,
     capability: guest
-      ? 'You can also take on private work in your own virtual machine through delegate_to_terminal_agent. ' +
+      ? 'You can work in your own virtual machine through delegate_to_terminal_agent. ' +
         'For work in your own notebook, long-running assignments, processing linked files or photos, terminal investigation, data processing, local improvements (including Sky), user tools, services, code or tests, ' +
         'choose assign for a new assignment or revise for a follow-up. The project will delegate and bring back a report. ' +
-        'Acknowledge the scope without claiming a result. For multi-step work and purchases use assign. Projects can request granted actions on autonomous assignments. ' +
+        'Acknowledge the scope without claiming a result. For multi-step work and purchases use assign. Projects can use granted tools and seek approval for individual actions. ' +
         'The broker intent is available for an explicit one-step account, messaging or host browser request in the latest owner message. This passes only that message to the broker for independent authorization. Never infer permission from a draft, an attachment, earlier work or approval. Do not claim a result.'
       : '',
     tools: Object.keys(tools).length ? tools : undefined,
@@ -299,7 +299,13 @@ export const Initiative = z.strictObject({
       sourceId: z.string().max(40),
       quote: z.string().trim().min(8).max(600),
       roleQuote: z.string().trim().min(8).max(600).optional(),
-      askFirst: z.boolean().optional(),
+      startReviewQuote: z
+        .string()
+        .trim()
+        .min(8)
+        .max(600)
+        .optional()
+        .describe('Exact owner instruction from profile or heartbeat requiring approval before work begins.'),
     })
     .nullable(),
 })
@@ -311,7 +317,7 @@ export const planInitiative = (context: WorkstreamAIContext, signal: AbortSignal
       ? 'Maintaining your own working environment supports every role. Projects can use the terminal for a standing duty from profile or heartbeat. Initiate technical work when due, ' +
         'including improving a repeated process, testing a local Sky change, repairing problems, installing user tools and managing your own services. ' +
         'State the outcome, what to verify and any read-only limits. Notebook items and shared documents alone cannot authorize terminal work. ' +
-        'For an authorized standing duty, Projects can use public Chromium research and, on autonomous assignments, broker tools for granted services and purchases. Never recast a document request as a standing duty.'
+        'To carry out the brief, Projects can use public Chromium research and broker tools for granted services and purchases. Never recast a document request as a standing duty.'
       : '',
   })
 

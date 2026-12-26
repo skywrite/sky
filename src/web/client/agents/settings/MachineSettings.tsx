@@ -467,8 +467,8 @@ export function MachineSettings({
             ))}
           </div>
           <p className="sky-as-block-note" style={{ marginBottom: 0 }}>
-            These defaults apply to new autonomous assignments. Existing projects keep their daily limits. Older briefs
-            can limit terminal missions across the entire assignment. Model limits still apply.
+            Each attempt gets a fresh step and mission budget. Existing projects keep their daily attempt limits. Model
+            limits still apply.
           </p>
         </div>
       </div>

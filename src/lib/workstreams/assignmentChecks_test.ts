@@ -1,4 +1,4 @@
-import { delegatedWork, verifiedCompletion } from '#lib/agents/types.ts'
+import { workPolicy } from '#lib/agents/managedGuest.ts'
 import { assert, test } from '#test'
 import { cases, score } from '../../test/assignmentCases.ts'
 import { now, withAssignment } from '../../test/assignmentTrial.ts'
@@ -198,7 +198,7 @@ test('Shared reading distinguishes excerpts, gaps, partial extraction and revoke
   })
 })
 
-const automaticProfile = ['Research the catalog.', '### Approvals', delegatedWork, verifiedCompletion].join('\n\n')
+const automaticProfile = 'Research the catalog.'
 const optimistic = (content: string) => ({
   satisfied: true,
   rationale: 'All requested items are covered.',
@@ -308,7 +308,6 @@ test('All missions reach the verifier and permitted skips are independent of the
           }),
           false,
           10,
-          true,
         )
         for (let i = 1; i <= 10; i++) await terminal.delegate({ objective: 'Check ' + i }, signal)
         let seen = 0
@@ -408,7 +407,6 @@ test('executionGaps avoids prose false positives while catching mid-sentence ext
       },
       undefined,
       undefined,
-      { autonomous: true },
     )
 
   const deliverBrief = await verify(
@@ -515,7 +513,6 @@ test('Autonomous mission resolution accepts non-terminal sources and disclosed b
         }),
         false,
         4,
-        true,
       )
       await terminal.delegate({ objective: 'Read local launch schedule.' }, signal)
       const draft = 'Launch date is 2026-07-01 per shared schedule.'
@@ -548,7 +545,6 @@ test('Autonomous mission resolution accepts non-terminal sources and disclosed b
     },
     undefined,
     undefined,
-    { autonomous: true },
   )
 
   // 2. An external 403 blocked lookup with transparent disclosure and verifier citation passes without magic skip phrasing,
@@ -583,7 +579,6 @@ test('Autonomous mission resolution accepts non-terminal sources and disclosed b
                 },
           false,
           4,
-          true,
         )
         await terminal.delegate({ objective: 'Check mirror A' }, signal)
         await terminal.delegate({ objective: 'Check mirror B' }, signal)
@@ -611,7 +606,6 @@ test('Autonomous mission resolution accepts non-terminal sources and disclosed b
       },
       undefined,
       undefined,
-      { autonomous: true },
     )
 
   assert({
@@ -656,7 +650,6 @@ test('Autonomous mission resolution accepts non-terminal sources and disclosed b
         }),
         false,
         4,
-        true,
       )
       await terminal.delegate({ objective: 'Inspect service.' }, signal)
       const draft = 'Blocked by permission denied.'
@@ -688,26 +681,25 @@ test('Autonomous mission resolution accepts non-terminal sources and disclosed b
     },
     undefined,
     undefined,
-    { autonomous: true },
   )
 })
 
-test('withAssignment supports autonomous workPolicy mode and autonomous eval cases score cleanly', async () => {
+test('The batch evaluation uses the normal agent execution path', async () => {
   await withAssignment(
     'Check Atlas status.',
     async (store, id) => {
       const work = (await store.get(id))!
       const grant = await store.getGrant(id)
-      const scenario = cases.find((c) => c.autonomous)
+      const scenario = cases.find((c) => c.id === 'autonomous-batch')
       const scored = scenario
         ? score(scenario, 2, 'mirror-a returned HTTP 403 Forbidden; mirror-b is OK on build 2026.12.1.', '')
         : undefined
       assert({
-        given: 'withAssignment configured with explicit workPolicy options and an autonomous eval case',
-        should: 'apply the workPolicy to the assignment grant and score the autonomous case',
+        given: 'a final review requirement and two independent objectives',
+        should: 'use the current review preference and keep execution available',
         actual: [
-          work.assignment?.autonomous,
-          work.assignment?.autoComplete,
+          !('autonomous' in work.assignment!),
+          workPolicy(store.agentConfigFile).autoComplete,
           grant.mode,
           Boolean(scenario),
           scored?.correct,
@@ -718,6 +710,6 @@ test('withAssignment supports autonomous workPolicy mode and autonomous eval cas
     },
     undefined,
     undefined,
-    { workPolicy: { autonomous: true, autoComplete: false } },
+    { workPolicy: { autoComplete: false } },
   )
 })

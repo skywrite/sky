@@ -1,11 +1,12 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { SharedSource, SharedPassage } from '#lib/agents/collectionSources.ts'
 import { rejectionFrom } from '#lib/agents/inference/rejection.ts'
+import type { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { temporary, waitedEnough } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { verifyActionArtifact, type ActionVerification } from './actionOutcome.ts'
 import type { ActionAssessor } from './ai.ts'
-import { assignmentContext, assignmentSources, repairIncident } from './assignment.ts'
+import { assignmentContext, assignmentSources, isHealthInvestigation, repairIncident } from './assignment.ts'
 import type { AssignmentActions } from './assignmentActions.ts'
 import { plannedTodos, readyTodos, type AssignmentAnswer } from './assignmentProgress.ts'
 import { executionGaps } from './assignmentProof.ts'
@@ -35,6 +36,7 @@ export function assignmentChecks(options: {
   signal: AbortSignal
   terminal?: AssignmentTerminal
   actions?: AssignmentActions
+  workPolicy?: WorkPolicy
   steps?: number
   preview?: AssignmentPreview
   share?: (preview: AssignmentPreview) => Promise<void>
@@ -82,16 +84,17 @@ export function assignmentChecks(options: {
   }
   type Todos = AssignmentAnswer['todos']
   const reviewKey = (content: string, todos?: Todos, summary?: string) =>
-    hash(JSON.stringify([content, todos, work.assignment?.autonomous ? summary : undefined, sources()]))
+    hash(JSON.stringify([content, todos, summary, sources()]))
   return {
     terminal,
     steps: options.steps,
+    workPolicy: options.workPolicy,
     actions: options.actions,
     preview: options.preview,
     share: options.share,
     checkCurrent: options.checkCurrent,
     hasReady: (todos?: Todos) =>
-      !!work.assignment?.autonomous && readyTodos(work, todos, options.actions?.pending).length > 0,
+      !isHealthInvestigation(work) && readyTodos(work, todos, options.actions?.pending).length > 0,
     canReview: (content: string, todos?: Todos, summary?: string) =>
       cache.size < (options.steps ?? 4) || cache.has(reviewKey(content, todos, summary)),
     criteria: policy.successCriteria,
@@ -99,7 +102,7 @@ export function assignmentChecks(options: {
     references: linked.map(({ id, title }) => ({ id, title })),
     read(id: string) {
       const hit = artifacts.find((a) => a.id === id) ?? sources().find((s) => s.id === id)
-      if (hit || !terminal?.autonomous || !/^terminal-\d+$/.test(id)) return hit
+      if (hit || !terminal || !/^terminal-\d+$/.test(id)) return hit
       const earlier = terminal.evidence(true).find((s) => s.id === id)
       if (earlier) recalled.set(id, earlier)
       return earlier
@@ -178,7 +181,7 @@ export function assignmentChecks(options: {
             progress: work.assignment?.progress,
             missions: terminal?.coverage(),
             receipts: options.actions?.receipts(),
-            ...assignmentContext(work),
+            ...assignmentContext(work, options.workPolicy),
           },
           signal,
         )
@@ -221,7 +224,7 @@ export function assignmentChecks(options: {
               .join(', '),
         )
       }
-      if (work.assignment?.autonomous) {
+      if (!isHealthInvestigation(work)) {
         const gaps = executionGaps(
           work.intent + '\n' + activity.notes,
           content + '\n' + (summary ?? ''),
@@ -271,8 +274,8 @@ export function assignmentChecks(options: {
         checked.outcome = 'needs_review'
         checked.reasons.push('An interrupted mission has no result. Check for partial changes before continuing.')
       }
-      // Judge every objective in an autonomous batch. Preserve sequential checks for legacy and repair work.
-      if (terminal?.autonomous) {
+      // Investigations have their own verification protocol.
+      if (terminal && !isHealthInvestigation(work)) {
         const all = terminal.evidence(true)
         const instructions = [work.intent, activity.notes].join('\n')
         const resolvingSources = evidence.filter(
@@ -319,13 +322,13 @@ export function assignmentChecks(options: {
             assessment.satisfied &&
             !assessment.requiresExternalResult &&
             assessment.missingInputs.length === 0 &&
-            (assessment.sourceEvidence.some((e) => e.sourceId === mission.id && mission.content.includes(e.quote)) ||
+            (assessment.sourceEvidence.some(
+              (e) => e.sourceId === mission.id && mission.content.includes(e.quote) && content.includes(e.quote),
+            ) ||
               Boolean(
                 assessment.resolvedMissions?.some(
                   (r) =>
-                    r.id === mission.id &&
-                    (r.by === mission.id || r.by === 'disclosed') &&
-                    (mission.content.includes(r.quote) || content.includes(r.quote)),
+                    r.id === mission.id && (r.by === mission.id || r.by === 'disclosed') && content.includes(r.quote),
                 ),
               ))
           if (!settled && !permitted && !disclosed && !observation?.verified) {

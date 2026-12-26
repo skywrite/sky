@@ -2,18 +2,7 @@ import type { Draft, Turn } from '#lib/agents/builderSession.ts'
 import type { InterviewRequest, Proposal } from '#lib/agents/interview.ts'
 import { guidance, topicFor } from '#lib/agents/outcomes.ts'
 import { planSchema } from '#lib/agents/resources.ts'
-import {
-  agentName,
-  automaticPurchases,
-  checkApproach,
-  delegatedWork,
-  finalReview,
-  verifiedCompletion,
-  waitForRequest,
-  type AgentBrief,
-  type AgentSetup,
-  type AgentsReport,
-} from '#lib/agents/types.ts'
+import { agentName, type AgentBrief, type AgentSetup, type AgentsReport } from '#lib/agents/types.ts'
 import { available } from './identity.ts'
 
 export type { Draft, Step, Turn } from '#lib/agents/builderSession.ts'
@@ -32,6 +21,7 @@ export function blank(ids: string[] = []): Draft {
     suggest: true,
     checkFirst: false,
     finalReview: false,
+    monitorFolders: true,
   }
 }
 
@@ -71,9 +61,7 @@ export function manualBrief(d: Draft): Proposal {
       d.outcome.length > 1000 ? d.outcome : guide.responsibilities.map((text) => '- ' + text).join('\n'),
     success: guide.success.map((text) => '- ' + text).join('\n'),
     approach:
-      d.finalReview === undefined
-        ? guide.review
-        : 'Use granted access within the brief. Ask for decisions only when needed and continue independent work.',
+      'Work toward the outcome. Share an early result and continue independent work while decisions are pending.',
     personality: guide.voice?.[0] ?? 'Be direct and concise. Explain decisions in plain language and flag uncertainty.',
   }
   if (!last || !answer(last)) return brief
@@ -94,26 +82,7 @@ export function build(d: Draft, report: AgentsReport) {
   const fields = { ...proposal, name: d.identity?.name ?? proposal.name, ...d.edits }
   const name = fields.name.trim()
   const role = fields.role.trim()
-  const initiative = !d.suggest
-    ? waitForRequest
-    : d.checkFirst
-      ? 'Identify useful work within this role and propose the approach for my review.'
-      : 'Start and continue useful work within this role and your existing permissions. Ask when blocked or when a specific action needs my approval.'
-  const review = [
-    ...(d.finalReview === undefined ? [] : [delegatedWork]),
-    ...(d.checkFirst ? [checkApproach] : []),
-    ...(d.automaticPurchases ? [automaticPurchases] : []),
-    d.finalReview === false ? verifiedCompletion : finalReview,
-  ].join('\n\n')
-  const responsibilities = [
-    fields.responsibilities.trim(),
-    '### How to work',
-    fields.approach.trim(),
-    '### Initiative',
-    initiative,
-    '### Approvals',
-    review,
-  ].join('\n\n')
+  const responsibilities = [fields.responsibilities.trim(), '### How to work', fields.approach.trim()].join('\n\n')
   const brief: Required<AgentBrief> = {
     name,
     role,
@@ -123,17 +92,14 @@ export function build(d: Draft, report: AgentsReport) {
     personality: fields.personality.trim(),
   }
   const setup: AgentSetup = {
-    ...(d.finalReview !== undefined && {
-      workPolicy: {
-        version: 1,
-        autonomous: true,
-        initiative: !!d.suggest,
-        checkFirst: !!d.checkFirst,
-        autoComplete: !d.finalReview,
-        automaticCheckout: !!d.automaticPurchases,
-        monitorFolders: !!d.monitorFolders,
-      },
-    }),
+    workPolicy: {
+      version: 2,
+      initiative: d.suggest,
+      checkFirst: d.checkFirst,
+      autoComplete: !d.finalReview,
+      automaticCheckout: !!d.automaticPurchases,
+      monitorFolders: d.monitorFolders ?? true,
+    },
     ...(d.folders?.length && { folders: d.folders }),
     ...(d.plan && { plan: d.plan }),
     ...(d.codingModel && { codingModel: d.codingModel }),

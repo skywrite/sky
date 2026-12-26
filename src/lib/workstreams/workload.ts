@@ -20,7 +20,7 @@ import {
   repairBaseline,
   repairIncident,
 } from './assignment.ts'
-import { resumeHold } from './assignmentProgress.ts'
+import { plannedTodos, resumeHold } from './assignmentProgress.ts'
 import type { WorkstreamScanReport } from './runner.ts'
 import type { WorkstreamStore } from './store.ts'
 import { Id, type WorkstreamRecord, type WorkstreamRun } from './types.ts'
@@ -132,6 +132,7 @@ async function inspect(
     candidate,
     work.intent,
     work.assignment,
+    plannedTodos(work),
     task.notes,
     task.artifactIds,
     task.requires,

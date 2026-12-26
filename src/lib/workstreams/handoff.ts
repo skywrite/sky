@@ -1,11 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentDocument } from '#lib/agents/document.ts'
 import { assignmentLimits, workPolicy } from '#lib/agents/managedGuest.ts'
+import { migrateBuiltBrief } from '#lib/agents/policyMigration.ts'
 import { hash, readOptional } from '#lib/outbox/files.ts'
 import { assignmentPrefix, draftActivity } from './assignment.ts'
 import { workstreamIdentityTime } from './identities.ts'
 import { workstreamNow, type WorkstreamStore } from './store.ts'
 import { ActivitySchema, SkySchema, WorkstreamError, type WorkstreamRecord } from './types.ts'
+
+export const assignmentInstruction =
+  'Pursue the outcome independently, verify results, and keep working on other items while a decision is pending.'
+export const assignmentCriteria =
+  'Satisfy the entire brief and owner feedback. Support claims with evidence. Confirm external actions with broker receipts. Document local changes, checks and recovery. Honor all review requirements.'
+export const assignmentOutcome = 'Accomplish the assignment, track progress as needed and provide the verified result.'
 
 export type AssignmentHost = {
   store: WorkstreamStore
@@ -26,7 +33,8 @@ export async function agentProfile(store: WorkstreamStore) {
     throw new WorkstreamError(
       'Set a role and success criteria under About Me in the agent’s notebook, within 16,000 characters.',
     )
-  return text
+  // App updates can precede the separate notebook migration.
+  return migrateBuiltBrief(text)?.text ?? text
 }
 
 export function proposedApproach(brief: string, reason?: string, feedback?: string) {
@@ -65,11 +73,10 @@ export async function acceptAssignment(
   // A response lost after acceptance must never reactivate a revoked grant.
   if (existing && (await store.getGrant(existing.id)).revision !== hash('')) return { id: existing.id, wake: false }
   const profile = existing?.assignment?.profile ?? initiative?.profile ?? (await agentProfile(store))
-  const policy = existing?.assignment?.workPolicy ?? workPolicy(profile, store.agentConfigFile)
-  const autonomous = existing
-    ? !!existing.assignment?.autonomous
-    : policy.autonomous && initiative?.sourceId !== 'health'
-  const askFirst = initiative?.askFirst || policy.checkFirst
+  const investigation = initiative?.sourceId === 'health'
+  const askFirst = existing
+    ? !!existing.assignment?.awaitingGoAhead
+    : initiative?.askFirst || workPolicy(store.agentConfigFile).checkFirst
   await host.setup?.()
   const at = (host.now ?? workstreamNow)()
   const task = ActivitySchema.parse({
@@ -90,11 +97,9 @@ export async function acceptAssignment(
         title: input.title,
         intent: input.brief,
         due: input.due,
-        outcome: 'Accomplish the assignment, track progress as needed and provide the verified result.',
+        outcome: assignmentOutcome,
         assignment: {
           profile,
-          workPolicy: { ...policy, autonomous, checkFirst: askFirst },
-          ...(autonomous && { autonomous, autoComplete: policy.autoComplete }),
           ...(input.document && { document: input.document }),
           requestHash,
           retries: 0,
@@ -111,9 +116,7 @@ export async function acceptAssignment(
             kind: initiative ? 'initiated' : 'assigned',
             at,
             actor: initiative ? 'sky' : 'human',
-            summary:
-              initiative?.reason ??
-              (autonomous ? 'Assigned within existing permissions.' : 'Assigned for private work and review.'),
+            summary: initiative?.reason ?? 'Assigned within existing permissions.',
           },
         ],
       },
@@ -125,17 +128,16 @@ export async function acceptAssignment(
   await store.configureSky(
     work.id,
     SkySchema.parse({
-      mode: autonomous ? 'drive' : 'assist',
-      ...(autonomous && { maxRunsPerDay: assignmentLimits(true, store.agentConfigFile).runsPerDay }),
-      instruction:
-        'Manage this assignment within its permissions. Continue useful work independently and return a verified result. Ask for decisions when necessary.',
+      mode: investigation ? 'assist' : 'drive',
+      ...(!investigation && { maxRunsPerDay: assignmentLimits(store.agentConfigFile).runsPerDay }),
+      instruction: assignmentInstruction,
       reviewEveryHours: 1,
       actionPolicies: {
         [draftActivity]: {
           mode: 'deliverable',
-          successCriteria: autonomous
-            ? 'Satisfy the entire brief and owner feedback. Support claims with evidence. Confirm external actions with broker receipts. Document local changes, checks and recovery. Honor all review requirements.'
-            : 'The private draft or report addresses the brief and owner feedback, supports claims with evidence and invents no quotes. For local actions, document changes, verification and recovery. Approval and publication are separate.',
+          successCriteria: investigation
+            ? 'Diagnose and verify the reported issue within the investigation instructions.'
+            : assignmentCriteria,
         },
       },
     }),

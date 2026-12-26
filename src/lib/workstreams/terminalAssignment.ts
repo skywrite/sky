@@ -17,7 +17,6 @@ import { WorkstreamError, type WorkstreamRecord } from './types.ts'
 const attempt = z.number().int().nonnegative()
 const receipt = z.strictObject({
   key: z.string(),
-  legacyReport: z.boolean().optional(),
   missions: z.array(
     z.strictObject({
       mission: terminalMission,
@@ -31,6 +30,35 @@ const receipt = z.strictObject({
 })
 type Receipt = z.infer<typeof receipt>
 const legacy = z.strictObject({ key: z.string(), attempt, report: z.string().trim().min(1).max(24000).optional() })
+const persisted = z.union([receipt.extend({ legacyReport: z.boolean().optional() }), legacy])
+
+// Preserve the original job key when converting an interrupted or revision-scoped
+// journal. A pre-structured report is evidence to check, never permission to replay it.
+function storedReceipt(saved: unknown, work: WorkstreamRecord, key: string): Receipt | undefined {
+  const parsed = persisted.parse(saved)
+  let revision: string | undefined
+  if (parsed.key !== key) {
+    const matches = (id?: string) => parsed.key === hash(JSON.stringify([work.id, work.assignment!.requestHash, id]))
+    revision = work.history.findLast((h) => h.kind === 'revise' && h.actor === 'human' && matches(h.id))?.id
+    if (!revision && !matches()) return
+  }
+  if (!('missions' in parsed))
+    return {
+      key: parsed.key,
+      missions: [
+        {
+          mission: { objective: work.intent },
+          attempt: parsed.attempt,
+          revision,
+          result: parsed.report ? incomplete(parsed.report) : undefined,
+        },
+      ],
+    }
+  const { missions, revision: feedback } = parsed
+  if (revision && !missions.some((m) => m.revision)) for (const mission of missions) mission.revision = revision
+  return { key: parsed.key, missions, ...(feedback && { revision: feedback }) }
+}
+
 const retry = 'Select Retry to continue it. The terminal agent checks for partial changes first.'
 const stopped = 'Terminal work stopped before reporting. ' + retry
 const normalize = (text: string) =>
@@ -42,7 +70,7 @@ const normalize = (text: string) =>
 
 export type AssignmentTerminal = ReturnType<typeof assignmentTerminal>
 
-/** The project run lock serializes this journal. New attempts renew the mission budget for autonomous work,
+/** The project run lock serializes this journal. New attempts renew the mission budget,
  * but only a new brief resets the record of what happened.
  * Write the pending mission before starting it. Generation retries recover its result, never its effects.
  * A mission without a result waits for the owner's Retry unless the last attempt was cut off and can resume. */
@@ -53,15 +81,11 @@ export function assignmentTerminal(
   run: TerminalHarness = delegateToTerminalAgent,
   resume = false,
   missionLimit = plans.Standard.work.missions,
-  autonomous = false,
   onProgress?: TerminalProgress,
 ) {
   const { requestHash, retries } = work.assignment!
   const revision = work.history.findLast((entry) => entry.kind === 'revise' && entry.actor === 'human')?.id
-  const key = autonomous
-    ? hash(JSON.stringify([work.id, requestHash]))
-    : hash(JSON.stringify([work.id, requestHash, revision]))
-  const legacyKey = autonomous ? hash(JSON.stringify([work.id, requestHash, undefined])) : undefined
+  const key = hash(JSON.stringify([work.id, requestHash]))
   const file = join(store.stateDir, work.id + '.terminal.json')
   const data: Receipt = { key, missions: [] }
   let start = 0
@@ -84,26 +108,11 @@ export function assignmentTerminal(
     if (!loaded) {
       const raw = await readOptional(file)
       if (raw !== undefined) {
-        const saved: unknown = JSON.parse(raw)
-        const old = legacy.safeParse(saved)
-        if (old.success) {
-          if (old.data.key === key) {
-            data.legacyReport = !!old.data.report
-            data.missions.push({
-              mission: { objective: work.intent },
-              attempt: old.data.attempt,
-              result: old.data.report ? incomplete(old.data.report) : undefined,
-            })
-          }
-        } else {
-          const parsed = receipt.parse(saved)
-          if (parsed.key === key || (legacyKey && parsed.key === legacyKey)) Object.assign(data, parsed, { key })
-        }
+        const journal = storedReceipt(JSON.parse(raw), work, key)
+        if (journal) Object.assign(data, journal)
       }
-      if (autonomous) {
-        const last = data.missions.at(-1)
-        start = last && !last.result ? data.missions.length - 1 : data.missions.length
-      }
+      const last = data.missions.at(-1)
+      start = last && !last.result ? data.missions.length - 1 : data.missions.length
       loaded = true
     }
     const last = data.missions.at(-1)
@@ -113,22 +122,14 @@ export function assignmentTerminal(
 
   const remaining = () => Math.max(0, missionLimit - (data.missions.length - start))
   function pauseReason() {
-    if (data.legacyReport)
-      return 'The previous terminal version recorded no objective. Review its results with the owner before new work.'
     const latest = data.missions.at(-1)?.result
     if (!latest) return
     // Repeated objectives reuse their result, including denials. A different objective still has its own checks.
-    if (autonomous) return remaining() ? undefined : 'This attempt used its terminal budget. Save progress to continue.'
-    if (latest.outcome === 'blocked') return 'Respect the restriction reported by the terminal agent.'
-    const prior = data.missions.at(-2)?.result
-    if (prior && latest.outcome !== 'completed' && JSON.stringify(prior) === JSON.stringify(latest))
-      return 'The last two missions returned identical incomplete evidence. Pause for new information.'
-    if (data.missions.length >= missionLimit) return 'The terminal mission budget is exhausted.'
+    return remaining() ? undefined : 'This attempt used its terminal budget. Save progress to continue.'
   }
 
   return {
     missionLimit,
-    autonomous,
     remaining,
     recover,
     coverage() {
@@ -141,7 +142,6 @@ export function assignmentTerminal(
       }))
     },
     history() {
-      if (!autonomous) return data
       return {
         ...data,
         coverage: this.coverage().slice(0, -8),
@@ -158,7 +158,7 @@ export function assignmentTerminal(
     },
     evidence(all = false) {
       // Keep the supervisor context and required citations bounded. Older reports remain addressable by stable ID.
-      const offset = autonomous && !all ? Math.max(0, data.missions.length - 8) : 0
+      const offset = !all ? Math.max(0, data.missions.length - 8) : 0
       return data.missions.slice(offset).flatMap(({ result }, index) => {
         const i = offset + index
         if (!result) return []
@@ -193,20 +193,19 @@ export function assignmentTerminal(
         active.throwIfAborted()
         const last = missions.at(-1)
         const existing = missions.find(
-          (m) =>
-            normalize(m.mission.objective) === normalize(mission.objective) && (!autonomous || m.revision === revision),
+          (m) => normalize(m.mission.objective) === normalize(mission.objective) && m.revision === revision,
         )
         if (existing?.result) return existing.result
         const reason = pauseReason()
         if (reason) throw new WorkstreamError(reason)
-        if (autonomous && last && !last.result && normalize(last.mission.objective) !== normalize(mission.objective))
+        if (last && !last.result && normalize(last.mission.objective) !== normalize(mission.objective))
           throw new WorkstreamError('Resume the unfinished terminal mission before starting a different one.')
         if (last && !last.result) missions.pop() // cut off, or retried by the owner
-        const job = key + '-' + missions.length // the same place in the journal, so this continues its work
+        const job = data.key + '-' + missions.length // the same place in the journal, so this continues its work
         const entry: Receipt['missions'][number] = {
           mission: terminalMission.parse(mission),
           attempt: retries,
-          ...(autonomous && revision !== undefined ? { revision } : {}),
+          revision,
         }
         missions.push(entry)
         await save()

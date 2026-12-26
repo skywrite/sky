@@ -4,8 +4,8 @@ import { z } from 'zod'
 import { requestBroker } from '#lib/agents/broker/client.ts'
 import { action, type Action, type Result } from '#lib/agents/broker/protocol.ts'
 import { diagnostic } from '#lib/agents/diagnostic.ts'
+import { workPolicy } from '#lib/agents/managedGuest.ts'
 import { purchaseRequest, type BuyItemInput } from '#lib/agents/terminal/mod.ts'
-import { assignmentPolicy } from '#lib/agents/types.ts'
 import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
 import type { WorkstreamStore } from './store.ts'
 import { WorkstreamError, type WorkstreamRecord } from './types.ts'
@@ -38,13 +38,13 @@ function target(input: Action) {
 // The project run lock serializes the journal. Never persist message bodies, credentials, form fields or
 // browser responses. A lost reply must leave a reservation, even across Retry, feedback and restarts.
 export function assignmentActions(
-  store: Pick<WorkstreamStore, 'stateDir'>,
+  store: Pick<WorkstreamStore, 'stateDir' | 'agentConfigFile'>,
   work: WorkstreamRecord,
   call = requestBroker,
 ) {
   const file = join(store.stateDir, work.id + '.actions.json')
   const brief = work.assignment!.requestHash
-  const automatic = (work.assignment!.workPolicy ?? assignmentPolicy(work.assignment!.profile)).automaticCheckout
+  const automatic = workPolicy(store.agentConfigFile).automaticCheckout
   let entries: Entry[] = []
   let loaded = false
   const save = () => atomicWrite(file, JSON.stringify({ brief, entries }), { sync: true })

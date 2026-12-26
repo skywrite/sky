@@ -2,7 +2,6 @@ import { z } from 'zod'
 import { agentDocument } from '#lib/agents/document.ts'
 import { modelFailure } from '#lib/agents/inference/rejection.ts'
 import { ProductList } from '#lib/agents/productReview.ts'
-import { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { ActionPolicySchema, ActionVerificationSchema, RequiredEffect } from './actionOutcome.ts'
 import type { WorkstreamColor } from './colors.ts'
@@ -233,7 +232,6 @@ export const WorkstreamSchema = z
     assignment: z
       .object({
         profile: z.string().max(16_000),
-        workPolicy: WorkPolicy.optional(),
         document: agentDocument.optional(),
         requestHash: z.string(),
         retries: z.number().int().default(0),
@@ -260,8 +258,6 @@ export const WorkstreamSchema = z
           .optional(),
         heartbeat: z.string().max(8000).optional(),
         awaitingGoAhead: z.boolean().optional(),
-        autonomous: z.boolean().optional(),
-        autoComplete: z.boolean().optional(),
         completedDigest: z.string().optional(),
         approvedDigest: z.string().optional(),
       })
@@ -386,7 +382,7 @@ export type SkySettings = z.infer<typeof SkySchema>
 export type SkyGrant = Pick<
   SkySettings,
   'mode' | 'instruction' | 'reviewEveryHours' | 'maxRunsPerDay' | 'maxRunsTotal' | 'decisionPolicies' | 'actionPolicies'
-> & { revision: string }
+> & { revision: string; migratedFrom?: string }
 
 export type WorkstreamReport = {
   items: WorkstreamRecord[]

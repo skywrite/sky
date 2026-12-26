@@ -244,21 +244,14 @@ export async function superviseAssignment(
         }),
     })
   }
-  if (terminalGuest() && context.initiativeSource !== 'health' && (!context.initiativeSource || terminal)) {
+  if (actions && terminalGuest() && context.initiativeSource !== 'health') {
     const output = brokerOutput()
     tools.linked_folders = tool({
       description: folderDescription,
       inputSchema: z.strictObject({ request: folderAction }),
       execute: ({ request }, options) =>
         once(async () => {
-          // Older briefs hold writes on a terminal denial. Autonomous assignments check each change separately.
-          const reading = ['folders', 'folder.list', 'folder.read'].includes(request.op)
-          const reason = reading || terminal?.autonomous ? undefined : terminal?.pauseReason()
-          if (reason) return { error: reason }
-          return output.remember(
-            options.toolCallId,
-            await (actions ? actions.request(request, active) : requestBroker(request, active)),
-          )
+          return output.remember(options.toolCallId, await actions.request(request, active))
         }),
       toModelOutput: output.toModelOutput,
     })
@@ -285,12 +278,7 @@ export async function superviseAssignment(
       tools.install_packages = tool({
         description: installDescription,
         inputSchema: installRequest,
-        execute: (input) =>
-          once(async () => {
-            const reason = terminal.autonomous ? undefined : terminal.pauseReason()
-            if (reason) return { success: false, error: reason }
-            return installPackages(input, active)
-          }),
+        execute: (input) => once(() => installPackages(input, active)),
       })
     tools.delegate_to_terminal_agent = tool({
       description: terminalDescription,
@@ -313,7 +301,6 @@ export async function superviseAssignment(
             // Keep it in the journal, and let the supervisor work on unrelated ready to-dos.
             if (
               !(error instanceof ModelRejection) ||
-              !terminal.autonomous ||
               !checks.hasReady() ||
               !['external_reference', 'hosted_tool', 'payload', 'options', 'depth'].includes(error.problem.rule)
             )

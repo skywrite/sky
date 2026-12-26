@@ -133,19 +133,6 @@ function Review({
           <summary>Brief{item.due && ' · Due ' + item.due}</summary>
           <div className="sky-assignment-text">{item.brief}</div>
           {item.policy && <p>{policySummary(item.policy)}</p>}
-          {item.availablePolicy && (
-            <details>
-              <summary>Review updated agent settings</summary>
-              <p>For this assignment — {policySummary(item.availablePolicy)}</p>
-              <p>Existing approval holds and resource limits stay in place.</p>
-              <Button
-                disabled={busy}
-                onClick={() => void submit({ id, revision, action: 'adoptPolicy', policy: item.availablePolicy! })}
-              >
-                Apply to this assignment
-              </Button>
-            </details>
-          )}
           {item.feedback && (
             <>
               <strong>Your Feedback</strong>

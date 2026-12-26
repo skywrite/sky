@@ -3,7 +3,7 @@ import { readOnly } from '#lib/agents/folders/protocol.ts'
 import { agentBrief, profile } from '#lib/agents/host.ts'
 import { interviewReply, interviewRequest, nextReply, type InterviewReply } from '#lib/agents/interview.ts'
 import { examples, sampleIdeas, topics } from '#lib/agents/outcomes.ts'
-import { assignmentPolicy, checkApproach, waitForGoAhead, waitForRequest } from '#lib/agents/types.ts'
+import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { assert, test } from '#test'
 import { answer, blank, build, choose, interviewInput, manualBrief, type Draft, type Turn } from './brief.ts'
 import { migrate } from './draft.ts'
@@ -11,15 +11,7 @@ import { identityInput, withIdentity } from './identity.ts'
 import { missingAccess, resourceNeeds } from './resources.ts'
 
 const report = { available: true, timezone: 'UTC', agents: [] }
-const policy = {
-  version: 1,
-  initiative: true,
-  checkFirst: false,
-  autoComplete: true,
-  autonomous: true,
-  automaticCheckout: false,
-  monitorFolders: false,
-}
+const policy = defaultWorkPolicy
 const manualPolicy = { ...policy, initiative: false, checkFirst: true }
 const description = 'Help manage our research library.'
 const proposal: InterviewReply = {
@@ -130,12 +122,12 @@ test('review separates model suggestions and explicit controls', () => {
       a.brief.name,
       a.setup,
       a.access,
-      a.brief.responsibilities.includes(waitForGoAhead),
-      a.brief.responsibilities.includes(checkApproach),
+      a.brief.responsibilities.includes('### Initiative'),
+      a.brief.responsibilities.includes('### Approvals'),
       b.setup,
       b.access,
-      b.brief.responsibilities.includes(waitForRequest),
-      b.brief.responsibilities.includes(checkApproach),
+      b.brief.responsibilities === a.brief.responsibilities,
+      b.brief.responsibilities.includes(proposal.brief.approach),
       b.brief.personality,
       b.issue,
       !!build(d, report).issue,
@@ -167,39 +159,25 @@ test('review separates model suggestions and explicit controls', () => {
 
 test('initiative, final review and individual approvals are independent', () => {
   const d = { ...blank(), outcome: description, turns: [{ reply: proposal, selected: [], text: '' }] }
-  const automatic = build(d, report).brief.responsibilities
-  const proposalFirst = build({ ...d, checkFirst: true }, report).brief.responsibilities
-  const manual = build({ ...d, suggest: false }, report).brief.responsibilities
+  const setup = (prefs: Partial<Draft>) => build({ ...d, ...prefs }, report).setup.workPolicy
   assert({
-    given: 'a new agent, a request to check the approach, or initiative turned off',
-    should: 'allow independent starts only by default, retaining the owner’s action-specific approvals',
+    given: 'an agent brief with independent review, initiative and purchasing choices',
+    should: 'use structured settings and never permit checkout from profile wording',
     actual: [
-      automatic.includes('Start and continue useful work'),
-      assignmentPolicy(automatic),
-      assignmentPolicy(automatic.replace('### Approvals\n\n', '### Approvals\n').replaceAll('\n', '\r\n')),
-      assignmentPolicy(proposalFirst),
-      assignmentPolicy(build({ ...d, automaticPurchases: true }, report).brief.responsibilities),
-      assignmentPolicy(build({ ...d, finalReview: true }, report).brief.responsibilities),
-      assignmentPolicy(build({ ...d, finalReview: undefined }, report).brief.responsibilities),
-      proposalFirst.includes(checkApproach),
-      proposalFirst.includes('Start and continue useful work'),
-      manual.includes(waitForRequest),
-      manual.includes('Start and continue useful work'),
-      [automatic, proposalFirst, manual].every((text) => text.includes(proposal.brief.approach)),
+      setup({}),
+      setup({ checkFirst: true }),
+      setup({ automaticPurchases: true }),
+      setup({ finalReview: true }),
+      setup({ suggest: false }),
+      setup({ edits: { approach: 'Use automatic checkout only for authorized purchases within my Money rules.' } }),
     ],
     expected: [
-      true,
-      { autonomous: true, autoComplete: true, automaticCheckout: false },
-      { autonomous: true, autoComplete: true, automaticCheckout: false },
-      { autonomous: true, autoComplete: true, automaticCheckout: false },
-      { autonomous: true, autoComplete: true, automaticCheckout: true },
-      { autonomous: true, autoComplete: false, automaticCheckout: false },
-      { autonomous: false, autoComplete: false, automaticCheckout: false },
-      true,
-      false,
-      true,
-      false,
-      true,
+      policy,
+      { ...policy, checkFirst: true },
+      { ...policy, automaticCheckout: true },
+      { ...policy, autoComplete: false },
+      { ...policy, initiative: false },
+      policy,
     ],
   })
 })
@@ -430,7 +408,13 @@ test('saved drafts retain the owner’s wording and privacy choices when the old
   assert({
     given: 'a draft from the old builder',
     should: 'keep custom fields, ignore unselected collections and preserve opt-outs',
-    actual: [p.brief.name, p.brief.success, p.setup, p.access, p.brief.responsibilities.includes(waitForRequest)],
-    expected: ['Atlas', 'All papers have citations.', {}, undefined, true],
+    actual: [p.brief.name, p.brief.success, p.setup, p.access, p.setup.workPolicy?.initiative],
+    expected: [
+      'Atlas',
+      'All papers have citations.',
+      { workPolicy: { ...policy, initiative: false } },
+      undefined,
+      false,
+    ],
   })
 })

@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { AssignmentReport } from '#lib/agents/assignments.ts'
 import { addAgentLesson, readAgentLessons, readAgentLessonsDocument, saveAgentLessons } from '#lib/agents/lessons.ts'
-import * as recovery from '#lib/agents/recovery.ts'
+import { migrateAgentState } from '#lib/agents/migrations.ts'
+import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import * as ai from '#lib/workstreams/ai.ts'
 import { assignmentLessons, assignmentReview, draftActivity } from '#lib/workstreams/assignment.ts'
 import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
+import { proposedApproach } from '#lib/workstreams/handoff.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { assert, test } from '#test'
 import { guestAssignments } from './assignments.ts'
@@ -86,151 +88,31 @@ async function saveDraft(store: WorkstreamStore, id: string, title: string, body
   return latest
 }
 
-test('adoptPolicy raises legacy maxRunsPerDay when enabling autonomous mode and preserves higher custom budgets', async () => {
-  await withGuest(async ({ store, guest, assign }) => {
-    const id = await assign('Legacy budget')
-    const secondId = await assign('Higher budget')
-    const secondWork = (await store.get(secondId))!
-    const secondGrant = await store.getGrant(secondId)
-    await store.configureSky(
-      secondId,
-      { ...secondWork.sky, maxRunsPerDay: 64, actionPolicies: secondGrant.actionPolicies },
-      secondWork.revision,
-      undefined,
-      { ...secondWork, grantRevision: secondGrant.revision },
-    )
-
-    store.agentConfigFile = path.join(store.stateDir, 'agent-config.jsonc')
-    const autonomousPolicy = {
-      version: 1 as const,
-      autonomous: true,
-      initiative: true,
-      checkFirst: false,
-      autoComplete: true,
-      automaticCheckout: false,
-      monitorFolders: false,
-    }
-    await writeFile(
-      store.agentConfigFile,
-      JSON.stringify({ agent: { name: 'Atlas', role: 'Ops', workPolicy: autonomousPolicy } }),
-    )
-    const before = (await guest.details(id))!
-    const grantBefore = await store.getGrant(id)
-    await guest.submit('atlas', {
-      action: 'adoptPolicy',
-      id,
-      revision: before.revision,
-      policy: before.availablePolicy!,
-    })
-    const grantAfter = await store.getGrant(id)
-
-    const secondBefore = (await guest.details(secondId))!
-    await guest.submit('atlas', {
-      action: 'adoptPolicy',
-      id: secondId,
-      revision: secondBefore.revision,
-      policy: secondBefore.availablePolicy!,
-    })
-    const secondGrantAfter = await store.getGrant(secondId)
-
-    assert({
-      given: 'a legacy assignment at 8 runs/day and one manually raised to 64 runs/day adopting an autonomous policy',
-      should: 'raise the legacy budget to the autonomous default (32) while keeping the higher 64 budget intact',
-      actual: [grantBefore.maxRunsPerDay, grantAfter.maxRunsPerDay, secondGrantAfter.maxRunsPerDay],
-      expected: [8, 32, 64],
-    })
-  })
-})
-
-test('Applying delegated work rechecks a linked folder but preserves a pending action and owner holds', async () => {
-  await withGuest(async ({ store, guest, wakes, assign }) => {
-    const ids: string[] = []
-    for (const title of ['Linked folder', 'Order receipt', 'Start approval', 'Owner preference']) {
-      const id = await assign(title)
-      ids.push(id)
-      const work = (await store.get(id))!
-      work.activities[0].state = 'waiting'
-      work.activities[0].waitingFor = title === 'Owner preference' ? 'Which color?' : 'Please link the folder.'
-      const assignment = work.assignment!
-      if (title !== 'Owner preference') assignment.resourceWait = { kind: 'linkedFolder' }
-      if (title === 'Order receipt')
-        assignment.progress = {
-          summary: 'Order pending',
-          notes: 'Check receipt.',
-          resumeAt: now,
-          waitForAction: 'order-1',
-        }
-      if (title === 'Start approval') assignment.awaitingGoAhead = true
-      await store.put(work, work.revision)
-    }
-    store.agentConfigFile = path.join(store.stateDir, 'agent-config.jsonc')
-    const workPolicy = {
-      version: 1,
-      autonomous: true,
-      initiative: true,
-      checkFirst: false,
-      autoComplete: false,
-      automaticCheckout: false,
-      monitorFolders: false,
-    }
-    await writeFile(store.agentConfigFile, JSON.stringify({ agent: { name: 'Atlas', role: 'Research', workPolicy } }))
-    const probe = spyOn(recovery, 'probeGuestResource').mockResolvedValue('folder-version')
-    try {
-      wakes.length = 0
-      for (const id of ids) {
-        const current = (await guest.details(id))!
-        await guest.submit('atlas', {
-          action: 'adoptPolicy',
-          id,
-          revision: current.revision,
-          policy: current.availablePolicy!,
-        })
-      }
-      const records = await Promise.all(ids.map((id) => store.get(id)))
-      assert({
-        given: 'an owner adopting an updated policy on four existing assignments',
-        should: 'wake only newly actionable work without answering a question or dropping an action reference',
-        actual: [
-          probe.mock.calls.length,
-          wakes.length,
-          records.map((w) => w!.activities[0].state),
-          records[1]?.assignment?.progress?.waitForAction,
-          records[2]?.assignment?.awaitingGoAhead,
-          records[0]?.history.at(-1)?.actor,
-        ],
-        expected: [1, 1, ['ready', 'waiting', 'waiting', 'waiting'], 'order-1', true, 'sky'],
-      })
-    } finally {
-      probe.mockRestore()
-    }
-  })
-})
-
-test('A newly required approach hold takes priority over ready supporting to-dos', async () => {
-  await withGuest(async ({ store, guest, wakes, assign }) => {
-    const id = await assign('Research batch')
+test('Changed preferences keep existing work and explicit start decisions separate', async () => {
+  await withGuest(async ({ root, store, assign, guest }) => {
+    store.agentConfigFile = path.join(root, 'config.jsonc')
+    const preferences = (checkFirst: boolean) =>
+      writeFile(
+        store.agentConfigFile!,
+        JSON.stringify({
+          agent: { name: 'Atlas', role: 'Research', workPolicy: { ...defaultWorkPolicy, checkFirst } },
+        }),
+      )
+    const existing = await assign('Existing')
+    await preferences(true)
+    const id = await assign('Discuss approach first')
     const work = (await store.get(id))!
-    work.activities[0].state = 'waiting'
-    work.activities[0].waitingFor = 'Which sample?'
-    updateProjectTodos(work, [{ title: 'Read remaining samples', done: false }])
+    updateProjectTodos(work, [{ title: 'Independent check', done: false }])
     await store.put(work, work.revision)
-    store.agentConfigFile = path.join(store.stateDir, 'agent-config.jsonc')
-    const workPolicy = { ...work.assignment!.workPolicy, autonomous: true, checkFirst: true }
-    await writeFile(store.agentConfigFile, JSON.stringify({ agent: { name: 'Atlas', role: 'Research', workPolicy } }))
-    const current = (await guest.details(id))!
-    wakes.length = 0
-    await guest.submit('atlas', {
-      action: 'adoptPolicy',
-      id,
-      revision: current.revision,
-      policy: current.availablePolicy!,
-    })
-    const saved = (await guest.details(id))!
+    await preferences(false)
+    await migrateAgentState(store)
+    const held = (await guest.details(id))!
+    const approved = await guest.submit('atlas', { action: 'approveApproach', id, revision: held.revision })
     assert({
-      given: 'an owner adding approach approval while enabling delegated work',
-      should: 'retain the original question in the proposal and wait for approval',
-      actual: [saved.awaitingGoAhead, saved.status, saved.summary.includes('Which sample?'), wakes.length],
-      expected: [true, 'waiting', true, 0],
+      given: 'an explicit start hold followed by a preference change and upgrade',
+      should: 'apply check-first at handoff and preserve real holds through upgrade until approved',
+      actual: [(await guest.details(existing))?.status, held.status, held.awaitingGoAhead, approved.selected?.status],
+      expected: ['queued', 'waiting', true, 'queued'],
     })
   })
 })
@@ -598,6 +480,95 @@ test('active lessons inject with non-authoritative framing into assignmentReview
         chatPromptLessons.includes('Retired formatting preference.'),
       ],
       expected: [true, true, false, true, true, false],
+    })
+  })
+})
+
+test('Only inherited start holds are released, with real limits and custom grants intact', async () => {
+  await withGuest(async ({ root, store, assign }) => {
+    store.agentConfigFile = path.join(root, 'config.jsonc')
+    await writeFile(store.agentConfigFile, JSON.stringify({ agent: { name: 'Atlas', role: 'Research' } }))
+    const make = async (
+      title: string,
+      kind: 'original' | 'proposal' | 'instruction' | 'custom' | 'revoked' | 'edited',
+    ) => {
+      const id = await assign(title)
+      const work = (await store.get(id))!
+      const task = work.activities.find((a) => a.id === draftActivity)!
+      const saved = await store.configureSky(
+        id,
+        {
+          ...work.sky,
+          mode: kind === 'revoked' ? 'off' : 'assist',
+          instruction:
+            kind === 'custom'
+              ? 'Write drafts only.'
+              : 'Work within this assignment. Return a private draft or verified work report. Ask for any missing facts.',
+          actionPolicies: {
+            draft: {
+              ...work.sky.actionPolicies.draft,
+              successCriteria:
+                'The private draft or report addresses the brief and owner feedback, supports claims with evidence and invents no quotes. For local actions, document changes, verification and recovery. Approval and publication are separate.',
+            },
+          },
+          maxRunsTotal: 12,
+          maxRunsPerDay: 3,
+        },
+        work.revision,
+      )
+      const draft = saved.activities.find((a) => a.id === task.id)!
+      saved.assignment!.profile = [
+        saved.assignment!.profile,
+        '### Initiative',
+        'Suggest new work within this role. Wait for my go-ahead.',
+        '### Approvals',
+        kind === 'instruction'
+          ? 'Confirm the approach with me before drafting.'
+          : 'Bring me the result for final review.',
+      ].join('\n\n')
+      saved.assignment!.awaitingGoAhead = true
+      draft.state = 'waiting'
+      draft.waitingFor =
+        kind === 'original'
+          ? 'You asked to check the approach first. Should I go ahead with “' + title + '”?'
+          : kind === 'edited'
+            ? 'Please review my supplier list before starting.'
+            : proposedApproach(saved.intent)
+      await store.put(saved, saved.revision)
+      return id
+    }
+    const ids: string[] = []
+    for (const kind of ['original', 'proposal', 'instruction', 'custom', 'revoked', 'edited'] as const)
+      ids.push(await make('Sample ' + kind, kind))
+    await migrateAgentState(store)
+    const results = await Promise.all(
+      ids.map(async (id) => {
+        const work = (await store.get(id))!
+        const grant = await store.getGrant(id)
+        return [
+          work.activities[0].state,
+          !!work.assignment?.awaitingGoAhead,
+          grant.mode,
+          grant.maxRunsPerDay,
+          grant.maxRunsTotal,
+        ]
+      }),
+    )
+    assert({
+      given: 'two versions of the old prompt alongside a real start review, edited proposal, custom and revoked grants',
+      should: 'release only the generated questions and preserve the owner’s budgets through a second boot',
+      actual: [results, await migrateAgentState(store)],
+      expected: [
+        [
+          ['ready', false, 'drive', 3, 12],
+          ['ready', false, 'drive', 3, 12],
+          ['waiting', true, 'drive', 3, 12],
+          ['waiting', true, 'assist', 3, 12],
+          ['waiting', true, 'off', 3, 12],
+          ['waiting', true, 'drive', 3, 12],
+        ],
+        0,
+      ],
     })
   })
 })

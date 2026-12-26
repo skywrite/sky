@@ -37,8 +37,9 @@ For each blocked, partial or failed mission give resolvedMissions with its id, b
 or verified source ID such as shared-*, project-*, or action-history) and an exact quote showing resolution.
 For an authorized skip use by "owner" and quote their explicit permission.
 When a mission is blocked by an external site or resource restriction (not a failed check or local repair),
-you may still return satisfied if the report transparently discloses the limitation, cites the blocked mission
-in sourceEvidence, and satisfies the remaining scope without violating an instruction against skipping.
+you may still return satisfied if the report transparently discloses the limitation, satisfies the remaining scope
+and follows the owner’s instructions about skips. Cite the blocked mission in sourceEvidence and quote the exact
+disclosure from the report in resolvedMissions with by "disclosed".
 Evaluate each item independently of lookup order. Never treat an unrelated success as resolution.
 Include executions for every external outcome required or claimed, also in the summary.
 Use one entry per item with the exact target and actionId from receipts. Use an empty actionId if missing.

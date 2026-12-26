@@ -34,51 +34,11 @@ export interface NotebookAgent extends AgentIdentity {
 export const agentKey = (name: string) => name.trim().toLowerCase().replace(/[ -]+/g, '-').replace(/-$/, '')
 export const agentName = /^[a-zA-Z0-9][a-zA-Z0-9 -]*$/
 
-// Keep the built-in review boundaries recognizable in the editable About Me profile.
-export const waitForRequest = 'Wait for an explicit request. Follow through on accepted work and ask if blocked.'
-export const waitForGoAhead = 'Wait for my go-ahead.'
-export const checkApproach = 'Confirm the approach with me before drafting.'
-export const finalReview = 'Bring me the result for final review.'
-export const verifiedCompletion = 'Finish independently after verification unless I request final review.'
-export const automaticPurchases = 'Use automatic checkout only for authorized purchases within my Money rules.'
-export const delegatedWork = 'Use granted tools to carry out assigned work. Follow my approval rules for each action.'
-
-// Only new profiles opt into delegated execution. This policy never supplies a resource grant.
-export function assignmentPolicy(profile: string) {
-  const sections = profile.split(/^### +Approvals[ \t]*\r?$/m)
-  const approvals =
-    sections.length === 2
-      ? sections[1]
-          .split(/^#{1,3} /m)[0]
-          .trim()
-          .split(/\n+/)
-          .map((line) => line.trim())
-          .filter(Boolean)
-      : []
-  const delegated = approvals[0] === delegatedWork && !profile.includes(waitForGoAhead)
-  return {
-    autonomous: delegated,
-    automaticCheckout: delegated && approvals.includes(automaticPurchases),
-    autoComplete: delegated && approvals.at(-1) === verifiedCompletion && !profile.includes(finalReview),
-  }
-}
-
-export function legacyPolicy(profile: string): WorkPolicy {
-  return {
-    version: 1,
-    ...assignmentPolicy(profile),
-    initiative: !profile.includes(waitForRequest),
-    checkFirst: profile.includes(checkApproach) || profile.includes(waitForGoAhead),
-    monitorFolders: false,
-  }
-}
-
 export function policySummary(p: WorkPolicy) {
   return [
-    p.autonomous ? 'Delegated work' : 'Private drafts',
     p.checkFirst ? 'Confirm approach' : 'Start on assignment',
-    p.autonomous && p.autoComplete ? 'Finish after verification' : 'Final review',
-    p.autonomous && p.automaticCheckout ? 'Checkout within Money limits' : 'Review every order',
+    p.autoComplete ? 'Finish after verification' : 'Final review',
+    p.automaticCheckout ? 'Checkout within Money limits' : 'Review every order',
   ].join(' · ')
 }
 

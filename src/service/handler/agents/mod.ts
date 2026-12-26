@@ -66,7 +66,6 @@ export function compatibleProgress(report: AssignmentReport, query: Record<strin
     const selected = report.selected
     delete selected.policy
     delete selected.awaitingGoAhead
-    delete selected.availablePolicy
     delete selected.invitations
     delete selected.choices
     delete selected.products
@@ -95,10 +94,7 @@ export function compatibleProgress(report: AssignmentReport, query: Record<strin
   delete report.selected.resumeAt
 }
 
-// Programmatic POST /agents/_api/ callers keep safe explicit-opt-in defaults:
-// - Omitting `setup.workPolicy` leaves the agent on the legacy/private-draft policy derived from its brief
-//   (no autonomous execution, auto-completion, or automatic checkout unless explicitly requested).
-// - Omitting `setup.models` keeps shared host AI connections disabled (separate connections only).
+// The brief is sufficient to start. Sharing a model connection and spending require separate settings.
 const creation = agentBrief.extend({
   session: sessionRef.optional(),
   setup: z
@@ -527,8 +523,6 @@ export function createAgentRoutes(
         400,
       )
     }
-    // Keep raw API creation explicit-opt-in: `setup?.workPolicy` and `setup?.models` are applied
-    // only when explicitly passed (unlike the web builder UI, which discloses and sends its defaults).
     const { setup, session, ...brief } = parsed.data
     if (setup?.models && !host.inference)
       return c.json(

@@ -14,8 +14,7 @@ const sampleRev = 'c'.repeat(64)
 
 function fullReport(): AssignmentReport {
   const policy = {
-    version: 1 as const,
-    autonomous: true,
+    version: 2 as const,
     initiative: true,
     checkFirst: false,
     autoComplete: true,
@@ -65,7 +64,6 @@ function fullReport(): AssignmentReport {
         report: 'r'.repeat(13000),
       },
       policy,
-      availablePolicy: { ...policy, checkFirst: true },
       invitations: [{ revision: sampleRev, summary: 'Checked two items.' }],
       choices: [{ index: 0, choice: 'research' }],
       products: [

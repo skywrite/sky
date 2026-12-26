@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import { z } from 'zod'
 import { describeFailure, rejectionFrom } from '#lib/agents/inference/rejection.ts'
 import { checkRecovery, repairOperation, waitingForRetry } from '#lib/agents/maintenance/repair.ts'
-import { assignmentLimits } from '#lib/agents/managedGuest.ts'
+import { assignmentLimits, workPolicy } from '#lib/agents/managedGuest.ts'
 import { betweenUpdates } from '#lib/agents/software/activity.ts'
 import { delegateToTerminalAgent, terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { checked } from '#lib/agents/terminal/outcome.ts'
@@ -749,11 +749,11 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
 
       // Only an owner request, a verified duty, or a later human revision can commission a mission.
       const guest = assigned && terminalGuest()
-      const autonomous = !!workstream.assignment?.autonomous && grant.mode === 'drive'
-      const limits = guest ? assignmentLimits(autonomous, store.agentConfigFile) : undefined
+      const preferences = assigned ? workPolicy(store.agentConfigFile) : undefined
+      const limits = guest ? assignmentLimits(store.agentConfigFile) : undefined
       const delegated = guest && !!grant.actionPolicies[draftActivity] && canCommissionMission(workstream)
       const actions =
-        autonomous && delegated && preferred !== 'health' ? assignmentActions(store, workstream) : undefined
+        delegated && grant.mode === 'drive' && preferred !== 'health' ? assignmentActions(store, workstream) : undefined
       await actions?.reconcile(AbortSignal.timeout(15000))
       const waitingOn = workstream.assignment?.progress?.waitForAction
       if (
@@ -835,7 +835,6 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               },
               cutOff(previous) || previous?.status === 'completed',
               limits?.missions,
-              autonomous,
               (status, observation) => {
                 if (!terminalActive) return
                 if (observation && /^[a-z_]{1,64}$/.test(observation.tool)) {
@@ -864,7 +863,8 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               now,
               signal,
               terminal,
-              steps: autonomous ? limits?.steps : undefined,
+              steps: limits?.steps,
+              workPolicy: preferences,
               actions,
               preview: lastPreview(workstream, runs),
               interrupted: (candidate) => {
@@ -1106,7 +1106,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                   actions?.pending(assignment.progress.waitForAction) && {
                     waitForAction: assignment.progress.waitForAction,
                   }),
-                resumeAt: later(now, Math.max(autonomous ? 0 : 5, assignment.progress.resumeInMinutes ?? 0)),
+                resumeAt: later(now, assignment.progress.resumeInMinutes ?? 0),
               }
               // A later alarm by itself is not evidence of progress.
               if (!next.assignment.progress.waitForAction)
@@ -1114,7 +1114,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                   JSON.stringify([
                     assignment.summary,
                     assignment.progress.notes,
-                    projectTodos(next).map((todo) => [todo.title, todo.state]),
+                    projectTodos(next).map((todo) => [todo.title, todo.state, todo.assignmentWait]),
                     run.samples,
                     sharedVersions,
                   ]),
@@ -1240,9 +1240,11 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                 if (!checks) throw new WorkstreamError('The assignment has no active review policy.')
                 actionVerification = await checks.verify(content, assignment?.todos, assignment?.summary)
                 finishVerified =
-                  autonomous &&
-                  !!workstream.assignment?.autoComplete &&
-                  !workstream.assignment.awaitingGoAhead &&
+                  grant.mode === 'drive' &&
+                  canCommissionMission(workstream) &&
+                  preferences?.autoComplete === true &&
+                  workPolicy(store.agentConfigFile).autoComplete &&
+                  !workstream.assignment?.awaitingGoAhead &&
                   actionVerification.outcome === 'accepted' &&
                   actionVerification.requiresOwnerReview === false
               } else {
@@ -1592,7 +1594,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           !applied &&
           current?.state === 'active' &&
           owner &&
-          ['steer', 'choose', 'dismiss', 'adoptPolicy'].includes(owner.kind) &&
+          ['steer', 'choose', 'dismiss'].includes(owner.kind) &&
           owner.id !== run.ownerAction
         ) {
           run = {

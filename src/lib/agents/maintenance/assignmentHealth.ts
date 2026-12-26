@@ -45,15 +45,7 @@ async function blockedInlineRead(store: WorkstreamStore, item: Candidate) {
   // input.url alone does not identify a valid local tool call.
   if (last.modelFailure) return false
   if (!last.sharedModels || !last.error?.includes('Pi could not finish. Check the agent’s coding model')) return false
-  const journal = assignmentTerminal(
-    store,
-    work,
-    grant.revision,
-    undefined,
-    true,
-    undefined,
-    !!work.assignment?.autonomous && grant.mode === 'drive',
-  )
+  const journal = assignmentTerminal(store, work, grant.revision, undefined, true)
   const { key, missions } = await journal.recover()
   const mission = missions.at(-1)
   if (!mission || mission.result || mission.attempt !== work.assignment!.retries) return false
@@ -191,7 +183,24 @@ export async function checkAssignments(
         continue
       }
       const task = work.activities.find((a) => a.id === draftActivity)
-      sample.terminalVerified = last.terminalVerified
+      // Projects may finish several batches before Heartbeat polls again. A later
+      // checkpoint can reuse the repaired mission's evidence without invoking it again.
+      const retryOf = work.history.findLast((h) => h.actor === 'sky' && h.retryOf)?.retryOf
+      const failed = retryOf ? runs.findIndex((r) => r.id === retryOf) : -1
+      const since = failed > 0 ? runs.slice(0, failed) : []
+      sample.terminalVerified =
+        last.terminalVerified ||
+        (since.some((r) => r.terminalVerified) &&
+          since.every(
+            (r) =>
+              r.grantRevision === last.grantRevision &&
+              r.ownerAction === last.ownerAction &&
+              r.status === 'completed' &&
+              !r.terminalFailed &&
+              !r.error &&
+              !r.modelFailure &&
+              !Object.keys(r.toolFailures ?? {}).length,
+          ))
       sample.verified =
         last.status === 'completed' &&
         !last.error &&
@@ -217,7 +226,7 @@ export async function checkAssignments(
         continue
       const grant = await store.getGrant(work.id)
       if (
-        grant.revision !== last.grantRevision ||
+        (grant.revision !== last.grantRevision && (!grant.migratedFrom || grant.migratedFrom !== last.grantRevision)) ||
         assignmentHold(work, task, grant) ||
         !grant.actionPolicies[draftActivity]
       )

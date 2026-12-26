@@ -10,12 +10,9 @@ import type {
 import { AgentError } from '#lib/agents/host.ts'
 import { describeFailure } from '#lib/agents/inference/rejection.ts'
 import { addAgentLesson, extractDurableFeedback } from '#lib/agents/lessons.ts'
-import { assignmentLimits, configuredPolicy } from '#lib/agents/managedGuest.ts'
-import { probeGuestResource, reconsiderQuestion, recoverableQuestion } from '#lib/agents/recovery.ts'
-import { policySummary } from '#lib/agents/types.ts'
+import { workPolicy } from '#lib/agents/managedGuest.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
 import {
-  assignmentPolicySnapshot,
   cutOff,
   draftActivity,
   isAssignment,
@@ -115,7 +112,7 @@ export function guestAssignments(projects: Projects) {
     } else if (previous?.phase === 'awaiting_recovery') {
       status = 'queued'
       summary = previous.summary
-    } else if (work.assignment?.autonomous && work.sky.error?.includes('today’s effort limit')) {
+    } else if (work.sky.error?.includes('today’s effort limit')) {
       status = 'queued'
       summary = work.sky.error
     } else if (work.sky.error) {
@@ -156,11 +153,7 @@ export function guestAssignments(projects: Projects) {
       sample === 'final' ? undefined : (invitations.find((i) => i.revision === sample) ?? invitations[0])
     const preview =
       invitation?.preview ?? (active && !invitations.length ? openPreviews(work, runs)[0]?.preview : undefined)
-    const policy = assignmentPolicySnapshot(work.assignment!)
-    const available =
-      detailed && work.state === 'active' && !isHealthInvestigation(work) && status !== 'paused'
-        ? configuredPolicy(store.agentConfigFile)
-        : undefined
+    const policy = detailed && !isHealthInvestigation(work) ? workPolicy(store.agentConfigFile) : undefined
     // A progress checkpoint can land while an owner types. Bind steering to the same assignment and
     // owner input across checkpoints, never to a waiting question, approval or another project.
     const steeringRevision =
@@ -207,7 +200,6 @@ export function guestAssignments(projects: Projects) {
       steeringRevision,
       preview,
       policy,
-      availablePolicy: available && JSON.stringify(available) !== JSON.stringify(policy) ? available : undefined,
       awaitingGoAhead: work.assignment?.awaitingGoAhead ? true : undefined,
       hasOpenInvitation: openInvitations.length > 0 ? true : undefined,
       invitations: invitations.length
@@ -252,7 +244,6 @@ export function guestAssignments(projects: Projects) {
         steeringRevision: _steer,
         preview: _sample,
         policy: _policy,
-        availablePolicy: _available,
         invitations: _invitations,
         products: _products,
         choices: _choices,
@@ -303,50 +294,13 @@ export function guestAssignments(projects: Projects) {
     const at = now()
     let summary: string
     let wake = false
-    if (assignment.progress && input.action !== 'dismiss' && input.action !== 'adoptPolicy')
-      delete assignment.progress.waitForAction
+    if (assignment.progress && input.action !== 'dismiss') delete assignment.progress.waitForAction
     let selection: { index: number; choice: 'research' | 'pass' } | undefined
     let resolved = false
     let reply = current.preview
       ? [current.preview.summary, current.preview.report, current.preview.question].filter(Boolean).join('\n\n')
       : current.summary
     switch (input.action) {
-      case 'adoptPolicy': {
-        const policy = current.availablePolicy
-        if (!policy || JSON.stringify(policy) !== JSON.stringify(input.policy)) throw new AgentError(changed)
-        const grant = await store.getGrant(work.id)
-        if (grant.mode === 'off' || !grant.actionPolicies[draftActivity]) throw new AgentError(changed)
-        assignment.workPolicy = policy
-        assignment.autonomous = policy.autonomous
-        assignment.autoComplete = policy.autonomous && policy.autoComplete
-        if (policy.checkFirst && !current.policy?.checkFirst && (task.state === 'ready' || recoverableQuestion(work))) {
-          assignment.awaitingGoAhead = true
-          task.state = 'waiting'
-          task.waitingFor = proposedApproach(work.intent, task.waitingFor)
-        }
-        const maxRunsPerDay = policy.autonomous
-          ? Math.max(grant.maxRunsPerDay, assignmentLimits(true, store.agentConfigFile).runsPerDay)
-          : grant.maxRunsPerDay
-        work.history.push({ id: randomUUID(), actor: 'human', kind: input.action, at, summary: policySummary(policy) })
-        const mode = policy.autonomous ? 'drive' : 'assist'
-        if (task.state === 'waiting' && (await projects.automation())?.status === 'active')
-          await reconsiderQuestion(work, { ...grant, mode }, at, probeGuestResource)
-        await store.configureSky(
-          work.id,
-          {
-            ...work.sky,
-            mode,
-            actionPolicies: grant.actionPolicies,
-            decisionPolicies: grant.decisionPolicies,
-            maxRunsPerDay,
-            maxRunsTotal: grant.maxRunsTotal,
-          },
-          work.revision,
-          undefined,
-          { ...work, grantRevision: grant.revision },
-        )
-        return { id: work.id, wake: task.state === 'ready' }
-      }
       case 'approveApproach':
         if (!assignment.awaitingGoAhead || current.status !== 'waiting') throw new AgentError(changed)
         delete assignment.awaitingGoAhead

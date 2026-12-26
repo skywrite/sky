@@ -67,7 +67,7 @@ test('Repeated checkpoints, independent tool errors and a verified recovery are 
   })
 })
 
-test('A tested repair permits one check after a legacy assignment reached its interruption limit', async () => {
+test('Only a health investigation uses the fixed interruption limit', async () => {
   await withAssignment('Check the sample.', async (store, id) => {
     const work = (await store.get(id))!
     const runs = [1, 2, 3, 4, 5].map((sequence) => ({
@@ -83,6 +83,9 @@ test('A tested repair permits one check after a legacy assignment reached its in
       ownerAction: lastOwnerAction(work),
     }))
     const held = runs.slice(0, 4)
+    const ordinary = continueLimit(work, held)
+    work.creationOperationId = 'agent-assignment:health:' + hash('incident')
+    work.assignment!.initiativeSource = 'health'
     const before = continueLimit(work, held)
     work.history.push({
       id: 'verified',
@@ -96,8 +99,8 @@ test('A tested repair permits one check after a legacy assignment reached its in
     assert({
       given: 'four cutoffs and a single recheck tied to the fourth attempt',
       should: 'allow only that retry and keep the limit after another cutoff',
-      actual: [!!before, !!continueLimit(work, held), !!continueLimit(work, runs)],
-      expected: [true, false, true],
+      actual: [!!ordinary, !!before, !!continueLimit(work, held), !!continueLimit(work, runs)],
+      expected: [false, true, false, true],
     })
   })
 })

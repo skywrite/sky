@@ -7,7 +7,7 @@ import { brokerOutput } from '../broker/output.ts'
 import { action, type Action } from '../broker/protocol.ts'
 import { diagnostic } from '../diagnostic.ts'
 import { ModelRejection } from '../inference/rejection.ts'
-import { configuredPolicy, managedGuest } from '../managedGuest.ts'
+import { managedGuest, workPolicy } from '../managedGuest.ts'
 import { betweenUpdates } from '../software/activity.ts'
 import { installDescription, requestPackages } from '../software/client.ts'
 import { installRequest } from '../software/policy.ts'
@@ -143,8 +143,7 @@ export const buyItemDescription =
 export function createTerminalTools(progress?: (text: string) => void): ToolSet {
   if (!terminalGuest()) return {}
   const output = brokerOutput()
-  const policy = configuredPolicy()
-  const automatic = !!policy?.autonomous && policy.automaticCheckout
+  const automatic = workPolicy().automaticCheckout
   return {
     agent_broker: tool({
       description: folderDescription + ' ' + brokerDescription,

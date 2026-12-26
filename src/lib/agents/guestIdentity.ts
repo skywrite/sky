@@ -2,6 +2,7 @@ import { createAboutMeHost } from '#service/handler/settings/createAboutMeHost.t
 import { readSkyConfigFile } from '#shared/config/loader.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
 import { setConfigValues } from '#shared/config/write.ts'
+import { storedWorkPolicy } from './policyMigration.ts'
 
 /** Runs as the guest user. Profile edits share About Me's lock and revision check.
  * Only change the fields still matching the identity seeded at setup. */
@@ -25,7 +26,14 @@ export async function installIdentity(
     edits.push({ path: ['ai', 'taskAssignments', 'agent-coding'], value: { kind: 'preset', value: next.codingModel } })
     if (next.useForReasoning) edits.push({ path: ['ai', 'roles', 'reasoning'], value: next.codingModel })
   }
-  for (const key of ['name', 'role', 'folder', 'work', 'workPolicy', 'codingModel', 'hidePortrait'] as const)
+  // An older host may send only a name and role on restart. Preserve guest migrations.
+  const policy = next.workPolicy ?? current?.workPolicy
+  if (policy) {
+    const value = storedWorkPolicy.parse(policy)
+    if (JSON.stringify(current?.workPolicy) !== JSON.stringify(value))
+      edits.push({ path: ['agent', 'workPolicy'], value })
+  }
+  for (const key of ['name', 'role', 'folder', 'work', 'codingModel', 'hidePortrait'] as const)
     if (JSON.stringify(current?.[key]) !== JSON.stringify(next[key]))
       edits.push({ path: ['agent', key], value: next[key] })
   if (edits.length) setConfigValues(edits, configPath)

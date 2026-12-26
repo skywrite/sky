@@ -2,24 +2,18 @@ import { existsSync } from 'node:fs'
 import process from 'node:process'
 import { DIR_BASE, DIR_SKY_LOCAL, DIR_USER_DATA } from '#config'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
+import { storedWorkPolicy } from './policyMigration.ts'
 import { budgetDefaults, plans, workLimits } from './resources.ts'
-import { legacyPolicy } from './types.ts'
-import { WorkPolicy } from './workPolicy.ts'
+import { defaultWorkPolicy } from './workPolicy.ts'
 
-export function configuredPolicy(configFile?: string) {
+export function workPolicy(configFile?: string) {
   const raw = readSkyConfigFile(configFile)?.parsed.agent?.workPolicy
-  if (raw === undefined) return
-  return WorkPolicy.parse(raw)
+  return raw === undefined ? defaultWorkPolicy : storedWorkPolicy.parse(raw)
 }
 
-export function workPolicy(profile: string, configFile?: string) {
-  return configuredPolicy(configFile) ?? legacyPolicy(profile)
-}
-
-export function assignmentLimits(autonomous = true, configFile?: string) {
+export function assignmentLimits(configFile?: string) {
   const saved = workLimits.safeParse(readSkyConfigFile(configFile)?.parsed.agent?.work)
-  const defaults = autonomous ? budgetDefaults : { steps: 12, runsPerDay: 8, checksPerDay: 8, startsPerDay: 3 }
-  return { ...defaults, ...(saved.success ? saved.data : plans.Standard.work) }
+  return { ...budgetDefaults, ...(saved.success ? saved.data : plans.Standard.work) }
 }
 
 // A headless installation or an agent name alone must never authorize guest-only operations.

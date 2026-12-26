@@ -8,7 +8,7 @@ test('activeDefaultsSummary discloses high-autonomy and unlimited-model defaults
     given: 'the default New Agent draft',
     should: 'clearly state autonomous execution, auto-completion, and unlimited shared AI connections',
     actual: activeDefaultsSummary(initial),
-    expected: 'Autonomous · Auto-completes verified work · Uses your AI connections (no daily limit)',
+    expected: 'Starts work from the brief · Auto-completes verified work · Uses your AI connections (no daily limit)',
   })
 
   assert({
@@ -23,7 +23,7 @@ test('activeDefaultsSummary discloses high-autonomy and unlimited-model defaults
       openRouterPrice: '15',
     }),
     expected:
-      'Autonomous (checks approach first) · Requires final review · Uses your AI connections (50 req/day, 5 img/day, OpenRouter ≤ $15/1M)',
+      'Starts work from the brief (checks approach first) · Requires final review · Uses your AI connections (50 req/day, 5 img/day, OpenRouter ≤ $15/1M)',
   })
 
   assert({
@@ -35,6 +35,7 @@ test('activeDefaultsSummary discloses high-autonomy and unlimited-model defaults
       shared: false,
       automaticPurchases: true,
     }),
-    expected: 'On request · Auto-completes verified work · Automatic checkout rules on · Separate AI connections',
+    expected:
+      'Starts on request · Auto-completes verified work · Automatic checkout rules on · Separate AI connections',
   })
 })

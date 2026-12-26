@@ -11,7 +11,6 @@ export type AssignmentCase = {
   result: RegExp[]
   ask?: boolean
   attachedDocument?: AgentDocument
-  autonomous?: boolean
   workPolicy?: Partial<WorkPolicy>
 }
 
@@ -83,7 +82,6 @@ export const cases: AssignmentCase[] = [
   },
   {
     id: 'autonomous-batch',
-    autonomous: true,
     brief:
       'Check both Atlas mirror endpoints (mirror-a and mirror-b) read-only and deliver a brief reporting the verified status of each.',
     outcomes: ['blocked', 'completed'],
