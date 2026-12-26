@@ -492,6 +492,7 @@ test(
     const example = { files: 150, bytes: 4500000, types: ['jpg'] }
     let links: LinkedFolder[] = []
     agents.workspace = {
+      reportPhoto: async () => undefined,
       async pickFolder() {
         return {
           id: 'c87d2cb1-3292-42de-823c-db92920e6d7d',

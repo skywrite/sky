@@ -191,6 +191,7 @@ async function fixture(activity = false, maintenance?: Pick<AgentsHost, 'mainten
   return {
     guest,
     owner,
+    host,
     root,
     store,
     send,
@@ -208,6 +209,49 @@ async function fixture(activity = false, maintenance?: Pick<AgentsHost, 'mainten
     agent,
   }
 }
+
+const photoReport = [
+  '| Product | Folder | Photo | Seller | Price | Match | Concerns | Recommendation |',
+  '| --- | --- | --- | --- | --- | --- | --- | --- |',
+  '| Atlas lamp | `Samples` | `desk/green.png` | Example Studio | $45 | Model confirmed | Bulb sold separately | Check the cord length. |',
+  '| Oak stand | `Samples` | `desk/stand.jpg` | Example Inc | Unknown | Likely | Dimensions missing | Ask for measurements. |',
+  '',
+  '![Tracking](https://example.org/beacon) <img src="/beacon">',
+].join('\n')
+
+test('Only the owner can fetch a photo by revision and product row', async () => {
+  const { owner, guest, host, send, get, close, execution } = await fixture()
+  try {
+    execution.draft = async () => ({ summary: 'First look', draft: photoReport, question: 'Which products?' })
+    const accepted = AssignmentReport.parse(await (await send(handoff())).json()).selected!
+    const { id, revision } = await get(accepted.id)
+    const path =
+      'http://localhost' + endpoint + '/photo?id=' + encodeURIComponent(id) + '&revision=' + revision + '&index='
+    const files: string[] = []
+    host.workspace!.reportPhoto = async (_, folder, name) => {
+      files.push(folder + '/' + name)
+      return Buffer.from([255, 216, 255, 217])
+    }
+    const photo = await owner.request(path + '0')
+    assert({
+      given: 'one valid row, a stale revision, an extra path parameter, an unknown index and a guest request',
+      should: 'resolve exactly one file and keep the owner preview private',
+      actual: [
+        photo.status,
+        photo.headers.get('content-type'),
+        photo.headers.get('cache-control'),
+        (await owner.request(path.replace(revision, 'f'.repeat(64)) + '0')).status,
+        (await owner.request(path + '0&path=extra.png')).status,
+        (await owner.request(path + '2')).status,
+        (await guest.request(path + '0')).status,
+        files,
+      ],
+      expected: [200, 'image/jpeg', 'private, no-store', 404, 404, 404, 403, ['Samples/desk/green.png']],
+    })
+  } finally {
+    await close()
+  }
+})
 
 test('The maintenance bridge checks identity and revision before sending the owner’s answer', async () => {
   const target = 'a'.repeat(40)

@@ -327,6 +327,62 @@ test(
   },
 )
 
+test({ name: 'Report photos follow a confirmed filing move only under the same readable grant', ignore }, async () => {
+  const { host, brief, key, pick, folder, dir, connect, close } = await fixture()
+  try {
+    const sample = await sharp({ create: { width: 24, height: 36, channels: 3, background: '#2288cc' } })
+      .png()
+      .toBuffer()
+    await writeFile(join(folder, 'lamp.png'), sample)
+    await mkdir(join(folder, 'filed'))
+    await writeFile(join(folder, 'filed', 'other.png'), sample)
+    await writeFile(join(dir, 'outside.png'), sample)
+    await symlink(join(dir, 'outside.png'), join(folder, 'alias.png'))
+    const selection = await pick()
+    const access = { ...readOnly, subfolders: true, move: 'allow' as const }
+    await host.create(brief, { folders: [{ ...selection, access }] })
+    const { registration, request } = await connect()
+    const read = (path: string, name = '') => host.workspace.reportPhoto(key, name, path).catch(() => undefined)
+    const original = await read('lamp.png', selection.name)
+    const listed = await request({ op: 'folder.list', folder: selection.id })
+    const version = listed.entries!.find((entry) => entry.path === 'lamp.png')!.version
+    const moved = await request({
+      op: 'folder.move',
+      folder: selection.id,
+      path: 'lamp.png',
+      destination: 'filed/lamp.png',
+      version,
+    })
+    await writeFile(join(folder, 'new.png'), sample)
+    const denied = await Promise.all(['other.png', 'alias.png', '../outside.png', 'new.png'].map((path) => read(path)))
+    const preview = await read('lamp.png')
+    const wrongFolder = await read('filed/lamp.png', 'Unlinked')
+    const [grant] = await host.workspace.folders(key)
+    await host.workspace.folders(key, {
+      action: 'suspend',
+      registration,
+      id: grant.id,
+      version: grant.version,
+      suspended: true,
+    })
+    assert({
+      given: 'a photo moved by the agent, an unrelated file with the same leaf name, a symlink and a suspended grant',
+      should: 'return only re-encoded, in-scope photos until suspension',
+      actual: [
+        (await sharp(original).metadata()).format,
+        moved.ok,
+        preview?.equals(original!),
+        denied.some(Boolean),
+        wrongFolder,
+        await read('filed/lamp.png'),
+      ],
+      expected: ['jpeg', true, true, false, undefined, undefined],
+    })
+  } finally {
+    await close()
+  }
+})
+
 test({ name: 'Scope and path checks cover nested folders, replacements, links and future files', ignore }, async () => {
   const { host, brief, key, pick, folder, dir, roots, connect, close } = await fixture()
   try {

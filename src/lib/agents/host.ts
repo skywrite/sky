@@ -497,6 +497,12 @@ export function createAgentsHost(
         manageFolders(config.DIR_SKY_LOCAL, config.agentRoots(key), record.registration, command),
       )
     },
+    async reportPhoto(key: string, folder: string, path: string) {
+      const { reportPhoto } = await import('./folders/owner.ts')
+      return withAgent(key, (record) =>
+        reportPhoto(config.agentRoots(key).DIR_SKY_LOCAL, record.registration, folder, path),
+      )
+    },
     async repositories(key: string, input?: RepositoryAction) {
       return withAgent(key, async (record) => {
         const local = config.agentRoots(key).DIR_SKY_LOCAL

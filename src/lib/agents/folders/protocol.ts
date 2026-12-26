@@ -61,6 +61,13 @@ export type FolderCommand = z.infer<typeof folderCommand>
 export function validName(value: string) {
   return !!value && !value.startsWith('.') && !/[/\\:\p{C}\p{Zl}\p{Zp}]/u.test(value) && value.trim() === value
 }
+export function photoPath(path: string) {
+  return (
+    path.length <= 1024 &&
+    /\.(?:jpe?g|png|gif|webp|avif|heic|heif|tiff?)$/i.test(path) &&
+    path.split('/').every(validName)
+  )
+}
 const relative = z
   .string()
   .min(1)

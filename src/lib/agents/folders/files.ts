@@ -7,7 +7,7 @@ import { basename, dirname, extname, join } from 'node:path'
 import process from 'node:process'
 import { missing } from '#lib/jobs/files.ts'
 import { AgentError } from '../host.ts'
-import { validName, type Entry, type LinkedFolder, type FolderChange, type Selection } from './protocol.ts'
+import { photoPath, validName, type Entry, type LinkedFolder, type FolderChange, type Selection } from './protocol.ts'
 
 export type Root = { location: string; identity: string }
 export type Grant = LinkedFolder & Root & { members?: string[] }
@@ -194,11 +194,21 @@ async function preview(bytes: Buffer, path: string) {
   }
 }
 
+// The owner opens one current photo from a report. Resolve only that name and pin its version
+// through the same membership and link checks as a broker read.
+export async function currentPhoto(grant: Grant, path: string) {
+  if (!photoPath(path)) return
+  await (await parentOf(grant, path)).close()
+  const expected = version(await stat(join(grant.location, path)))
+  const { image } = await readLinked(grant, path, expected)
+  if (image) return Buffer.from(image.data, 'base64')
+}
+
 export async function readLinked(grant: Grant, path: string, expected: string) {
   await (await parentOf(grant, path)).close()
   const handle = await existing(grant, path, expected, false)
   try {
-    const image = /\.(jpe?g|png|gif|webp|avif|heic|heif|tiff?)$/i.test(path)
+    const image = photoPath(path)
     const bytes = await boundedRead(handle, (image ? 32 : 8) * 1024 * 1024)
     if (version(await handle.stat({ bigint: true })) !== expected) throw new AgentError(changed)
     if (image) {

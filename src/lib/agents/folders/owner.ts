@@ -3,13 +3,20 @@ import { lstat, readdir, realpath, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import process from 'node:process'
-import { readJson, writeJson } from '#lib/jobs/files.ts'
+import { missing, readJson, writeJson } from '#lib/jobs/files.ts'
 import { runCommand } from '#lib/sys/mod.ts'
-import { changed, logEvent, now, policy, savePolicy, type Policy } from '../broker/state.ts'
+import { changed, history, logEvent, now, policy, savePolicy, type Policy } from '../broker/state.ts'
 import { AgentError } from '../host.ts'
 import type { Roots } from '../runtime.ts'
-import { inventory, rootOf, summarize, verifyRoot, type Grant, type Root } from './files.ts'
-import { readOnly, selections, type FolderCommand, type LinkedFolder, type Selection } from './protocol.ts'
+import { currentPhoto, inventory, rootOf, summarize, verifyRoot, type Grant, type Root } from './files.ts'
+import {
+  describeChange,
+  readOnly,
+  selections,
+  type FolderCommand,
+  type LinkedFolder,
+  type Selection,
+} from './protocol.ts'
 
 const choose =
   'use framework "AppKit"\nuse scripting additions\n' +
@@ -164,6 +171,49 @@ export async function removeWithLinksRevoked(local: string, registration: string
     const current = await lstat(join(local, 'agent.json')).catch(() => null)
     if (current && current.ino === original.ino && current.dev === original.dev) await savePolicy(local, state)
     throw error
+  }
+}
+
+// The owner never has to guess which of two linked folders supplied a report's photo.
+export async function reportPhoto(local: string, registration: string, folder: string, path: string) {
+  const state = await policy(local, registration)
+  if (state.settings.paused) return
+  const links = (state.folders ?? []).filter((link) => !folder || link.name === folder)
+  if (links.length !== 1 || links[0].suspended || !links[0].access.read) return
+  const [grant] = links
+  try {
+    return await currentPhoto(grant, path)
+  } catch (error) {
+    if (!missing(error) || !grant.access.subfolders) throw error
+  }
+  // An agent can file a photo after writing its report. Only follow an exact, confirmed move
+  // under this grant to an existing member. Never open a path taken from the activity text.
+  const files = await inventory(grant, true, grant.members)
+  const destinations = new Map<string, string>()
+  for (const file of files) {
+    if (file.kind !== 'file' || basename(file.path) !== basename(path)) continue
+    const move = describeChange({
+      op: 'folder.move',
+      folder: grant.id,
+      version: file.version,
+      path,
+      destination: file.path,
+    })
+    destinations.set(grant.name + ' · ' + move, file.path)
+  }
+  if (!destinations.size) return
+  let checked = 0
+  for await (const entry of history(local)) {
+    if (++checked > 5000) break
+    if (
+      entry.grant !== grant.version ||
+      entry.operation !== 'folder.move' ||
+      entry.status !== 'complete' ||
+      entry.evidence !== 'confirmed'
+    )
+      continue
+    const destination = destinations.get(entry.detail)
+    if (destination) return currentPhoto(grant, destination)
   }
 }
 

@@ -22,6 +22,7 @@ import { Access } from '#lib/agents/inference/manager.ts'
 import { interviewRequest } from '#lib/agents/interview.ts'
 import { updateAnswer, updateReview } from '#lib/agents/maintenance/review.ts'
 import type { Idea } from '#lib/agents/outcomes.ts'
+import { productReport, productReview } from '#lib/agents/productReview.ts'
 import { repositoryAction } from '#lib/agents/repositories.ts'
 import { planSchema } from '#lib/agents/resources.ts'
 import { softwareCommand } from '#lib/agents/software/policy.ts'
@@ -371,6 +372,27 @@ export function createAgentRoutes(
     const report = await host.reviewUpdate(identity.folder ?? agentKey(identity.name), id.data, input?.data)
     if (!report) return c.json({ message: 'The update or question changed. Review the latest report.' }, 409)
     return c.json(updateReview.parse(report))
+  })
+  // Resolve a card on the current report. The browser cannot supply file names or arbitrary guest URLs.
+  app.get('/:key/assignments/photo', ownerOnly, async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    c.header('Cross-Origin-Resource-Policy', 'same-origin')
+    c.header('X-Content-Type-Options', 'nosniff')
+    const key = c.req.param('key')
+    const query = z
+      .strictObject({ id: Id, revision: z.string().regex(/^[a-f0-9]{64}$/), index: z.string().regex(/^\d{1,2}$/) })
+      .safeParse(c.req.query())
+    if (!host.workspace || key === selfKey || !query.success) return c.notFound()
+    const { id, revision, index } = query.data
+    const { selected } = await agentRequest(host, key, undefined, id)
+    if (selected?.id !== id) return c.notFound()
+    const report = productReport(selected)
+    if (report.revision !== revision) return c.notFound()
+    const product = productReview(report.text)?.[Number(index)]
+    if (!product?.photo) return c.notFound()
+    const bytes = await host.workspace.reportPhoto(key, product.folder, product.photo).catch(() => undefined)
+    if (!bytes) return c.notFound()
+    return c.body(bytes, 200, { 'Content-Type': 'image/jpeg' })
   })
   app.on(['GET', 'POST'], '/:key/assignments', async (c) => {
     c.header('Cache-Control', 'no-store')
