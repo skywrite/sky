@@ -672,7 +672,7 @@ The guest and owner keep private snapshots keyed by the content digest. The owne
 Repeated polling cannot reopen a settled request or move a decision to a new agent with the same name.
 The owner sends decisions back on the next successful exchange. A revision gets a fresh review.
 
-**Needs You → From Agents** shows the request even while the agent is offline.
+**Needs You → From Agents** and the agent's **Work** tab open the same request even while the agent is offline.
 Opening it reconstructs the text diff in a temporary bare repository and checks the current commit.
 The agent reports its own tests. Sky never runs the submitted code during this check.
 **Keep local** and **Mark incorporated** record the owner’s decision. Neither applies a patch or publishes anything.

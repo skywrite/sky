@@ -9,7 +9,7 @@ import './BrokerPanel.css'
 
 type WithoutRegistration<T> = T extends unknown ? Omit<T, 'registration'> : never
 type Send = (command: WithoutRegistration<OwnerCommand>) => Promise<boolean>
-type Props = { agent: AgentSummary; view: 'Work' | 'Activity'; navigate: (to: string) => void }
+type Props = { agent: AgentSummary; view: 'Work' | 'Activity'; navigate: (to: string) => void; onReviewed?: () => void }
 
 const clock = new Intl.DateTimeFormat('sv-SE', {
   year: 'numeric',
@@ -25,11 +25,11 @@ export function BrokerPanel(props: Props) {
   return props.view === 'Activity' ? (
     <AgentActivity agent={props.agent} navigate={props.navigate} />
   ) : (
-    <BrokerApprovals agent={props.agent} />
+    <BrokerApprovals agent={props.agent} onReviewed={props.onReviewed} />
   )
 }
 
-function BrokerApprovals({ agent }: { agent: AgentSummary }) {
+function BrokerApprovals({ agent, onReviewed }: Pick<Props, 'agent' | 'onReviewed'>) {
   const path = '/' + agent.key + '/broker'
   const [report, set] = useState<Report>()
   const [busy, saving] = useState(false)
@@ -71,6 +71,7 @@ function BrokerApprovals({ agent }: { agent: AgentSummary }) {
         body: JSON.stringify({ ...command, registration: agent.registration }),
       })
       set(next)
+      onReviewed?.()
       notify(
         command.action === 'review'
           ? command.approve
@@ -91,6 +92,7 @@ function BrokerApprovals({ agent }: { agent: AgentSummary }) {
 
   return (
     <section className="sky-agent-info sky-broker" aria-label="Pending Approvals">
+      {!!report?.pending.length && <h2>Pending Approvals</h2>}
       {(error || problem) && <p role="alert">{error || problem}</p>}
       {notice && <p role="status">{notice}</p>}
       {!report && !problem && <p>Loading pending approvals…</p>}

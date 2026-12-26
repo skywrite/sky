@@ -23,7 +23,7 @@ const inView = () => document.visibilityState === 'visible'
  * What needs the owner, for the sidebar's count and for the page. Asked only while the tab is in view.
  * `look` is for the page itself: Sky goes through the conversations again when that was a while ago.
  */
-export function useNeedsYou(enabled: boolean, look: boolean): NeedsYou {
+export function useNeedsYou(enabled: boolean, look: boolean, onAgents = false): NeedsYou {
   const [report, setReport] = useState<NeedsYouReport | null>(null)
   const [unread, setUnread] = useState(false)
   // An answer that set out before a change must not replace what the change led to.
@@ -61,12 +61,12 @@ export function useNeedsYou(enabled: boolean, look: boolean): NeedsYou {
     }
     refresh()
     document.addEventListener('visibilitychange', refresh)
-    const timer = setInterval(refresh, EVERY_MS)
+    const timer = setInterval(refresh, onAgents ? 15_000 : EVERY_MS)
     return () => {
       document.removeEventListener('visibilitychange', refresh)
       clearInterval(timer)
     }
-  }, [enabled, look, load])
+  }, [enabled, look, onAgents, load])
   const soon = enabled && Boolean(report?.reading || report?.looking)
   useEffect(() => {
     if (!soon) return

@@ -1,6 +1,6 @@
 ---
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-26
 ---
 
 # Needs You
@@ -10,8 +10,12 @@ This folder gathers the rows; `web/client/needsYou/` is the page.
 Its count sits under Today in the sidebar, and in the sheet behind the day's date on a phone.
 [Waiting On](../../../../lib/waitingOn/docs/README.md) is its counterpart: what others owe the owner.
 
-**From Agents** gathers agent requests, including [code reviews](../../../../lib/agents/docs/README.md#requesting-an-owner-review).
-Urgent requests appear once in the first group. Each keeps its usual action and the source owns its resolution.
+Agent requests stay visible above the folded list.
+**Waiting on You** comes first for work blocked on the owner, followed by urgent items.
+**From Agents** holds the remaining requests, including [code reviews](../../../../lib/agents/docs/README.md#requesting-an-owner-review)
+and questions the agent can keep working through.
+Each request appears once.
+An agent's **Work** tab uses the same report, scoped to that agent, so a decision made in either place settles the same request.
 
 ## Nothing is kept twice
 

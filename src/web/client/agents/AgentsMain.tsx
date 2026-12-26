@@ -7,8 +7,11 @@ import type { Selection } from '../../../service/handler/collections/types.ts'
 import { request as collectionRequest } from '../collections/api.ts'
 import { EmbeddedAgentMoney } from '../money/EmbeddedAgentMoney.tsx'
 import { useHideAmounts } from '../money/request.ts'
+import { requestsFor } from '../needsYou/agentRequests.ts'
+import type { NeedsYou } from '../needsYou/useNeedsYou.ts'
 import { inPlace } from '../shell/inPlace.ts'
 import { AgentPortrait } from './AgentPortrait.tsx'
+import { AgentRequests } from './AgentRequests.tsx'
 import { Assignments } from './Assignments.tsx'
 import { clearDraft } from './builder/draft.ts'
 import { SetupHistory } from './builder/SetupHistory.tsx'
@@ -66,6 +69,8 @@ const viewOf: Record<AgentTab, 'Chat' | 'Work' | 'Heartbeat' | 'Activity' | 'Mon
 
 function AgentPage({
   agent: a,
+  needsYou,
+  search,
   tab,
   selected,
   section,
@@ -77,6 +82,8 @@ function AgentPage({
   navigate,
 }: {
   agent: AgentSummary
+  needsYou: NeedsYou
+  search: string
   tab: AgentTab
   selected: string | null
   section: AgentSettingsSection | null
@@ -85,7 +92,7 @@ function AgentPage({
   remove: (agent: AgentSummary) => void
   busy: boolean
   available: boolean
-  navigate: (path: string) => void
+  navigate: (path: string, replace?: boolean) => void
 }) {
   const [confirm, setConfirm] = useState<{ opened: boolean; action: 'stop' | 'restart'; revision?: number }>({
     opened: false,
@@ -99,6 +106,7 @@ function AgentPage({
   const changed = restart && confirm.revision !== a.revision
   const url = 'http://127.0.0.1:' + a.port + '/'
   const view = viewOf[tab]
+  const requests = requestsFor(a, needsYou.report?.items ?? [])
   const [hideAmounts] = useHideAmounts()
   useEffect(() => {
     if (view === 'Money') document.title = ['sky', 'Money', a.name, 'Agents'].join(' · ')
@@ -180,7 +188,18 @@ function AgentPage({
         selected={selected}
         navigate={navigate}
         notebook={hostBrowser ? url : undefined}
-      />
+        requestCount={needsYou.report ? requests.length : undefined}
+        onRequestsChanged={needsYou.reload}
+      >
+        <AgentRequests
+          agent={a}
+          needsYou={needsYou}
+          requests={requests}
+          search={search}
+          workList={view === 'Work' && !selected}
+          navigate={navigate}
+        />
+      </Assignments>
       {view !== 'Settings' && view !== 'Money' && !ready && a.maintenance?.length ? (
         <Maintenance agent={a} ready={ready} navigate={navigate} notebook={hostBrowser && ready ? url : undefined} />
       ) : null}
@@ -260,11 +279,13 @@ function AgentPage({
 
 export function AgentsMain({
   route,
+  needsYou,
   search,
   navigate,
   handoff,
 }: {
   route: AgentRoute
+  needsYou: NeedsYou
   search: string
   navigate: (path: string, replace?: boolean) => void
   handoff: Handoff
@@ -414,6 +435,8 @@ export function AgentsMain({
                 <AgentPage
                   key={agent.registration}
                   agent={agent}
+                  needsYou={needsYou}
+                  search={search}
                   tab={route.tab}
                   selected={route.assignment}
                   section={route.section}
@@ -436,6 +459,7 @@ export function AgentsMain({
                 {report.agents.length ? (
                   report.agents.map((a) => {
                     const href = agentHref(a.key)
+                    const count = requestsFor(a, needsYou.report?.items ?? []).length
                     return (
                       <a
                         key={a.key}
@@ -447,6 +471,11 @@ export function AgentsMain({
                         <span>
                           <strong>{a.name}</strong>
                           <small>{a.role}</small>
+                          {count > 0 && (
+                            <span className="sky-agent-request-count">
+                              {count === 1 ? '1 request' : count + ' requests'}
+                            </span>
+                          )}
                         </span>
                         <State agent={a} />
                         <span aria-hidden="true">›</span>

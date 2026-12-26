@@ -1,5 +1,5 @@
 import { Button, Textarea } from '@mantine/core'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AgentChat,
   AgentMessage,
@@ -391,6 +391,9 @@ function Review({
 
 interface Props {
   agent: AgentSummary
+  children?: ReactNode
+  requestCount?: number
+  onRequestsChanged?: () => void
   ready: boolean
   navigate: (path: string) => void
   notebook?: string
@@ -406,7 +409,17 @@ function latest(current: AgentChat | undefined, page: AgentChat): AgentChat {
   return { ...page, before: current.before, turns: [...current.turns.slice(0, overlap), ...page.turns] }
 }
 
-export function Assignments({ agent, ready, navigate, notebook, view, selected }: Props) {
+export function Assignments({
+  agent,
+  ready,
+  navigate,
+  notebook,
+  view,
+  selected,
+  children,
+  requestCount,
+  onRequestsChanged,
+}: Props) {
   const [report, setReport] = useState<AssignmentReport>()
   const [chat, setChat] = useState<AgentChat>()
   const [loadError, setLoadError] = useState('')
@@ -512,6 +525,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
         )
       }
       setLoadError('')
+      onRequestsChanged?.()
       return true
     } catch (e) {
       setError(e instanceof Error ? e.message : 'The agent did not confirm your request.')
@@ -552,9 +566,10 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
       compact={compact}
     />
   )
-  const attention = (view === 'Chat' ? chat : report)?.items.filter((item) =>
-    ['review', 'waiting', 'failed'].includes(item.status),
-  ).length
+  const attention =
+    requestCount ??
+    (view === 'Chat' ? chat : report)?.items.filter((item) => ['review', 'waiting', 'failed'].includes(item.status))
+      .length
   const lastPicture = chat?.turns.findLast((turn) => turn.image?.status === 'ready')
   const image = lastPicture?.image
     ? { requestId: lastPicture.requestId, title: lastPicture.image.title }
@@ -762,7 +777,11 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
               onClick={(event) => inPlace(event, () => navigate(href))}
             >
               {tab}
-              {tab === 'Work' && attention ? <span title="Need your attention"> · {attention}</span> : null}
+              {tab === 'Work' && attention ? (
+                <span className="sky-agent-request-count" title="Requests for you">
+                  {attention}
+                </span>
+              ) : null}
             </a>
           )
         })}
@@ -775,8 +794,15 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
           </ImagePreview>
         )}
       </nav>
+      {children}
       {(view === 'Work' || view === 'Activity') && !selected && (
-        <BrokerPanel key={agent.registration + view} agent={agent} view={view} navigate={navigate} />
+        <BrokerPanel
+          key={agent.registration + view}
+          agent={agent}
+          view={view}
+          navigate={navigate}
+          onReviewed={onRequestsChanged}
+        />
       )}
       {content}
     </>

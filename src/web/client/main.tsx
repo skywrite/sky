@@ -54,6 +54,7 @@ import { MomentMain } from './moments/MomentMain.tsx'
 import { momentRouteOf } from './moments/routes.ts'
 import { MoneyMain } from './money/MoneyMain.tsx'
 import { moneyRouteOf } from './money/routes.ts'
+import { isAgentRequest } from './needsYou/agentRequests.ts'
 import { NeedsYouMain } from './needsYou/NeedsYouMain.tsx'
 import { needsYouRouteOf } from './needsYou/routes.ts'
 import { SidebarNeedsYou } from './needsYou/SidebarNeedsYou.tsx'
@@ -565,8 +566,10 @@ function Canvas() {
     (showDateNav && !isWeek && activeDayYmd === day?.today.ymd)
   const tomorrowYmd = day ? new PlainDate(day.today.ymd).addDays(1).ymd : null
   const tomorrowActive = showDateNav && !isWeek && tomorrowYmd !== null && activeDayYmd === tomorrowYmd
-  // The sidebar counts what needs the owner on every page. A phone shows it only on the page and in its sheet.
-  const needsYou = useNeedsYou(!agent && (!narrow || isNeedsYou || daysOpen), isNeedsYou)
+  // The sidebar, agent pages and phone sheet share one report.
+  const needsYou = useNeedsYou(!agent && (!narrow || isNeedsYou || isAgents || daysOpen), isNeedsYou, isAgents)
+  const agentRequests = needsYou.report?.items.filter(isAgentRequest).length ?? 0
+  const pendingRequests = agentRequests === 1 ? '1 pending request' : agentRequests + ' pending requests'
   const waitingOn = useWaitingOn(!agent && (!narrow || isWaitingOn || daysOpen), isWaitingOn)
   const needsYouRow = !agent && (
     <SidebarNeedsYou needsYou={needsYou} active={isNeedsYou} navigate={navigate}>
@@ -870,10 +873,16 @@ function Canvas() {
                   className="sky-thread sky-side-primary"
                   data-active={isAgents}
                   aria-current={isAgents ? 'page' : undefined}
+                  aria-description={agentRequests ? pendingRequests : undefined}
                   onClick={() => navigate('/agents')}
                 >
                   <SidebarIcon name="agents" />
                   <span>Agents</span>
+                  {agentRequests > 0 && (
+                    <span className="sky-agent-request-count" aria-hidden="true" title={pendingRequests}>
+                      {agentRequests}
+                    </span>
+                  )}
                 </button>
               )}
             </>
@@ -985,6 +994,7 @@ function Canvas() {
           !agent && (
             <AgentsMain
               route={agentRoute}
+              needsYou={needsYou}
               search={search}
               navigate={navigate}
               handoff={(to, request) =>

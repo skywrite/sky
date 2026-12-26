@@ -13,6 +13,7 @@ import { assert, test } from '#test'
 import { involvementPeer } from './agents/bridge.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
+import type { Need, NeedsYouReport } from './needsYou/types.ts'
 
 const where = { terminal: 'herdr', harness: 'codex', space: 's2' }
 const source = 'src/start.ts'
@@ -270,6 +271,137 @@ test('A guest proposes a change, an offline review opens only on the owner’s a
     { [source]: 'export const ready = false\n' },
   )
 })
+
+test(
+  {
+    name: 'Agent requests stay above the fold and an offline agent’s Work opens the same private diff',
+    timeout: 60000,
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+  },
+  async () => {
+    await fixture(
+      async ({ install, base }) => {
+        const { app, close, commands, owner, agent } = await setup(install.code, install.home, base)
+        const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+        let browser
+        try {
+          const address = server.address()
+          if (!address || typeof address === 'string') throw new Error('No HTTP address')
+          const origin = 'http://127.0.0.1:' + address.port
+          browser = await launchSharedBrowser()
+          const page = await browser.newPage({ viewport: { width: 1280, height: 940 } })
+          page.setDefaultTimeout(10000)
+          const report: NeedsYouReport = await (await app.request(origin + '/needs-you/_api/report')).json()
+          const item = (id: string, text: string): Need => ({
+            id,
+            type: 'page',
+            kind: 'review',
+            version: '1',
+            via: 'Outbox',
+            href: '/',
+            urgent: false,
+            line: { text, names: [] },
+          })
+          const standIn = { agent: 'raven', registration: 'other', via: 'agents' }
+          const busy = {
+            ...report,
+            items: [
+              ...Array.from({ length: 30 }, (_, i) => item('draft-' + i, 'Check draft ' + i)),
+              { ...item('urgent', 'Confirm the delivery date.'), urgent: true },
+              { ...item('blocked', 'Raven needs your approval to continue.'), ...standIn, blocked: true },
+              ...report.items,
+              {
+                ...item('question', 'Raven asks about the catalog. Which size should I compare?'),
+                ...standIn,
+                action: 'Answer',
+              },
+            ],
+          }
+          await page.route('**/needs-you/_api/report*', (route) => route.fulfill({ json: busy }))
+          await page.goto(origin + '/needs-you')
+          const proposal = page.locator('.sky-ny-item').filter({ hasText: brief.title })
+          await proposal.getByRole('button', { name: 'Review' }).waitFor()
+          await maybeScreenshot(page, 'agent-requests-needs-you.png', { animations: 'disabled' })
+          assert({
+            given: 'one urgent item, a blocked request, an optional question, a code review and many drafts',
+            should: 'show each agent request once without opening the folded list or starting a review',
+            actual: [
+              await page
+                .locator('.sky-ny-group:visible > .sky-ny-ghead')
+                .evaluateAll((rows) => rows.map((row) => row.firstChild?.textContent)),
+              await proposal.count(),
+              await page.getByText(/Which size should I compare/).isVisible(),
+              await page.getByRole('button', { name: '30 more can wait.' }).getAttribute('aria-expanded'),
+              await page.getByRole('button', { name: 'Agents', exact: true }).getAttribute('aria-description'),
+              commands.length,
+            ],
+            expected: [['Waiting on You', 'Can’t Wait', 'From Agents'], 1, true, 'false', '3 pending requests', 0],
+          })
+          await page.unroute('**/needs-you/_api/report*')
+          await page.goto(origin + '/agents')
+          await page.getByRole('link', { name: /Atlas.*1 request/ }).click()
+          const requests = page.getByRole('region', { name: 'Needs You', exact: true })
+          await requests.getByText(brief.title, { exact: false }).waitFor()
+          await page.getByRole('link', { name: 'Work', exact: true }).click()
+          await page.waitForFunction(() => document.title === 'sky · Work · Atlas · Agents')
+          await maybeScreenshot(page, 'agent-requests-work.png', { animations: 'disabled' })
+          const review = requests.getByRole('button', { name: 'Review', exact: true })
+          await review.click()
+          await page.getByText(brief.problem).waitFor()
+          await page.locator('.sky-review-patch summary').click()
+          await page.getByLabel('Proposed changes').filter({ hasText: 'ready = true' }).waitFor()
+          const title = await page.title()
+          const path = new URL(page.url()).pathname
+          await page.goBack()
+          await page.waitForFunction(() => document.title === 'sky · Work · Atlas · Agents')
+          await page.goForward()
+          await page.getByText(brief.problem).waitFor()
+          await page.reload()
+          await page.getByText(brief.problem).waitFor()
+          await page.keyboard.press('Escape')
+          await page.waitForFunction(() => document.title === 'sky · Work · Atlas · Agents')
+          await page.setViewportSize({ width: 390, height: 844 })
+          await review.waitFor()
+          await maybeScreenshot(page, 'agent-requests-phone.png', { animations: 'disabled' })
+          assert({
+            given: 'the proposal opened on an offline agent, including history, direct load and closing on a phone',
+            should:
+              'show its diff in place, preserve the title and leave the request pending without launching a harness',
+            actual: [
+              path,
+              title.includes(brief.title),
+              await requests.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+              (await owner.pending(agent)).length,
+              commands.length,
+            ],
+            expected: ['/agents/atlas/work', true, true, 1, 0],
+          })
+          await review.click()
+          await page.getByRole('button', { name: 'Keep local', exact: true }).click()
+          await requests.waitFor({ state: 'hidden' })
+          await page.waitForFunction(() => document.title === 'sky · Work · Atlas · Agents')
+          const updated: NeedsYouReport = await (await app.request(origin + '/needs-you/_api/report')).json()
+          assert({
+            given: 'a decision made directly on the agent’s Work tab',
+            should: 'clear the request from Work and Needs You together without launching a harness',
+            actual: [
+              await page.locator('.sky-agent-tabs .sky-agent-request-count').count(),
+              updated.items.some((row) => row.type === 'code-review'),
+              (await owner.pending(agent)).length,
+              commands.length,
+            ],
+            expected: [0, false, 0, 0],
+          })
+        } finally {
+          await browser?.close()
+          await new Promise<void>((resolve) => server.close(() => resolve()))
+          await close()
+        }
+      },
+      { [source]: 'export const ready = false\n' },
+    )
+  },
+)
 
 test(
   {
