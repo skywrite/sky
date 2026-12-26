@@ -224,7 +224,10 @@ Pausing Heartbeat leaves existing assignments running. Pausing Projects leaves n
 **Run now** runs one check even while paused, preserving the schedule and its history.
 
 Heartbeat runs every five minutes by default. An interval checks standing duties at the start of a notebook day
-and skips the model on idle checks. After starting work for an autonomous agent, it looks for the next duty on
+and when a saved standing duty comes due. Hourly instructions also work without a planner-supplied due time.
+**Watch linked folders** polls one metadata digest across readable links that include future files.
+A change wakes the planner within the existing limits. A quoted duty still supplies the authority for new work.
+Heartbeat skips the model on idle checks. After starting work for an autonomous agent, it looks for the next duty on
 the next check until nothing else is due. If you schedule specific times, each firing reviews duties due then.
 Heartbeat considers up to six changed document excerpts and sixteen open notebook items per check.
 It reads the agent’s own Day lists and standing commitments, skipping completed items and project links.

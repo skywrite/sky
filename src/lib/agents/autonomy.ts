@@ -15,13 +15,14 @@ import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.t
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { requestBroker } from './broker/client.ts'
 import { changedDocuments, digest, type SharedSource } from './collectionSources.ts'
 import { readHeartbeat, type Heartbeat } from './heartbeat.ts'
 import { openProjects, planningNotes } from './initiativeNotebook.ts'
 import { operationalIssues, type OperationalIssue } from './maintenance/health.ts'
-import { assignmentLimits } from './managedGuest.ts'
+import { assignmentLimits, workPolicy } from './managedGuest.ts'
 import { terminalGuest } from './terminal/mod.ts'
-import { assignmentPolicy, checkApproach, waitForGoAhead, waitForRequest } from './types.ts'
+import { checkApproach, waitForGoAhead, waitForRequest } from './types.ts'
 
 const Checkpoint = z.object({
   scope: digest,
@@ -29,6 +30,9 @@ const Checkpoint = z.object({
   checks: z.number().int(),
   starts: z.number().int(),
   reviewedDuties: z.boolean(),
+  nextDuty: z.string().optional(),
+  occasion: z.string().optional(),
+  folderVersion: digest.optional(),
   projects: digest.optional(),
   seen: z.record(z.string(), digest),
   summary: z.string(),
@@ -43,9 +47,18 @@ type Checkpoint = z.infer<typeof Checkpoint>
 const reviewFile = (dir: string) => path.join(dir, 'initiative.json')
 const assignmentLock = (dir: string) => path.join(dir, 'assignments.lock')
 const budgets = (profile: string, store: WorkstreamStore) =>
-  assignmentLimits(assignmentPolicy(profile).autonomous, store.agentConfigFile)
-const scopeOf = (agent: AgentIdentity, profile: string, heartbeat: Heartbeat) =>
-  hash(JSON.stringify([agent.name, agent.role, profile, heartbeat.name, heartbeat.brief]))
+  assignmentLimits(workPolicy(profile, store.agentConfigFile).autonomous, store.agentConfigFile)
+const scopeOf = (agent: AgentIdentity, profile: string, heartbeat: Heartbeat, store: WorkstreamStore) =>
+  hash(
+    JSON.stringify([
+      agent.name,
+      agent.role,
+      profile,
+      heartbeat.name,
+      heartbeat.brief,
+      workPolicy(profile, store.agentConfigFile),
+    ]),
+  )
 const atLimit = (review: Checkpoint, profile: string, store: WorkstreamStore) => {
   const { checksPerDay, startsPerDay } = budgets(profile, store)
   return review.checks >= checksPerDay || review.starts >= startsPerDay
@@ -74,9 +87,9 @@ export async function initiativeStatus(
   if (job.status !== 'active') return job.status === 'paused' ? paused : expired
   const profile = await agentProfile(store).catch(() => undefined)
   if (!profile) return 'Add a role and responsibilities in the agent’s Settings → About Me.'
-  if (profile.includes(waitForRequest) || job.brief.includes(waitForRequest)) return waiting
+  if (!workPolicy(profile, store.agentConfigFile).initiative || job.brief.includes(waitForRequest)) return waiting
   const review = await checkpoint(store.stateDir)
-  if (review?.scope !== scopeOf(agent, profile, job))
+  if (review?.scope !== scopeOf(agent, profile, job, store))
     return empty ? 'Heartbeat will check the agent’s responsibilities on its next run.' : undefined
   if (atLimit(review, profile, store) && review.day === store.today() && !review.pending && !review.pendingHealth)
     return limitReached
@@ -91,6 +104,7 @@ type InitiativeHost = AssignmentHost & {
   heartbeat: () => Promise<Heartbeat | undefined>
   invocation?: AutomationInvocation
   changes: (seen: Record<string, string>) => Promise<SharedSource[]>
+  folderVersion?: () => Promise<string | undefined>
   notes?: () => Promise<SharedSource[]>
   issues?: () => Promise<OperationalIssue[] | undefined>
   plan?: typeof planInitiative
@@ -140,6 +154,9 @@ function beginReview(
     seen,
     revisit,
     reviewedDuties: sameScope && sameDay && saved.reviewedDuties,
+    nextDuty: sameScope ? saved.nextDuty : undefined,
+    occasion: sameScope ? saved.occasion : undefined,
+    folderVersion: sameScope ? saved.folderVersion : undefined,
     projects: sameScope ? saved.projects : undefined,
     pending: sameScope ? saved.pending : undefined,
     pendingHealth: sameScope ? saved.pendingHealth : undefined,
@@ -159,8 +176,10 @@ type ReviewInput = {
   save: () => Promise<void>
 }
 
-const needsApproval = (profile: string, heartbeat: string) =>
-  [profile, heartbeat].some((text) => text.includes(waitForGoAhead) || text.includes(checkApproach))
+const needsApproval = (profile: string, heartbeat: string, store: WorkstreamStore) =>
+  workPolicy(profile, store.agentConfigFile).checkFirst ||
+  heartbeat.includes(waitForGoAhead) ||
+  heartbeat.includes(checkApproach)
 
 async function unassignedIncident(store: WorkstreamStore, issues: OperationalIssue[]) {
   for (const issue of issues) {
@@ -219,7 +238,7 @@ async function investigate(
       '\n\nDiagnose the recurring failure in this VM. If it persists, make a reversible repair as the guest user. ' +
       'Verify the original operation on retry. Report the cause, changes, evidence and how to undo the repair. ' +
       'If it has already recovered, confirm that without making changes.'
-    const askFirst = needsApproval(profile, heartbeat)
+    const askFirst = needsApproval(profile, heartbeat, host.store)
     if (!pending) review.starts++
     review.pendingHealth = { id: issue.id, message: reason }
     review.summary = 'Starting “' + title + '”.'
@@ -256,6 +275,12 @@ async function applyDecision(
   const { profile, heartbeat, documents, review, save } = input
   const { task, summary } = decision
   const { store } = host
+  if (!review.reviewedDuties) {
+    const next = decision.nextDuty && decision.nextDuty.on + ' ' + decision.nextDuty.at
+    const hourly = /\b(?:hourly|every (?:one |1 )?hour|each hour)\b/i.test(profile + '\n' + heartbeat)
+    const fallback = hourly ? new PlainDateTime(input.clock).addHours(1).normalize().toString() : undefined
+    review.nextDuty = next && next > input.clock && (!fallback || next < fallback) ? next : fallback
+  }
   if (!task) {
     for (const doc of documents) {
       review.seen[doc.id] = doc.version
@@ -281,11 +306,16 @@ async function applyDecision(
     throw new WorkstreamError('The proposed task did not match its source. No new assignment was started.')
 
   // Source identity survives an edit. A repeated proposal cannot reopen canceled or revoked work.
-  const requestId = 'initiative:' + hash(source?.id ?? normalize(task.title))
+  const repeat =
+    !source && review.occasion && /\b(?:hourly|every|each|recurring|daily|monitor|watch|new files)\b/i.test(task.quote)
+  const requestId = 'initiative:' + hash(source?.id ?? normalize(task.title) + (repeat ? '|' + review.occasion : ''))
   const operation = assignmentPrefix + requestId
   const prior = records.find((work) => work.creationOperationId === operation)
   const duplicate = records.some(
-    (work) => work.creationOperationId !== operation && normalize(work.title) === normalize(task.title),
+    (work) =>
+      work.creationOperationId !== operation &&
+      normalize(work.title) === normalize(task.title) &&
+      (!repeat || work.state !== 'completed'),
   )
   // Leave the rest of the batch available for the next pass.
   review.reviewedDuties = true
@@ -315,7 +345,7 @@ async function applyDecision(
   review.summary = 'Starting “' + task.title + '”.'
   review.pending = { decision, version: source?.version }
   await save()
-  const askFirst = task.askFirst || needsApproval(profile, heartbeat)
+  const askFirst = task.askFirst || needsApproval(profile, heartbeat, host.store)
   const result = await acceptAssignment(
     { ...host, now: () => review.checkedAt },
     { requestId, title: task.title, brief, ...(task.due && task.quote.includes(task.due) && { due: task.due }) },
@@ -330,7 +360,7 @@ async function applyDecision(
   )
   if (source) review.seen[source.id] = source.version
   // Another duty may be due at the same time. Recheck on the next tick until planning goes quiet.
-  if (assignmentPolicy(profile).autonomous) review.reviewedDuties = false
+  if (workPolicy(profile, store.agentConfigFile).autonomous) review.reviewedDuties = false
   review.summary = (askFirst ? 'Proposed “' : 'Queued “') + task.title + '”. ' + summary
   return result.id
 }
@@ -345,10 +375,11 @@ async function reviewInitiative(
   const dir = store.stateDir
   const today = store.today()
   const profile = await agentProfile(store)
-  if (profile.includes(waitForRequest) || job.brief.includes(waitForRequest)) return quiet(waiting)
+  if (!workPolicy(profile, store.agentConfigFile).initiative || job.brief.includes(waitForRequest))
+    return quiet(waiting)
   if (job.brief.length > 8000)
     throw new WorkstreamError('Shorten the instructions in Heartbeat to 8,000 characters or fewer.')
-  const scope = scopeOf(agent, profile, job)
+  const scope = scopeOf(agent, profile, job, store)
   const saved = await checkpoint(dir)
   const { invocation } = host
   const clock = invocation?.now.toString() ?? now
@@ -359,6 +390,7 @@ async function reviewInitiative(
     return (
       identity?.name === agent.name &&
       identity.role === agent.role &&
+      scopeOf(identity, profile, job, store) === scope &&
       (await host.heartbeat())?.revision === job.revision
     )
   }
@@ -374,6 +406,20 @@ async function reviewInitiative(
       ? { now: invocation.now.toString(), timeZone: job.timeZone, target: invocation.target }
       : undefined
   if (invocation?.manual || schedule) review.reviewedDuties = false
+  if (!review.pending && (schedule || (review.nextDuty && review.nextDuty <= clock))) {
+    review.reviewedDuties = false
+    review.occasion = clock
+  }
+  let foldersChanged = false
+  if (!review.pending && workPolicy(profile, store.agentConfigFile).monitorFolders) {
+    const observed = await host.folderVersion?.().catch(() => undefined)
+    if (observed && observed !== review.folderVersion) {
+      foldersChanged = true
+      review.folderVersion = observed
+      review.reviewedDuties = false
+      review.occasion = clock + '-' + observed
+    }
+  }
   const recordsBefore = await store.list()
   const projects = openProjects(recordsBefore)
   const version = hash(JSON.stringify(projects))
@@ -425,6 +471,8 @@ async function reviewInitiative(
           clock,
           sharedDocuments,
           reviewDuties: !review.reviewedDuties,
+          foldersChanged,
+          workPolicy: workPolicy(profile, store.agentConfigFile),
         },
         AbortSignal.timeout(60_000),
       )
@@ -506,6 +554,11 @@ export function runHeartbeat(
           : undefined,
       invocation,
       changes: (seen) => changedDocuments(config.DIR_BASE, config.DIR_STATE, seen),
+      folderVersion: async () => {
+        if (!terminalGuest()) return
+        const result = await requestBroker({ op: 'folders', changes: true }, AbortSignal.timeout(15000))
+        return result.ok ? digest.safeParse(result.folderVersion).data : undefined
+      },
       notes: () => planningNotes(store, config.DIR_TIME, store.today()),
       setup: () => setupWorkstreams(config.DIR_AUTOMATIONS, store.stateDir, store.today()),
       planDay: (id, activityId, day, revision) =>

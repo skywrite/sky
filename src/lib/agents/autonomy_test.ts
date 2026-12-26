@@ -23,6 +23,7 @@ import { assert, test } from '#test'
 import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { blank, build } from '../../web/client/agents/builder/brief.ts'
 import { runHeartbeat } from './autonomy.ts'
+import * as brokerClient from './broker/client.ts'
 import { receivedIndex } from './collectionSources.ts'
 import { agentHeartbeatSetup, readHeartbeat } from './heartbeat.ts'
 import { createAgentsHost } from './host.ts'
@@ -1374,5 +1375,58 @@ test('An autonomous role permits broker tools for a standing duty, never for ins
       plan.mockRestore()
       await f.close()
     }
+  }
+})
+
+test('Heartbeat checks explicit hourly duties and changes to monitored folders without planning on idle ticks', async () => {
+  const f = await fixture()
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const poll = spyOn(brokerClient, 'requestBroker').mockResolvedValue({
+    ok: true,
+    message: 'Ready',
+    folderVersion: 'a'.repeat(64),
+  })
+  try {
+    await writeFile(f.profile, 'Review new files hourly.')
+    await writeFile(
+      f.identity,
+      JSON.stringify({
+        agent: {
+          name: 'Atlas',
+          role: 'Catalog',
+          workPolicy: {
+            version: 1,
+            autonomous: true,
+            initiative: true,
+            checkFirst: false,
+            autoComplete: true,
+            automaticCheckout: false,
+            monitorFolders: true,
+          },
+        },
+      }),
+    )
+    await f.scan('08:00')
+    await f.scan('08:05')
+    await f.scan('09:00')
+    poll.mockResolvedValue({ ok: true, message: 'Ready', folderVersion: 'b'.repeat(64) })
+    await f.scan('09:05')
+    await f.scan('09:10')
+    assert({
+      given: 'an unchanged tick, a due duty, a folder change and another unchanged tick',
+      should: 'plan only when the clock or inventory changes',
+      actual: plan.mock.calls.map(([input]) => [input.clock, input.foldersChanged]),
+      expected: [
+        [day + ' 08:00', true],
+        [day + ' 09:00', false],
+        [day + ' 09:05', true],
+      ],
+    })
+  } finally {
+    poll.mockRestore()
+    guest.mockRestore()
+    plan.mockRestore()
+    await f.close()
   }
 })

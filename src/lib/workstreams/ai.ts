@@ -236,6 +236,9 @@ export const replyToOwner = (
 }
 
 export const Initiative = z.strictObject({
+  nextDuty: z
+    .strictObject({ on: WorkstreamSchema.shape.due.unwrap(), at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) })
+    .optional(),
   summary: z.string().trim().min(1).max(600),
   revisit: z
     .array(
