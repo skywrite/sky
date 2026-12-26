@@ -11,7 +11,7 @@ import { parsePromptFile } from './parse.ts'
 
 export interface PromptRoots {
   sourceDir: string
-  overrideDir: string
+  overrideDir?: string | null
 }
 export class PromptError extends Error {
   constructor(
@@ -116,9 +116,13 @@ function validate(content: string) {
 export class PromptCatalog {
   private readonly writes = new Map<string, Promise<unknown>>()
   constructor(readonly roots: PromptRoots) {}
+  private writableOverrideDir(): string {
+    if (!this.roots.overrideDir) throw new PromptError('Prompt overrides are disabled.', 403)
+    return this.roots.overrideDir
+  }
   async read(id: string): Promise<{ content: string; version: string; customized: boolean; custom: boolean }> {
     const source = await textOrNull(await safePath(this.roots.sourceDir, id))
-    const override = await textOrNull(await safePath(this.roots.overrideDir, id))
+    const override = this.roots.overrideDir ? await textOrNull(await safePath(this.roots.overrideDir, id)) : null
     if (source === null && (override === null || !id.startsWith('custom/')))
       throw new PromptError('Prompt not found.', 404)
     const content = override ?? source!
@@ -134,7 +138,7 @@ export class PromptCatalog {
     const ids = [
       ...new Set([
         ...(await files(this.roots.sourceDir, '.prompt.md')),
-        ...(await files(this.roots.overrideDir, '.prompt.md')),
+        ...(this.roots.overrideDir ? await files(this.roots.overrideDir, '.prompt.md') : []),
       ]),
     ]
     const entries: PromptEntry[] = []
@@ -284,13 +288,14 @@ export class PromptCatalog {
   }
   async save(id: string, content: string, version: string): Promise<PromptDocument> {
     return this.locked(id, async () => {
+      const overrideDir = this.writableOverrideDir()
       const before = await this.read(id)
       if (before.version !== version)
         throw new PromptError('This prompt changed since you opened it. Reload the saved version before saving.', 409)
       await this.expand(id, content)
-      const target = await safePath(this.roots.overrideDir, id)
+      const target = await safePath(overrideDir, id)
       await mkdir(path.dirname(target), { recursive: true })
-      await safePath(this.roots.overrideDir, id)
+      await safePath(overrideDir, id)
       const temporary = `${target}.${randomUUID()}.tmp`
       try {
         await writeFile(temporary, content, { flag: 'wx', mode: 0o600 })
@@ -303,11 +308,12 @@ export class PromptCatalog {
   }
   async restore(id: string, version: string): Promise<PromptDocument> {
     return this.locked(id, async () => {
+      const overrideDir = this.writableOverrideDir()
       const current = await this.read(id)
       if (current.custom) throw new PromptError('This prompt has no built-in version.')
       if (current.version !== version)
         throw new PromptError('This prompt changed since you opened it. Reload before restoring.', 409)
-      if (current.customized) await unlink(await safePath(this.roots.overrideDir, id))
+      if (current.customized) await unlink(await safePath(overrideDir, id))
       return this.get(id)
     })
   }
@@ -316,9 +322,10 @@ export class PromptCatalog {
       throw new PromptError('Use a short name with lowercase letters, numbers, and dashes.')
     const id = `custom/${name}.prompt.md`
     return this.locked(id, async () => {
-      const target = await safePath(this.roots.overrideDir, id)
+      const overrideDir = this.writableOverrideDir()
+      const target = await safePath(overrideDir, id)
       await mkdir(path.dirname(target), { recursive: true })
-      await safePath(this.roots.overrideDir, id)
+      await safePath(overrideDir, id)
       const today = PlainDate.today().ymd
       try {
         await writeFile(

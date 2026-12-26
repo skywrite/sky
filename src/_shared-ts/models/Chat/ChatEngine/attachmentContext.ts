@@ -19,9 +19,17 @@ interface Attachment extends Position {
 
 // Small uploads and explicitly requested originals can stay side by side
 // while the model uses tools. Always reserve room for fresh files first.
-const IMAGE_REPLAY_BYTES = 4 * 1024 * 1024
+export const IMAGE_REPLAY_BYTES = 4 * 1024 * 1024
 // Allow a side-by-side comparison, even if the model asked for more pages in parallel.
 const PDF_PAGE_LIMIT = 2
+// Linked-folder photo reads happen sequentially across many steps in one turn; keep only
+// the latest pair inline so base64 previews cannot accumulate unbounded across steps.
+const LINKED_FOLDER_PREFIX = 'linked-folder:'
+const LINKED_FOLDER_IMAGE_LIMIT = 2
+
+function isLinkedFolderImage(source: string, file: LanguageModelV4FilePart) {
+  return source.startsWith(LINKED_FOLDER_PREFIX) && file.mediaType.startsWith('image/')
+}
 
 function pdfPage(file: LanguageModelV4FilePart) {
   const page = file.providerOptions?.sky?.pdfPage
@@ -134,7 +142,7 @@ function contentKey({ file, source }: Attachment): string {
   return `${file.mediaType}:${pdfPage(file) ?? ''}:${createHash('sha256').update(bytes).digest('hex')}`
 }
 
-function recentImages(files: Attachment[], pending: Set<string>, pages: number) {
+function recentImages(files: Attachment[], pending: Set<string>, pages: number, linked: number) {
   let room = IMAGE_REPLAY_BYTES
   const seen = new Set<string>()
   const keep = new Set<string>()
@@ -149,6 +157,10 @@ function recentImages(files: Attachment[], pending: Set<string>, pages: number) 
     if (item.earlier && pdfPage(item.file)) {
       if (!pages) continue
       pages--
+    }
+    if (item.earlier && isLinkedFolderImage(item.source, item.file)) {
+      if (!linked) continue
+      linked--
     }
     seen.add(hash)
     room -= item.bytes
@@ -174,10 +186,14 @@ export class AttachmentContext {
     const pending = new Set(this.state.deferredAttachments)
     const files = attachments(prompt)
     let pageSlots = PDF_PAGE_LIMIT
-    for (const { file, key, earlier, rejected } of files) {
+    let linkedSlots = LINKED_FOLDER_IMAGE_LIMIT
+    for (const { file, key, source, earlier, rejected } of files) {
       if (rejected) pending.add(key)
       else if (!earlier && !pending.has(key) && pdfPage(file)) {
         if (pageSlots) pageSlots--
+        else pending.add(key)
+      } else if (!earlier && !pending.has(key) && isLinkedFolderImage(source, file)) {
+        if (linkedSlots) linkedSlots--
         else pending.add(key)
       }
     }
@@ -196,7 +212,7 @@ export class AttachmentContext {
       if (reread) pending.delete(file.key)
     }
     if (pending.size || this.state.deferredAttachments) this.state.deferredAttachments = [...pending]
-    const keep = this.replayImages ? recentImages(files, pending, pageSlots) : new Set<string>()
+    const keep = this.replayImages ? recentImages(files, pending, pageSlots, linkedSlots) : new Set<string>()
     let referenced = 0
     const deferredFilenames: string[] = []
     const prepared = mapFiles(prompt, (file, key, header, { earlier }) => {
@@ -213,6 +229,17 @@ export class AttachmentContext {
           text: deferred
             ? `[PDF page ${page} image deferred to fit the request. This is not evidence of inspection. Use read_file ${input} with a focused question. If needed, retry originals=true separately.]`
             : `[Earlier PDF page ${page} image omitted. Keep recorded findings. To recheck, use read_file ${input} with a question or originals=true.]`,
+        }
+      }
+      if (isLinkedFolderImage(source, file)) {
+        const deferred = pending.has(key)
+        if (deferred) deferredFilenames.push(basename(file.filename ?? source))
+        else referenced++
+        return {
+          type: 'text',
+          text: deferred
+            ? `[Linked-folder preview ${JSON.stringify(source)} deferred to fit the request. This image still needs inspection. Call folder.read for this path separately and record the relevant facts before reading the next file.]`
+            : `[Earlier linked-folder preview ${JSON.stringify(source)} omitted. Keep recorded findings; this reference alone is not evidence of inspection. To recheck, call folder.read again for this path.]`,
         }
       }
       if (pending.has(key)) {

@@ -1,5 +1,6 @@
 import { lookup } from 'node:dns/promises'
 import { join } from 'node:path'
+import process from 'node:process'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { chromium, type BrowserContext, type Page } from 'playwright'
 import { z } from 'zod'
@@ -57,10 +58,7 @@ export function publicRequests(resolve: Resolve = (host) => lookup(host, { all: 
   }
 }
 
-async function read(page: Page, target: URL, waitForText: string | undefined, resolve?: Resolve) {
-  const allowRequest = publicRequests(resolve)
-  await page.context().routeWebSocket('**/*', (socket) => socket.close())
-  await guardBrowserRequests(page, { origin: () => undefined, containsLogin: () => false, allowRequest })
+async function read(page: Page, target: URL, waitForText: string | undefined) {
   page.on('dialog', (dialog) => void dialog.dismiss().catch(() => {}))
   const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {
     throw new Error(
@@ -117,18 +115,85 @@ async function read(page: Page, target: URL, waitForText: string | undefined, re
   return { ...result, url, links }
 }
 
-// Keep this guest's public research profile across launches, separate from logins,
-// payment sessions and the owner's browser. Only the managed guest registers this tool.
-async function readPublicPage(input: z.infer<typeof request>, signal: AbortSignal, profile: string, resolve?: Resolve) {
+const DEFAULT_IDLE_MS = 60_000
+const denyAll = async () => false
+
+interface PublicBrowserSession {
+  profile: string
+  context: BrowserContext
+  attachGuard: (page: Page) => Promise<void>
+  setAllowRequest: (allow: (url: URL, method: string) => Promise<boolean>) => void
+  closed: boolean
+  close: () => Promise<void>
+}
+
+let activeSession: PublicBrowserSession | undefined
+let idleTimer: ReturnType<typeof setTimeout> | undefined
+let exitCleanupRegistered = false
+let queue: Promise<void> = Promise.resolve()
+
+function serialized<T>(work: () => Promise<T>): Promise<T> {
+  const run = queue.then(work, work)
+  queue = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
+}
+
+function clearIdleTimer(): void {
+  if (!idleTimer) return
+  clearTimeout(idleTimer)
+  idleTimer = undefined
+}
+
+function armIdleTimer(idleMs: number): void {
+  clearIdleTimer()
+  idleTimer = setTimeout(() => {
+    void closePublicBrowser()
+  }, idleMs)
+  idleTimer.unref?.()
+}
+
+function ensureExitCleanup(): void {
+  if (exitCleanupRegistered) return
+  exitCleanupRegistered = true
+  process.once('beforeExit', () => {
+    exitCleanupRegistered = false
+    void closePublicBrowser()
+  })
+}
+
+async function launchPublicSession(profile: string, signal: AbortSignal): Promise<PublicBrowserSession> {
   signal.throwIfAborted()
-  const target = publicUrl(input.url)
   const executablePath = await browserBinary()
   if (!executablePath)
     throw new Error('Chromium is missing in this VM. Report the missing browser and continue other items.')
   const release = await acquireBrowserProfile(profile, signal, 15000)
   let context: BrowserContext | undefined
   let display: Awaited<ReturnType<typeof ensureVirtualDisplay>> | undefined
-  const abort = () => void context?.close().catch(() => {})
+  let cleanupPromise: Promise<void> | undefined
+  const teardown = (): Promise<void> => {
+    if (cleanupPromise) return cleanupPromise
+    let finish!: () => void
+    cleanupPromise = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    void (async () => {
+      try {
+        await context?.close().catch(() => {})
+        await display?.close().catch(() => {})
+        await release().catch(() => {})
+      } finally {
+        finish()
+      }
+    })()
+    return cleanupPromise
+  }
+  const abortLaunch = () => {
+    void context?.close().catch(() => {})
+  }
+  signal.addEventListener('abort', abortLaunch, { once: true })
   try {
     await prepareBrowserProfile(profile)
     display = await ensureVirtualDisplay()
@@ -154,23 +219,132 @@ async function readPublicPage(input: z.infer<typeof request>, signal: AbortSigna
         '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
       ],
     })
-    signal.addEventListener('abort', abort, { once: true })
     signal.throwIfAborted()
-    const page = context.pages()[0] ?? (await context.newPage())
-    return await read(page, target, input.waitForText, resolve)
+    await context.routeWebSocket('**/*', (socket) => socket.close())
+    let allowRequest: (url: URL, method: string) => Promise<boolean> = denyAll
+    // Keep one idle about:blank tab open so closing per-call tabs never shuts Chromium down.
+    const anchor = context.pages()[0] ?? (await context.newPage())
+    const attachGuard = await guardBrowserRequests(anchor, {
+      origin: () => undefined,
+      containsLogin: () => false,
+      allowRequest: (url, method) => allowRequest(url, method),
+    })
+    const session: PublicBrowserSession = {
+      profile,
+      context,
+      attachGuard,
+      setAllowRequest: (allow) => {
+        allowRequest = allow
+      },
+      closed: false,
+      close: async () => {
+        session.closed = true
+        if (activeSession === session) {
+          clearIdleTimer()
+          activeSession = undefined
+        }
+        await teardown()
+      },
+    }
+    context.once('close', () => {
+      session.closed = true
+      if (activeSession === session) {
+        clearIdleTimer()
+        activeSession = undefined
+      }
+      void teardown()
+    })
+    ensureExitCleanup()
+    return session
+  } catch (error) {
+    await teardown()
+    throw error
   } finally {
-    signal.removeEventListener('abort', abort)
-    await context?.close().catch(() => {})
-    await display?.close().catch(() => {})
-    await release()
-    signal.throwIfAborted()
+    signal.removeEventListener('abort', abortLaunch)
   }
+}
+
+/** Close any warm guest public-research browser and release its profile lease. */
+export async function closePublicBrowser(): Promise<void> {
+  await serialized(async () => {
+    clearIdleTimer()
+    const session = activeSession
+    activeSession = undefined
+    if (session) await session.close()
+  })
+}
+
+async function openFreshPage(
+  profile: string,
+  signal: AbortSignal,
+): Promise<{ session: PublicBrowserSession; page: Page }> {
+  if (activeSession && (activeSession.closed || activeSession.profile !== profile)) {
+    const stale = activeSession
+    activeSession = undefined
+    await stale.close()
+  }
+  if (activeSession) {
+    try {
+      const page = await activeSession.context.newPage()
+      return { session: activeSession, page }
+    } catch {
+      const dead = activeSession
+      activeSession = undefined
+      await dead.close()
+    }
+  }
+  const session = await launchPublicSession(profile, signal)
+  activeSession = session
+  try {
+    const page = await session.context.newPage()
+    return { session, page }
+  } catch (error) {
+    await session.close()
+    throw error
+  }
+}
+
+// Keep this guest's public research profile across launches, separate from logins,
+// payment sessions and the owner's browser. Only the managed guest registers this tool.
+async function readPublicPage(
+  input: z.infer<typeof request>,
+  signal: AbortSignal,
+  profile: string,
+  resolve?: Resolve,
+  idleMs = DEFAULT_IDLE_MS,
+) {
+  signal.throwIfAborted()
+  const target = publicUrl(input.url)
+  return serialized(async () => {
+    signal.throwIfAborted()
+    clearIdleTimer()
+    const { session, page } = await openFreshPage(profile, signal)
+    const abort = () => {
+      void page.close().catch(() => {})
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      signal.throwIfAborted()
+      session.setAllowRequest(publicRequests(resolve))
+      await session.attachGuard(page)
+      signal.throwIfAborted()
+      return await read(page, target, input.waitForText)
+    } finally {
+      signal.removeEventListener('abort', abort)
+      session.setAllowRequest(denyAll)
+      await page.close().catch(() => {})
+      if (signal.aborted) await session.close()
+      else if (activeSession === session && !session.closed) armIdleTimer(idleMs)
+      signal.throwIfAborted()
+    }
+  })
 }
 
 export function publicPageTool(
   signal: AbortSignal,
   profile = join(SKY_BROWSER_DIR, 'public-research'),
   resolve?: Resolve,
+  idleMs = DEFAULT_IDLE_MS,
 ): ToolDefinition {
   return {
     name: 'read_public_page',
@@ -185,6 +359,7 @@ export function publicPageTool(
         canceled ? AbortSignal.any([signal, canceled]) : signal,
         profile,
         resolve,
+        idleMs,
       )
       return { content: [{ type: 'text', text: JSON.stringify(result) }], details: { url: result.url } }
     },

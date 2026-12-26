@@ -23,10 +23,12 @@ import {
 } from './runtime.ts'
 import { stopMachine, verifyDisksClosed } from './shutdown.ts'
 
-export default async function provision(
-  operation: Operation,
-  runtime = { findSmolvm, machine, health, skyImage, launch, start: startMediated },
-) {
+const defaultRuntime = { findSmolvm, machine, health, skyImage, launch, start: startMediated }
+export type ProvisionRuntime = typeof defaultRuntime & {
+  onHealthy?: (operation: Operation) => Promise<void> | void
+}
+
+export default async function provision(operation: Operation, runtime: ProvisionRuntime = defaultRuntime) {
   const { roots, action, port, timezone, agent, portrait } = operation
   const binary = await runtime.findSmolvm()
   if (!binary) throw new Error('Install SmolVM on the host, then retry.')
@@ -139,6 +141,11 @@ export default async function provision(
   await copyPortrait(roots, vm.command).catch(() => {})
   for (let i = 0; i < 120; i++) {
     if (await runtime.health(port)) {
+      try {
+        await runtime.onHealthy?.(operation)
+      } catch {
+        // Post-health hooks such as proactive inference connection must not fail provisioning.
+      }
       if (browser && browser !== 'ready') await runtime.launch('browser', operation).catch(() => {})
       return
     }

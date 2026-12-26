@@ -222,6 +222,48 @@ export const TASK_GROUPS = [
         instructions: 'Read the code an update changed and name what it brought.',
         role: 'reasoning',
       },
+      {
+        id: 'agent-heartbeat',
+        label: 'Agent Heartbeat',
+        description: 'Heartbeat initiative planning',
+        instructions: 'Review duties, shared documents and notebook changes to decide whether to start an assignment.',
+        role: 'reasoning',
+        prompt: 'lib/workstreams/prompts/initiative.prompt.md',
+      },
+      {
+        id: 'agent-chat',
+        label: 'Agent chat',
+        description: 'Owner-to-agent chat',
+        instructions:
+          'Reply to owner messages, inspect linked folders or shared documents, and route work to assignments or the broker.',
+        role: 'reasoning',
+        prompt: 'lib/workstreams/prompts/agent-chat.prompt.md',
+      },
+      {
+        id: 'agent-supervise',
+        label: 'Assignment supervision',
+        description: 'Supervise an agent assignment turn',
+        instructions:
+          'Coordinate research, linked folders, terminal missions, broker tools and deliverable submission for an assignment.',
+        role: 'reasoning',
+        prompt: 'lib/workstreams/prompts/assignment.prompt.md',
+      },
+      {
+        id: 'agent-verify',
+        label: 'Assignment verification',
+        description: 'Assignment deliverable verification',
+        instructions: 'Independently verify that an assignment deliverable satisfies its criteria and cited evidence.',
+        role: 'reasoning',
+        prompt: 'lib/workstreams/prompts/verify-action.prompt.md',
+      },
+      {
+        id: 'broker-auditor',
+        label: 'Activity auditor',
+        description: 'Optional hourly activity auditor',
+        instructions:
+          'Review sampled VM activity logs for unexpected external actions, bypass attempts or monitoring gaps.',
+        role: 'reasoning',
+      },
     ],
   },
 ] as const

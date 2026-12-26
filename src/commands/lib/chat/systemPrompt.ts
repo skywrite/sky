@@ -17,6 +17,7 @@ import { WRITING_VOICE_CHAT_INSTRUCTIONS } from '#lib/writingVoice/tools.ts'
  * Every host renders it here, so two hosts cannot prompt the model
  * differently.
  */
+import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { loadMemories, renderPreferenceBlock } from '#shared/models/Memory/mod.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { type RenderInput, renderPromptFile } from '#shared/prompts/mod.ts'
@@ -24,6 +25,21 @@ import { googleAccountsBlock } from './googleAccounts.ts'
 import { profileContext } from './profileContext.ts'
 
 const PROMPT_FILE = new URL('./prompts/chat.prompt.md', import.meta.url).pathname
+
+const AGENT_VM_TOOLS_INSTRUCTIONS = [
+  '## Guest VM tools',
+  '',
+  'You are operating inside your own virtual machine. Use the guest tools available to you:',
+  '- **delegate_to_terminal_agent**: run shell commands, edit files, inspect local code or tests, and research public websites with `read_public_page` inside the VM.',
+  '- **agent_broker**: access owner-granted external accounts, linked folders, and allowed host browser sites under broker policy and approvals.',
+  '- **buy_item**: check purchasing limits, propose purchases for owner review, or buy within granted limits through Money.',
+  '- **install_packages**: request approved system package installations.',
+  '- Mac-only **computer_task** is unavailable inside the VM.',
+].join('\n')
+
+function stripNativeMacTasks(prompt: string): string {
+  return prompt.replace(/(?:^|\n{2,})## Native Mac tasks\n[\s\S]*?(?=\n{2,}## |\s*$)/, '')
+}
 
 export interface ChatSystemPromptInput {
   /** Notebook config — the people stores read DIR_PEOPLE and DIR_PEOPLE_OLD, the Google accounts block DIR_ORGS */
@@ -69,13 +85,16 @@ export async function renderChatSystemPrompt(
     memory: { block: renderPreferenceBlock(memories) },
     google: { block: google },
   })
+  const isAgent = Boolean(agentIdentity(readSkyConfigFile()?.parsed.agent))
+  const baseOutput = isAgent ? stripNativeMacTasks(output) : output
   return {
     prompt: [
-      await withAgentAutonomy(output),
+      await withAgentAutonomy(baseOutput),
       notebookBlock(input.config),
       profile,
       WRITING_VOICE_CHAT_INSTRUCTIONS,
       LEGAL_REVIEW_CHAT_INSTRUCTIONS,
+      isAgent ? AGENT_VM_TOOLS_INSTRUCTIONS : '',
     ]
       .filter(Boolean)
       .join('\n\n'),

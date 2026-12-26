@@ -70,7 +70,7 @@ test(
         given:
           'a retailer link and a listing that loads price with JavaScript and tries to send a POST and a private request',
         should:
-          'read the final URL, visible text and public links across launches while blocking unrelated writes and private destinations',
+          'reuse one persistent context across sequential reads while blocking unrelated writes and private destinations',
         actual: [
           first.links,
           desk.title,
@@ -86,7 +86,7 @@ test(
           'Desk',
           listing,
           'Oak desk. USD 48, in stock',
-          2,
+          1,
           ['GET ' + home, 'GET ' + listing, 'GET ' + home + 'price'],
           true,
           true,
@@ -143,6 +143,7 @@ test(
         expected: [true, true, true, ['Pi · 1 · read_public_page', 'Pi · 2 · read_public_page'], outcome],
       })
     } finally {
+      await browser.closePublicBrowser()
       registration.mockRestore()
       guest.mockRestore()
       mock.mockRestore()

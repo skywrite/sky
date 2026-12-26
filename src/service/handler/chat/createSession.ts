@@ -70,7 +70,7 @@ import {
 } from '#shared/ai/models.ts'
 import { ratioFor } from '#shared/ai/tokenRatio.ts'
 import type * as ConfigModule from '#shared/config.ts'
-import { readSkyConfigFile } from '#shared/config/loader.ts'
+import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { logger } from '#shared/log.ts'
 import { contextPreflight, type Preflight, type PreflightState } from '#shared/models/Chat/ChatContext/preflight.ts'
@@ -616,19 +616,25 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
           }),
           tools: {
             ...(plan
-              ? createTaskTools({
-                  plan,
-                  messaging: sending,
-                  onComputerProgress: (text) =>
-                    onEvent({ type: 'tool-line', tool: 'computer_task', text, level: 'log' }),
-                  admit: taskAdmission(
-                    decisionModel('default', { secrets: context.secrets }),
-                    hooks.context.conversation,
-                    plan.plan,
-                  ),
-                  runBrowser: (objective, signal) =>
-                    (signal ? toolTasks.withSignal(signal) : toolTasks).run('browser:task', { objective }),
-                })
+              ? (() => {
+                  const { browser_task, ...taskTools } = createTaskTools({
+                    plan,
+                    messaging: sending,
+                    onComputerProgress: (text) =>
+                      onEvent({ type: 'tool-line', tool: 'computer_task', text, level: 'log' }),
+                    admit: taskAdmission(
+                      decisionModel('default', { secrets: context.secrets }),
+                      hooks.context.conversation,
+                      plan.plan,
+                    ),
+                    runBrowser: (objective, signal) =>
+                      (signal ? toolTasks.withSignal(signal) : toolTasks).run('browser:task', { objective }),
+                  })
+                  const agentMode = Boolean(
+                    agentIdentity(readSkyConfigFile(path.join(config.DIR_SKY_LOCAL, 'config.jsonc'))?.parsed.agent),
+                  )
+                  return agentMode ? taskTools : { ...taskTools, browser_task }
+                })()
               : {}),
             send_message: messageTool.tool,
             google_email_trash_batch: trashBatch.tool,

@@ -11,9 +11,9 @@ const verdict = z.object({
 })
 async function investigate(events: Activity[]) {
   const { Output, generateText } = await import('ai')
-  const { getProfile, resolveProfile, roleProfile } = await import('#shared/ai/models.ts')
+  const { aiModelFor } = await import('#shared/ai/models.ts')
   const { runWithUsageSource } = await import('#shared/ai/usageLog.ts')
-  const model = resolveProfile(getProfile(roleProfile('reasoning')), { maxRetries: 0, maxOutputTokens: 5000 })
+  const model = aiModelFor({ task: 'broker-auditor' }, { maxRetries: 0, maxOutputTokens: 5000 })
   const result = await runWithUsageSource('agents:audit', () =>
     generateText({
       ...model,

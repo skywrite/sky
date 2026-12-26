@@ -20,6 +20,18 @@ create_user() {
   fi
   [ "$(id -u sky)" != 0 ] || { echo 'Sky requires an unprivileged guest user.' >&2; exit 1; }
   chown -h sky:sky "$HOME"
+  chmod 700 "$HOME"
+}
+harden_guest_state() {
+  # Defense-in-depth guest boundaries: lock /home/sky and /home/sky/.sky to owner-only
+  # permissions while preserving managedGuest() paths and --sky prepare worktrees under sky.
+  chmod 700 "$HOME"
+  if [ -d "$HOME/.sky" ]; then
+    chmod 700 "$HOME/.sky"
+  fi
+  if [ -f "$HOME/.sky/config.jsonc" ]; then
+    chmod 600 "$HOME/.sky/config.jsonc"
+  fi
 }
 check_workspace() {
   as_sky test -w "$HOME/Sky"
@@ -27,7 +39,10 @@ check_workspace() {
 }
 tools() {
   apt-get -qq -o Acquire::Retries=3 update
-  apt-get -qy -o Acquire::Retries=3 install --no-install-recommends ca-certificates curl git unzip socat supervisor tzdata
+  apt-get -qy -o Acquire::Retries=3 install --no-install-recommends ca-certificates curl fd-find git ripgrep socat supervisor tzdata unzip
+  if [ -x /usr/bin/fdfind ] && [ ! -e /usr/local/bin/fd ]; then
+    ln -s /usr/bin/fdfind /usr/local/bin/fd
+  fi
 }
 software() {
   if [ ! -d "$app/.git" ]; then
@@ -55,8 +70,10 @@ workspace() {
   # The packed Git index still describes the builder's filesystem.
   as_sky git update-index -q --refresh
   if [ ! -f "$HOME/.sky/config.jsonc" ]; then
+    as_sky mkdir -p -m 700 "$HOME/.sky"
     as_sky "$app/bin/sky" init --headless --timezone "$TZ" --port 9999
   fi
+  harden_guest_state
   # Setup runs this step only until the notebook is ready, before the owner can change these settings.
   # The notebook is new, so this build is where its migrations start.
   (cd src && as_sky bun -e '
@@ -112,6 +129,7 @@ case "$1" in
           setConfigValues([{path:["agent","name"], value:display},{path:["agent","role"],value:role}])
       ' "$3"
     fi
+    harden_guest_state
     ;;
   browser-cache)
     # Only the clean builder can supply packages to other machines. Keep Playwright's
@@ -149,7 +167,10 @@ case "$1" in
     as_sky mkdir -p -m 700 "$HOME/.sky/browser/private-profile"
     ;;
   service)
-    mkdir -p /var/log/sky
+    # Root owns boot and supervisor config so the guest sky user cannot alter launch commands;
+    # sky-service runs with umask 077 so sockets, browser state and credentials stay owner-only.
+    mkdir -p -m 750 /var/log/sky
+    chown root:sky /var/log/sky
     cat >/etc/sky-agent.conf <<'CONF'
 [supervisord]
 nodaemon=true
@@ -166,6 +187,7 @@ redirect_stderr=true
 command=/home/sky/sky-app/bin/sky-service
 directory=/home/sky/sky-app
 user=sky
+umask=077
 environment=DISPLAY=":99"
 autorestart=true
 priority=200
@@ -178,6 +200,7 @@ autorestart=true
 stdout_logfile=/var/log/sky/forward.log
 redirect_stderr=true
 CONF
+    chmod 644 /etc/sky-agent.conf
     cat >/usr/local/bin/sky-boot <<'BOOT'
 #!/bin/bash
 export HOME=/home/sky USER=sky LOGNAME=sky DISPLAY=:99
