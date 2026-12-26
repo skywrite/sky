@@ -8,7 +8,7 @@ import { ModelRejection } from '#lib/agents/inference/rejection.ts'
 import { installDescription } from '#lib/agents/software/client.ts'
 import { installRequest } from '#lib/agents/software/policy.ts'
 import {
-  buyItemSchema,
+  buyItemInput,
   installPackages,
   terminalGuest,
   terminalDescription,
@@ -266,12 +266,12 @@ export async function superviseAssignment(
       })
       tools.buy_item = tool({
         description:
-          'Use limits first. Use propose for a proposal only. Use buy for an assigned purchase, then check status or receipt using the saved orderRef. Supply the exact HTTPS listing, seller, variant, quantity and price in integer cents. ' +
+          'Put the action and its fields inside request. Use limits first. Use propose for a proposal only. Use buy for an assigned purchase, then check status or receipt using the saved orderRef. Supply the exact HTTPS listing, seller, variant, quantity and price in integer cents. ' +
           (actions.automatic
             ? 'Buy can charge automatically within Money grants. Use propose when the owner requires review.'
             : 'All orders go to Money for owner review. Even buy can only submit a proposal.'),
-        inputSchema: buyItemSchema,
-        execute: (input) => once(() => actions.purchase(input, active)),
+        inputSchema: buyItemInput,
+        execute: ({ request }) => once(() => actions.purchase(request, active)),
       })
     }
     if (terminalGuest() && context.initiativeSource !== 'health')

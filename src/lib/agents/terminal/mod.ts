@@ -109,6 +109,9 @@ export const buyItemSchema = z.discriminatedUnion('action', [
 
 export type BuyItemInput = z.infer<typeof buyItemSchema>
 
+/** Model providers require an object at the root of a tool schema, so the union sits inside `request`. */
+export const buyItemInput = z.strictObject({ request: buyItemSchema })
+
 export function purchaseRequest(input: BuyItemInput, requestId: string, automatic: boolean): Action {
   if (input.action === 'limits') return { op: 'purchasing.capabilities' }
   if (input.action === 'status') return { op: 'purchasing.status', orderRef: input.orderRef }
@@ -133,6 +136,7 @@ export function purchaseRequest(input: BuyItemInput, requestId: string, automati
 
 export const buyItemDescription =
   'Request approval for a purchase, buy items within your limits, or check purchasing permissions through the owner’s private Money broker and Privacy.com single-use cards. ' +
+  'Put the action and its fields inside request. ' +
   'Use action="limits" first to inspect your approval mode, remaining budget, and allowed stores. ' +
   'Use action="propose" for review without checkout whenever approval is requested. ' +
   'Use action="buy" with the exact HTTPS product/checkout URL, store, item name, and price in integer cents: ' +
@@ -162,10 +166,10 @@ export function createTerminalTools(progress?: (text: string) => void): ToolSet 
     }),
     buy_item: tool({
       description: buyItemDescription,
-      inputSchema: buyItemSchema,
-      execute: (input: BuyItemInput, options) => {
-        const id = ('requestId' in input && input.requestId) || `buy-${randomUUID().slice(0, 12)}`
-        return requestBroker(purchaseRequest(input, id, automatic), options.abortSignal)
+      inputSchema: buyItemInput,
+      execute: ({ request }, options) => {
+        const id = ('requestId' in request && request.requestId) || `buy-${randomUUID().slice(0, 12)}`
+        return requestBroker(purchaseRequest(request, id, automatic), options.abortSignal)
       },
     }),
     install_packages: tool({

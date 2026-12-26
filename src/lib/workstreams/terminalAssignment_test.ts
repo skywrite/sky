@@ -1,4 +1,4 @@
-import { spyOn } from 'bun:test'
+import { afterAll, beforeAll, spyOn } from 'bun:test'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider'
@@ -41,6 +41,13 @@ const done = {
 const followUp = { objective: 'Run the candidate reader on a copy.' }
 const blocked = { scope: 'assignment', reason: 'All remaining steps require the missing input.' }
 const decision = { ...blocked, summary: 'Inspected.', draft: report, question: 'Which reader is required?' }
+
+// A preset pinned to an agent task on this machine would bypass the aiModel mocks and reach a real model.
+let pins: { mockRestore: () => void }
+beforeAll(() => {
+  pins = spyOn(models, 'getTaskAssignments').mockReturnValue({})
+})
+afterAll(() => pins.mockRestore())
 
 async function fixture(check: (store: WorkstreamStore, work: WorkstreamRecord, grant: string) => Promise<void>) {
   const lock = spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run())
@@ -1045,6 +1052,52 @@ test('Verified completion is distinct from owner approval and binds the exact ar
   }
 })
 
+test('Every tool offered to a managed assignment has an object schema', async () => {
+  const model = new MockLanguageModelV4({
+    doStream: [step('a', 'save_progress', { summary: 'Checked one item.', notes: 'Check the next item.' })],
+  })
+  const lock = spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run())
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+  const unexpected = async () => {
+    throw new Error('Unexpected external request.')
+  }
+  const external = [
+    spyOn(broker, 'requestBroker').mockImplementation(unexpected),
+    spyOn(terminal, 'delegateToTerminalAgent').mockImplementation(unexpected),
+    spyOn(terminal, 'installPackages').mockImplementation(unexpected),
+  ]
+  try {
+    await withAssignment(
+      'Review the catalog.',
+      async (store, id) => {
+        const { status } = await runWorkstream({ store, id, now, trigger: 'scheduled', verifyAction: unexpected })
+        const offered = (model.doStreamCalls[0]?.tools ?? []).filter((item) => item.type === 'function')
+        assert({
+          given: 'the first model request of an assignment that buys nothing',
+          should: 'include purchasing and give every input schema an object root, which providers require',
+          actual: {
+            status,
+            requests: external.map((spy) => spy.mock.calls.length),
+            purchasing: offered.some((item) => item.name === 'buy_item'),
+            invalid: offered
+              .filter(({ inputSchema: root }) => root.type !== 'object' || root.oneOf || root.anyOf || root.allOf)
+              .map((item) => item.name),
+          },
+          expected: { status: 'completed', requests: [0, 0, 0], purchasing: true, invalid: [] },
+        })
+      },
+      undefined,
+      catalogProfile,
+    )
+  } finally {
+    for (const spy of external) spy.mockRestore()
+    select.mockRestore()
+    guest.mockRestore()
+    lock.mockRestore()
+  }
+})
+
 test('A denied lookup and an order awaiting approval leave the next item runnable', async () => {
   const listing = {
     action: 'buy',
@@ -1059,15 +1112,15 @@ test('A denied lookup and an order awaiting approval leave the next item runnabl
     doStream: [
       step('a', 'delegate_to_terminal_agent', { objective: 'Verify a lamp listing.' }),
       step('b', 'delegate_to_terminal_agent', { objective: 'Verify an independent lamp listing.' }),
-      step('c', 'buy_item', { action: 'limits' }),
-      step('d', 'buy_item', listing),
+      step('c', 'buy_item', { request: { action: 'limits' } }),
+      step('d', 'buy_item', { request: listing }),
       step('e', 'linked_folders', { request: read }),
       step('f', 'finish_assignment', { draft: report, summary: 'Premature completion.' }),
       step('g', 'save_progress', {
         summary: 'Lamp proposed. Checking another item.',
         notes: 'Check the second item and the order status.',
       }),
-      step('h', 'buy_item', { ...listing, requestId: 'different-key' }),
+      step('h', 'buy_item', { request: { ...listing, requestId: 'different-key' } }),
       step('i', 'save_progress', {
         summary: 'All items checked. Awaiting the order.',
         notes: 'Verify the order.',
