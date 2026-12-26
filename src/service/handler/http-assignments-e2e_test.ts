@@ -1597,7 +1597,7 @@ test(
         should: 'show the cited draft and the active page title without any extra control or owner turn',
         actual: [
           fits,
-          link?.endsWith('/automations/heartbeat'),
+          link === '/agents/atlas/heartbeat',
           switches,
           result.reviewed,
           model.doGenerateCalls.length,

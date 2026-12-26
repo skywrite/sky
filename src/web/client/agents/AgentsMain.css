@@ -281,7 +281,15 @@
 }
 @media (max-width: 620px) {
   .sky-agent-tabs {
-    column-gap: 15px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 4px;
+  }
+  .sky-agent-tabs > a {
+    text-align: center;
+  }
+  .sky-agent-tabs .sky-agent-latest-image {
+    grid-column: 1 / -1;
   }
   .sky-agents {
     padding-inline: 18px;

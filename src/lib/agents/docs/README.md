@@ -216,10 +216,12 @@ Each assignment snapshots the policy at handoff. Work shows its settings and off
 Changing settings cannot clear an existing start hold or create a resource grant.
 Only **Approve approach** on the current proposal releases the hold. A reply revises the proposal.
 Turning initiative off skips planning and still follows up on accepted work.
-In **Automations → Heartbeat**, edit the schedule and describe what to look for within that role.
+The agent’s **Heartbeat** tab shows the schedule, recent checks, and the planner’s daily limits.
+Select a check to see its outcome. **Configure** edits the same automation in the agent’s notebook.
+Grouped schedules and older agents use the notebook’s **Automations** editor.
 For example, “When a shared brief confirms a launch date, prepare a private announcement for my review.”
 Heartbeat uses the agent’s **Reasoning** model. Share any needed collections separately.
-**Work** shows results and links to the automation when opened on the host.
+**Work** shows results and links to **Heartbeat**.
 
 Heartbeat looks for new work. **Projects** (`workstreams:scan`) advances accepted work.
 Each has its own schedule, pause switch and run history.

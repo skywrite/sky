@@ -14,6 +14,7 @@ import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { sharing } from '../collections/api.ts'
 import { lexInline, plainText } from '../editor/wysiwyg/lexer.ts'
 import { inPlace } from '../shell/inPlace.ts'
+import { AgentHeartbeat } from './AgentHeartbeat.tsx'
 import { AgentMarkdown } from './AgentMarkdown.tsx'
 import { BrokerPanel } from './BrokerPanel.tsx'
 import { Conversation } from './Conversation.tsx'
@@ -306,7 +307,7 @@ interface Props {
   ready: boolean
   navigate: (path: string) => void
   notebook?: string
-  view: 'Chat' | 'Work' | 'Activity' | 'Money' | 'Settings'
+  view: 'Chat' | 'Work' | 'Heartbeat' | 'Activity' | 'Money' | 'Settings'
   selected: string | null
 }
 
@@ -475,6 +476,15 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
           {loadError} <Button onClick={() => refreshNow((n) => n + 1)}>Refresh</Button>
         </div>
       )}
+      {view === 'Heartbeat' && ready && (
+        <AgentHeartbeat
+          key={agent.registration}
+          agent={agent}
+          navigate={navigate}
+          notebook={notebook}
+          items={report?.items}
+        />
+      )}
       {view === 'Chat' && !chat && !loadError && <p role="status">Opening chat…</p>}
       {chat && (
         <Conversation
@@ -505,18 +515,12 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
       {view === 'Work' && !selected && (report?.initiative || report?.heartbeat) && (
         <p role="status">
           {report.initiative}{' '}
-          {report.heartbeat &&
-            (notebook ? (
-              <a
-                href={notebook + 'automations/' + encodeURIComponent(report.heartbeat)}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Open Heartbeat ↗
-              </a>
-            ) : (
-              'Open Heartbeat under Automations in the agent’s notebook.'
-            ))}
+          <a
+            href={agentHref(agent.key, 'heartbeat')}
+            onClick={(event) => inPlace(event, () => navigate(agentHref(agent.key, 'heartbeat')))}
+          >
+            Open Heartbeat
+          </a>
         </p>
       )}
       {view === 'Work' &&
@@ -646,6 +650,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
           [
             ['Chat', 'chat'],
             ['Work', 'work'],
+            ['Heartbeat', 'heartbeat'],
             ['Activity', 'activity'],
             ['Money', 'money'],
             ['Settings', 'settings'],

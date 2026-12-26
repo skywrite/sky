@@ -1,0 +1,226 @@
+.sky-heartbeat {
+  display: grid;
+  gap: 24px;
+  padding-top: 4px;
+  font-variant-numeric: tabular-nums;
+  --quiet: color-mix(in srgb, var(--sky-text-2) 36%, var(--sky-side));
+  --acted: var(--mantine-color-teal-6);
+  --failed: var(--mantine-color-red-7);
+}
+.sky-heartbeat > * {
+  min-width: 0;
+}
+.sky-heartbeat a,
+.sky-heartbeat summary {
+  color: var(--sky-accent);
+  cursor: pointer;
+  text-decoration: none;
+}
+.sky-heartbeat a:hover,
+.sky-heartbeat summary:hover {
+  text-decoration: underline;
+}
+.sky-heartbeat a.mantine-Button-root {
+  color: var(--button-color);
+  text-decoration: none;
+}
+.sky-heartbeat header,
+.sky-heartbeat-times,
+.sky-heartbeat-limits,
+.sky-heartbeat-legend,
+.sky-heartbeat-result {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+.sky-heartbeat header {
+  justify-content: space-between;
+}
+.sky-heartbeat .sky-agent-buttons {
+  margin: 0;
+}
+.sky-heartbeat .sky-heartbeat-heading {
+  gap: 20px;
+}
+.sky-heartbeat .sky-heartbeat-heading h2 {
+  font-size: clamp(26px, 3vw, 32px);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.3;
+  margin: 4px 0 8px;
+}
+.sky-heartbeat-state,
+.sky-heartbeat-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--sky-text-2);
+}
+.sky-heartbeat-state,
+.sky-heartbeat-times,
+.sky-heartbeat-limits,
+.sky-heartbeat header a,
+.sky-heartbeat-editor p,
+.sky-heartbeat .sky-heartbeat-times + p {
+  font-size: 15px;
+  color: var(--sky-text-2);
+}
+.sky-heartbeat header a {
+  color: var(--sky-accent);
+}
+.sky-heartbeat strong,
+.sky-heartbeat h3 {
+  font-weight: 600;
+  color: var(--sky-text);
+}
+.sky-heartbeat-times strong,
+.sky-heartbeat-limits strong {
+  margin-left: 3px;
+}
+.sky-heartbeat-state::before,
+.sky-heartbeat-legend span::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 100%;
+  background: var(--bar, var(--quiet));
+}
+.sky-heartbeat [data-state='active'],
+.sky-heartbeat [data-outcome='acted'] {
+  --bar: var(--acted);
+}
+.sky-heartbeat [data-outcome='failed'] {
+  --bar: var(--failed);
+}
+.sky-heartbeat :is(p, span)[data-outcome='failed']:not(.sky-heartbeat-legend span) {
+  color: var(--failed);
+}
+.sky-heartbeat-history,
+.sky-heartbeat-editor {
+  padding: 20px 24px;
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--sky-card-radius);
+}
+.sky-heartbeat-legend {
+  font-size: 14px;
+  gap: 12px;
+}
+.sky-heartbeat-chart {
+  display: flex;
+  justify-content: flex-end;
+  margin: 12px -2px 16px;
+}
+.sky-heartbeat-chart button {
+  appearance: none;
+  background: none;
+  padding: 0 2px;
+  min-width: 0;
+  flex: 1;
+  max-width: 42px;
+  border: none;
+  height: 54px;
+  display: flex;
+  align-items: flex-end;
+  cursor: pointer;
+}
+.sky-heartbeat-chart button::before {
+  content: '';
+  height: 40%;
+  width: 100%;
+  background: var(--bar, var(--quiet));
+  border-radius: 3px;
+}
+.sky-heartbeat-chart button[data-outcome='acted']::before {
+  height: 85%;
+}
+.sky-heartbeat-chart button[data-outcome='failed']::before {
+  height: 100%;
+}
+.sky-heartbeat-chart button:hover::before,
+.sky-heartbeat-chart button[aria-pressed='true']::before {
+  outline: 2px solid var(--sky-accent);
+  outline-offset: 1px;
+}
+.sky-heartbeat-result {
+  gap: 4px 12px;
+  font-size: 16px;
+  align-items: baseline;
+  color: var(--sky-text-2);
+}
+.sky-heartbeat-result span {
+  flex: 1 1 320px;
+}
+.sky-heartbeat :is(.sky-heartbeat-projects, .sky-heartbeat-planning, .sky-heartbeat-editor) {
+  display: grid;
+  gap: 10px;
+}
+.sky-heartbeat-planning + .sky-heartbeat-projects,
+.sky-heartbeat details {
+  border-top: 1px solid var(--sky-border-soft);
+  padding-top: 20px;
+}
+.sky-heartbeat details p {
+  white-space: pre-wrap;
+  margin: 12px 0;
+}
+.sky-heartbeat-fields {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.sky-heartbeat-fields > * {
+  width: 130px;
+}
+.sky-heartbeat-fields > :first-child {
+  width: 215px;
+}
+.sky-heartbeat-editor .sky-agent-buttons {
+  margin-top: 6px;
+}
+.sky-heartbeat-blocked p + p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 4px;
+  font-size: 15px;
+}
+.sky-heartbeat-browse {
+  display: none;
+}
+@media (max-width: 620px) {
+  .sky-heartbeat-browse {
+    display: flex;
+    margin-left: auto;
+  }
+  .sky-heartbeat {
+    gap: 20px;
+  }
+  .sky-heartbeat-history,
+  .sky-heartbeat-editor {
+    padding: 16px;
+  }
+  .sky-heartbeat-chart button {
+    padding: 0 1px;
+  }
+  .sky-heartbeat-fields > :first-child {
+    width: 100%;
+  }
+  .sky-heartbeat-fields > :not(:first-child) {
+    flex: 1;
+    min-width: 0;
+  }
+  .sky-heartbeat .sky-agent-buttons {
+    gap: 6px;
+  }
+  .sky-heartbeat .sky-agent-buttons button {
+    padding-inline: 12px;
+  }
+  .sky-heartbeat-times,
+  .sky-heartbeat-limits {
+    column-gap: 12px;
+  }
+}

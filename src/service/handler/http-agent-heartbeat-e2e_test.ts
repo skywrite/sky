@@ -13,11 +13,13 @@ import { hash } from '#lib/outbox/files.ts'
 import * as ai from '#lib/workstreams/ai.ts'
 import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
 import Automation from '#shared/models/Automation/mod.ts'
+import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { nextCheck } from './agents/heartbeat.ts'
 import { createAutomationsHost } from './automations/createAutomationsHost.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
+import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
 
 const endpoint = '/agents/_api/atlas/heartbeat'
 const charter =
@@ -342,3 +344,116 @@ test('Heartbeat predicts the next scheduled minute in the scheduler’s clock', 
     expected: ['2026-02-07 00:02', '2026-02-07 01:15', '2026-02-07 07:15', undefined, undefined],
   })
 })
+
+test(
+  {
+    name: 'Heartbeat shows individual checks, configures the agent and stays in sync with history on narrow screens',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const { owner, calls, close, file, mode } = await fixture()
+    const server = serve({ fetch: owner.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No owner address')
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1380, height: 980 } })
+      page.setDefaultTimeout(8000)
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      const url = 'http://127.0.0.1:' + address.port + '/agents/atlas/heartbeat'
+      await page.goto(url)
+      const main = page.locator('.sky-agents-inner')
+      const tab = main.getByRole('link', { name: 'Heartbeat', exact: true })
+      const click = async (name: string) => main.getByRole('button', { name, exact: true }).click()
+      const fits = () => page.locator('.sky-agents').evaluate((el) => el.scrollWidth <= el.clientWidth)
+      await main.getByText('Every 5 minutes', { exact: true }).waitFor()
+      const title = await page.title()
+      await maybeScreenshot(main, 'heartbeat.png')
+      await main.getByRole('button', { name: / · Failed$/ }).click()
+      await main.getByText('Calendar unavailable.').waitFor()
+      await page.keyboard.press('ArrowRight')
+      await main.getByText('No new events on the library calendar.', { exact: true }).waitFor()
+      const viewed = calls.length
+      await click('Pause')
+      await main.getByRole('button', { name: 'Resume' }).waitFor()
+      await click('Configure')
+      await main.getByRole('spinbutton', { name: /Every/ }).fill('15')
+      await main.getByLabel('Instructions', { exact: true }).fill('Track opening dates.')
+      await maybeScreenshot(main, 'heartbeat-edit.png')
+      await click('Save changes')
+      await main.getByText('Every 15 minutes', { exact: true }).waitFor()
+      await click('Run now')
+      await main.getByText(/Manual check · Checked the library calendar/).waitFor()
+      await click('Resume')
+      await main.getByRole('button', { name: 'Pause' }).waitFor()
+      await main.getByRole('link', { name: 'Work', exact: true }).click()
+      await page.waitForFunction(() => document.title.includes('Work · Atlas'))
+      await page.goBack()
+      await main.getByText('Every 15 minutes', { exact: true }).waitFor()
+      const back = await page.title()
+      await page.goForward()
+      await page.waitForFunction(() => document.title.includes('Work · Atlas'))
+      await tab.click()
+      await main.getByText('Every 15 minutes', { exact: true }).waitFor()
+      await page.setViewportSize({ width: 390, height: 844 })
+      const mobile = await fits()
+      await click('Earlier')
+      await main.getByText(/Selected · /).waitFor()
+      await click('Later')
+      await main.getByText(/Latest · /).waitFor()
+      await maybeScreenshot(main, 'heartbeat-mobile.png')
+      await click('Configure')
+      const editFits = await fits()
+      const draft = main.getByLabel('Instructions', { exact: true })
+      await draft.fill('Track venue changes.')
+      await writeFile(file, charter)
+      await click('Save changes')
+      await main.getByText(/Heartbeat changed/).waitFor()
+      const retained = await draft.inputValue()
+      await click('Cancel')
+      await main.getByText('Every 5 minutes', { exact: true }).waitFor()
+      mode.legacy = true
+      await page.reload()
+      const configure = main.getByRole('link', { name: 'Configure in Automations' })
+      await configure.waitFor()
+      await maybeScreenshot(main, 'heartbeat-legacy.png')
+      assert({
+        given: 'direct, back, forward and tab navigation, a stale edit and an older agent',
+        should: 'keep titles, fit controls, preserve edits on conflict and run only on the explicit click',
+        actual: [
+          title,
+          back,
+          await page.title(),
+          await tab.getAttribute('aria-current'),
+          mobile,
+          editFits,
+          retained,
+          viewed,
+          calls,
+          (await configure.getAttribute('href'))?.endsWith('/automations/rounds'),
+          errors,
+        ],
+        expected: [
+          'sky · Heartbeat · Atlas · Agents',
+          'sky · Heartbeat · Atlas · Agents',
+          'sky · Heartbeat · Atlas · Agents',
+          'page',
+          true,
+          true,
+          'Track venue changes.',
+          0,
+          ['Track opening dates.'],
+          true,
+          [],
+        ],
+      })
+    } finally {
+      await browser?.close()
+      server.close()
+      await close()
+    }
+  },
+)

@@ -55,9 +55,10 @@ function State({ agent }: { agent: AgentSummary }) {
   )
 }
 
-const viewOf: Record<AgentTab, 'Chat' | 'Work' | 'Activity' | 'Money' | 'Settings'> = {
+const viewOf: Record<AgentTab, 'Chat' | 'Work' | 'Heartbeat' | 'Activity' | 'Money' | 'Settings'> = {
   chat: 'Chat',
   work: 'Work',
+  heartbeat: 'Heartbeat',
   activity: 'Activity',
   money: 'Money',
   settings: 'Settings',

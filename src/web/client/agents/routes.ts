@@ -4,12 +4,13 @@
  * - `/agents/new` and `/agents/new/<session>` — agent builder
  * - `/agents/<key>` — Chat (default)
  * - `/agents/<key>/work` and `/agents/<key>/work/<assignment>` — Work list and detail
+ * - `/agents/<key>/heartbeat` — Heartbeat
  * - `/agents/<key>/activity` — Activity
  * - `/agents/<key>/settings` and `/agents/<key>/settings/<section>` — Settings hub and sub-pages
  */
 
 export const AGENTS_HREF = '/agents'
-export type AgentTab = 'chat' | 'work' | 'activity' | 'money' | 'settings'
+export type AgentTab = 'chat' | 'work' | 'heartbeat' | 'activity' | 'money' | 'settings'
 export type AgentSettingsSection =
   | 'identity'
   | 'accounts'
@@ -84,8 +85,8 @@ export function agentRouteOf(pathname: string): AgentRoute | null {
   if (second === 'work') {
     return { kind: 'agent', key: first, tab: 'work', assignment: decode(segments[2]), section: null }
   }
-  if (second === 'activity') {
-    return { kind: 'agent', key: first, tab: 'activity', assignment: null, section: null }
+  if (second === 'activity' || second === 'heartbeat') {
+    return { kind: 'agent', key: first, tab: second, assignment: null, section: null }
   }
   if (second === 'money') {
     return { kind: 'agent', key: first, tab: 'money', assignment: null, section: null }
