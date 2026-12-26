@@ -89,3 +89,54 @@ test('sidebar chat rows tolerate cyclic parent references without dropping any l
     expected: ['first', 'second'],
   })
 })
+
+test('sidebar chat rows lead with the most recently used chat, whatever order the service lists them in', () => {
+  const used = (id: string, day: string, when: string, later: ThreadSummary['activity'] = {}) =>
+    thread({ id, title: id, day, when, activity: { [day]: { when, turns: 1 }, ...later } })
+  const rows = sidebarChatRows(
+    [
+      // After a restart the service lists chats by when they started, newest first.
+      used('started-last', '2026-11-23', '12:30'),
+      used('continued', '2026-11-22', '21:00', { '2026-11-23': { when: '16:00', turns: 1 } }),
+      used('short', '2026-11-21', '10:10'),
+      used('long', '2026-11-21', '10:50'),
+    ],
+    TODAY,
+  )
+  assert({
+    given: 'a chat continued a day after it started and one that outlasted a chat started after it',
+    should: 'order every chat by its last message, date and time',
+    actual: rows.map((row) => row.id),
+    expected: ['continued', 'started-last', 'long', 'short'],
+  })
+})
+
+test('sidebar chat rows move a chat up with the branch used last and keep the service’s order within a minute', () => {
+  const at = (when: string) => ({ when, activity: { [TODAY]: { when, turns: 1 } } })
+  const rows = sidebarChatRows(
+    [
+      thread({ id: 'just-now', title: 'Widget-V2 pricing', ...at('14:15') }),
+      thread({ id: 'same-minute', title: 'Team-Survey', ...at('14:15') }),
+      thread({ id: 'atlas', title: 'Atlas API migration plan', saved: 'actions/ai-chats/Atlas.md', ...at('09:00') }),
+      thread({
+        id: 'branch',
+        title: 'Rollback checklist',
+        inherited: 2,
+        parent: { id: 'atlas', chat: 'actions/ai-chats/Atlas.md', turn: 1, title: 'Atlas API migration plan' },
+        ...at('15:30'),
+      }),
+    ],
+    TODAY,
+  )
+  assert({
+    given: 'a morning chat whose branch was used last, and two chats used in the same minute',
+    should: 'list the family in use first and leave the tied chats in the service’s order',
+    actual: rows.map((row) => [row.id, row.depth]),
+    expected: [
+      ['atlas', 0],
+      ['branch', 1],
+      ['just-now', 0],
+      ['same-minute', 0],
+    ],
+  })
+})

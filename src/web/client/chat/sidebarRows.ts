@@ -1,4 +1,5 @@
 import type { ThreadState, ThreadSummary } from '../day/day.tsx'
+import { lastActive, newestFirst } from './lastActive.ts'
 
 export type SidebarChatDotTone = 'live' | 'working' | 'waiting' | 'failed'
 export type SidebarChatStatusTone = 'working' | 'waiting' | 'failed' | 'temp'
@@ -41,14 +42,14 @@ function tooltipOf(thread: ThreadSummary, title: string, todayYmd: string | null
 }
 
 /**
- * Live chats for the left sidebar: preserves the service's newest-activity-first
- * order for root threads while nesting live branches directly under their live parent.
+ * Live chats for the left sidebar: the most recently used chat first, with live
+ * branches nested directly under their live parent in the order they branched.
  */
 export function sidebarChatRows(threads: ThreadSummary[], todayYmd: string | null = null): SidebarChatRow[] {
   const live = threads.filter((thread) => !thread.id.startsWith('day-'))
   const byId = new Map(live.map((thread) => [thread.id, thread]))
   const bySaved = new Map(live.filter((thread) => thread.saved).map((thread) => [thread.saved!, thread]))
-  const indexOf = new Map(live.map((thread, index) => [thread.id, index]))
+  const recency = new Map(live.map((thread, rank) => [thread.id, { active: lastActive(thread), rank }]))
 
   const parentOf = (thread: ThreadSummary): ThreadSummary | undefined => {
     if (!thread.parent) return undefined
@@ -64,11 +65,14 @@ export function sidebarChatRows(threads: ThreadSummary[], todayYmd: string | nul
     siblings.push(thread)
     children.set(parent.id, siblings)
   }
+  const newest = newestFirst<ThreadSummary>(
+    (thread) => recency.get(thread.id)!,
+    (thread) => children.get(thread.id) ?? [],
+  )
   for (const siblings of children.values()) {
-    siblings.sort(
-      (a, b) => (a.parent?.turn ?? 0) - (b.parent?.turn ?? 0) || (indexOf.get(a.id) ?? 0) - (indexOf.get(b.id) ?? 0),
-    )
+    siblings.sort((a, b) => (a.parent?.turn ?? 0) - (b.parent?.turn ?? 0) || newest(a, b))
   }
+  const ordered = [...live].sort(newest)
 
   const rows: SidebarChatRow[] = []
   const seen = new Set<string>()
@@ -91,10 +95,10 @@ export function sidebarChatRows(threads: ThreadSummary[], todayYmd: string | nul
     for (const child of children.get(thread.id) ?? []) visit(child, depth + 1)
   }
 
-  for (const thread of live) {
+  for (const thread of ordered) {
     if (!parentOf(thread)) visit(thread, 0)
   }
   // Tolerate cyclic parent pointers so every live chat still renders once.
-  for (const thread of live) visit(thread, 0)
+  for (const thread of ordered) visit(thread, 0)
   return rows
 }
