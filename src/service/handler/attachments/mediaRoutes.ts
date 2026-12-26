@@ -3,6 +3,7 @@
  * - Thumbnails & video poster frames (`GET /docs/_api/media/thumb/*`)
  * - Dimensions, duration, and OS reveal capability (`GET /docs/_api/media/meta/*`)
  * - Local OS file manager reveal (`POST /docs/_api/media/reveal/*` — Show in Finder/Explorer/Files)
+ * - Crop and rotate in place, with undo (`POST /docs/_api/media/edit/*`, `POST /docs/_api/media/edit-undo`)
  * - Scene description & caption suggestion (`POST /docs/_api/media/describe/*`)
  * - Local ONNX face recognition (`GET/POST /docs/_api/media/faces/*`)
  */
@@ -16,6 +17,7 @@ import { linkOrRename } from '#lib/nbfs/linkOrRename.ts'
 import { sha256File } from '#lib/notebook/attachments.ts'
 import { withLock } from '#lib/outbox/files.ts'
 import { type DescribeModelCaller, describePhoto } from '#lib/photos/describe.ts'
+import { PhotoEditRefused, photoEditSupport } from '#lib/photos/edit.ts'
 import { readMediaCaptureMetadata, readMediaTakenPrefix } from '#lib/photos/exif.ts'
 import { downloadFaceModelPack, FACE_MODEL_PACKS, getFaceModelStatus } from '#lib/photos/faces/models.ts'
 import { createOnnxFaceEngine, type FaceDetectionEngine, releaseOnnxSessions } from '#lib/photos/faces/onnxEngine.ts'
@@ -44,6 +46,7 @@ import { walk } from '#shared/fs/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { dayDir, parseTimePath } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { changesPicture, photoEditOf, rectAfterEdit } from '#universal/photos/edit.ts'
 import {
   joinFrontmatter,
   readAttachmentEntries,
@@ -58,7 +61,9 @@ import {
   resolveMarkdownPreviewRequest,
 } from '../markdown-preview/mod.ts'
 import type { MapsHost } from '../places/types.ts'
+import { defaultTrashDir } from './keep.ts'
 import { attachmentCandidates, attachmentDestination } from './mod.ts'
+import { createEditUndoBook, replacePhoto, undoPhotoEdit } from './photoEdit.ts'
 
 export interface MediaRoutesOptions {
   markdownBaseDir: string
@@ -76,6 +81,8 @@ export interface MediaRoutesOptions {
   skyLocalDir?: string
   /** Override disposable preview cache directory in tests. */
   cacheDir?: string
+  /** Where the version an edit replaces goes: the Mac's Trash by default; a test points this at its own folder. */
+  trashDir?: string
   /** Override live photos config reader in tests. */
   readPhotosConfig?: () => PhotosConfig
   /** Override OS file reveal executor in tests. */
@@ -363,6 +370,8 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
   const faceStore = new LocalFaceStore(options.markdownBaseDir, skyLocalDir)
   const readConfig = options.readPhotosConfig ?? (() => photosConfig(loadSkyConfig()))
   const platform = options.platform ?? process.platform
+  const trashDir = options.trashDir ?? defaultTrashDir(options.userDataDir)
+  const editUndos = createEditUndoBook()
   const getEngine =
     options.faceEngine ?? ((modelId: FaceRecognitionModelId) => createOnnxFaceEngine(modelId, { skyLocalDir }))
 
@@ -430,10 +439,14 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     const pendingAutoTags =
       docPath && origin === 'attached' ? await faceStore.pendingAutoTagsFor(docPath, fileName) : []
     const config = readConfig()
+    const editSupport =
+      origin !== 'message' && isPhotoFile(resolved.value.filePath) ? photoEditSupport(resolved.value.filePath) : null
     return c.json({
       ...meta,
       origin,
       canRename: origin !== 'message',
+      canEdit: editSupport?.ok === true,
+      ...(editSupport && !editSupport.ok ? { editBlocked: editSupport.reason } : {}),
       allowAutoFaceRecognition: origin === 'attached',
       revealLabel: revealLabelFor(platform),
       canReveal: isLoopbackUrl(c.req.url),
@@ -807,6 +820,99 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
         ...(suggestedCaption ? { suggestedCaption } : {}),
         ...(captionUpdated ? { captionUpdated: true, previousCaption } : {}),
       })
+    })
+  })
+
+  // Crop or rotate a photo in place: the edited picture takes the photo's name, and the version it
+  // replaces goes to the Trash. Frontmatter and links are untouched because the name does not change.
+  app.post('/docs/_api/media/edit/*', localRequestsOnly(), async (c) => {
+    const fileParam = decodeRoutePath(c.req.url, '/docs/_api/media/edit/')
+    if (!fileParam) return c.json({ message: 'Invalid file path.' }, 400)
+    const resolved = await resolveSafeMediaFile(fileParam, c.req.query('document'), options)
+    if (!resolved.ok) return c.json({ message: resolved.message }, resolved.status)
+
+    const edit = photoEditOf(await c.req.json().catch(() => null))
+    if (!edit) return c.json({ message: 'That edit could not be read. The photo is unchanged.' }, 400)
+    if (!changesPicture(edit)) {
+      return c.json({ message: 'Turn or crop the photo first; there is nothing to save yet.' }, 400)
+    }
+    const support = photoEditSupport(resolved.value.filePath)
+    if (!support.ok) return c.json({ message: support.reason }, 400)
+
+    const docPath = resolved.value.documentPath
+    const relFile = attachmentRelPath(resolved.value.relativeFilePath, docPath)
+    const origin = await attachmentOriginFor(docPath, relFile, options, resolved.value.relativeFilePath)
+    if (origin === 'message') {
+      return c.json(
+        { message: 'Photos pulled in from messages stay as they arrived, so this one can’t be edited here.' },
+        409,
+      )
+    }
+    const logicalStat = await lstat(resolved.value.logicalPath).catch(() => null)
+    if (logicalStat?.isSymbolicLink()) {
+      return c.json({ message: 'Symlinked attachments cannot be edited in place.' }, 409)
+    }
+
+    // The rename lock: a rename and an edit of the same folder never interleave.
+    const lockFile = path.join(path.dirname(resolved.value.filePath), '.sky-media-rename.lock')
+    return await withLock(lockFile, async () => {
+      let replaced: Awaited<ReturnType<typeof replacePhoto>>
+      try {
+        replaced = await replacePhoto(resolved.value.filePath, edit, trashDir)
+      } catch (err) {
+        if (err instanceof PhotoEditRefused) return c.json({ message: err.message }, 400)
+        console.warn('[photos] edit failed:', err instanceof Error ? err.message : String(err))
+        return c.json(
+          { message: `${path.posix.basename(relFile)} could not be saved with your changes. The photo is unchanged.` },
+          500,
+        )
+      }
+
+      // The face store knows a photo by the document and file name the face check used.
+      const faces = await faceStore
+        .replaceAttachmentImage({
+          docPath: docPath ?? resolved.value.relativeFilePath,
+          file: relFile,
+          previousDigest: replaced.previousDigest,
+          digest: replaced.digest,
+          mapBox: (box) => rectAfterEdit(box, edit),
+        })
+        .catch((err) => {
+          console.warn('[photos] faceStore edit sync warning:', err instanceof Error ? err.message : String(err))
+          return null
+        })
+
+      const undo = editUndos.remember({
+        filePath: resolved.value.filePath,
+        trashedPath: replaced.trashedPath,
+        digest: replaced.digest,
+        faces,
+      })
+      return c.json({ ok: true, width: replaced.width, height: replaced.height, undo })
+    })
+  })
+
+  // Take an edit back while it is remembered: the earlier version returns from the Trash and the
+  // edited one goes there in its turn.
+  app.post('/docs/_api/media/edit-undo', localRequestsOnly(), async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { undo?: unknown } | null
+    const token = typeof body?.undo === 'string' ? body.undo : ''
+    const remembered = token ? editUndos.find(token) : null
+    if (!remembered) {
+      return c.json({ message: 'Sky no longer remembers that edit. The earlier version is still in the Trash.' }, 410)
+    }
+    const lockFile = path.join(path.dirname(remembered.filePath), '.sky-media-rename.lock')
+    return await withLock(lockFile, async () => {
+      const undone = await undoPhotoEdit(remembered, trashDir)
+      if (!undone.ok) return c.json({ message: undone.message }, 409)
+      editUndos.forget(token)
+      if (remembered.faces) {
+        await faceStore.restoreAttachmentImage(remembered.faces).catch((err) => {
+          console.warn('[photos] faceStore undo sync warning:', err instanceof Error ? err.message : String(err))
+        })
+      }
+      const meta = await readVisualMediaMetadata(remembered.filePath)
+      return c.json({ ok: true, width: meta.width, height: meta.height })
     })
   })
 

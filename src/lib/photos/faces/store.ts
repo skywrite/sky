@@ -586,4 +586,81 @@ export class LocalFaceStore {
       return { value: undefined, dirty: changed }
     })
   }
+
+  /**
+   * A photo's picture was replaced in place (a crop or a rotate): its digest is new and every face
+   * sits somewhere else. Confirmed faces follow the photo. Each example moves to the new digest
+   * with its box where `mapBox` puts it, so the same face is never counted as a second photo of
+   * that person. A face that was cropped out keeps its example under the earlier digest.
+   *
+   * Pending auto-tags are dropped and the next face check writes fresh ones. Ignored and rejected
+   * regions record only a coarse box key, which cannot be moved, so they stay with the earlier
+   * picture and return with it on undo.
+   */
+  async replaceAttachmentImage(input: {
+    docPath: string
+    file: string
+    previousDigest: string
+    digest: string
+    mapBox: (box: NormalizedFaceBox) => NormalizedFaceBox | null
+  }): Promise<FaceImageSwap> {
+    const { docPath, file, previousDigest, digest, mapBox } = input
+    this.forgetRegions(docPath, file)
+    return await this.mutate((data) => {
+      const swap: FaceImageSwap = { docPath, file, examples: [], autoTags: [] }
+      for (const ex of data.examples) {
+        if (ex.sourceDoc !== docPath || ex.sourceFile !== file || ex.fileDigest !== previousDigest) continue
+        const box = mapBox(ex.box)
+        if (!box) continue
+        swap.examples.push({ id: ex.id, fileDigest: ex.fileDigest, box: ex.box })
+        ex.fileDigest = digest
+        ex.box = box
+      }
+      swap.autoTags = data.autoTags.filter((t) => t.docPath === docPath && t.file === file)
+      if (swap.autoTags.length > 0) {
+        data.autoTags = data.autoTags.filter((t) => !(t.docPath === docPath && t.file === file))
+      }
+      return { value: swap, dirty: swap.examples.length > 0 || swap.autoTags.length > 0 }
+    })
+  }
+
+  /** The earlier picture is back in place: put back what `replaceAttachmentImage` changed. */
+  async restoreAttachmentImage(swap: FaceImageSwap): Promise<void> {
+    this.forgetRegions(swap.docPath, swap.file)
+    await this.mutate((data) => {
+      const earlier = new Map(swap.examples.map((example) => [example.id, example]))
+      let changed = false
+      for (const ex of data.examples) {
+        const was = earlier.get(ex.id)
+        if (!was) continue
+        ex.fileDigest = was.fileDigest
+        ex.box = was.box
+        changed = true
+      }
+      // Auto-tags written since describe boxes of the edited picture, which is gone again.
+      const kept = data.autoTags.filter((t) => !(t.docPath === swap.docPath && t.file === swap.file))
+      if (kept.length !== data.autoTags.length || swap.autoTags.length > 0) {
+        data.autoTags = [...kept, ...swap.autoTags]
+        changed = true
+      }
+      return { value: undefined, dirty: changed }
+    })
+  }
+
+  /** Face checks of this photo so far describe a picture that changed: a late answer to one must not be learned. */
+  private forgetRegions(docPath: string, file: string): void {
+    for (const [id, region] of this.regions) {
+      if (region.docPath === docPath && region.file === file) this.regions.delete(id)
+    }
+  }
+}
+
+/** What an in-place edit changed in the store, kept so that undoing the edit puts it back exactly. */
+export interface FaceImageSwap {
+  docPath: string
+  file: string
+  /** Each moved example as it was before the edit */
+  examples: Array<{ id: string; fileDigest: string; box: NormalizedFaceBox }>
+  /** The pending auto-tags the edit dropped */
+  autoTags: PendingAutoTag[]
 }

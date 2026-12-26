@@ -910,6 +910,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       markdownStore: options.markdownStore,
       placesStore,
       mapsHost: options.places?.maps ?? null,
+      trashDir: trashDir ?? defaultTrashDir(userDataDir),
       ...options.media,
       ...(photoReverseGeocode ? { reverseGeocode: photoReverseGeocode } : {}),
     }),

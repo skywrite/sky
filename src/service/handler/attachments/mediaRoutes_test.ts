@@ -234,6 +234,7 @@ attachments:
           kind: 'photo',
           origin: 'attached',
           canRename: true,
+          canEdit: true,
           allowAutoFaceRecognition: true,
           width: 120,
           height: 90,

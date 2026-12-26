@@ -236,3 +236,85 @@ test('LocalFaceStore serializes concurrent writes, isolates model packs & namesa
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('LocalFaceStore moves confirmed faces with a photo edited in place and puts them back on undo', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sky-face-store-edit-test-'))
+  try {
+    const store = new LocalFaceStore(path.join(dir, 'notebook'), dir)
+    const jane = { x: 0.6, y: 0.2, w: 0.2, h: 0.2 }
+    const maya = { x: 0.1, y: 0.2, w: 0.2, h: 0.2 }
+    // The same picture attached a second time under another name: same digest, its own face.
+    const sam = { x: 0.7, y: 0.6, w: 0.2, h: 0.2 }
+    const region = (box: typeof jane, embedding: number[], file = 'group.jpg', fileDigest = 'before') =>
+      store.cacheRegion({ modelId: 'buffalo_l', docPath: 'notes/park.md', file, fileDigest, box, embedding })
+
+    const janeRegion = region(jane, unitVec([1, 0, 0, 0]))
+    await store.confirmRegion({ region: janeRegion, personName: 'Jane Doe' })
+    await store.confirmRegion({ region: region(maya, unitVec([0, 1, 0, 0])), personName: 'Maya Lin' })
+    await store.confirmRegion({ region: region(sam, unitVec([0, 0, 1, 0]), 'copy.jpg'), personName: 'Sam Lee' })
+    await store.recordAutoTag({
+      modelId: 'buffalo_l',
+      docPath: 'notes/park.md',
+      file: 'group.jpg',
+      fileDigest: 'before',
+      personName: 'Jane Doe',
+      boxKey: faceBoxKey(jane),
+    })
+
+    // A crop to the right half: Jane stays in the picture, Maya is cut out.
+    const rightHalf = (box: typeof jane) => (box.x >= 0.5 ? { ...box, x: (box.x - 0.5) * 2, w: box.w * 2 } : null)
+    const swap = await store.replaceAttachmentImage({
+      docPath: 'notes/park.md',
+      file: 'group.jpg',
+      previousDigest: 'before',
+      digest: 'after',
+      mapBox: rightHalf,
+    })
+    const janeAfter = rightHalf(jane)!
+    const afterEdit = {
+      janeFollowsThePhoto: (await store.confirmedExampleFor('after', faceBoxKey(janeAfter), 'buffalo_l'))?.example
+        .personName,
+      janeGoneFromTheOldPicture: await store.confirmedExampleFor('before', faceBoxKey(jane), 'buffalo_l'),
+      mayaKeptWithTheOldPicture: (await store.confirmedExampleFor('before', faceBoxKey(maya), 'buffalo_l'))?.example
+        .personName,
+      theCopyUntouched: (await store.confirmedExampleFor('before', faceBoxKey(sam), 'buffalo_l'))?.example.sourceFile,
+      pendingAutoTags: (await store.pendingAutoTagsFor('notes/park.md', 'group.jpg')).length,
+      earlierFaceCheckForgotten: store.getCachedRegion(janeRegion.regionId),
+      examples: (await store.summary()).totalExamples,
+    }
+
+    await store.restoreAttachmentImage(swap)
+    const afterUndo = {
+      janeBack: (await store.confirmedExampleFor('before', faceBoxKey(jane), 'buffalo_l'))?.example.personName,
+      nothingLeftOnTheEditedPicture: await store.confirmedExampleFor('after', faceBoxKey(janeAfter), 'buffalo_l'),
+      pendingAutoTags: (await store.pendingAutoTagsFor('notes/park.md', 'group.jpg')).length,
+      examples: (await store.summary()).totalExamples,
+    }
+
+    assert({
+      given: 'a photo with two confirmed faces and a pending auto-tag, cropped so one face is cut out, then undone',
+      should:
+        'move the kept face to the edited picture, leave the cut-out face and the copy alone, drop then restore the auto-tag, and never lose an example',
+      actual: { afterEdit, afterUndo },
+      expected: {
+        afterEdit: {
+          janeFollowsThePhoto: 'Jane Doe',
+          janeGoneFromTheOldPicture: null,
+          mayaKeptWithTheOldPicture: 'Maya Lin',
+          theCopyUntouched: 'copy.jpg',
+          pendingAutoTags: 0,
+          earlierFaceCheckForgotten: null,
+          examples: 3,
+        },
+        afterUndo: {
+          janeBack: 'Jane Doe',
+          nothingLeftOnTheEditedPicture: null,
+          pendingAutoTags: 1,
+          examples: 3,
+        },
+      },
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
