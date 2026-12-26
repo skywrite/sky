@@ -15,7 +15,7 @@ import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { installation } from '#lib/upgrade/state.ts'
 import * as ai from '#lib/workstreams/ai.ts'
-import { assignmentEvidence, draftActivity } from '#lib/workstreams/assignment.ts'
+import { assignmentEvidence, draftActivity, openPreviews } from '#lib/workstreams/assignment.ts'
 import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
 import { acceptAssignment } from '#lib/workstreams/handoff.ts'
 import { runWorkstream, scanWorkstreams } from '#lib/workstreams/runner.ts'
@@ -2626,6 +2626,221 @@ test('A fresh maintenance job can diagnose a failed assignment, test a fix and r
     plan.mockRestore()
     lock.mockRestore()
     guest.mockRestore()
+    await f.close()
+  }
+})
+
+test('A folder link starts a standing responsibility without an assignment, even with later file monitoring off', async () => {
+  const f = await fixture()
+  const duty = 'Research the items in my linked catalog and report each result.'
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const poll = spyOn(brokerClient, 'requestBroker').mockResolvedValue({
+    ok: true,
+    message: 'No links',
+    folderVersion: hash('empty'),
+    folderCounts: { readable: 0 },
+  })
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  try {
+    await writeFile(f.profile, duty)
+    await writeFile(f.identity, configuredAgent({ monitorFolders: false }))
+    await f.scan('08:00')
+    await f.scan('08:05')
+    const checks = plan.mock.calls.length
+    poll.mockResolvedValue({
+      ok: true,
+      message: 'One snapshot',
+      folderVersion: hash('catalog'),
+      folderCounts: { readable: 1 },
+    })
+    plan.mockResolvedValueOnce({
+      summary: 'The catalog is linked.',
+      task: {
+        title: 'Review catalog',
+        objective: duty,
+        quote: duty,
+        sourceId: 'profile',
+      },
+    })
+    const first = await f.scan('08:10')
+    await f.scan('08:15')
+    await f.scan('08:20')
+    const [work] = await f.store.list()
+    assert({
+      given: 'a brief, an unchanged empty interval, then a link containing existing files and no new chat',
+      should: 'start one project, check for uncovered duties once, then leave the work to Projects',
+      actual: [
+        checks,
+        plan.mock.calls.length,
+        plan.mock.calls[1][0].linkedFolders,
+        poll.mock.calls.every(([request]) => (request as { changes: string }).changes === 'links'),
+        (await f.store.list()).length,
+        work.id === first,
+        work.sky.mode,
+        work.assignment?.awaitingGoAhead,
+      ],
+      expected: [1, 3, { readable: 1 }, true, 1, true, 'drive', undefined],
+    })
+  } finally {
+    poll.mockRestore()
+    guest.mockRestore()
+    plan.mockRestore()
+    await f.close()
+  }
+})
+
+test('Heartbeat can identify a missing independent step after a question and cannot keep rearming the same wait', async () => {
+  const f = await fixture()
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  try {
+    const duty = 'Compare prices for the Atlas collection.'
+    const question = 'Which of the two samples should I order?'
+    await writeFile(f.profile, duty)
+    await writeFile(
+      f.identity,
+      JSON.stringify({
+        agent: {
+          name: 'Atlas',
+          role: 'Research',
+          work: {
+            minutes: 15,
+            missions: 2,
+            steps: 20,
+            startsPerDay: 1,
+            checksPerDay: 8,
+            runsPerDay: 11,
+          },
+        },
+      }),
+    )
+    plan.mockResolvedValueOnce({
+      summary: 'The collection needs a comparison.',
+      task: {
+        sourceId: 'profile',
+        quote: duty,
+        objective: duty,
+        title: 'Atlas prices',
+      },
+    })
+    const id = (await f.scan('08:00'))!
+    const work = (await f.store.get(id))!
+    const wait = async (prompt = question) => {
+      const current = (await f.store.get(id))!
+      const task = current.activities.find((a) => a.id === draftActivity)!
+      task.state = 'waiting'
+      task.waitingFor = prompt
+      updateProjectTodos(current, [{ title: 'Choose a sample', done: false, blockedBy: 'owner' }])
+      return f.store.put(current, current.revision)
+    }
+    await wait()
+    const objective = 'Compare the remaining prices while the sample choice is open.'
+    plan.mockResolvedValue({
+      summary: objective,
+      task: {
+        sourceId: 'profile',
+        title: work.title,
+        quote: duty,
+        objective,
+        continueId: id,
+      },
+    })
+    const followed = await f.scan('08:05')
+    const continued = (await f.store.get(id))!
+    const held = openPreviews(continued, [])
+    const waiting = await wait('Should I order either sample?')
+    const repeat = await f.scan('08:10')
+    await f.scan('08:15')
+    const after = (await f.store.get(id))!
+    assert({
+      given: 'one allowed start already used and only the owner decision recorded as a to-do',
+      should: 'continue once under the same grant, keep the question open and leave a repeated wait alone',
+      actual: [
+        followed,
+        plan.mock.calls[1][0].startsAvailable,
+        continued.activities.find((a) => a.id === draftActivity)?.state,
+        held.map((i) => i.preview.question),
+        continued.history.at(-1)?.summary,
+        repeat,
+        after.revision === waiting.revision,
+        (await f.store.list()).length,
+        plan.mock.calls.length,
+      ],
+      expected: [id, false, 'ready', [question], objective, undefined, true, 1, 3],
+    })
+  } finally {
+    plan.mockRestore()
+    await f.close()
+  }
+})
+
+test('An unchanged standing brief gets another look when the sample project finishes', async () => {
+  const f = await fixture()
+  const duty = 'Compare the complete Atlas catalog and prepare a report on all entries.'
+  const sample = 'Summarize just the sample entry for a first look.'
+  const result = 'The sample is ready.'
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  try {
+    await writeFile(f.profile, duty)
+    const { id } = await acceptAssignment(
+      {
+        store: f.store,
+        planDay: async (id) => (await f.store.get(id))!,
+        setup: () => setupWorkstreams(f.local.DIR_AUTOMATIONS, f.store.stateDir, day),
+        now: () => day + ' 08:00',
+      },
+      { requestId: 'sample', title: 'One sample entry', brief: sample },
+    )
+    await f.scan('08:05')
+    await f.scan('08:10')
+    const early = plan.mock.calls.length
+    await runWorkstream({
+      store: f.store,
+      id,
+      trigger: 'scheduled',
+      now: day + ' 08:11',
+      draft: async () => ({ summary: result, draft: result, question: '' }),
+      verifyAction: async () => ({
+        satisfied: true,
+        rationale: 'The sample was delivered.',
+        artifactEvidence: [result],
+        sourceEvidence: [{ sourceId: 'brief', quote: sample }],
+        missingInputs: [],
+        requiresOwnerReview: false,
+        requiresExternalResult: false,
+        executions: [],
+      }),
+    })
+    plan.mockResolvedValueOnce({
+      summary: 'The sample only covered one entry.',
+      task: {
+        sourceId: 'profile',
+        quote: duty,
+        title: 'Remaining catalog entries',
+        objective: 'Reconcile the catalog against the sample and report on the remaining entries.',
+      },
+    })
+    const remaining = await f.scan('08:15')
+    await f.scan('08:20')
+    await f.scan('08:25')
+    const records = await f.store.list()
+    const second = plan.mock.calls[1]?.[0]
+    const considered = second?.assignments as { id: string; brief: string; state: string }[] | undefined
+    assert({
+      given: 'one automatically verified sample and an unchanged duty to cover the whole collection',
+      should: 'make the completed scope visible, start the remaining work once and stop spending on idle checks',
+      actual: [
+        early,
+        second?.reviewDuties,
+        considered?.map((a) => [a.id, a.brief, a.state]),
+        !!remaining && remaining !== id,
+        records.length,
+        records.find((w) => w.id === remaining)?.assignment?.initiativeSource,
+        plan.mock.calls.length,
+      ],
+      expected: [1, true, [[id, sample, 'completed']], true, 2, 'profile', 3],
+    })
+  } finally {
+    plan.mockRestore()
     await f.close()
   }
 })

@@ -197,6 +197,7 @@ export type Result = {
   folders?: Resource[]
   entries?: Entry[]
   folderVersion?: string
+  folderCounts?: { readable: number; files?: number; topLevel?: number }
   after?: string
   image?: { mediaType: 'image/jpeg'; data: string }
   accounts?: Available[]

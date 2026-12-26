@@ -12,6 +12,7 @@ import {
   isAssignment,
   isHealthInvestigation,
 } from '#lib/workstreams/assignment.ts'
+import { plannedTodos } from '#lib/workstreams/assignmentProgress.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { acceptAssignment, agentProfile, type AssignmentHost } from '#lib/workstreams/handoff.ts'
 import { createWorkstreamStore, projectAutomation } from '#lib/workstreams/runtime.ts'
@@ -37,7 +38,13 @@ import {
 } from './maintenance/health.ts'
 import { assignmentLimits, workPolicy } from './managedGuest.ts'
 import { migrateAgentState } from './migrations.ts'
-import { probeGuestResource, recoverAssignments, type ResourceProbe } from './recovery.ts'
+import {
+  canRevisit,
+  probeGuestResource,
+  recoverAssignments,
+  revisitAssignment,
+  type ResourceProbe,
+} from './recovery.ts'
 import { terminalGuest } from './terminal/mod.ts'
 
 const Checkpoint = z.object({
@@ -158,7 +165,9 @@ export type InitiativeHost = AssignmentHost & {
   projectsActive?: () => Promise<boolean>
   probeResource?: ResourceProbe
   monitor?: OperationalMonitor
-  folderVersion?: () => Promise<string | undefined>
+  folders?: (
+    monitorFiles: boolean,
+  ) => Promise<{ version: string; counts?: { readable: number; files?: number; topLevel?: number } } | undefined>
   notes?: () => Promise<SharedSource[]>
   issues?: () => Promise<OperationalIssue[] | undefined>
   plan?: typeof planInitiative
@@ -170,7 +179,21 @@ function inventory(records: WorkstreamRecord[]) {
     .slice(0, 100)
     .map((work) => {
       const draft = work.activities.find((a) => a.id === draftActivity)
+      const todos = plannedTodos(work)
       return {
+        id: work.id,
+        brief: work.intent.slice(0, 500),
+        ...(canRevisit(work) && { canContinue: true }),
+        ...(work.assignment?.awaitingGoAhead && { awaitingGoAhead: true }),
+        ...(work.assignment?.progress?.waitForAction && { pendingAction: true }),
+        ...(work.sky.mode === 'off' && { paused: true }),
+        ...(todos.length && {
+          done: todos.filter((t) => t.done).length,
+          remaining: todos
+            .filter((t) => !t.done)
+            .slice(0, 6)
+            .map((t) => ({ title: t.title, waiting: !!t.blockedBy })),
+        }),
         title: work.title,
         due: work.due,
         state: work.state,
@@ -427,6 +450,33 @@ async function applyDecision(
     throw new WorkstreamError(
       'The proposed start approval did not match an owner instruction. Heartbeat will check again.',
     )
+  if (task.continueId) {
+    const work = records.find((w) => w.id === task.continueId)
+    // Only a verified standing responsibility may propose independent work. Preserve
+    // the original brief, grant, action journal, owner questions and daily counters.
+    if (
+      !work ||
+      !duty ||
+      source ||
+      startReview ||
+      !(await host.projectsActive?.()) ||
+      !(await revisitAssignment(store, records, work, review.checkedAt, task.objective, review.folderVersion))
+    ) {
+      review.reviewedDuties = true
+      review.summary = 'The requested follow-up is already covered or still waiting. Existing decisions stay open.'
+      return
+    }
+    review.reviewedDuties = true
+    review.summary = 'Continuing “' + work.title + '”. ' + summary
+    return work.id
+  }
+
+  // Following through on an existing project consumes a check, never a new start.
+  if (!review.pending && review.starts >= assignmentLimits(store.agentConfigFile).startsPerDay) {
+    review.reviewedDuties = true
+    review.summary = limitReached
+    return
+  }
 
   // Source identity survives an edit. A repeated proposal cannot reopen canceled or revoked work.
   const triggeredOccasion = Boolean(review.occasion && review.occasionTrigger)
@@ -535,7 +585,12 @@ async function reviewInitiative(
     return quiet('Waiting to retry. ' + saved?.summary)
   }
   delete review.retryAt
-  if (!review.pending && atLimit(review, store)) {
+  const { checksPerDay, startsPerDay } = assignmentLimits(store.agentConfigFile)
+  const startsAvailable = review.starts < startsPerDay
+  if (
+    !review.pending &&
+    (review.checks >= checksPerDay || (!startsAvailable && !(await store.list()).some(canRevisit)))
+  ) {
     await wakeWaitingForMessages(host)
     return quiet(limitReached)
   }
@@ -550,19 +605,31 @@ async function reviewInitiative(
     review.occasionTrigger = schedule ? 'schedule' : 'nextDuty'
   }
   let foldersChanged = false
-  if (!review.pending && workPolicy(store.agentConfigFile).monitorFolders) {
-    const observed = await host.folderVersion?.().catch(() => undefined)
-    if (observed && observed !== review.folderVersion) {
+  let linkedFolders: Awaited<ReturnType<NonNullable<InitiativeHost['folders']>>>
+  if (!review.pending) {
+    linkedFolders = await host.folders?.(workPolicy(store.agentConfigFile).monitorFolders).catch(() => undefined)
+    const observed = linkedFolders?.version
+    if (observed && observed !== review.folderVersion && linkedFolders?.counts?.readable !== 0) {
       foldersChanged = true
-      review.folderVersion = observed
       review.reviewedDuties = false
       review.occasion = clock + '-' + observed
       review.occasionTrigger = 'folders'
     }
+    if (observed) review.folderVersion = observed
   }
   const recordsBefore = await store.list()
   const projects = openProjects(recordsBefore)
-  const version = hash(JSON.stringify(projects))
+  // Ordinary progress belongs to Projects. Revisit the wider responsibility when a
+  // project stops, even if a read-only folder's bytes and the Today page never change.
+  const assignments = inventory(recordsBefore)
+  const stopped = assignments
+    .filter(
+      (a) =>
+        (!a.sourceId || a.sourceId === 'profile' || a.sourceId === 'heartbeat') &&
+        (a.state !== 'active' || a.draft !== 'ready' || a.pendingAction || a.paused),
+    )
+    .sort((a, b) => a.id.localeCompare(b.id))
+  const version = hash(JSON.stringify([projects, stopped]))
   if (review.projects !== version) review.reviewedDuties = false
   const notes = (await host.notes?.()) ?? []
   // A dated note can disappear between days. Keep the shared delivery history independent.
@@ -584,9 +651,9 @@ async function reviewInitiative(
   const sharedDocuments = await host.changes(review.seen)
   const incomingMessages = (await host.messages?.(review.seen)) ?? []
   const documents = [...changedNotes, ...sharedDocuments, ...incomingMessages]
-  if (!review.pending && review.reviewedDuties && !documents.length) {
+  if (!review.pending && review.reviewedDuties && (!documents.length || !startsAvailable)) {
     // Remember the removal even on an idle check so a reopened item becomes visible again.
-    if (removedNote && saved) {
+    if (saved && (removedNote || saved.folderVersion !== review.folderVersion)) {
       review.summary = saved.summary
       await save()
     }
@@ -596,7 +663,6 @@ async function reviewInitiative(
   if (!(await current())) return quiet('Heartbeat or the agent identity changed. No assignment was started.')
   const activeLessons = (await host.lessons?.().catch(() => [])) ?? []
   const lessonsPrompt = formatLessonsPrompt(activeLessons)
-  const assignments = inventory(recordsBefore)
   try {
     let decision = review.pending?.decision
     if (!decision) {
@@ -617,7 +683,9 @@ async function reviewInitiative(
           incomingMessages,
           ...(lessonsPrompt ? { lessons: lessonsPrompt } : {}),
           reviewDuties: !review.reviewedDuties,
+          startsAvailable,
           foldersChanged,
+          linkedFolders: linkedFolders?.counts,
           workPolicy: workPolicy(store.agentConfigFile),
         },
         AbortSignal.timeout(60_000),
@@ -778,10 +846,14 @@ export function runHeartbeat(
       projectsActive: async () => (await projectAutomation(config, store))?.status === 'active',
       monitor: config.HEADLESS && terminalGuest() ? operationalMonitor(config.DIR_SKY_LOCAL) : undefined,
       probeResource: options?.probeResource,
-      folderVersion: async () => {
+      folders: async (monitorFiles) => {
         if (!terminalGuest()) return
-        const result = await requestBroker({ op: 'folders', changes: true }, AbortSignal.timeout(15000))
-        return result.ok ? digest.safeParse(result.folderVersion).data : undefined
+        const result = await requestBroker(
+          { op: 'folders', changes: monitorFiles ? true : 'links' },
+          AbortSignal.timeout(15000),
+        )
+        const version = result.ok && digest.safeParse(result.folderVersion).data
+        return version ? { version, counts: result.folderCounts } : undefined
       },
       notes: () => planningNotes(store, config.DIR_TIME, store.today()),
       setup: () => setupWorkstreams(config.DIR_AUTOMATIONS, store.stateDir, store.today()),

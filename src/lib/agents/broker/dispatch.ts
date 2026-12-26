@@ -43,7 +43,7 @@ const POLL_REQUESTS_PER_HOUR = 1200
 function isReadOnlyPoll(input: Action): boolean {
   return (
     input.op === 'accounts' ||
-    (input.op === 'folders' && input.changes === true) ||
+    (input.op === 'folders' && input.changes !== undefined) ||
     input.op === 'review.status' ||
     input.op === 'purchasing.status' ||
     input.op === 'purchasing.capabilities'

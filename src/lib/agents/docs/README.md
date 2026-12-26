@@ -267,10 +267,18 @@ in the private Pi session. A generic terminal failure alone cannot establish the
 
 Heartbeat runs every five minutes by default. An interval checks standing duties at the start of a notebook day
 and when a saved standing duty comes due. Hourly instructions also work without a planner-supplied due time.
-**Watch linked folders** polls one metadata digest across readable links that include future files.
-A change wakes the planner within the existing limits. A quoted duty still supplies the authority for new work.
-Heartbeat skips the model on idle checks. After starting work for an autonomous agent, it looks for the next duty on
-the next check until nothing else is due. If you schedule specific times, each firing reviews duties due then.
+A new readable folder link wakes the planner, including a snapshot containing existing files.
+Watching future files additionally checks a metadata digest of visible entries in live links.
+The poll sends aggregate counts and a digest. No filenames or contents are sent to the planner.
+A link supplies input for a responsibility. Only the brief or a supported duty supplies an objective.
+Heartbeat looks for the next duty on the next check until nothing else is due.
+Scheduled times also trigger a review. An unchanged interval costs no planning call.
+
+When an assignment waits or finishes, Heartbeat checks the remaining responsibility against existing work.
+A verified duty can point to an independent next step on a waiting project.
+The existing question stays open and the project keeps its grant, journals and budget.
+The same instruction cannot keep rearming a wait without completed steps, an owner decision or a changed folder.
+Only the uncovered part of a broader responsibility calls for separate work.
 Heartbeat considers up to six changed document excerpts and sixteen open notebook items per check.
 It reads the agent’s own Day lists and standing commitments, skipping completed items and project links.
 An item can come back for consideration on a later day or at a specific time, including later today.

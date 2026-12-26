@@ -534,6 +534,8 @@ test(
       })
       const { request } = await f.connect()
       const poll = () => request({ op: 'folders', changes: true })
+      const links = () => request({ op: 'folders', changes: 'links' })
+      const linked = await links()
       const before = await poll()
       await writeFile(join(f.folder, 'Lamp.txt'), 'Catalog entry')
       const after = await poll()
@@ -545,13 +547,16 @@ test(
         given: 'a readable folder including future files and an occupied destination',
         should: 'expose only an inventory digest and allow a corrected request',
         actual: [
+          linked.folderCounts,
+          linked.folderVersion === (await links()).folderVersion,
+          after.folderCounts?.files === before.folderCounts!.files! + 1,
           before.folderVersion?.length,
           after.folderVersion !== before.folderVersion,
           JSON.stringify(after).includes('Lamp'),
           collision.state,
           corrected.ok,
         ],
-        expected: [64, true, false, 'not_started', true],
+        expected: [{ readable: 1 }, true, true, 64, true, false, 'not_started', true],
       })
     } finally {
       await f.close()

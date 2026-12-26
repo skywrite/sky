@@ -166,6 +166,7 @@ export const HistorySchema = z
     kind: z.string(),
     summary: z.string(),
     inReplyTo: z.string().optional(),
+    keepQuestion: z.boolean().optional(),
     invitation: z.string().optional(),
     resolved: z.boolean().optional(),
     proposalOnly: z.boolean().optional(),

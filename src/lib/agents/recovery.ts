@@ -5,11 +5,13 @@ import {
   awaitingEvidence,
   canCommissionMission,
   draftActivity,
+  effortLimit,
+  lastOwnerAction,
   isAssignment,
   isHealthInvestigation,
   prerequisitesMet,
 } from '#lib/workstreams/assignment.ts'
-import { readyTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
+import { plannedTodos, readyTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import {
   WorkstreamError,
@@ -48,7 +50,7 @@ export function recoverableQuestion(work: WorkstreamRecord) {
     assignment.awaitingGoAhead ||
     assignment.approvedDigest ||
     assignment.completedDigest ||
-    assignment.progress?.waitForAction
+    (assignment.progress?.waitForAction && !readyTodos(work, undefined, () => true).length)
   )
     return
   const task = work.activities.find((a) => a.id === draftActivity)
@@ -108,6 +110,7 @@ export async function reconsiderQuestion(
     activityId: task.id,
     summary: reason,
     inReplyTo: task.waitingFor,
+    ...(!wait && { keepQuestion: true }),
   })
   task.state = 'ready'
   task.waitingFor = ''
@@ -115,6 +118,85 @@ export async function reconsiderQuestion(
   work.sky.lastSummary = reason
   work.updated = now
   return { state: 'queued', message: reason }
+}
+
+// A plan may point out remaining work that wasn't in the to-do list. It cannot
+// answer a question, reopen a completed assignment, or extend an assignment's scope.
+export function canRevisit(work: WorkstreamRecord) {
+  const assignment = work.assignment
+  const task = work.activities.find((a) => a.id === draftActivity)
+  return !!(
+    assignment &&
+    isAssignment(work) &&
+    work.state === 'active' &&
+    !isHealthInvestigation(work) &&
+    canCommissionMission(work) &&
+    !work.sky.error &&
+    !assignment.awaitingGoAhead &&
+    !assignment.approvedDigest &&
+    !assignment.completedDigest &&
+    !assignment.resourceWait &&
+    task?.kind === 'action' &&
+    !task.subworkstreamId &&
+    task.executor === 'sky' &&
+    !task.outboxId &&
+    (awaitingEvidence(task) || (task.state === 'ready' && assignment.progress?.waitForAction))
+  )
+}
+
+export async function revisitAssignment(
+  store: WorkstreamStore,
+  records: WorkstreamRecord[],
+  work: WorkstreamRecord,
+  now: string,
+  reason: string,
+  folderVersion?: string,
+) {
+  if (!canRevisit(work) || resumeHold(work, now)) return false
+  const task = work.activities.find((a) => a.id === draftActivity)!
+  const grant = await store.getGrant(work.id)
+  if (
+    grant.mode !== 'drive' ||
+    grant.actionPolicies[draftActivity]?.activityTitle !== task.title ||
+    !prerequisitesMet(task, records) ||
+    effortLimit(grant, await store.runs(work), store.today())
+  )
+    return false
+  const assignment = work.assignment!
+  // A reworded question or another tick isn't progress. Permit one reconsideration
+  // per input until an owner decision, a completed step, or a folder change.
+  const key = hash(
+    JSON.stringify([
+      'follow-up',
+      assignment.requestHash,
+      lastOwnerAction(work),
+      folderVersion,
+      plannedTodos(work)
+        .filter((t) => t.done)
+        .map((t) => t.title)
+        .sort(),
+    ]),
+  )
+  if (work.history.some((entry) => entry.recoveryKey === key)) return false
+  const waiting = task.waitingFor
+  work.history.push({
+    id: randomUUID(),
+    at: now,
+    actor: 'sky',
+    kind: 'recheck',
+    activityId: task.id,
+    recoveryKey: key,
+    summary: reason,
+    ...(waiting && { inReplyTo: waiting, keepQuestion: true }),
+  })
+  task.state = 'ready'
+  task.waitingFor = ''
+  if (assignment.progress) delete assignment.progress.waitForAction
+  delete work.sky.waitingFor
+  work.sky.lastSummary = reason
+  work.updated = now
+  await store.commitRunEffect(work, work.revision, grant.revision)
+  return true
 }
 
 export async function recoverAssignments(

@@ -117,6 +117,14 @@ export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
     (h) => h.actor === 'human' && !h.invitation && ['revise', 'steer'].includes(h.kind),
   )
   const owners = new Set(work.history.slice(lastReset ? work.history.indexOf(lastReset) : 0).map((h) => h.id))
+  const held = work.history
+    .flatMap((entry) => {
+      if (!owners.has(entry.id) || entry.actor !== 'sky' || !entry.keepQuestion || !entry.inReplyTo) return []
+      const preview = { summary: 'Question still open', question: entry.inReplyTo.slice(0, 1000) }
+      const revision = hash(JSON.stringify([work.id, work.assignment?.requestHash, preview, undefined]))
+      return [{ revision, preview, products: undefined }]
+    })
+    .reverse()
   return latestFirst(runs)
     .flatMap((run) => {
       if (!run.samples && lastReset && !owners.has(String(run.ownerAction))) return []
@@ -128,6 +136,7 @@ export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
         })
         .reverse()
     })
+    .concat(held)
     .filter(({ revision, preview }) => {
       const digest = hash(JSON.stringify(preview))
       if (unique.has(digest)) return false

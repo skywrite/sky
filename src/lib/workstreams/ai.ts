@@ -306,6 +306,12 @@ export const Initiative = z.strictObject({
         .max(600)
         .optional()
         .describe('Exact owner instruction from profile or heartbeat requiring approval before work begins.'),
+      continueId: z
+        .string()
+        .min(1)
+        .max(250)
+        .optional()
+        .describe('Resume independent work within this existing assignment while preserving its open question.'),
     })
     .nullable(),
 })

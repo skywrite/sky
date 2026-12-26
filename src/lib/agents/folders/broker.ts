@@ -60,17 +60,34 @@ export async function folderRequest(
   }
   const folders = (state.folders ?? []).filter((g) => !g.suspended)
   if (input.op === 'folders') {
-    // A single metadata-only poll covers readable links that include future files.
-    // Never expose names, bytes or versions for excluded, suspended or write-only grants.
+    // Count only visible members. A snapshot grant signals the link once, without
+    // observing files outside its original membership. No names or contents leave this poll.
     if (input.changes) {
       const stamps: string[] = []
+      const folderCounts = { readable: 0, files: 0, topLevel: 0 }
       for (const grant of folders) {
-        if (!grant.access.future || !grant.access.read) continue
+        if (!grant.access.read) continue
+        folderCounts.readable++
+        if (input.changes === 'links') {
+          stamps.push(hash(JSON.stringify([grant.id, grant.version])))
+          continue
+        }
         await verifyRoot(grant)
         const entries = await inventory(grant, grant.access.subfolders, grant.members)
-        stamps.push(hash(JSON.stringify([grant.id, grant.version, entries.map((e) => [e.path, e.version]).sort()])))
+        for (const entry of entries) {
+          if (entry.kind !== 'file') continue
+          folderCounts.files++
+          if (!entry.path.includes('/')) folderCounts.topLevel++
+        }
+        const watched = grant.access.future ? entries.map((e) => [e.path, e.version]).sort() : undefined
+        stamps.push(hash(JSON.stringify([grant.id, grant.version, watched])))
       }
-      return { ok: true, message: 'Linked folder check complete.', folderVersion: hash(JSON.stringify(stamps.sort())) }
+      return {
+        ok: true,
+        message: 'Linked folder check complete.',
+        folderVersion: hash(JSON.stringify(stamps.sort())),
+        folderCounts: input.changes === 'links' ? { readable: folderCounts.readable } : folderCounts,
+      }
     }
     await event('complete', folders.length)
     return {

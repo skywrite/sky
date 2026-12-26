@@ -15,7 +15,7 @@ import {
   repairIncident,
 } from '#lib/workstreams/assignment.ts'
 import { assignmentActions } from '#lib/workstreams/assignmentActions.ts'
-import { resumeHold } from '#lib/workstreams/assignmentProgress.ts'
+import { readyTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { assignmentTerminal } from '#lib/workstreams/terminalAssignment.ts'
 import type { SkyGrant, WorkstreamRecord, WorkstreamRun } from '#lib/workstreams/types.ts'
@@ -121,7 +121,11 @@ async function queue(
     return
   const actions = assignmentActions(store, work)
   const receipts = await actions.recover()
-  if (actions.outstanding().length || receipts.some((entry) => entry.state === 'pending')) return
+  // A recorded proposal can wait while a separate to-do proceeds. An uncertain
+  // delivery still needs reconciliation and must never trigger an automatic retry.
+  const pending = [...actions.outstanding(), ...receipts.filter((entry) => entry.state === 'pending')]
+  if (pending.some(({ reference }) => !reference || !actions.pending(reference))) return
+  if (pending.length && !readyTodos(work, undefined, () => true).length) return
   if (
     !(await active()) ||
     (await store.getGrant(work.id)).revision !== grant.revision ||
@@ -216,7 +220,7 @@ export async function checkAssignments(
         task.outboxId ||
         task.actionVerification?.requiresExternalResult ||
         task.actionVerification?.outcome === 'accepted' ||
-        work.assignment!.progress?.waitForAction ||
+        (work.assignment!.progress?.waitForAction && !readyTodos(work, undefined, () => true).length) ||
         work.assignment!.completedDigest ||
         work.assignment!.approvedDigest ||
         !canCommissionMission(work) ||
