@@ -227,6 +227,7 @@ export const WorkstreamSchema = z
             summary: z.string().min(1).max(1200),
             notes: z.string().min(1).max(12000),
             resumeAt: z.string(),
+            waitForAction: z.string().max(160).optional(),
           })
           .optional(),
         repairIncident: z
@@ -235,6 +236,9 @@ export const WorkstreamSchema = z
           .optional(),
         heartbeat: z.string().max(8000).optional(),
         awaitingGoAhead: z.boolean().optional(),
+        autonomous: z.boolean().optional(),
+        autoComplete: z.boolean().optional(),
+        completedDigest: z.string().optional(),
         approvedDigest: z.string().optional(),
       })
       .optional(),

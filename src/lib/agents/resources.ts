@@ -1,9 +1,26 @@
 import { z } from 'zod'
 
+export const budgetFields = [
+  { key: 'steps', label: 'Steps per attempt', value: 40, max: 200 },
+  { key: 'runsPerDay', label: 'Attempts per assignment per day', value: 32, max: 96 },
+  { key: 'checksPerDay', label: 'Heartbeat plans per day', value: 48, max: 288 },
+  { key: 'startsPerDay', label: 'New assignments per day', value: 12, max: 96 },
+] as const
+
+export type BudgetKey = (typeof budgetFields)[number]['key']
+export const budgetDefaults = Object.fromEntries(budgetFields.map(({ key, value }) => [key, value])) as Record<
+  BudgetKey,
+  number
+>
+
 // Share the same bounds between setup, saved profiles and the guest's per-attempt budget.
 export const workLimits = z.strictObject({
   minutes: z.number().int().min(1).max(240),
   missions: z.number().int().min(1).max(32),
+  steps: z.number().int().min(1).max(200).optional(),
+  runsPerDay: z.number().int().min(1).max(96).optional(),
+  checksPerDay: z.number().int().min(1).max(288).optional(),
+  startsPerDay: z.number().int().min(1).max(96).optional(),
 })
 export const resources = z.strictObject({
   cpus: z.number().int().min(1).max(32),
@@ -29,7 +46,8 @@ export function planName(plan: AgentPlan) {
       ([, candidate]) =>
         sameMachine(candidate.machine, plan.machine) &&
         candidate.work.minutes === plan.work.minutes &&
-        candidate.work.missions === plan.work.missions,
+        candidate.work.missions === plan.work.missions &&
+        budgetFields.every(({ key, value }) => (plan.work[key] ?? value) === value),
     )?.[0] ?? 'Custom'
   )
 }

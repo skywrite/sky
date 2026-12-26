@@ -1,10 +1,13 @@
 import { Button, Group, NumberInput } from '@mantine/core'
 import { useState } from 'react'
 import {
+  budgetDefaults,
+  budgetFields,
   plans,
   planSchema,
   sameMachine,
   type AgentPlan,
+  type BudgetKey,
   type MachineSample,
   type Resources,
 } from '#lib/agents/resources.ts'
@@ -24,6 +27,7 @@ interface Draft {
   overlay: string | number
   minutes: string | number
   missions: string | number
+  budgets: Partial<Record<BudgetKey, string | number>>
 }
 
 const PRESET_KEYS = Object.keys(plans) as PresetKey[]
@@ -45,6 +49,7 @@ function draftFrom(plan: AgentPlan): Draft {
     overlay: plan.machine.overlay,
     minutes: plan.work.minutes,
     missions: plan.work.missions,
+    budgets: Object.fromEntries(budgetFields.map(({ key }) => [key, plan.work[key]])),
   }
 }
 
@@ -136,6 +141,11 @@ export function MachineSettings({
         work: {
           minutes: Number(values.minutes),
           missions: Number(values.missions),
+          ...Object.fromEntries(
+            budgetFields
+              .filter(({ key }) => values.budgets[key] !== undefined)
+              .map(({ key }) => [key, Number(values.budgets[key])]),
+          ),
         },
       }
 
@@ -145,7 +155,8 @@ export function MachineSettings({
     (!candidatePlan ||
       !sameMachine(candidatePlan.machine, saved.machine) ||
       candidatePlan.work.minutes !== saved.work.minutes ||
-      candidatePlan.work.missions !== saved.work.missions)
+      candidatePlan.work.missions !== saved.work.missions ||
+      budgetFields.some(({ key }) => candidatePlan.work[key] !== saved.work[key]))
 
   const selectedPreset: PresetChoice = values.custom
     ? 'Custom'
@@ -185,6 +196,7 @@ export function MachineSettings({
       overlay: Math.max(preset.machine.overlay, agent.actual?.overlay ?? 0),
       minutes: preset.work.minutes,
       missions: preset.work.missions,
+      budgets: values.budgets,
     })
   }
 
@@ -424,7 +436,7 @@ export function MachineSettings({
               onChange={(value) => patch({ minutes: value })}
             />
             <NumberInput
-              label="Missions per brief"
+              label="Terminal missions per attempt"
               description="1 – 32 terminal missions"
               min={1}
               max={32}
@@ -434,11 +446,29 @@ export function MachineSettings({
               disabled={locked}
               onChange={(value) => patch({ missions: value })}
             />
+            {budgetFields.map(({ key, label, max }) => (
+              <NumberInput
+                key={key}
+                label={label}
+                description={`1 – ${max}`}
+                min={1}
+                max={max}
+                allowDecimal={false}
+                value={values.budgets[key] ?? budgetDefaults[key]}
+                disabled={locked}
+                error={
+                  parsedCandidate?.success === false &&
+                  parsedCandidate.error.issues.some((issue) => issue.path[1] === key)
+                    ? `Enter a whole number between 1 and ${max}.`
+                    : undefined
+                }
+                onChange={(value) => patch({ budgets: { ...values.budgets, [key]: value } })}
+              />
+            ))}
           </div>
           <p className="sky-as-block-note" style={{ marginBottom: 0 }}>
-            {values.minutes} min per attempt · {values.missions} terminal{' '}
-            {values.missions === 1 ? 'mission' : 'missions'} per brief. Each mission gives the terminal agent one
-            objective. Longer attempts can use more model requests; daily limits still apply.
+            These defaults apply to new autonomous assignments. Existing projects keep their daily limits. Older briefs
+            can limit terminal missions across the entire assignment. Model limits still apply.
           </p>
         </div>
       </div>

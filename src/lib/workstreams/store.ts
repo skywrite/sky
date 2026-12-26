@@ -43,6 +43,7 @@ export type WorkstreamCreationOptions = { operationId?: string; identityTime?: s
 
 /** Files remain authoritative; discovery also handles folders renamed outside Sky. */
 export class WorkstreamStore {
+  agentConfigFile?: string
   operationStatus?: (id: string) => Promise<import('#lib/agents/maintenance/health.ts').OperationStatus>
   /** Owner's private, pinned context for interactive project reviews. */
   readProjectEvidence?: (id: string) => Promise<
@@ -682,7 +683,7 @@ export class WorkstreamStore {
     }
   }
 
-  /** Authority comes from owner controls or Agent mode's fixed private draft limits. Never derive it from model output. */
+  /** Authority comes from owner controls or the assignment handoff policy. Never derive it from model output. */
   async configureSky(
     id: string,
     input: SkySettings,

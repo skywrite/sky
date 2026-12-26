@@ -37,6 +37,7 @@ export function createWorkstreamStore(config: typeof Config, storage = createWor
     storage.contentRoot,
     storage.initialize,
   )
+  store.agentConfigFile = path.join(config.DIR_SKY_LOCAL, 'config.jsonc')
   store.readShared = (id, version, offset) => readShared(config.DIR_BASE, config.DIR_STATE, id, version, offset)
   store.sharedSources = (query, preferred) => collectionSources(config.DIR_BASE, config.DIR_STATE, query, preferred)
   store.operationStatus = async (id) =>

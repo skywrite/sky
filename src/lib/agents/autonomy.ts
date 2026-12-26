@@ -19,8 +19,9 @@ import { changedDocuments, digest, type SharedSource } from './collectionSources
 import { readHeartbeat, type Heartbeat } from './heartbeat.ts'
 import { openProjects, planningNotes } from './initiativeNotebook.ts'
 import { operationalIssues, type OperationalIssue } from './maintenance/health.ts'
+import { assignmentLimits } from './managedGuest.ts'
 import { terminalGuest } from './terminal/mod.ts'
-import { checkApproach, waitForGoAhead, waitForRequest } from './types.ts'
+import { assignmentPolicy, checkApproach, waitForGoAhead, waitForRequest } from './types.ts'
 
 const Checkpoint = z.object({
   scope: digest,
@@ -41,11 +42,14 @@ const Checkpoint = z.object({
 type Checkpoint = z.infer<typeof Checkpoint>
 const reviewFile = (dir: string) => path.join(dir, 'initiative.json')
 const assignmentLock = (dir: string) => path.join(dir, 'assignments.lock')
-const checksPerDay = 8
-const startsPerDay = 3
+const budgets = (profile: string, store: WorkstreamStore) =>
+  assignmentLimits(assignmentPolicy(profile).autonomous, store.agentConfigFile)
 const scopeOf = (agent: AgentIdentity, profile: string, heartbeat: Heartbeat) =>
   hash(JSON.stringify([agent.name, agent.role, profile, heartbeat.name, heartbeat.brief]))
-const atLimit = (review: Checkpoint) => review.checks >= checksPerDay || review.starts >= startsPerDay
+const atLimit = (review: Checkpoint, profile: string, store: WorkstreamStore) => {
+  const { checksPerDay, startsPerDay } = budgets(profile, store)
+  return review.checks >= checksPerDay || review.starts >= startsPerDay
+}
 
 async function checkpoint(dir: string) {
   const raw = await readOptional(reviewFile(dir))
@@ -74,7 +78,8 @@ export async function initiativeStatus(
   const review = await checkpoint(store.stateDir)
   if (review?.scope !== scopeOf(agent, profile, job))
     return empty ? 'Heartbeat will check the agent’s responsibilities on its next run.' : undefined
-  if (atLimit(review) && review.day === store.today() && !review.pending && !review.pendingHealth) return limitReached
+  if (atLimit(review, profile, store) && review.day === store.today() && !review.pending && !review.pendingHealth)
+    return limitReached
   if (empty || review.retryAt || review.pendingHealth?.retryAt) return review.summary.slice(0, 800)
 }
 
@@ -175,7 +180,7 @@ async function investigate(
   { profile, heartbeat, review, save }: Omit<ReviewInput, 'documents' | 'clock'>,
   current: () => Promise<boolean>,
 ): Promise<HeartbeatResult | undefined> {
-  if (!host.issues || (!review.pendingHealth && review.starts >= startsPerDay)) return
+  if (!host.issues || (!review.pendingHealth && review.starts >= budgets(profile, host.store).startsPerDay)) return
   const issues = await host.issues()
   if (!issues) return
   const { store } = host
@@ -324,6 +329,8 @@ async function applyDecision(
     },
   )
   if (source) review.seen[source.id] = source.version
+  // Another duty may be due at the same time. Recheck on the next tick until planning goes quiet.
+  if (assignmentPolicy(profile).autonomous) review.reviewedDuties = false
   review.summary = (askFirst ? 'Proposed “' : 'Queued “') + task.title + '”. ' + summary
   return result.id
 }
@@ -361,7 +368,7 @@ async function reviewInitiative(
   }
   if (!invocation?.manual && review.retryAt && review.retryAt > now) return quiet('Waiting to retry. ' + saved?.summary)
   delete review.retryAt
-  if (!review.pending && atLimit(review)) return quiet(limitReached)
+  if (!review.pending && atLimit(review, profile, store)) return quiet(limitReached)
   const schedule =
     job.timeZone && invocation
       ? { now: invocation.now.toString(), timeZone: job.timeZone, target: invocation.target }

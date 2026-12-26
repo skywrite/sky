@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentDocument } from '#lib/agents/document.ts'
+import { assignmentLimits } from '#lib/agents/managedGuest.ts'
+import { assignmentPolicy, checkApproach } from '#lib/agents/types.ts'
 import { hash, readOptional } from '#lib/outbox/files.ts'
 import { assignmentPrefix, draftActivity } from './assignment.ts'
 import { workstreamIdentityTime } from './identities.ts'
@@ -52,6 +54,11 @@ export async function acceptAssignment(
   // A response lost after acceptance must never reactivate a revoked grant.
   if (existing && (await store.getGrant(existing.id)).revision !== hash('')) return { id: existing.id, wake: false }
   const profile = existing?.assignment?.profile ?? initiative?.profile ?? (await agentProfile(store))
+  const policy = assignmentPolicy(profile)
+  const autonomous = existing
+    ? !!existing.assignment?.autonomous
+    : policy.autonomous && initiative?.sourceId !== 'health'
+  const askFirst = initiative?.askFirst || (autonomous && profile.includes(checkApproach))
   await host.setup?.()
   const at = (host.now ?? workstreamNow)()
   const task = ActivitySchema.parse({
@@ -59,9 +66,13 @@ export async function acceptAssignment(
     title: input.title,
     outcome: input.brief,
     executor: 'sky',
-    ...(initiative?.askFirst && {
+    ...(askFirst && {
       state: 'waiting',
-      waitingFor: initiative.reason + ' Should I go ahead with “' + input.title + '”?',
+      waitingFor:
+        (initiative?.reason ?? 'You asked to check the approach first.') +
+        ' Should I go ahead with “' +
+        input.title +
+        '”?',
     }),
     due: input.due,
   })
@@ -72,9 +83,10 @@ export async function acceptAssignment(
         title: input.title,
         intent: input.brief,
         due: input.due,
-        outcome: 'Accomplish the assignment, track progress as needed and provide the verified result for review.',
+        outcome: 'Accomplish the assignment, track progress as needed and provide the verified result.',
         assignment: {
           profile,
+          ...(autonomous && { autonomous, autoComplete: policy.autoComplete }),
           ...(input.document && { document: input.document }),
           requestHash,
           retries: 0,
@@ -82,7 +94,7 @@ export async function acceptAssignment(
           initiativeNote: initiative?.note,
           repairIncident: initiative?.repairIncident,
           heartbeat: initiative?.heartbeat,
-          awaitingGoAhead: initiative?.askFirst || undefined,
+          awaitingGoAhead: askFirst || undefined,
         },
         activities: [task],
         history: [
@@ -91,7 +103,9 @@ export async function acceptAssignment(
             kind: initiative ? 'initiated' : 'assigned',
             at,
             actor: initiative ? 'sky' : 'human',
-            summary: initiative?.reason ?? 'Assigned for private work and review.',
+            summary:
+              initiative?.reason ??
+              (autonomous ? 'Assigned within existing permissions.' : 'Assigned for private work and review.'),
           },
         ],
       },
@@ -103,15 +117,17 @@ export async function acceptAssignment(
   await store.configureSky(
     work.id,
     SkySchema.parse({
-      mode: 'assist',
+      mode: autonomous ? 'drive' : 'assist',
+      ...(autonomous && { maxRunsPerDay: assignmentLimits(true, store.agentConfigFile).runsPerDay }),
       instruction:
         'Manage this assignment within its permissions. Continue useful work independently and return a verified result. Ask for decisions when necessary.',
       reviewEveryHours: 1,
       actionPolicies: {
         [draftActivity]: {
           mode: 'deliverable',
-          successCriteria:
-            'The private draft or report addresses the brief and owner feedback, supports claims with evidence and invents no quotes. For local actions, document changes, verification and recovery. Approval and publication are separate.',
+          successCriteria: autonomous
+            ? 'Satisfy the entire brief and owner feedback. Support claims with evidence. Confirm external actions with broker receipts. Document local changes, checks and recovery. Honor all review requirements.'
+            : 'The private draft or report addresses the brief and owner feedback, supports claims with evidence and invents no quotes. For local actions, document changes, verification and recovery. Approval and publication are separate.',
         },
       },
     }),

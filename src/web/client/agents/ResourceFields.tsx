@@ -1,6 +1,6 @@
 import { NumberInput, Select, SimpleGrid, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
-import { planName, plans, type AgentPlan, type Resources } from '#lib/agents/resources.ts'
+import { budgetFields, planName, plans, type AgentPlan, type Resources } from '#lib/agents/resources.ts'
 
 export function ResourceFields({
   plan,
@@ -90,16 +90,27 @@ export function ResourceFields({
           onChange={(v) => change({ ...plan, work: { ...work, minutes: Number(v) } })}
         />
         <NumberInput
-          label="Missions per brief"
+          label="Terminal missions per attempt"
           min={1}
           max={32}
           allowDecimal={false}
           value={work.missions}
           onChange={(v) => change({ ...plan, work: { ...work, missions: Number(v) } })}
         />
+        {budgetFields.map(({ key, label, value, max }) => (
+          <NumberInput
+            key={key}
+            label={label}
+            min={1}
+            max={max}
+            allowDecimal={false}
+            value={work[key] ?? value}
+            onChange={(v) => change({ ...plan, work: { ...work, [key]: Number(v) } })}
+          />
+        ))}
       </SimpleGrid>
       <Text size="sm" c="dimmed">
-        Each mission gives the terminal agent one objective. Longer attempts can use more model requests. Daily limits
+        Projects saves progress between attempts. Each terminal mission handles one objective. Limits on model requests
         still apply.
       </Text>
     </Stack>
