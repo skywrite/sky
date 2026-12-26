@@ -11,7 +11,7 @@ const EMPTY = '---\nstarted: 08:00\ntz: UTC\n---\n\n# 2026-01-27\n'
 
 interface AudioFixture {
   tracks: MediaStreamTrack[]
-  channel?: RTCDataChannel
+  channel?: { readyState: RTCDataChannelState; send(text: string): void; close(): void }
   peer?: RTCPeerConnection
   commits: number
   deny: boolean
@@ -48,8 +48,7 @@ function withLoopbackCandidates(sdp: string): string {
     .join('\r\n')
 }
 
-/** The second peer plays OpenAI locally. The app still negotiates SDP, sends its track and commits over SCTP. */
-async function connectPeers(page: Page) {
+async function mockMicrophone(page: Page) {
   await page.addInitScript(() => {
     const fixture: AudioFixture = { tracks: [], commits: 0, deny: false, defer: false }
     Object.defineProperty(window, 'entryAudio', { value: fixture })
@@ -78,6 +77,11 @@ async function connectPeers(page: Page) {
       },
     })
   })
+}
+
+/** The second peer plays OpenAI locally. The app still negotiates SDP, sends its track and commits over SCTP. */
+async function connectPeers(page: Page) {
+  await mockMicrophone(page)
   await page.route('**/item/dictation', (route) => route.fulfill({ json: { value: 'synthetic-token' } }))
   await page.route('https://api.openai.com/v1/realtime/calls', async (route) => {
     const answer = await page.evaluate(async (sdp) => {
@@ -104,6 +108,62 @@ async function connectPeers(page: Page) {
       return peer.localDescription!.sdp
     }, withLoopbackCandidates(route.request().postData()!))
     await route.fulfill({ status: 201, contentType: 'application/sdp', body: withLoopbackCandidates(answer) })
+  })
+}
+
+// The canvas tests exercise streaming edits. MessageChannel preserves asynchronous delivery
+// without waiting for ICE on every recording. The day and agent tests still use real WebRTC.
+async function connectGroupVoice(page: Page) {
+  await mockMicrophone(page)
+  await page.route('**/group/dictation', (r) => r.fulfill({ json: { value: 'synthetic-token' } }))
+  await page.route('https://api.openai.com/v1/realtime/calls', (r) =>
+    r.fulfill({ status: 201, contentType: 'application/sdp', body: 'canvas-answer' }),
+  )
+  await page.addInitScript(() => {
+    class CanvasPeer {
+      readonly fixture = (window as unknown as DictationWindow).entryAudio
+      iceGatheringState = 'complete'
+      localDescription?: { sdp: string }
+      track?: MediaStreamTrack
+      readonly ports = new MessageChannel()
+      readonly channel = Object.assign(this.ports.port1, {
+        onopen: undefined as (() => void) | undefined,
+        send: (text: string) => this.ports.port1.postMessage(text),
+      })
+      readonly remote = {
+        readyState: 'open' as const,
+        send: (text: string) => this.ports.port2.postMessage(text),
+        close: () => this.ports.port2.close(),
+      }
+      addTrack(track: MediaStreamTrack) {
+        this.track = track
+      }
+      getTransceivers() {
+        return [{ sender: { track: this.track }, currentDirection: 'sendrecv' }]
+      }
+      createDataChannel() {
+        return this.channel
+      }
+      createOffer() {
+        return { type: 'offer', sdp: 'canvas-offer' }
+      }
+      setLocalDescription(offer: { sdp: string }) {
+        this.localDescription = offer
+      }
+      setRemoteDescription() {
+        this.ports.port2.onmessage = (message) => {
+          if (JSON.parse(message.data).type === 'input_audio_buffer.commit') this.fixture.commits++
+        }
+        this.fixture.channel = this.remote
+        this.channel.onopen?.()
+      }
+      close() {
+        if (this.fixture.channel === this.remote) this.fixture.channel = undefined
+        this.channel.close()
+        this.remote.close()
+      }
+    }
+    Object.defineProperty(window, 'RTCPeerConnection', { value: CanvasPeer })
   })
 }
 
@@ -850,8 +910,7 @@ test(
         files: { 'people/Jane.md': '---\nname: Jane Doe\n---\n', 'people/Robin.md': '---\nname: Robin Example\n---\n' },
       },
       async ({ page, origin, errors }) => {
-        await connectPeers(page)
-        await page.route('**/group/dictation', (r) => r.fulfill({ json: { value: 'synthetic-token' } }))
+        await connectGroupVoice(page)
         await page.route('**/group/dictation/names', (r) =>
           r.fulfill({ json: { text: r.request().postDataJSON().text.replaceAll('Robyn', 'Robin') } }),
         )
@@ -961,13 +1020,12 @@ test(
         },
       },
       async ({ page, origin, errors }) => {
-        await connectPeers(page)
+        await connectGroupVoice(page)
         page.setDefaultTimeout(6500)
         const first = Promise.withResolvers<void>()
         const late = Promise.withResolvers<void>()
         const releaseReview = Promise.withResolvers<void>()
         const seen: string[] = []
-        await page.route('**/group/dictation', (r) => r.fulfill({ json: { value: 'synthetic-token' } }))
         await page.route('**/group/dictation/names', (r) => r.fulfill({ json: { error: 'Name check unavailable' } }))
         await page.route('**/group/interpret', async (r) => {
           const { pass } = r.request().postDataJSON()
@@ -1094,11 +1152,10 @@ test(
         },
       },
       async ({ page, origin, errors }) => {
-        await connectPeers(page)
+        await connectGroupVoice(page)
         page.setDefaultTimeout(7000)
         const spoken = 'The name of this group is My Household. Add Jane and Cara again. Cara reports to Jane.'
         const checked = 'Add Jane and Kara again, Kara reports to Jane.'
-        await page.route('**/group/dictation', (r) => r.fulfill({ json: { value: 'synthetic-token' } }))
         await page.route('**/group/dictation/names', (r) => r.fulfill({ json: { text: checked } }))
         await page.route('**/group/interpret', (r) => r.fulfill({ json: { changes: [] } }))
         const questions: unknown[] = []
@@ -1195,13 +1252,12 @@ test(
         },
       },
       async ({ page, origin, errors }) => {
-        await connectPeers(page)
+        await connectGroupVoice(page)
         page.setDefaultTimeout(7000)
         const phrase = 'My Household. Add Jane and Mara'
         const more = ' and Sam'
         const checked: string[] = []
         const release = Promise.withResolvers<void>()
-        await page.route('**/group/dictation', (r) => r.fulfill({ json: { value: 'synthetic-token' } }))
         await page.route('**/group/interpret', (r) => r.fulfill({ json: { changes: [] } }))
         await page.route('**/group/dictation/names', async (r) => {
           const { text } = r.request().postDataJSON()
@@ -1280,11 +1336,10 @@ test(
         },
       },
       async ({ page, origin, errors }) => {
-        await connectPeers(page)
+        await connectGroupVoice(page)
         page.setDefaultTimeout(7000)
         const shortened = 'Add Sam and myself.'
         const titles: string[][] = []
-        await page.route('**/group/dictation', (r) => r.fulfill({ json: { value: 'synthetic-token' } }))
         await page.route('**/group/interpret', (r) => r.fulfill({ json: { changes: [] } }))
         await page.route('**/group/dictation/names', (r) => r.fulfill({ json: { text: shortened } }))
         await page.route('**/group/title', (r) => {
@@ -1381,10 +1436,9 @@ test(
         },
       },
       async ({ page, origin, errors }) => {
-        await connectPeers(page)
+        await connectGroupVoice(page)
         page.setDefaultTimeout(7500)
         await page.setViewportSize({ width: 1100, height: 770 })
-        await page.route('**/group/dictation', (r) => r.fulfill({ json: { value: 'synthetic-token' } }))
         await page.route('**/group/interpret', (r) => r.fulfill({ json: { changes: [] } }))
         const button = (name: string) => page.getByRole('button', { name, exact: true })
         const lines = page.locator('.wire.hierarchy')
