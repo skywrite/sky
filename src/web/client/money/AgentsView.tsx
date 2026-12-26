@@ -16,7 +16,9 @@ function plainSummary(a: WorkspaceAgent, workspace: MoneyWorkspace, hideAmounts:
   if (a.grant.level === 'propose' || a.grant.level === 'execute_review') {
     return `Approve every purchase${wallet ? ` · ${wallet.label}` : ''}`
   }
-  const stores = a.grant.allowedSellers.length > 0 ? ` · ${a.grant.allowedSellers.join(', ')}` : ''
+  const domainParts = a.grant.allowedSellerDomains ?? []
+  const storeLabels = [...a.grant.allowedSellers, ...domainParts]
+  const stores = storeLabels.length > 0 ? ` · ${storeLabels.join(', ')}` : ''
   if (a.grant.autoApproveUpToMinor !== null) {
     const autoCap = formatMoney(a.grant.autoApproveUpToMinor, a.grant.currency, { hide: hideAmounts })
     return `Auto-buys up to ${autoCap}${wallet ? ` · ${wallet.label}` : ''}${stores}`
@@ -64,6 +66,7 @@ export function AgentsView({
           autoApproveUpToMinor: null,
           itemScope: 'exact_items',
           allowedSellers: [],
+          allowedSellerDomains: [],
           allowedRecipients: [],
           assignmentScope: a.grant.assignmentScope ?? null,
           expiresAt: a.grant.expiresAt ?? null,

@@ -154,6 +154,8 @@ export interface AgentMoneyGrant {
   autoApproveUpToMinor: number | null
   itemScope: ItemScope
   allowedSellers: string[]
+  /** Verified HTTPS merchant domains bound to automatic buying (e.g. `store.example.com`). */
+  allowedSellerDomains?: string[]
   allowedRecipients: string[]
   assignmentScope?: string
   expiresAt?: string

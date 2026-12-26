@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import process from 'node:process'
@@ -9,12 +8,22 @@ import { acquireBrowserProfile, prepareBrowserProfile } from '#lib/browser/signI
 import { ensureVirtualDisplay, resolveBrowserHeadless } from '#lib/browser/xvfb.ts'
 import type { IssuedCardSecret, MerchantSubmitResult } from './providers.ts'
 import type { BillingProfile, PrivateDeliveryAddress, PurchaseOrder } from './types.ts'
+import {
+  CheckoutGuardError,
+  matchesAllowedCheckoutHost,
+  normalizeAllowedDomain,
+  resolvePublicCheckoutHost,
+  validatePublicHttpsUrl,
+  type HostResolver,
+} from './urlGuard.ts'
 
 export interface CheckoutBrowserInput {
   order: PurchaseOrder
   card: IssuedCardSecret
   address?: PrivateDeliveryAddress
   billing?: BillingProfile
+  /** Optional approved merchant domains enforced on initial URL, every redirect, and final page origin. */
+  allowedDomains?: string[]
   /** Persistent profile directory; defaults to ~/.sky/browser/checkout-profile (preserves store sign-ins). */
   profileDir?: string
   /** Owner-only directory where redacted checkout confirmation / handoff screenshots are saved. */
@@ -23,6 +32,8 @@ export interface CheckoutBrowserInput {
   headless?: boolean
   /** Permit http://127.0.0.1 / localhost strictly in isolated automated tests. */
   allowLoopbackForTest?: boolean
+  /** Optional DNS lookup override for isolated tests verifying public-IP pinning. */
+  resolveHost?: HostResolver
   signal?: AbortSignal
 }
 
@@ -53,21 +64,106 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function validateCheckoutUrl(rawUrl: string | undefined, allowLoopback: boolean): URL | null {
+function containsCardPan(text: string, card: IssuedCardSecret): boolean {
+  const digits = card.pan.replace(/\D/g, '')
+  if (digits.length < 12) return false
+  if (text.includes(digits) || text.includes(card.pan)) return true
+  return text.replace(/[\s-]/g, '').includes(digits)
+}
+
+/**
+ * Scrub unexpected browser launch or runtime errors into a safe, concise user-facing message.
+ * Never leaks OS paths, browser binary locations, usernames, CLI flags, stack traces, or card secrets.
+ */
+export function safeCheckoutErrorMessage(err: unknown, card?: IssuedCardSecret, submissionStarted = false): string {
+  if (err instanceof CheckoutGuardError) {
+    const clean = card ? redactCardSecrets(err.safeMessage, card) : err.safeMessage
+    if (!/[\\/\n\r]|--[a-z]/i.test(clean)) return clean
+  }
+  if (err instanceof Error && err.name === 'AbortError') {
+    return 'Virtual browser checkout was cancelled before payment. Finish checkout directly at the store if needed.'
+  }
+  if (submissionStarted) {
+    return 'Virtual browser checkout was interrupted after submission started. Check store orders and Privacy transactions before retrying.'
+  }
+  return 'Virtual browser checkout could not start or load the store page. Finish checkout directly at the store.'
+}
+
+/**
+ * Validate a checkout URL against Sky's public HTTPS SSRF rules.
+ * Loopback HTTP (`127.0.0.1` / `localhost`) is permitted strictly when `allowLoopback` is true in automated tests.
+ */
+export function validateCheckoutUrl(rawUrl: string | undefined, allowLoopback: boolean): URL | null {
   if (!rawUrl) return null
+  const trimmed = rawUrl.trim()
+  if (!trimmed || trimmed.length > 8192 || /[\u0000-\u0020\u007f\\]/.test(trimmed)) return null
+  const publicHttps = validatePublicHttpsUrl(trimmed)
+  if (publicHttps) return publicHttps
+  if (!allowLoopback) return null
   try {
-    const parsed = new URL(rawUrl)
-    if (parsed.protocol === 'https:') return parsed
+    const parsed = new URL(trimmed)
     if (
-      allowLoopback &&
       parsed.protocol === 'http:' &&
-      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
+      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') &&
+      !parsed.username &&
+      !parsed.password &&
+      !trimmed.match(/^[a-z]+:\/\/([^/?#]*)/i)?.[1].includes('@')
     ) {
       return parsed
     }
     return null
   } catch {
     return null
+  }
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/\.$/, '')
+  return host === '127.0.0.1' || host === 'localhost'
+}
+
+/**
+ * Build pinned public IPv4 `--host-resolver-rules` for Chromium so checkout cannot resolve
+ * private/local addresses or rebind DNS after validation.
+ */
+export async function resolveCheckoutHostRules(
+  url: URL,
+  allowedDomains: readonly string[],
+  allowLoopback: boolean,
+  resolveHost?: HostResolver,
+): Promise<{ resolverRule: string; verifiedHosts: Map<string, boolean> }> {
+  const verifiedHosts = new Map<string, boolean>()
+  const primaryHost = url.hostname.toLowerCase().replace(/\.$/, '')
+
+  if (allowLoopback && isLoopbackHost(primaryHost)) {
+    verifiedHosts.set('127.0.0.1', true)
+    verifiedHosts.set('localhost', true)
+    return {
+      resolverRule: '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
+      verifiedHosts,
+    }
+  }
+
+  const primaryIp = await resolvePublicCheckoutHost(primaryHost, resolveHost)
+  verifiedHosts.set(primaryHost, true)
+  const rules: string[] = [`MAP ${primaryHost} ${primaryIp}`]
+
+  for (const entry of allowedDomains) {
+    const domain = normalizeAllowedDomain(entry)
+    if (!domain || verifiedHosts.has(domain)) continue
+    try {
+      const ip = await resolvePublicCheckoutHost(domain, resolveHost)
+      verifiedHosts.set(domain, true)
+      rules.push(`MAP ${domain} ${ip}`)
+    } catch {
+      // Extra allowed domains that do not directly resolve (e.g. parent apex) stay unpinned;
+      // MAP * ~NOTFOUND and CDP DNS checks still prevent any private resolution.
+    }
+  }
+
+  return {
+    resolverRule: `--host-resolver-rules=${[...rules, 'MAP * ~NOTFOUND'].join(', ')}`,
+    verifiedHosts,
   }
 }
 
@@ -143,7 +239,8 @@ async function readDisplayedTotalMinor(page: Page): Promise<number | null> {
     if (m) {
       const cleaned = m[1].replaceAll(',', '')
       const [whole, frac = ''] = cleaned.split('.')
-      return Number(whole) * 100 + Number(frac.padEnd(2, '0').slice(0, 2))
+      const cents = Number(whole) * 100 + Number(frac.padEnd(2, '0').slice(0, 2))
+      return Number.isFinite(cents) && cents > 0 ? cents : null
     }
   }
   return null
@@ -237,8 +334,34 @@ async function selectOrFillExpiry(frames: Frame[], expMonth: string, expYear: st
   return monthOk && yearOk
 }
 
-async function fillShippingAndBilling(page: Page, address?: PrivateDeliveryAddress, billing?: BillingProfile) {
-  const frames = page.frames()
+function verifiedCheckoutFrames(page: Page, allowedDomains: readonly string[], allowLoopback: boolean): Frame[] {
+  const main = page.mainFrame()
+  let mainOrigin: string | null = null
+  try {
+    mainOrigin = new URL(page.url()).origin
+  } catch {
+    mainOrigin = null
+  }
+  return page.frames().filter((frame) => {
+    if (frame === main) return true
+    const frameUrl = frame.url()
+    if (!frameUrl || frameUrl === 'about:blank') return true
+    const parsed = validateCheckoutUrl(frameUrl, allowLoopback)
+    if (!parsed) return false
+    if (mainOrigin && parsed.origin === mainOrigin) return true
+    if (allowedDomains.length > 0) return matchesAllowedCheckoutHost(parsed.hostname, allowedDomains, allowLoopback)
+    return true
+  })
+}
+
+async function fillShippingAndBilling(
+  page: Page,
+  address: PrivateDeliveryAddress | undefined,
+  billing: BillingProfile | undefined,
+  allowedDomains: readonly string[],
+  allowLoopback: boolean,
+) {
+  const frames = verifiedCheckoutFrames(page, allowedDomains, allowLoopback)
   if (billing?.billingEmail) {
     await fillFirstVisible(
       frames,
@@ -323,9 +446,11 @@ async function fillCardFields(
   page: Page,
   card: IssuedCardSecret,
   cardholderName: string,
-  postalCode?: string,
+  postalCode: string | undefined,
+  allowedDomains: readonly string[],
+  allowLoopback: boolean,
 ): Promise<{ panFilled: boolean; expFilled: boolean; cvvFilled: boolean }> {
-  const frames = page.frames()
+  const frames = verifiedCheckoutFrames(page, allowedDomains, allowLoopback)
   const panFilled = await fillFirstVisible(
     frames,
     [
@@ -421,6 +546,125 @@ async function findSubmitButton(page: Page): Promise<Locator | null> {
   return null
 }
 
+const PAYMENT_DECLINE_REGEX =
+  /\b(?:card|payment|transaction|charge|authorization)\s+(?:was\s+)?(?:declined|rejected|refused|failed|unsuccessful)\b/i
+
+const PAYMENT_DECLINE_PHRASES = [
+  'declined by your bank',
+  'unable to process your payment',
+  'could not process your payment',
+  'payment could not be processed',
+  'error processing your payment',
+  'payment error',
+  'insufficient funds',
+  'do not honor',
+  'invalid card',
+  'expired card',
+  'card expired',
+  'invalid cvv',
+  'invalid cvc',
+  'invalid security code',
+  'security code is invalid',
+  'please try another payment method',
+  'please check your card details',
+] as const
+
+const CHECKOUT_ERROR_PHRASES = [
+  'order failed',
+  'order could not be placed',
+  'order was not placed',
+  'could not be placed',
+  'was not placed',
+  'order could not be confirmed',
+  'could not be confirmed',
+  'was not confirmed',
+  'unable to confirm',
+  'order not confirmed',
+  'not confirmed',
+  'unable to place your order',
+  'checkout failed',
+  'something went wrong',
+  'an error occurred',
+  'could not be completed',
+  'was not completed',
+] as const
+
+const CLEAR_CONFIRMATION_PHRASES = [
+  'thank you for your order',
+  'thanks for your order',
+  'your order is confirmed',
+  'your order has been confirmed',
+  'order confirmed',
+  'your order has been placed',
+  'your order is placed',
+  'order placed',
+  'your order is complete',
+  'purchase confirmed',
+  'purchase complete',
+  'we have received your order',
+  "we've received your order",
+  'we’ve received your order',
+] as const
+
+function normalizeOrderNumber(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const candidate = raw.trim().replace(/^#/, '')
+  if (!candidate || candidate.includes('•')) return null
+  if (!/^[A-Z0-9][A-Z0-9_-]{2,31}$/i.test(candidate)) return null
+  if (!/\d/.test(candidate)) return null
+  return candidate
+}
+
+/**
+ * Pure post-submit page confirmation parser.
+ * - Decline/error phrasing always takes precedence and is never overridden.
+ * - Generic words like "receipt" never confirm an order.
+ * - Requires a real order/confirmation reference containing digits alongside clear confirmation context
+ *   (never fabricates synthetic WEB-XXXXXX order numbers).
+ */
+export function parseCheckoutConfirmation(input: {
+  bodyText: string
+  explicitOrderAttr?: string | null
+  explicitOrderText?: string | null
+  hasCardInputVisible?: boolean
+}): {
+  declined?: string
+  confirmed?: { orderNumber: string; summary: string }
+} {
+  const bodyText = input.bodyText
+  const lower = bodyText.toLowerCase()
+
+  if (PAYMENT_DECLINE_REGEX.test(lower) || PAYMENT_DECLINE_PHRASES.some((phrase) => lower.includes(phrase))) {
+    return { declined: 'Store reported that the payment was declined.' }
+  }
+  if (CHECKOUT_ERROR_PHRASES.some((phrase) => lower.includes(phrase))) {
+    return {}
+  }
+  if (input.hasCardInputVisible) {
+    return {}
+  }
+
+  const attrOrder = normalizeOrderNumber(input.explicitOrderAttr)
+  const textOrder = normalizeOrderNumber(input.explicitOrderText)
+  const regexMatch = bodyText.match(
+    /(?:order|confirmation)\s*(?:(?:confirmed|placed)\s*[:#]\s*|(?:#|number|no\.?|id|code)\s*[:#]?\s*|[:#]\s*)#?([A-Z0-9][A-Z0-9_-]{2,31})/i,
+  )?.[1]
+  const regexOrder = normalizeOrderNumber(regexMatch)
+
+  const hasClearConfirmation = CLEAR_CONFIRMATION_PHRASES.some((phrase) => lower.includes(phrase))
+  const orderNumber = attrOrder ?? textOrder ?? regexOrder
+
+  if (orderNumber && (hasClearConfirmation || attrOrder !== null)) {
+    return {
+      confirmed: {
+        orderNumber,
+        summary: bodyText.slice(0, 280).replace(/\s+/g, ' ').trim(),
+      },
+    }
+  }
+  return {}
+}
+
 async function extractConfirmation(
   page: Page,
   card: IssuedCardSecret,
@@ -435,69 +679,197 @@ async function extractConfirmation(
       .catch(() => ''),
     card,
   )
-  const lower = bodyText.toLowerCase()
-  if (
-    lower.includes('card declined') ||
-    lower.includes('payment declined') ||
-    lower.includes('payment failed') ||
-    lower.includes('card was declined') ||
-    lower.includes('unable to process your payment')
-  ) {
-    return { declined: 'Store reported that the payment was declined.' }
-  }
-
-  const explicitOrder = await page
+  const domSignals = await page
     .evaluate(() => {
-      const el = document.querySelector('[data-order-number], #order-number, .order-number')
-      if (!el) return null
-      return (el.getAttribute('data-order-number') || el.textContent || '').trim()
+      const attrEl = document.querySelector('[data-order-number]')
+      const textEl = document.querySelector('#order-number, .order-number')
+      const cardInput = document.querySelector<HTMLElement>(
+        'input[autocomplete="cc-number"], input[name*="card_number" i], input[name*="cardnumber" i]',
+      )
+      const hasCardInputVisible = Boolean(cardInput && cardInput.offsetParent !== null)
+      return {
+        explicitOrderAttr: attrEl?.getAttribute('data-order-number') ?? null,
+        explicitOrderText: textEl?.textContent ?? null,
+        hasCardInputVisible,
+      }
     })
-    .catch(() => null)
+    .catch(() => ({ explicitOrderAttr: null, explicitOrderText: null, hasCardInputVisible: false }))
 
-  const regexOrder =
-    explicitOrder ||
-    bodyText.match(/(?:order|confirmation)\s*(?:#|number|id)?\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{3,24})/i)?.[1]
+  return parseCheckoutConfirmation({
+    bodyText,
+    explicitOrderAttr: domSignals.explicitOrderAttr ? redactCardSecrets(domSignals.explicitOrderAttr, card) : null,
+    explicitOrderText: domSignals.explicitOrderText ? redactCardSecrets(domSignals.explicitOrderText, card) : null,
+    hasCardInputVisible: domSignals.hasCardInputVisible,
+  })
+}
 
-  const hasThankYou =
-    lower.includes('thank you for your order') ||
-    lower.includes('order confirmed') ||
-    lower.includes('order placed') ||
-    lower.includes('payment received') ||
-    lower.includes('receipt')
+/**
+ * Pure request policy evaluated by the CDP Fetch interceptor for every request and redirect hop.
+ * Blocks unsafe/non-HTTPS/raw-IP destinations, private DNS targets, cross-origin PAN exfiltration
+ * (redirected or direct), cross-origin redirected non-GET requests, and unapproved document domains.
+ */
+export function evaluateCheckoutRequestPolicy(input: {
+  hopUrl: URL
+  initialUrl: URL
+  method: string
+  postData?: string
+  redirected: boolean
+  isMainDocument: boolean
+  card: IssuedCardSecret
+  allowedDomains: readonly string[]
+  allowLoopback: boolean
+}): { allow: true } | { allow: false; blockReason?: string } {
+  const { hopUrl, initialUrl, postData, redirected, isMainDocument, card, allowedDomains, allowLoopback } = input
+  const method = input.method.toUpperCase()
+  const hostAllowed =
+    allowedDomains.length > 0 && matchesAllowedCheckoutHost(hopUrl.hostname, allowedDomains, allowLoopback)
 
-  if (regexOrder && (explicitOrder || hasThankYou)) {
-    return {
-      confirmed: {
-        orderNumber: regexOrder.replace(/^#/, ''),
-        summary: bodyText.slice(0, 280).replace(/\s+/g, ' ').trim(),
-      },
+  if (containsCardPan(hopUrl.href, card)) {
+    return { allow: false, blockReason: 'Checkout blocked an unsafe request carrying payment details.' }
+  }
+  if (postData && containsCardPan(postData, card) && hopUrl.origin !== initialUrl.origin) {
+    if (redirected || !hostAllowed) {
+      return { allow: false, blockReason: 'Checkout blocked an unsafe cross-origin request carrying payment details.' }
     }
   }
-  if (hasThankYou) {
+  if (redirected && method !== 'GET' && method !== 'HEAD' && hopUrl.origin !== initialUrl.origin) {
+    return { allow: false, blockReason: 'Checkout blocked a cross-origin redirect during form submission.' }
+  }
+  if (isMainDocument && allowedDomains.length > 0 && !hostAllowed) {
     return {
-      confirmed: {
-        orderNumber: `WEB-${randomUUID().slice(0, 6).toUpperCase()}`,
-        summary: bodyText.slice(0, 280).replace(/\s+/g, ' ').trim(),
-      },
+      allow: false,
+      blockReason: 'Checkout redirected to an unapproved store domain. No card details were entered.',
     }
   }
-  return {}
+  return { allow: true }
+}
+
+async function attachCheckoutNetworkGuard(
+  page: Page,
+  options: {
+    initialUrl: URL
+    card: IssuedCardSecret
+    allowedDomains: readonly string[]
+    allowLoopback: boolean
+    verifiedHosts: Map<string, boolean>
+    resolveHost?: HostResolver
+  },
+): Promise<{ blockedReason: () => string | null }> {
+  const { initialUrl, card, allowedDomains, allowLoopback, verifiedHosts, resolveHost } = options
+  let blocked: string | null = null
+  const cdp = await page.context().newCDPSession(page)
+  const mainFrameId = (await cdp.send('Page.getFrameTree')).frameTree.frame.id
+  const seenNetworkIds = new Set<string>()
+
+  const isHostPublic = async (hostname: string): Promise<boolean> => {
+    const host = hostname.trim().toLowerCase().replace(/\.$/, '')
+    if (allowLoopback && isLoopbackHost(host)) return true
+    const cached = verifiedHosts.get(host)
+    if (cached !== undefined) return cached
+    try {
+      await resolvePublicCheckoutHost(host, resolveHost)
+      verifiedHosts.set(host, true)
+      return true
+    } catch {
+      verifiedHosts.set(host, false)
+      return false
+    }
+  }
+
+  cdp.on('Network.loadingFinished', (event) => seenNetworkIds.delete(event.requestId))
+  cdp.on('Network.loadingFailed', (event) => seenNetworkIds.delete(event.requestId))
+  cdp.on('Fetch.requestPaused', async (event) => {
+    const redirected =
+      Boolean(event.redirectedRequestId) || (event.networkId !== undefined && seenNetworkIds.has(event.networkId))
+    if (event.networkId) seenNetworkIds.add(event.networkId)
+    const isMainDocument = event.resourceType === 'Document' && event.frameId === mainFrameId
+    let allow = false
+
+    try {
+      const hopUrl = validateCheckoutUrl(event.request.url, allowLoopback)
+      if (!hopUrl) {
+        if (isMainDocument && !blocked) {
+          blocked = 'Checkout redirected to an unsafe or non-HTTPS address. No card details were entered.'
+        }
+      } else if (!(await isHostPublic(hopUrl.hostname))) {
+        if (isMainDocument && !blocked) {
+          blocked = 'Checkout redirected to a private or non-public address. No card details were entered.'
+        }
+      } else {
+        const decision = evaluateCheckoutRequestPolicy({
+          hopUrl,
+          initialUrl,
+          method: event.request.method,
+          postData: event.request.postData,
+          redirected,
+          isMainDocument,
+          card,
+          allowedDomains,
+          allowLoopback,
+        })
+        if (decision.allow) {
+          allow = true
+        } else if (decision.blockReason && !blocked) {
+          blocked = decision.blockReason
+        }
+      }
+    } catch {
+      if (isMainDocument && !blocked) {
+        blocked = 'Checkout blocked an invalid navigation destination. No card details were entered.'
+      }
+    }
+
+    const reply = allow
+      ? cdp.send('Fetch.continueRequest', { requestId: event.requestId })
+      : cdp.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'BlockedByClient' })
+    void reply.catch(() => {})
+  })
+
+  await cdp.send('Network.enable')
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] })
+  return { blockedReason: () => blocked }
+}
+
+function verifyCheckoutPageOrigin(
+  currentUrl: string,
+  allowedDomains: readonly string[],
+  allowLoopback: boolean,
+  blockedReason: string | null,
+): string | null {
+  if (blockedReason) return blockedReason
+  const parsed = validateCheckoutUrl(currentUrl, allowLoopback)
+  if (!parsed) {
+    return 'Checkout landed on an unsafe or non-HTTPS page. No card details were entered.'
+  }
+  if (allowedDomains.length > 0 && !matchesAllowedCheckoutHost(parsed.hostname, allowedDomains, allowLoopback)) {
+    return 'Checkout landed on an unapproved store domain. No card details were entered.'
+  }
+  return null
 }
 
 /**
  * Execute a real web checkout in Sky's private virtual browser:
  * - Uses Xvfb virtual framebuffer on Linux (headed Chromium inside Xvfb so sites don't bot-block headless mode).
  * - Uses Sky's persistent checkout profile so saved store sign-ins survive across runs.
+ * - Validates public HTTPS URLs, pins DNS to verified public IPv4 addresses, and inspects every redirect via CDP Fetch.
  * - Injects Privacy.com PAN/exp/CVV and private delivery address strictly via Playwright DOM handles.
- * - Stops before paying if the displayed checkout total increased or if a CAPTCHA/3DS challenge appears.
+ * - Fails closed before paying if the checkout total is missing or increased, origin is unapproved, or a CAPTCHA/3DS appears.
  */
 export async function executeVirtualBrowserCheckout(input: CheckoutBrowserInput): Promise<MerchantSubmitResult> {
-  const url = validateCheckoutUrl(input.order.item.url, Boolean(input.allowLoopbackForTest))
+  const allowLoopback = Boolean(input.allowLoopbackForTest)
+  const allowedDomains = input.allowedDomains ?? []
+  const url = validateCheckoutUrl(input.order.item.url, allowLoopback)
   if (!url) {
     return {
       status: 'needs_input',
       message:
-        'A valid HTTPS product or checkout URL is required for browser checkout. Open the store to finish manually.',
+        'A valid public HTTPS product or checkout URL is required for browser checkout. Open the store to finish manually.',
+    }
+  }
+  if (allowedDomains.length > 0 && !matchesAllowedCheckoutHost(url.hostname, allowedDomains, allowLoopback)) {
+    return {
+      status: 'needs_input',
+      message: 'Checkout URL is not on an approved store domain. No card details were entered.',
     }
   }
 
@@ -518,8 +890,17 @@ export async function executeVirtualBrowserCheckout(input: CheckoutBrowserInput)
 
   let releaseProfile: (() => Promise<void>) | undefined
   let context: BrowserContext | undefined
+  let submissionStarted = false
+  let guardBlockedReason: () => string | null = () => null
 
   try {
+    const { resolverRule, verifiedHosts } = await resolveCheckoutHostRules(
+      url,
+      allowedDomains,
+      allowLoopback,
+      input.resolveHost,
+    )
+
     releaseProfile = await acquireBrowserProfile(profileDir, input.signal)
     await prepareBrowserProfile(profileDir)
     input.signal?.throwIfAborted()
@@ -535,23 +916,64 @@ export async function executeVirtualBrowserCheckout(input: CheckoutBrowserInput)
       headless,
       chromiumSandbox: true,
       env,
+      acceptDownloads: false,
+      serviceWorkers: 'block',
+      permissions: [],
       viewport: { width: 1440, height: 900 },
       ignoreDefaultArgs: ['--enable-automation'],
       args: [
         '--disable-blink-features=AutomationControlled',
         '--window-size=1440,900',
-        // In loopback-only automated tests, fail non-loopback lookups (e.g. Chrome's autofill/safe-browsing
-        // pings) immediately so host firewalls cannot stall form submission or touch the network.
-        ...(input.allowLoopbackForTest
-          ? ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost']
-          : []),
+        resolverRule,
+        '--no-proxy-server',
+        '--disable-quic',
+        '--disable-background-networking',
+        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
       ],
       timeout: 30_000,
     })
     context.setDefaultTimeout(10_000)
 
+    // Block WebSockets, service workers, and any request emitted from unguarded popups before loading remote content.
+    await context.routeWebSocket('**/*', (ws) => ws.close())
     const page = context.pages()[0] ?? (await context.newPage())
+    await context.route('**/*', async (route) => {
+      let source: Page | undefined
+      try {
+        source = route.request().frame().page()
+      } catch {
+        /* A popup's first request has no Page yet; abort before any packet leaves. */
+      }
+      if (!source || source !== page) {
+        await route.abort().catch(() => {})
+        return
+      }
+      await route.fallback().catch(() => {})
+    })
+    context.on('page', (popup) => {
+      if (popup !== page) void popup.close().catch(() => {})
+    })
+
+    const guard = await attachCheckoutNetworkGuard(page, {
+      initialUrl: url,
+      card: input.card,
+      allowedDomains,
+      allowLoopback,
+      verifiedHosts,
+      resolveHost: input.resolveHost,
+    })
+    guardBlockedReason = guard.blockedReason
+
     const response = await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 25_000 })
+    const initialOriginError = verifyCheckoutPageOrigin(
+      page.url(),
+      allowedDomains,
+      allowLoopback,
+      guard.blockedReason(),
+    )
+    if (initialOriginError) {
+      return { status: 'needs_input', message: initialOriginError }
+    }
     if (!response || response.status() >= 400) {
       return {
         status: 'needs_input',
@@ -590,6 +1012,10 @@ export async function executeVirtualBrowserCheckout(input: CheckoutBrowserInput)
       if (hasCard) break
       const clicked = await clickCheckoutStepButtonIfNeeded(page)
       if (!clicked) break
+      const stepOriginError = verifyCheckoutPageOrigin(page.url(), allowedDomains, allowLoopback, guard.blockedReason())
+      if (stepOriginError) {
+        return { status: 'needs_input', message: stepOriginError }
+      }
       const postChallenge = await detectCaptchaOrChallenge(page)
       if (postChallenge) {
         const screenshotPath = await saveShot('challenge')
@@ -601,9 +1027,28 @@ export async function executeVirtualBrowserCheckout(input: CheckoutBrowserInput)
       }
     }
 
-    // 3. Verify displayed checkout total BEFORE touching any card field!
+    // 3. Re-verify final page origin and displayed checkout total BEFORE touching any address, billing, or card field!
+    const preFillOriginError = verifyCheckoutPageOrigin(
+      page.url(),
+      allowedDomains,
+      allowLoopback,
+      guard.blockedReason(),
+    )
+    if (preFillOriginError) {
+      return { status: 'needs_input', message: preFillOriginError }
+    }
+
     const displayedTotalMinor = await readDisplayedTotalMinor(page)
-    if (displayedTotalMinor !== null && displayedTotalMinor > input.order.pricing.totalMinor) {
+    if (displayedTotalMinor === null) {
+      const screenshotPath = await saveShot('total-unverified')
+      return {
+        status: 'needs_input',
+        screenshotPath,
+        message:
+          'Could not verify the final checkout total on the store page before payment. No card details were entered — finish checkout directly at the store.',
+      }
+    }
+    if (displayedTotalMinor > input.order.pricing.totalMinor) {
       const screenshotPath = await saveShot('price-change')
       return {
         status: 'price_changed',
@@ -613,11 +1058,18 @@ export async function executeVirtualBrowserCheckout(input: CheckoutBrowserInput)
       }
     }
 
-    // 4. Fill shipping/billing + card details directly into Playwright handles (never exposed to LLM).
-    await fillShippingAndBilling(page, input.address, input.billing)
+    // 4. Fill shipping/billing + card details directly into verified Playwright handles (never exposed to LLM).
+    await fillShippingAndBilling(page, input.address, input.billing, allowedDomains, allowLoopback)
     const cardholderName =
       input.billing?.entityName || input.address?.recipientLine || input.address?.personName || 'Cardholder'
-    const filled = await fillCardFields(page, input.card, cardholderName, input.address?.postalCode)
+    const filled = await fillCardFields(
+      page,
+      input.card,
+      cardholderName,
+      input.address?.postalCode,
+      allowedDomains,
+      allowLoopback,
+    )
     if (!filled.panFilled || !filled.cvvFilled) {
       const screenshotPath = await saveShot('form-missing')
       return {
@@ -628,7 +1080,17 @@ export async function executeVirtualBrowserCheckout(input: CheckoutBrowserInput)
       }
     }
 
-    // 5. Locate & click final submit button once.
+    // 5. Re-verify origin, then locate & click final submit button once.
+    const preSubmitOriginError = verifyCheckoutPageOrigin(
+      page.url(),
+      allowedDomains,
+      allowLoopback,
+      guard.blockedReason(),
+    )
+    if (preSubmitOriginError) {
+      return { status: 'needs_input', message: preSubmitOriginError }
+    }
+
     const submitBtn = await findSubmitButton(page)
     if (!submitBtn) {
       const screenshotPath = await saveShot('submit-missing')
@@ -639,6 +1101,7 @@ export async function executeVirtualBrowserCheckout(input: CheckoutBrowserInput)
       }
     }
 
+    submissionStarted = true
     try {
       await Promise.all([
         page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => null),
@@ -690,10 +1153,16 @@ export async function executeVirtualBrowserCheckout(input: CheckoutBrowserInput)
         'Order submission was sent, but no order confirmation number was detected on the page. Check store orders and Privacy transactions before retrying.',
     }
   } catch (err) {
-    const raw = err instanceof Error ? err.message : 'Virtual browser checkout failed.'
+    const blocked = guardBlockedReason()
+    if (blocked && !submissionStarted) {
+      return {
+        status: 'needs_input',
+        message: blocked,
+      }
+    }
     return {
-      status: 'unconfirmed',
-      message: redactCardSecrets(raw, input.card),
+      status: submissionStarted ? 'unconfirmed' : 'needs_input',
+      message: safeCheckoutErrorMessage(err, input.card, submissionStarted),
     }
   } finally {
     await context?.close().catch(() => {})

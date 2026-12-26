@@ -12,6 +12,17 @@ import type {
   PurchaseOrder,
   PurchasingProfile,
 } from './types.ts'
+import { extractGrantAllowedDomains, hostnameMatchesAllowedDomain, validatePublicHttpsUrl } from './urlGuard.ts'
+
+/** Whether an order requires owner attention in Needs You and Money overview/workspace counts. */
+export function orderNeedsOwnerDecision(order: PurchaseOrder): boolean {
+  return (
+    order.state === 'needs_review' ||
+    order.state === 'unconfirmed' ||
+    order.state === 'needs_input' ||
+    (order.state === 'proposed' && order.source.kind === 'agent')
+  )
+}
 
 export function defaultGrant(agentKey: string, nowIso = instantNow()): AgentMoneyGrant {
   return {
@@ -25,6 +36,7 @@ export function defaultGrant(agentKey: string, nowIso = instantNow()): AgentMone
     autoApproveUpToMinor: null,
     itemScope: 'exact_items',
     allowedSellers: [],
+    allowedSellerDomains: [],
     allowedRecipients: [],
     canSell: false,
     canCollect: false,
@@ -196,6 +208,8 @@ export function evaluateAgentPurchase(
   agentKey: string,
   order: {
     seller: string
+    listingUrl?: string
+    environment?: 'live' | 'test'
     recipientLabel?: string
     recipientPersonSlug?: string
     addressId?: string
@@ -225,6 +239,16 @@ export function evaluateAgentPurchase(
       decision: 'blocked',
       reasonCode: 'propose_only',
       message: 'This agent can only propose items. The owner must open checkout directly.',
+    }
+  }
+  // Reject invalid, non-HTTPS, or private/internal checkout URLs before review or automatic checkout.
+  const rawListingUrl = order.listingUrl?.trim()
+  const verifiedUrl = rawListingUrl ? validatePublicHttpsUrl(rawListingUrl) : null
+  if (rawListingUrl && !verifiedUrl) {
+    return {
+      decision: 'blocked',
+      reasonCode: 'unsafe_checkout_url',
+      message: 'Checkout URL must be a valid public HTTPS address on the standard port.',
     }
   }
   // Approve every purchase: every request goes to the owner for review — never blocked by caps, stores, or addresses.
@@ -257,14 +281,46 @@ export function evaluateAgentPurchase(
       message: `Currency ${order.currency} differs from ${authority.profileName ?? 'profile'} (${authority.currency}) — needs your approval.`,
     }
   }
-  if (grant.allowedSellers.length > 0) {
+  const profile = grant.profileId ? state.purchasingProfiles.find((p) => p.id === grant.profileId) : undefined
+  const resolvedWalletId = grant.walletId ?? profile?.walletId
+  const wallet = resolvedWalletId ? state.wallets.find((w) => w.id === resolvedWalletId) : undefined
+  const isSimulated = order.environment === 'test' || wallet?.provider === 'simulated' || wallet?.environment === 'test'
+
+  const { sellerNames, sellerDomains, allowedDomains } = extractGrantAllowedDomains(grant)
+  if (sellerNames.length > 0) {
     const sellerLower = order.seller.trim().toLowerCase()
-    const allowed = grant.allowedSellers.some((s) => s.trim().toLowerCase() === sellerLower)
+    const allowed = sellerNames.includes(sellerLower) || sellerDomains.some((d) => sellerLower === d)
     if (!allowed) {
       return {
         decision: 'review',
         reasonCode: 'seller_outside_auto_rules',
         message: `${order.seller} isn’t in auto-buy stores — needs your approval.`,
+      }
+    }
+  }
+  // Require verified HTTPS merchant domain binding in live mode (and whenever allowed domains are configured).
+  if (!isSimulated || allowedDomains.length > 0) {
+    if (allowedDomains.length === 0) {
+      return {
+        decision: 'review',
+        reasonCode: 'seller_domain_required',
+        message:
+          'Add approved HTTPS store domains to this agent’s auto-buy rules before automatic checkout can run — needs your approval.',
+      }
+    }
+    if (!verifiedUrl) {
+      return {
+        decision: 'review',
+        reasonCode: 'checkout_url_missing',
+        message: 'A verified HTTPS store URL is required for automatic checkout — needs your approval.',
+      }
+    }
+    const domainAllowed = allowedDomains.some((domain) => hostnameMatchesAllowedDomain(verifiedUrl.hostname, domain))
+    if (!domainAllowed) {
+      return {
+        decision: 'review',
+        reasonCode: 'seller_domain_outside_auto_rules',
+        message: `${verifiedUrl.hostname} isn’t in this agent’s approved store domains — needs your approval.`,
       }
     }
   }

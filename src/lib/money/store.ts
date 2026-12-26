@@ -5,6 +5,7 @@ import { instantNow } from '#universal/dates/nbdt/mod.ts'
 import {
   defaultGrant,
   evaluateAgentPurchase,
+  orderNeedsOwnerDecision,
   resolveEffectiveAuthority,
   runObserveOnlySimulation,
   sampleObserveOnlyProposals,
@@ -15,6 +16,7 @@ import {
   simulateCardIssuance,
   simulateMerchantLookup,
   simulateMerchantSubmission,
+  type IssuedCardResult,
   type PrivacyConnectionHost,
   type PrivacyFundingSource,
 } from './providers.ts'
@@ -44,6 +46,7 @@ import {
   type SellerProfile,
   type WalletRecord,
 } from './types.ts'
+import { extractGrantAllowedDomains } from './urlGuard.ts'
 
 export class MoneyError extends Error {
   constructor(
@@ -339,7 +342,7 @@ export function createMoneyStore(options: MoneyStoreOptions) {
       }> = []
 
       for (const order of orders) {
-        if (order.state === 'needs_review' || order.state === 'unconfirmed' || order.state === 'needs_input') {
+        if (orderNeedsOwnerDecision(order)) {
           const isPriceChange = order.decision.kind === 'price_change'
           const isUncertain = order.state === 'unconfirmed'
           decisions.push({
@@ -1431,6 +1434,7 @@ export function createMoneyStore(options: MoneyStoreOptions) {
       }
 
       // If an agent is submitting, enforce every grant & shared profile cap atomically!
+      let allowedCheckoutDomains: string[] | undefined
       if (input.actor.kind === 'agent') {
         const actorKey = input.actor.agentKey
         const evalResult = evaluateAgentPurchase(
@@ -1438,6 +1442,8 @@ export function createMoneyStore(options: MoneyStoreOptions) {
           actorKey,
           {
             seller: order.item.seller,
+            listingUrl: order.item.url,
+            environment: order.environment,
             recipientLabel: order.delivery.recipientLabel,
             recipientPersonSlug: order.delivery.recipientPersonSlug,
             addressId: order.delivery.addressId,
@@ -1497,6 +1503,8 @@ export function createMoneyStore(options: MoneyStoreOptions) {
           return { alreadyDone: order }
         }
         const grant = state.agentGrants.find((g) => g.agentKey === actorKey)!
+        const grantDomains = extractGrantAllowedDomains(grant).allowedDomains
+        if (grantDomains.length > 0) allowedCheckoutDomains = grantDomains
         const profile = grant.profileId ? state.purchasingProfiles.find((p) => p.id === grant.profileId) : undefined
         const resolvedWalletId = grant.walletId ?? profile?.walletId
         const resolvedWallet = resolvedWalletId ? state.wallets.find((w) => w.id === resolvedWalletId) : undefined
@@ -1583,6 +1591,7 @@ export function createMoneyStore(options: MoneyStoreOptions) {
         profile: profile ? structuredClone(profile) : null,
         address: address ? structuredClone(address) : undefined,
         billing: billing ? structuredClone(billing) : undefined,
+        allowedDomains: allowedCheckoutDomains,
         snapshot: structuredClone(order),
       }
     })
@@ -1590,47 +1599,57 @@ export function createMoneyStore(options: MoneyStoreOptions) {
     if (prepared.alreadyDone) return prepared.alreadyDone
 
     // Phase 2: External provider / virtual browser checkout OUTSIDE the process lock.
-    const { snapshot, wallet, profile, address, billing, attemptId } = prepared
+    const { snapshot, wallet, profile, address, billing, attemptId, allowedDomains } = prepared
     const correlationTag = `[sky:${attemptId.slice(0, 8)}]`
+    const isSimulatedExecution =
+      snapshot.environment === 'test' || wallet?.provider === 'simulated' || wallet?.environment === 'test'
     let livePrivacyKey: string | null = null
-    let cardResult =
-      wallet && wallet.provider === 'privacy' && snapshot.environment === 'live'
-        ? await (async () => {
-            livePrivacyKey = (await options.privacy?.readKey()) ?? null
-            if (!livePrivacyKey) {
-              return {
-                ok: false,
-                message:
-                  'Privacy is not connected. Reconnect Privacy in Money → Payment & Shipping or Settings → Connections.',
-              }
+    let cardResult: IssuedCardResult
+    if (!isSimulatedExecution) {
+      if (wallet && wallet.provider === 'privacy') {
+        livePrivacyKey = (await options.privacy?.readKey()) ?? null
+        cardResult = !livePrivacyKey
+          ? {
+              ok: false,
+              message:
+                'Privacy is not connected. Reconnect Privacy in Money → Payment & Shipping or Settings → Connections.',
             }
-            return options.privacy!.client.createSingleUseCard(livePrivacyKey, {
+          : await options.privacy!.client.createSingleUseCard(livePrivacyKey, {
               amountMinor: snapshot.pricing.totalMinor,
               currency: snapshot.pricing.currency,
               memo: `${correlationTag} ${snapshot.item.seller} · ${snapshot.item.product}`,
               fundingToken: wallet.externalRef,
               allowWholeDollarCeiling: profile?.allowWholeDollarCeiling ?? true,
             })
-          })()
-        : simulateCardIssuance(
-            wallet ?? {
-              id: 'simulated-issuer',
-              owner: snapshot.owner,
-              kind: 'card_issuer',
-              provider: 'simulated',
-              label: 'Simulated Exact-Cent Issuer',
-              maskedIdentity: 'SIM •••• 0000',
-              connectionStatus: 'simulated',
-              pausedLocally: false,
-              providerFreezeStatus: 'none',
-              supportedActions: ['issue_card'],
-              balances: [],
-              environment: 'test',
-              createdAt: snapshot.createdAt,
-              updatedAt: snapshot.updatedAt,
-            },
-            snapshot,
-          )
+      } else {
+        // Fail closed for non-Privacy live wallets (manual, exodus, xo_cash): never issue or submit a simulated 4242 card.
+        cardResult = {
+          ok: false,
+          unsupported: true,
+          message: `${wallet ? `${wallet.label} (${wallet.provider})` : 'This payment method'} cannot issue single-use virtual cards for live automated checkout. Connect Privacy.com or finish checkout at the store.`,
+        }
+      }
+    } else {
+      cardResult = simulateCardIssuance(
+        wallet ?? {
+          id: 'simulated-issuer',
+          owner: snapshot.owner,
+          kind: 'card_issuer',
+          provider: 'simulated',
+          label: 'Simulated Exact-Cent Issuer',
+          maskedIdentity: 'SIM •••• 0000',
+          connectionStatus: 'simulated',
+          pausedLocally: false,
+          providerFreezeStatus: 'none',
+          supportedActions: ['issue_card'],
+          balances: [],
+          environment: 'test',
+          createdAt: snapshot.createdAt,
+          updatedAt: snapshot.updatedAt,
+        },
+        snapshot,
+      )
+    }
 
     if (!cardResult.ok) {
       return mutate((state) => {
@@ -1674,25 +1693,29 @@ export function createMoneyStore(options: MoneyStoreOptions) {
       })
     }
 
-    // Submit via real virtual-browser checkout when live order has a URL & card secret (and live provider or explicit checkout executor).
+    // Live virtual-browser checkout runs ONLY when a real live card was issued (or explicit test options.checkout on simulated orders).
+    const hasRealLiveCard = Boolean(
+      !isSimulatedExecution && wallet?.provider === 'privacy' && cardResult.ok && cardResult.secret,
+    )
     const useVirtualBrowser =
-      snapshot.environment === 'live' &&
       Boolean(snapshot.item.url) &&
       Boolean(cardResult.secret) &&
-      (wallet?.provider !== 'simulated' || Boolean(options.checkout))
+      (hasRealLiveCard || (isSimulatedExecution && Boolean(options.checkout)))
     const merchantResult = useVirtualBrowser
       ? await (options.checkout ?? executeVirtualBrowserCheckout)({
           order: snapshot,
           card: cardResult.secret!,
           address,
           billing,
+          allowedDomains,
           screenshotsDir: path.join(options.dataDir, 'screenshots'),
         })
-      : snapshot.environment === 'live' && !snapshot.item.url
+      : !isSimulatedExecution
         ? {
             status: 'needs_input' as const,
-            message:
-              'Issued single-use card, but no store checkout URL was supplied. Add the product/checkout URL or finish at the store.',
+            message: !snapshot.item.url
+              ? 'Issued single-use card, but no store checkout URL was supplied. Add the product/checkout URL or finish at the store.'
+              : 'Privacy did not return usable single-use card details for automated browser checkout. Finish checkout directly at the store.',
           }
         : simulateMerchantSubmission(snapshot)
 
@@ -3153,8 +3176,7 @@ export function createMoneyStore(options: MoneyStoreOptions) {
           pendingPayoutMinor,
           currency: sales[0]?.currency ?? authority.currency,
         },
-        pendingDecisionsCount: pendingOrders.filter((o) => o.state === 'needs_review' || o.state === 'unconfirmed')
-          .length,
+        pendingDecisionsCount: orders.filter(orderNeedsOwnerDecision).length,
         commitments,
         orders: [...orders].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
         sales: [...sales].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),

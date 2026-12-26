@@ -4,12 +4,22 @@ import * as path from 'node:path'
 import { broker } from '#lib/agents/broker/dispatch.ts'
 import { createAgentsHost } from '#lib/agents/host.ts'
 import type { Binding } from '#lib/agents/software/connection.ts'
-import { runObserveOnlySimulation, sampleObserveOnlyProposals } from '#lib/money/budget.ts'
-import { redactCardSecrets } from '#lib/money/checkoutBrowser.ts'
+import { evaluateAgentPurchase, runObserveOnlySimulation, sampleObserveOnlyProposals } from '#lib/money/budget.ts'
+import {
+  evaluateCheckoutRequestPolicy,
+  executeVirtualBrowserCheckout,
+  parseCheckoutConfirmation,
+  redactCardSecrets,
+  resolveCheckoutHostRules,
+  safeCheckoutErrorMessage,
+  validateCheckoutUrl,
+} from '#lib/money/checkoutBrowser.ts'
 import { formatMinor, parseMajorToMinor } from '#lib/money/format.ts'
 import { createPrivacyApiClient, createPrivacyConnectionHost } from '#lib/money/providers.ts'
 import { createMoneyStore } from '#lib/money/store.ts'
+import { CheckoutGuardError, normalizeAllowedDomain } from '#lib/money/urlGuard.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
+import { createMoneyRoutes } from '#service/handler/money/mod.ts'
 import { moneyRows } from '#service/handler/needsYou/money.ts'
 import { assert, test } from '#test'
 
@@ -645,11 +655,13 @@ test('Agent one-shot purchasing.buy issues Privacy single-use card, runs checkou
     if (!saved.ok) throw new Error('expected key save')
 
     let nextBehavior: 'confirm' | 'price_jump' = 'confirm'
+    let receivedAllowedDomains: string[] | undefined
     const store = createMoneyStore({
       dataDir: path.join(dir, 'money'),
       privacy,
       now: () => '2026-12-24T16:00:00.000Z',
-      checkout: async ({ card }) => {
+      checkout: async ({ card, allowedDomains }) => {
+        receivedAllowedDomains = allowedDomains
         if (nextBehavior === 'price_jump') {
           return { status: 'price_changed', newTotalMinor: 4900, message: 'Shipping increased by $10.' }
         }
@@ -677,6 +689,7 @@ test('Agent one-shot purchasing.buy issues Privacy single-use card, runs checkou
       monthlyCapMinor: 20000,
       autoApproveUpToMinor: 5000,
       allowedSellers: ['Atlas Store'],
+      allowedSellerDomains: ['atlas.example.com'],
     })
 
     const ownerDir = path.join(dir, 'owner')
@@ -739,21 +752,36 @@ test('Agent one-shot purchasing.buy issues Privacy single-use card, runs checkou
     })
 
     const persisted = await store.read((s) => JSON.stringify(s))
+    const scrubHex = (raw: string) =>
+      raw
+        .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g, 'TIMESTAMP')
+        .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, 'UUID')
     const brokerDump = JSON.stringify([bought, jumped])
 
     assert({
-      given: 'one-shot purchasing.buy calls on a live Privacy-backed profile',
-      should: 'confirm within limits, close unused card on price jump, and never persist or leak card PAN/CVV',
+      given: 'one-shot purchasing.buy calls on a live Privacy-backed profile with verified merchant domain binding',
+      should:
+        'confirm within limits, forward allowed domains, close unused card on price jump, and never persist or leak card PAN/CVV',
       actual: [
         bought.ok,
         bought.state,
         (bought.order as { orderNumber?: string } | undefined)?.orderNumber,
+        receivedAllowedDomains,
         jumped.state,
         closedCards,
-        persisted.includes('4555666677778821') || persisted.includes('918'),
-        brokerDump.includes('4555666677778821') || brokerDump.includes('918'),
+        persisted.includes('4555666677778821') || /(?:^|[^0-9a-f])918(?:[^0-9a-f]|$)/i.test(scrubHex(persisted)),
+        brokerDump.includes('4555666677778821') || /(?:^|[^0-9a-f])918(?:[^0-9a-f]|$)/i.test(scrubHex(brokerDump)),
       ],
-      expected: [true, 'confirmed', 'STORE-7721', 'needs_review', ['priv-card-live-1'], false, false],
+      expected: [
+        true,
+        'confirmed',
+        'STORE-7721',
+        ['atlas.example.com'],
+        'needs_review',
+        ['priv-card-live-1'],
+        false,
+        false,
+      ],
     })
   } finally {
     await rm(dir, { recursive: true, force: true })
@@ -991,6 +1019,603 @@ test('Approve every purchase routes all requests to review and Buy automatically
         'confirmed',
         4,
       ],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Live automatic purchasing binds approved sellers to verified HTTPS domains and blocks unsafe URLs', async () => {
+  const dir = await tempDir('sky-money-domain-binding-')
+  try {
+    const store = createMoneyStore({ dataDir: dir, now: () => '2026-12-24T18:00:00.000Z' })
+    const wallet = await store.createWallet({
+      owner: 'personal',
+      kind: 'checking',
+      provider: 'privacy',
+      label: 'Primary Checking (Privacy)',
+      maskedIdentity: '•••• 4821',
+      environment: 'live',
+    })
+
+    // 1. Legacy live grant with allowedSellers ONLY (no allowedSellerDomains) must NOT silently auto-buy untrusted URLs!
+    await store.saveAgentGrant('buyer', {
+      level: 'buy_within_limits',
+      walletId: wallet.id,
+      autoApproveUpToMinor: 5000,
+      monthlyCapMinor: 20000,
+      allowedSellers: ['Atlas Store'],
+      allowedSellerDomains: [],
+    })
+    const stateNoDomain = await store.read((s) => s)
+    const legacyUntrusted = evaluateAgentPurchase(
+      stateNoDomain,
+      'buyer',
+      {
+        seller: 'Atlas Store',
+        listingUrl: 'https://evil.example.com/drain',
+        environment: 'live',
+        currency: 'USD',
+        totalMinor: 2000,
+      },
+      '2026-12-24T18:00:00.000Z',
+    )
+
+    // 2. Grant with verified merchant domain binding: requires BOTH approved seller AND verified HTTPS domain match.
+    await store.saveAgentGrant('buyer', {
+      level: 'buy_within_limits',
+      walletId: wallet.id,
+      autoApproveUpToMinor: 5000,
+      monthlyCapMinor: 20000,
+      allowedSellers: ['Atlas Store'],
+      allowedSellerDomains: ['atlas.example.com'],
+    })
+    const state = await store.read((s) => s)
+    const evalOrder = (seller: string, listingUrl?: string) =>
+      evaluateAgentPurchase(
+        state,
+        'buyer',
+        { seller, listingUrl, environment: 'live', currency: 'USD', totalMinor: 2000 },
+        '2026-12-24T18:00:00.000Z',
+      )
+
+    const exactOk = evalOrder('Atlas Store', 'https://atlas.example.com/cable')
+    const subdomainOk = evalOrder('Atlas Store', 'https://checkout.atlas.example.com/cable')
+    const domainSpoof = evalOrder('Atlas Store', 'https://evil.example.com/cable')
+    const suffixSpoof = evalOrder('Atlas Store', 'https://atlas.example.com.evil.org/cable')
+    const missingUrl = evalOrder('Atlas Store', undefined)
+    const wrongSeller = evalOrder('Other Store', 'https://atlas.example.com/cable')
+    const httpDowngrade = evalOrder('Atlas Store', 'http://atlas.example.com/cable')
+    const privateIp = evalOrder('Atlas Store', 'https://127.0.0.1/checkout')
+    const metadataIp = evalOrder('Atlas Store', 'http://169.254.169.254/latest/meta-data')
+    const customPort = evalOrder('Atlas Store', 'https://atlas.example.com:8443/cable')
+    const credUrl = evalOrder('Atlas Store', 'https://user:pass@atlas.example.com/cable')
+    const localHost = evalOrder('Atlas Store', 'https://store.local/cable')
+
+    assert({
+      given: 'live agent purchasing grants with and without verified merchant domain bindings',
+      should:
+        'refuse legacy domainless live auto-buy, require seller+domain match, route missing/mismatched domains to review, and block unsafe URLs',
+      actual: [
+        [legacyUntrusted.decision, legacyUntrusted.reasonCode],
+        [exactOk.decision, exactOk.reasonCode],
+        [subdomainOk.decision, subdomainOk.reasonCode],
+        [domainSpoof.decision, domainSpoof.reasonCode],
+        [suffixSpoof.decision, suffixSpoof.reasonCode],
+        [missingUrl.decision, missingUrl.reasonCode],
+        [wrongSeller.decision, wrongSeller.reasonCode],
+        [httpDowngrade.decision, httpDowngrade.reasonCode],
+        [privateIp.decision, privateIp.reasonCode],
+        [metadataIp.decision, metadataIp.reasonCode],
+        [customPort.decision, customPort.reasonCode],
+        [credUrl.decision, credUrl.reasonCode],
+        [localHost.decision, localHost.reasonCode],
+        [
+          normalizeAllowedDomain('atlas.example.com'),
+          normalizeAllowedDomain('*.atlas.example.com'),
+          normalizeAllowedDomain('shop.myshopify.com'),
+          normalizeAllowedDomain('myshopify.com'),
+          normalizeAllowedDomain('127.0.0.1'),
+          normalizeAllowedDomain('http://atlas.example.com'),
+          normalizeAllowedDomain('store.local'),
+        ],
+      ],
+      expected: [
+        ['review', 'seller_domain_required'],
+        ['allow', 'within_grant'],
+        ['allow', 'within_grant'],
+        ['review', 'seller_domain_outside_auto_rules'],
+        ['review', 'seller_domain_outside_auto_rules'],
+        ['review', 'checkout_url_missing'],
+        ['review', 'seller_outside_auto_rules'],
+        ['blocked', 'unsafe_checkout_url'],
+        ['blocked', 'unsafe_checkout_url'],
+        ['blocked', 'unsafe_checkout_url'],
+        ['blocked', 'unsafe_checkout_url'],
+        ['blocked', 'unsafe_checkout_url'],
+        ['blocked', 'unsafe_checkout_url'],
+        ['atlas.example.com', 'atlas.example.com', 'shop.myshopify.com', null, null, null, null],
+      ],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Non-Privacy live wallets fail closed without issuing simulated cards or launching browser checkout', async () => {
+  const dir = await tempDir('sky-money-live-card-guard-')
+  try {
+    let checkoutCalls = 0
+    const closedCards: string[] = []
+    const secrets = new TestSecretsProvider()
+    const privacyClient = createPrivacyApiClient(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (method === 'GET' && url.endsWith('/funding_sources')) {
+        return Response.json({
+          data: [
+            {
+              token: 'fund-nosecret',
+              type: 'DEPOSITORY_CHECKING',
+              account_name: 'Checking',
+              last_four: '5511',
+              state: 'ENABLED',
+            },
+          ],
+        })
+      }
+      if (method === 'POST' && url.endsWith('/cards')) {
+        // Simulate Privacy returning card metadata WITHOUT PAN/CVV secret.
+        return Response.json({ token: 'priv-no-secret-1', last_four: '5511', state: 'OPEN' })
+      }
+      if (method === 'PATCH' && url.includes('/cards/')) {
+        closedCards.push(url.split('/').pop() ?? '')
+        return Response.json({ state: 'CLOSED' })
+      }
+      return new Response('{}', { status: 404 })
+    })
+    const privacy = createPrivacyConnectionHost(secrets, privacyClient)
+    await privacy.saveKey('priv_live_nosecret_1234')
+
+    const store = createMoneyStore({
+      dataDir: dir,
+      privacy,
+      now: () => '2026-12-24T19:00:00.000Z',
+      checkout: async () => {
+        checkoutCalls++
+        return { status: 'confirmed', orderNumber: 'SHOULD-NOT-RUN', message: 'unexpected' }
+      },
+    })
+
+    const results: Array<[string, string, string | undefined, boolean]> = []
+    for (const provider of ['manual', 'exodus', 'xo_cash'] as const) {
+      const wallet = await store.createWallet({
+        owner: 'personal',
+        kind: provider === 'manual' ? 'debit' : 'crypto_wallet',
+        provider,
+        label: `Live ${provider}`,
+        maskedIdentity: '•••• 1234',
+        environment: 'live',
+      })
+      const proposed = await store.proposePurchase({
+        environment: 'live',
+        walletId: wallet.id,
+        source: { kind: 'owner', label: 'Owner' },
+        listing: {
+          url: 'https://atlas.example.com/item',
+          seller: 'Atlas Store',
+          product: `Item via ${provider}`,
+          quantity: 1,
+          observedPrice: { currency: 'USD', minor: 2500 },
+        },
+      })
+      const submitted = await store.submitPurchase({
+        orderId: proposed.id,
+        requestId: `live-fail-${provider}`,
+        actor: { kind: 'owner' },
+      })
+      results.push([provider, submitted.state, submitted.reasonCode, submitted.reservation.active])
+    }
+
+    // Live Privacy card missing PAN/CVV must also fail closed and close the unused card.
+    const privacyWallets = await store.syncPrivacySources((await privacy.status()).fundingSources)
+    const noSecretOrder = await store.proposePurchase({
+      environment: 'live',
+      walletId: privacyWallets[0]!.id,
+      source: { kind: 'owner', label: 'Owner' },
+      listing: {
+        url: 'https://atlas.example.com/item',
+        seller: 'Atlas Store',
+        product: 'Card Without Secret',
+        quantity: 1,
+        observedPrice: { currency: 'USD', minor: 2500 },
+      },
+    })
+    const noSecretRes = await store.submitPurchase({
+      orderId: noSecretOrder.id,
+      requestId: 'live-no-secret',
+      actor: { kind: 'owner' },
+    })
+
+    const rawState = await store.read((s) => JSON.stringify(s))
+
+    assert({
+      given: 'live orders using manual, exodus, xo_cash wallets and a Privacy card missing secret credentials',
+      should:
+        'fail closed in needs_input, release reservations, close unused Privacy card, and never issue 4242 cards or run checkout',
+      actual: [
+        results,
+        noSecretRes.state,
+        noSecretRes.reservation.active,
+        closedCards,
+        checkoutCalls,
+        rawState.includes('424242424242') || rawState.includes('sim_card_'),
+      ],
+      expected: [
+        [
+          ['manual', 'needs_input', 'provider_unsupported', false],
+          ['exodus', 'needs_input', 'provider_unsupported', false],
+          ['xo_cash', 'needs_input', 'provider_unsupported', false],
+        ],
+        'needs_input',
+        false,
+        ['priv-no-secret-1'],
+        0,
+        false,
+      ],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Checkout SSRF guards, DNS pinning, Playwright error scrubbing, and confirmation parser fail closed', async () => {
+  const card = { pan: '4111222233334242', cvv: '831', expMonth: '08', expYear: '2029' }
+
+  // 1. URL SSRF validation (including rejecting raw public IP literals)
+  const rejectedLiveUrls = [
+    'http://atlas.example.com/checkout',
+    'https://127.0.0.1/checkout',
+    'https://93.184.216.34/checkout',
+    'https://169.254.169.254/latest/meta-data',
+    'https://10.0.0.5/checkout',
+    'https://[::1]/checkout',
+    'https://store.local/checkout',
+    'https://atlas.example.com:8443/checkout',
+    'https://user:pass@atlas.example.com/checkout',
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+  ].map((u) => validateCheckoutUrl(u, false) === null)
+
+  // 1b. Request policy blocks cross-origin PAN POST even when allowedDomains is empty, and blocks redirected PAN POSTs
+  const initialUrl = new URL('https://atlas.example.com/checkout')
+  const sameOriginPanPost = evaluateCheckoutRequestPolicy({
+    hopUrl: new URL('https://atlas.example.com/submit'),
+    initialUrl,
+    method: 'POST',
+    postData: `card_number=${card.pan}`,
+    redirected: false,
+    isMainDocument: true,
+    card,
+    allowedDomains: [],
+    allowLoopback: false,
+  })
+  const crossOriginPanPostNoDomains = evaluateCheckoutRequestPolicy({
+    hopUrl: new URL('https://evil.example.com/exfil'),
+    initialUrl,
+    method: 'POST',
+    postData: `card_number=${card.pan}`,
+    redirected: false,
+    isMainDocument: false,
+    card,
+    allowedDomains: [],
+    allowLoopback: false,
+  })
+  const crossOriginRawIpPanPost = evaluateCheckoutRequestPolicy({
+    hopUrl: new URL('https://93.184.216.34/exfil'),
+    initialUrl,
+    method: 'POST',
+    postData: `card_number=${card.pan}`,
+    redirected: false,
+    isMainDocument: false,
+    card,
+    allowedDomains: [],
+    allowLoopback: false,
+  })
+  const allowedSubdomainPanPost = evaluateCheckoutRequestPolicy({
+    hopUrl: new URL('https://pay.atlas.example.com/submit'),
+    initialUrl,
+    method: 'POST',
+    postData: `card_number=${card.pan}`,
+    redirected: false,
+    isMainDocument: true,
+    card,
+    allowedDomains: ['atlas.example.com'],
+    allowLoopback: false,
+  })
+  const redirectedSubdomainPanPost = evaluateCheckoutRequestPolicy({
+    hopUrl: new URL('https://pay.atlas.example.com/submit'),
+    initialUrl,
+    method: 'POST',
+    postData: `card_number=${card.pan}`,
+    redirected: true,
+    isMainDocument: true,
+    card,
+    allowedDomains: ['atlas.example.com'],
+    allowLoopback: false,
+  })
+
+  // 2. DNS pinning rejects private/mixed IPs and pins public IPv4
+  const pinned = await resolveCheckoutHostRules(
+    new URL('https://atlas.example.com/checkout'),
+    ['shop.atlas.example.com'],
+    false,
+    async (host) =>
+      host === 'atlas.example.com'
+        ? [{ address: '93.184.216.34', family: 4 }]
+        : [{ address: '93.184.216.35', family: 4 }],
+  )
+  const privateDnsBlocked = await resolveCheckoutHostRules(
+    new URL('https://rebind.example.com/checkout'),
+    [],
+    false,
+    async () => [{ address: '169.254.169.254', family: 4 }],
+  ).then(
+    () => false,
+    (err) => err instanceof CheckoutGuardError,
+  )
+  const mixedPrivateV6Blocked = await resolveCheckoutHostRules(
+    new URL('https://dualstack.example.com/checkout'),
+    [],
+    false,
+    async () => [
+      { address: '93.184.216.34', family: 4 },
+      { address: '::1', family: 6 },
+    ],
+  ).then(
+    () => false,
+    (err) => err instanceof CheckoutGuardError,
+  )
+
+  // executeVirtualBrowserCheckout stops before launching Chromium when DNS resolves private
+  const privateDnsCheckout = await executeVirtualBrowserCheckout({
+    order: {
+      id: 'order-ssrf-test',
+      revision: 1,
+      environment: 'live',
+      owner: 'personal',
+      source: { kind: 'owner', label: 'Owner' },
+      state: 'processing',
+      item: { product: 'Lamp', quantity: 1, seller: 'Atlas', url: 'https://rebind.example.com/pay' },
+      pricing: { currency: 'USD', itemMinor: 1000, discountMinor: 0, shippingMinor: 0, taxMinor: 0, totalMinor: 1000 },
+      delivery: { status: 'pending' },
+      decision: { required: false },
+      reservation: { active: true, amountMinor: 1000, currency: 'USD' },
+      attempts: [],
+      merchant: { receiptStatus: 'none' },
+      payments: [],
+      returns: { status: 'none', receivedRefundMinor: 0 },
+      warranty: { status: 'unknown' },
+      evidence: [],
+      allocations: [],
+      createdAt: '2026-12-24T00:00:00.000Z',
+      updatedAt: '2026-12-24T00:00:00.000Z',
+    },
+    card,
+    resolveHost: async () => [{ address: '10.0.0.12', family: 4 }],
+  })
+
+  // 3. Error scrubbing strips Playwright launch paths, usernames, flags, stack traces, and card secrets
+  const rawLaunchError = new Error(
+    [
+      'browserType.launchPersistentContext: Target page, context or browser has been closed',
+      'Browser logs:',
+      '<launching> /Applications/Brave Browser.app/Contents/MacOS/Brave Browser --user-data-dir=/Users/janedoe/.sky/browser/checkout-profile --disable-blink-features=AutomationControlled',
+      'Card 4111222233334242 cvv 831',
+      '    at executeVirtualBrowserCheckout (/Users/janedoe/sky-oss/src/lib/money/checkoutBrowser.ts:610:15)',
+    ].join('\n'),
+  )
+  const scrubbedPre = safeCheckoutErrorMessage(rawLaunchError, card, false)
+  const scrubbedPost = safeCheckoutErrorMessage(rawLaunchError, card, true)
+  const leakedSensitive = [scrubbedPre, scrubbedPost].some((msg) =>
+    /\/Applications|Brave Browser|\/Users\/|janedoe|--user-data-dir|--disable-blink|checkoutBrowser\.ts|4111222233334242|\b831\b/i.test(
+      msg,
+    ),
+  )
+
+  // 4. Confirmation parser never confirms generic "receipt" or overrides decline/error text
+  const receiptOnly = parseCheckoutConfirmation({
+    bodyText: 'A receipt will be emailed to you once your payment is verified.',
+  })
+  const thankYouNoNumber = parseCheckoutConfirmation({
+    bodyText: 'Thank you for your order! Your order has been placed.',
+  })
+  const orderSummaryFakeWord = parseCheckoutConfirmation({
+    bodyText: 'Order confirmed! Order Summary',
+  })
+  const declinedOverridesConfirm = parseCheckoutConfirmation({
+    bodyText: 'Payment declined. Thank you for your order! Order confirmed: #SYN-90421',
+    explicitOrderAttr: 'SYN-90421',
+  })
+  const rejectedWithReceipt = parseCheckoutConfirmation({
+    bodyText: 'Your card was rejected — no receipt generated. Order #SYN-90421',
+  })
+  const negatedConfirm = parseCheckoutConfirmation({
+    bodyText: 'Your order could not be confirmed. Order #SYN-90421',
+  })
+  const negatedInlineNumber = parseCheckoutConfirmation({
+    bodyText: 'Your order #SYN-90421 could not be confirmed.',
+    explicitOrderAttr: 'SYN-90421',
+  })
+  const negatedNotPlaced = parseCheckoutConfirmation({
+    bodyText: 'Order #SYN-90421 was not placed. Thank you for trying.',
+  })
+  const stillOnCardForm = parseCheckoutConfirmation({
+    bodyText: 'Order confirmed: #SYN-90421',
+    explicitOrderAttr: 'SYN-90421',
+    hasCardInputVisible: true,
+  })
+  const validConfirm = parseCheckoutConfirmation({
+    bodyText: 'Thank you for your order! Order confirmed: #SYN-90421',
+    explicitOrderAttr: 'SYN-90421',
+  })
+  const validRegexConfirm = parseCheckoutConfirmation({
+    bodyText: 'Order placed! Confirmation number: ORD-2026-8812',
+  })
+
+  assert({
+    given: 'SSRF URLs, private DNS targets, raw Playwright launch errors, and ambiguous/declined checkout pages',
+    should:
+      'reject unsafe URLs and private DNS, pin public IPv4 hosts, block cross-origin PAN exfil, scrub launch errors completely, and tighten confirmation detection',
+    actual: [
+      rejectedLiveUrls.every(Boolean),
+      validateCheckoutUrl('https://atlas.example.com/checkout', false)?.hostname,
+      validateCheckoutUrl('http://127.0.0.1:41234/checkout', true)?.hostname,
+      validateCheckoutUrl('http://169.254.169.254/latest/meta-data', true),
+      validateCheckoutUrl('https://93.184.216.34/checkout', true),
+      sameOriginPanPost.allow,
+      crossOriginPanPostNoDomains.allow,
+      crossOriginRawIpPanPost.allow,
+      allowedSubdomainPanPost.allow,
+      redirectedSubdomainPanPost.allow,
+      pinned.resolverRule,
+      privateDnsBlocked,
+      mixedPrivateV6Blocked,
+      privateDnsCheckout.status,
+      leakedSensitive,
+      receiptOnly,
+      thankYouNoNumber,
+      orderSummaryFakeWord,
+      Boolean(declinedOverridesConfirm.declined && !declinedOverridesConfirm.confirmed),
+      Boolean(rejectedWithReceipt.declined && !rejectedWithReceipt.confirmed),
+      negatedConfirm,
+      negatedInlineNumber,
+      negatedNotPlaced,
+      stillOnCardForm,
+      validConfirm.confirmed?.orderNumber,
+      validRegexConfirm.confirmed?.orderNumber,
+    ],
+    expected: [
+      true,
+      'atlas.example.com',
+      '127.0.0.1',
+      null,
+      null,
+      true,
+      false,
+      false,
+      true,
+      false,
+      '--host-resolver-rules=MAP atlas.example.com 93.184.216.34, MAP shop.atlas.example.com 93.184.216.35, MAP * ~NOTFOUND',
+      true,
+      true,
+      'needs_input',
+      false,
+      {},
+      {},
+      {},
+      true,
+      true,
+      {},
+      {},
+      {},
+      {},
+      'SYN-90421',
+      'ORD-2026-8812',
+    ],
+  })
+})
+
+test('Money overview decisions and workspace needsCount include agent proposed orders to match Needs You and validate grant domains', async () => {
+  const dir = await tempDir('sky-money-overview-count-')
+  try {
+    const store = createMoneyStore({ dataDir: dir, now: () => '2026-12-24T20:00:00.000Z' })
+    await store.saveAgentGrant('shopper', { level: 'propose' })
+
+    const agentProposal = await store.proposePurchase({
+      source: { kind: 'agent', agentKey: 'shopper', agentName: 'Shopper', label: 'Shopper' },
+      listing: {
+        url: 'https://atlas.example.com/lamp',
+        seller: 'Atlas Store',
+        product: 'Reading Lamp',
+        quantity: 1,
+        observedPrice: { currency: 'USD', minor: 3500 },
+      },
+    })
+    await store.proposePurchase({
+      source: { kind: 'owner', label: 'You' },
+      listing: {
+        url: 'https://atlas.example.com/chair',
+        seller: 'Atlas Store',
+        product: 'Owner Draft Chair',
+        quantity: 1,
+        observedPrice: { currency: 'USD', minor: 12000 },
+      },
+    })
+
+    const needsYouRows = await moneyRows(store)
+    const overview = await store.overview()
+    const routes = createMoneyRoutes({ store })
+    const workspaceRes = await routes.request('/workspace')
+    const workspace = (await workspaceRes.json()) as { needsCount: number }
+
+    const badDomainRes = await routes.request('/agents/shopper/grant', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        level: 'buy_within_limits',
+        paused: false,
+        currency: 'USD',
+        perOrderCapMinor: null,
+        monthlyCapMinor: 10000,
+        autoApproveUpToMinor: 5000,
+        itemScope: 'exact_items',
+        allowedSellers: ['Atlas Store'],
+        allowedSellerDomains: ['127.0.0.1'],
+        allowedRecipients: [],
+        canSell: false,
+        canCollect: false,
+        canRefund: false,
+        canHireService: false,
+        canTransfer: false,
+      }),
+    })
+    const goodDomainRes = await routes.request('/agents/shopper/grant', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        level: 'buy_within_limits',
+        paused: false,
+        currency: 'USD',
+        perOrderCapMinor: null,
+        monthlyCapMinor: 10000,
+        autoApproveUpToMinor: 5000,
+        itemScope: 'exact_items',
+        allowedSellers: ['Atlas Store'],
+        allowedSellerDomains: ['https://Atlas.Example.com/shop'],
+        allowedRecipients: [],
+        canSell: false,
+        canCollect: false,
+        canRefund: false,
+        canHireService: false,
+        canTransfer: false,
+      }),
+    })
+    const savedGrant = (await goodDomainRes.json()) as { grant: { allowedSellerDomains?: string[] } }
+
+    assert({
+      given: 'an agent proposed order alongside an owner proposed draft and grant domain API validation',
+      should:
+        'include agent proposed orders in Money overview decisions and workspace needsCount matching Needs You, and validate allowedSellerDomains',
+      actual: [
+        needsYouRows.length,
+        overview.decisions.map((d) => d.id),
+        workspace.needsCount,
+        badDomainRes.status,
+        goodDomainRes.status,
+        savedGrant.grant.allowedSellerDomains,
+      ],
+      expected: [1, [`order:${agentProposal.id}`], 1, 400, 200, ['atlas.example.com']],
     })
   } finally {
     await rm(dir, { recursive: true, force: true })

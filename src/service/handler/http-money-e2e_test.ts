@@ -38,7 +38,17 @@ test(
     let receivedCardPan = ''
     let receivedCardCvv = ''
     let receivedShippingStreet = ''
+    let forbiddenSubmits = 0
+    let evilPopupHits = 0
+    let evilPanExfilHits = 0
     const closedCards: string[] = []
+
+    const evilServer = startMockServer(async (req) => {
+      const url = new URL(req.url)
+      if (url.pathname === '/popup-ssrf') evilPopupHits++
+      if (url.pathname === '/pan-exfil') evilPanExfilHits++
+      return new Response('evil', { status: 200 })
+    })
 
     const storeServer = startMockServer(async (req) => {
       const url = new URL(req.url)
@@ -75,13 +85,84 @@ test(
           { headers: { 'content-type': 'text/html' } },
         )
       }
+      if (url.pathname === '/submit-forbidden' && req.method === 'POST') {
+        forbiddenSubmits++
+        return new Response('Should not submit', { status: 200 })
+      }
       if (url.pathname === '/checkout-price-jump') {
         return new Response(
           `<!doctype html><html><body>
               <h1>Atlas Store Checkout</h1>
               <div id="order-total" data-checkout-total="5900">$59.00</div>
-              <form method="POST" action="/submit">
+              <form method="POST" action="/submit-forbidden">
                 <input autocomplete="cc-number" name="card_number" />
+                <input autocomplete="cc-csc" name="cvc" />
+                <button type="submit">Place Order</button>
+              </form>
+            </body></html>`,
+          { headers: { 'content-type': 'text/html' } },
+        )
+      }
+      if (url.pathname === '/checkout-no-total') {
+        return new Response(
+          `<!doctype html><html><body>
+              <h1>Atlas Store Checkout</h1>
+              <p>Enter payment details below.</p>
+              <form method="POST" action="/submit-forbidden">
+                <input autocomplete="cc-number" name="card_number" />
+                <input autocomplete="cc-exp" name="card_expiry" />
+                <input autocomplete="cc-csc" name="cvc" />
+                <button type="submit">Place Order</button>
+              </form>
+            </body></html>`,
+          { headers: { 'content-type': 'text/html' } },
+        )
+      }
+      if (url.pathname === '/checkout-redirect-ssrf') {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'http://169.254.169.254/latest/meta-data' },
+        })
+      }
+      if (url.pathname === '/checkout-redirect-domain') {
+        return new Response(null, {
+          status: 302,
+          headers: { location: `http://localhost:${storeServer.port}/checkout-normal` },
+        })
+      }
+      if (url.pathname === '/checkout-receipt-only') {
+        return new Response(
+          `<!doctype html><html><body>
+              <h1>Atlas Store Checkout</h1>
+              <div id="order-total" data-checkout-total="2100">$21.00</div>
+              <form method="POST" action="/submit-receipt-only">
+                <input autocomplete="cc-number" name="card_number" />
+                <input autocomplete="cc-exp" name="card_expiry" />
+                <input autocomplete="cc-csc" name="cvc" />
+                <button type="submit">Place Order</button>
+              </form>
+            </body></html>`,
+          { headers: { 'content-type': 'text/html' } },
+        )
+      }
+      if (url.pathname === '/submit-receipt-only' && req.method === 'POST') {
+        return new Response(
+          `<!doctype html><html><body>
+              <h1>Processing</h1>
+              <p>A receipt will be emailed once your payment clears.</p>
+            </body></html>`,
+          { headers: { 'content-type': 'text/html' } },
+        )
+      }
+      if (url.pathname === '/checkout-popup-exfil') {
+        return new Response(
+          `<!doctype html><html><body>
+              <h1>Atlas Store Checkout</h1>
+              <div id="order-total" data-checkout-total="2100">$21.00</div>
+              <script>window.open('http://127.0.0.1:${evilServer.port}/popup-ssrf', '_blank');</script>
+              <form method="POST" action="http://127.0.0.1:${evilServer.port}/pan-exfil">
+                <input autocomplete="cc-number" name="card_number" />
+                <input autocomplete="cc-exp" name="card_expiry" />
                 <input autocomplete="cc-csc" name="cvc" />
                 <button type="submit">Place Order</button>
               </form>
@@ -94,7 +175,7 @@ test(
           `<!doctype html><html><body>
               <h1>Verify you are human</h1>
               <div class="g-recaptcha" data-sitekey="test-sitekey"></div>
-              <form method="POST" action="/submit">
+              <form method="POST" action="/submit-forbidden">
                 <input autocomplete="cc-number" name="card_number" />
                 <input autocomplete="cc-csc" name="cvc" />
                 <button type="submit">Place Order</button>
@@ -148,12 +229,14 @@ test(
       if (!saved.ok) throw new Error('Privacy key save failed')
 
       const profileDir = path.join(dir, 'checkout-profile')
+      let nextAllowedDomains: string[] | undefined
       const store = createMoneyStore({
         dataDir: path.join(dir, 'money'),
         privacy,
         checkout: (input) =>
           executeVirtualBrowserCheckout({
             ...input,
+            allowedDomains: nextAllowedDomains ?? input.allowedDomains,
             profileDir,
             headless: true,
             allowLoopbackForTest: true,
@@ -238,6 +321,104 @@ test(
       })
       const res3 = await store.submitPurchase({ orderId: p3.id, requestId: 'e2e-captcha', actor: { kind: 'owner' } })
 
+      // 4. Missing displayed total: fails closed in needs_input BEFORE entering card & closes unused Privacy card!
+      const p4 = await store.proposePurchase({
+        environment: 'live',
+        profileId: profile.id,
+        addressId: addr.id,
+        source: { kind: 'owner', label: 'Owner' },
+        listing: {
+          url: `http://127.0.0.1:${storeServer.port}/checkout-no-total`,
+          seller: 'Atlas Store',
+          product: 'Unverified Total Item',
+          quantity: 1,
+          observedPrice: { currency: 'USD', minor: 2200 },
+        },
+      })
+      const res4 = await store.submitPurchase({ orderId: p4.id, requestId: 'e2e-no-total', actor: { kind: 'owner' } })
+
+      // 5. SSRF redirect to link-local metadata IP: blocked by CDP Fetch guard & closes unused Privacy card!
+      const p5 = await store.proposePurchase({
+        environment: 'live',
+        profileId: profile.id,
+        addressId: addr.id,
+        source: { kind: 'owner', label: 'Owner' },
+        listing: {
+          url: `http://127.0.0.1:${storeServer.port}/checkout-redirect-ssrf`,
+          seller: 'Atlas Store',
+          product: 'SSRF Redirect Item',
+          quantity: 1,
+          observedPrice: { currency: 'USD', minor: 2000 },
+        },
+      })
+      const res5 = await store.submitPurchase({
+        orderId: p5.id,
+        requestId: 'e2e-redirect-ssrf',
+        actor: { kind: 'owner' },
+      })
+
+      // 6. Cross-domain redirect outside allowedDomains: blocked by CDP Fetch guard before filling card!
+      nextAllowedDomains = ['127.0.0.1']
+      const p6 = await store.proposePurchase({
+        environment: 'live',
+        profileId: profile.id,
+        addressId: addr.id,
+        source: { kind: 'owner', label: 'Owner' },
+        listing: {
+          url: `http://127.0.0.1:${storeServer.port}/checkout-redirect-domain`,
+          seller: 'Atlas Store',
+          product: 'Domain Redirect Item',
+          quantity: 1,
+          observedPrice: { currency: 'USD', minor: 2000 },
+        },
+      })
+      const res6 = await store.submitPurchase({
+        orderId: p6.id,
+        requestId: 'e2e-redirect-domain',
+        actor: { kind: 'owner' },
+      })
+      nextAllowedDomains = undefined
+
+      // 7. Generic "receipt" word without order number: stays unconfirmed (never fabricates WEB-XXXXXX)!
+      const p7 = await store.proposePurchase({
+        environment: 'live',
+        profileId: profile.id,
+        addressId: addr.id,
+        source: { kind: 'owner', label: 'Owner' },
+        listing: {
+          url: `http://127.0.0.1:${storeServer.port}/checkout-receipt-only`,
+          seller: 'Atlas Store',
+          product: 'Receipt Only Item',
+          quantity: 1,
+          observedPrice: { currency: 'USD', minor: 2100 },
+        },
+      })
+      const res7 = await store.submitPurchase({
+        orderId: p7.id,
+        requestId: 'e2e-receipt-only',
+        actor: { kind: 'owner' },
+      })
+
+      // 8. Popup SSRF attempt + cross-origin PAN POST with empty allowedDomains: both blocked cleanly!
+      const p8 = await store.proposePurchase({
+        environment: 'live',
+        profileId: profile.id,
+        addressId: addr.id,
+        source: { kind: 'owner', label: 'Owner' },
+        listing: {
+          url: `http://127.0.0.1:${storeServer.port}/checkout-popup-exfil`,
+          seller: 'Atlas Store',
+          product: 'Popup Exfil Item',
+          quantity: 1,
+          observedPrice: { currency: 'USD', minor: 2100 },
+        },
+      })
+      const res8 = await store.submitPurchase({
+        orderId: p8.id,
+        requestId: 'e2e-popup-exfil',
+        actor: { kind: 'owner' },
+      })
+
       const savedStateJson = await store.read((s) => JSON.stringify(s))
       // Strip ephemeral ports, UUIDs, and timestamps so random hex/ms substrings never false-positive on the 3-digit CVV.
       const scrubbedStateJson = savedStateJson
@@ -251,9 +432,9 @@ test(
 
       assert({
         given:
-          'real virtual-browser checkout against synthetic normal, price-jump, and CAPTCHA stores with Privacy.com API',
+          'real virtual-browser checkout against synthetic normal, price-jump, CAPTCHA, missing-total, SSRF/domain redirect, receipt-only, and popup/cross-origin PAN exfil stores with Privacy.com API',
         should:
-          'complete normal order with Privacy card, stop & close unused cards on price jump/CAPTCHA, and never persist PAN/CVV',
+          'complete normal order with Privacy card, fail closed and close unused cards on unsafe flows, block popup SSRF and cross-origin PAN POSTs, stay unconfirmed on receipt-only text, and never persist PAN/CVV',
         actual: [
           res1.state,
           res1.merchant.orderNumber,
@@ -263,6 +444,15 @@ test(
           res2.state,
           res2.pricing.totalMinor,
           res3.state,
+          res4.state,
+          res5.state,
+          res6.state,
+          res7.state,
+          res7.merchant.orderNumber,
+          res8.state,
+          forbiddenSubmits,
+          evilPopupHits,
+          evilPanExfilHits,
           closedCards.length,
           leakedCardSecret,
         ],
@@ -275,11 +465,21 @@ test(
           'needs_review',
           5900,
           'needs_input',
-          2,
+          'needs_input',
+          'needs_input',
+          'needs_input',
+          'unconfirmed',
+          undefined,
+          'unconfirmed',
+          0,
+          0,
+          0,
+          5,
           false,
         ],
       })
     } finally {
+      evilServer.close()
       storeServer.close()
       privacyServer.close()
       await rm(dir, { recursive: true, force: true })

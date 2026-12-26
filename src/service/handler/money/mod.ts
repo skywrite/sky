@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { z } from 'zod'
 import type { AgentsHost } from '#lib/agents/host.ts'
-import { defaultGrant, periodUsage, resolveEffectiveAuthority } from '#lib/money/budget.ts'
+import { defaultGrant, orderNeedsOwnerDecision, periodUsage, resolveEffectiveAuthority } from '#lib/money/budget.ts'
 import { periodMonthOf } from '#lib/money/format.ts'
 import { MoneyError, type MoneyStore } from '#lib/money/store.ts'
 import {
@@ -14,6 +14,7 @@ import {
   walletActionSchema,
   walletKindSchema,
 } from '#lib/money/types.ts'
+import { normalizeAllowedDomain } from '#lib/money/urlGuard.ts'
 import { instantNow } from '#universal/dates/nbdt/mod.ts'
 
 export interface MoneyRoutesOptions {
@@ -114,6 +115,7 @@ const agentGrantSchema = z.strictObject({
   autoApproveUpToMinor: z.number().int().min(0).nullable(),
   itemScope: itemScopeSchema.default('exact_items'),
   allowedSellers: z.array(line).max(50).default([]),
+  allowedSellerDomains: z.array(line).max(50).default([]),
   allowedRecipients: z.array(line).max(50).default([]),
   assignmentScope: z.string().trim().max(240).nullable().optional(),
   expiresAt: z.string().trim().max(32).nullable().optional(),
@@ -348,9 +350,7 @@ export function createMoneyRoutes({ store, agents }: MoneyRoutesOptions): Hono {
     })
 
     const orders = [...state.orders].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    const needsCount = orders.filter(
-      (o) => o.state === 'needs_review' || o.state === 'unconfirmed' || o.state === 'needs_input',
-    ).length
+    const needsCount = orders.filter(orderNeedsOwnerDecision).length
     const hasPrivacyKey = store.privacy ? await store.privacy.hasKey().catch(() => false) : false
     let wallets = state.wallets
     if (hasPrivacyKey && !wallets.some((w) => w.provider === 'privacy' && w.connectionStatus === 'connected')) {
@@ -1041,9 +1041,28 @@ export function createMoneyRoutes({ store, agents }: MoneyRoutesOptions): Hono {
     if (!parsed.success)
       return c.json({ message: 'Check the agent permission level, limits, and payment method.' }, 400)
     const d = parsed.data
+    const invalidDomains: string[] = []
+    const normalizedDomains: string[] = []
+    for (const rawDomain of d.allowedSellerDomains) {
+      const normalized = normalizeAllowedDomain(rawDomain)
+      if (!normalized) {
+        invalidDomains.push(rawDomain)
+      } else if (!normalizedDomains.includes(normalized)) {
+        normalizedDomains.push(normalized)
+      }
+    }
+    if (invalidDomains.length > 0) {
+      return c.json(
+        {
+          message: `Invalid store domain${invalidDomains.length === 1 ? '' : 's'}: ${invalidDomains.join(', ')}. Use public HTTPS domains like store.example.com (no IP addresses, local hosts, or shared hosting suffixes).`,
+        },
+        400,
+      )
+    }
     return c.json(
       await store.saveAgentGrant(c.req.param('key'), {
         ...d,
+        allowedSellerDomains: normalizedDomains,
         profileId: d.profileId ?? undefined,
         walletId: d.walletId ?? undefined,
         defaultAddressId: d.defaultAddressId ?? undefined,

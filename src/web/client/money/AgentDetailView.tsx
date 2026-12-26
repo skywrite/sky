@@ -52,6 +52,7 @@ export function AgentDetailView({
   const [perOrder, setPerOrder] = useState('')
   const [monthly, setMonthly] = useState('')
   const [sellers, setSellers] = useState('')
+  const [sellerDomains, setSellerDomains] = useState('')
   const [allowedAddressIds, setAllowedAddressIds] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -68,6 +69,7 @@ export function AgentDetailView({
     setPerOrder(g.perOrderCapMinor !== null ? minorToInputString(g.perOrderCapMinor, g.currency) : '')
     setMonthly(g.monthlyCapMinor !== null ? minorToInputString(g.monthlyCapMinor, g.currency) : '')
     setSellers(g.allowedSellers.join(', '))
+    setSellerDomains((g.allowedSellerDomains ?? []).join(', '))
     setAllowedAddressIds(g.allowedRecipients)
     setError(null)
   }, [agent, workspace.profiles])
@@ -94,6 +96,10 @@ export function AgentDetailView({
   const currency = agent.grant.currency || 'USD'
   const connectedWallets = workspace.wallets.filter((w) => w.connectionStatus !== 'disconnected')
   const sellerList = sellers
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const domainList = sellerDomains
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
@@ -143,6 +149,7 @@ export function AgentDetailView({
         autoApproveUpToMinor: isAuto ? autoMinor : null,
         itemScope: 'exact_items',
         allowedSellers: isAuto ? sellerList : [],
+        allowedSellerDomains: isAuto ? domainList : [],
         allowedRecipients: isAuto ? allowedAddressIds : [],
         assignmentScope: agent.grant.assignmentScope ?? null,
         expiresAt: agent.grant.expiresAt ?? null,
@@ -293,8 +300,22 @@ export function AgentDetailView({
                       placeholder="Any store"
                       onChange={(e) => setSellers(e.target.value)}
                     />
-                    <small>Comma-separated. Purchases from other stores ask for your approval.</small>
+                    <small>Comma-separated store names. Purchases from other stores ask for your approval.</small>
                   </div>
+                </div>
+
+                <div className="sky-m-field" style={{ marginTop: 18 }}>
+                  <label htmlFor="ag-seller-domains">Approved store domains</label>
+                  <input
+                    id="ag-seller-domains"
+                    value={sellerDomains}
+                    placeholder="e.g. store.example.com"
+                    onChange={(e) => setSellerDomains(e.target.value)}
+                  />
+                  <small>
+                    Comma-separated HTTPS domains required for live automatic checkout. Purchases on other domains ask
+                    for your approval.
+                  </small>
                 </div>
 
                 <div className="sky-m-form-grid sky-m-form-grid-2">
