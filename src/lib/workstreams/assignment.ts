@@ -1,4 +1,5 @@
 import type { SharedSource } from '#lib/agents/collectionSources.ts'
+import { productReview } from '#lib/agents/productReview.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { draftAssignment, WorkstreamReview } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
@@ -82,10 +83,42 @@ export const latestFirst = (runs: WorkstreamRun[]) =>
   [...runs].sort((a, b) => Number(b.sequence ?? 0) - Number(a.sequence ?? 0))
 export const lastOwnerAction = (work: Workstream) => work.history.findLast((entry) => entry.actor === 'human')?.id
 
-// Keep the sample across scheduled attempts. An owner response retires its invitation immediately.
+// Freeze the row-to-photo mapping once. Future Markdown changes cannot reorder saved decisions.
+export function snapshotPreview(preview: AssignmentPreview) {
+  return { preview, products: preview.report ? productReview(preview.report) : undefined }
+}
+
+// Bind feedback to the immutable sample, independent of subsequent checkpoints and the final draft.
+export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
+  const resolved = new Set(
+    work.history.filter((h) => h.invitation && (!h.selection || h.resolved)).map((h) => h.invitation),
+  )
+  const unique = new Set<string>()
+  const lastReset = work.history.findLast(
+    (h) => h.actor === 'human' && !h.invitation && ['revise', 'steer'].includes(h.kind),
+  )
+  const owners = new Set(work.history.slice(lastReset ? work.history.indexOf(lastReset) : 0).map((h) => h.id))
+  return latestFirst(runs)
+    .flatMap((run) => {
+      if (!run.samples && lastReset && !owners.has(String(run.ownerAction))) return []
+      return (run.samples ?? (run.preview ? [snapshotPreview(run.preview)] : []))
+        .map(({ preview, products }) => {
+          // An identical update after a restart still owns the original decisions.
+          const revision = hash(JSON.stringify([work.id, work.assignment?.requestHash, preview, products]))
+          return { revision, preview, products }
+        })
+        .reverse()
+    })
+    .filter(({ revision, preview }) => {
+      const digest = hash(JSON.stringify(preview))
+      if (unique.has(digest)) return false
+      unique.add(digest)
+      return !resolved.has(revision)
+    })
+}
+
 export function lastPreview(work: Workstream, runs: WorkstreamRun[]) {
-  const owner = lastOwnerAction(work)
-  return latestFirst(runs).find((run) => run.preview && run.ownerAction === owner)?.preview
+  return openPreviews(work, runs)[0]?.preview
 }
 
 /** Sky continues an assignment by itself, but one that is always cut off would cost a full attempt every time.
@@ -126,13 +159,29 @@ export function assignmentContext(work: Workstream) {
   return {
     profile: work.assignment?.profile,
     autoComplete: work.assignment?.autoComplete,
+    workPolicy: work.assignment?.workPolicy,
+    approachApproved: work.history.some((h) => h.kind === 'approveApproach' && h.actor === 'human'),
     initiativeSource: work.assignment?.initiativeSource,
     heartbeat: work.assignment?.heartbeat,
     initiativeNote: work.assignment?.initiativeNote,
+    productChoices: work.history.flatMap((h) =>
+      h.selection
+        ? [
+            {
+              batch: h.invitation?.slice(0, 12),
+              row: h.selection.index + 1,
+              item: h.inReplyTo,
+              decision: h.selection.choice,
+            },
+          ]
+        : [],
+    ),
     clarifications: work.history
-      .filter((entry) => (entry.kind === 'revise' || entry.kind === 'steer') && entry.inReplyTo)
+      .filter(
+        (entry) => (entry.kind === 'revise' || entry.kind === 'steer' || entry.kind === 'choose') && entry.inReplyTo,
+      )
       .slice(-8)
-      .map((entry) => ({ question: entry.inReplyTo, answer: entry.summary })),
+      .map((entry) => ({ question: entry.inReplyTo?.slice(0, 3000), answer: entry.summary })),
   }
 }
 

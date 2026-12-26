@@ -209,8 +209,12 @@ New briefs default to **Take initiative**. Heartbeat can start work within the r
 **Check the approach before drafting** requires a proposal first.
 **Require final review** keeps the result open for the owner even after verification.
 Turning it off leaves requests for review in the role, brief and owner feedback in force.
-The builder records these choices in the profile's Approvals section. An assignment snapshots the policy at handoff.
-Earlier profiles and assignments retain their review requirement and private scope.
+The builder saves versioned settings with the registration and installs them in the guest.
+The written profile still describes the role. Older registrations use their saved review instructions.
+Review changes in **Identity & Brief → Autonomy & Review**.
+Each assignment snapshots the policy at handoff. Work shows its settings and offers an explicit update.
+Changing settings cannot clear an existing start hold or create a resource grant.
+Only **Approve approach** on the current proposal releases the hold. A reply revises the proposal.
 Turning initiative off skips planning and still follows up on accepted work.
 In **Automations → Heartbeat**, edit the schedule and describe what to look for within that role.
 For example, “When a shared brief confirms a launch date, prepare a private announcement for my review.”
@@ -643,7 +647,7 @@ The project holds the brief, grant, feedback and artifacts across runs.
 During the turn Sky can search shared documents and linked project references, inspect prior artifacts,
 commission terminal work, check a draft, ask the owner a question or submit the result for review.
 For long assignments, show a representative result early with `share_progress`.
-One sample per turn can include a question for the owner while independent work continues.
+Each sample can include a question for the owner while independent work continues.
 The sample lives on the run so showing it never changes the project revision or makes a draft eligible for approval.
 The next turn sees the latest sample until the owner responds.
 An `ask_owner` question must identify its scope.
@@ -788,11 +792,11 @@ Only the checked image endpoints can supply pictures.
 For photo-based product reports, Work shows one row at a time and keeps the full report available.
 The owner requests a photo by assignment, revision and row. The host resolves the current sample or draft
 and checks the linked folder grant under the registration lock before returning a JPEG.
-A sample can change mid-run. Its feedback revision covers the table, so an answer stays bound to the displayed rows
-even when the project continues. Only owners requesting report support receive the extra preview field.
-Choices stay in the current tab until the last decision or **Finish early**.
-The resulting answer references row numbers from that exact revision so guest text cannot become owner instructions.
-It requests further work and grants no purchase approval.
+Work saves the photo rows with each update and binds feedback to that exact version.
+Each choice on an update is saved immediately. The tab remembers its position.
+Earlier questions remain available across checkpoints and verified completion until answered or dismissed.
+A late decision can reopen the same project. It grants no purchase approval.
+Older guests and full drafts use a single answer after the last choice or **Finish early**.
 
 Ask the agent for a private illustration in Chat, then request edits to its last finished image.
 Each new render starts one [detached job](../../jobs/docs/README.md) in the guest.
@@ -809,7 +813,8 @@ For an active project, the owner can give direction conversationally or use **Gi
 to pass the exact text directly to the next step.
 The project records this as feedback, preserving its checkpoint, terminal history and permissions.
 An intervening checkpoint can advance the same work while the owner types.
-A newer owner instruction or a change to review, pause or cancellation invalidates the feedback target.
+General guidance follows the current owner instructions. Feedback on a sample stays bound to that sample.
+A pause or cancellation prevents further feedback.
 If a turn is already running, the next tool or commit check rejects the superseded result.
 The existing scheduler picks up the new instructions. No second worker or new project is needed.
 For a new draft, the guest copies the relevant owner messages verbatim into the brief.
@@ -826,7 +831,7 @@ The first run uses the same lock and effort limits as the scheduled scan, which 
 Closing the chat leaves accepted work running.
 
 An independent check can return a draft for revision.
-Questions and drafts appear in Chat and Work. Answering a question or requesting changes resumes the same project.
+Questions and drafts appear in Chat and Work. An answer can resume the project unless approach approval is pending.
 Approval records the exact draft content hash and closes the project. A later edit needs fresh review.
 Approving a result never authorizes sending or publication. Each external action requires its own grant.
 

@@ -45,6 +45,16 @@ import { builderSessions } from './sessions.ts'
 
 // Older owner installations validate a strict protocol. Only include live feedback controls when requested.
 function compatibleProgress(report: AssignmentReport, query: Record<string, string>) {
+  if (query.decisions !== '1' && report.selected) {
+    const selected = report.selected
+    delete selected.policy
+    delete selected.awaitingGoAhead
+    delete selected.availablePolicy
+    delete selected.invitations
+    delete selected.choices
+    delete selected.products
+    if (selected.preview?.report && selected.preview.report.length > 12000) delete selected.preview.report
+  }
   // A legacy owner has no read-only completed state other than approved or paused.
   if (query.completion !== '1') {
     for (const item of [...report.items, report.selected]) {
@@ -390,15 +400,17 @@ export function createAgentRoutes(
     c.header('X-Content-Type-Options', 'nosniff')
     const key = c.req.param('key')
     const query = z
-      .strictObject({ id: Id, revision: z.string().regex(/^[a-f0-9]{64}$/), index: z.string().regex(/^\d{1,2}$/) })
+      .strictObject({ id: Id, revision: z.string().regex(/^[a-f0-9]{64}$/), index: z.string().regex(/^\d{1,3}$/) })
       .safeParse(c.req.query())
     if (!host.workspace || key === selfKey || !query.success) return c.notFound()
     const { id, revision, index } = query.data
-    const { selected } = await agentRequest(host, key, undefined, id)
+    const { selected } = await agentRequest(host, key, undefined, id, revision)
     if (selected?.id !== id) return c.notFound()
-    const report = productReport(selected)
+    const report = productReport(selected.revision === revision ? { ...selected, preview: undefined } : selected)
     if (report.revision !== revision) return c.notFound()
-    const product = productReview(report.text)?.[Number(index)]
+    const product = (report.preview && selected.products ? selected.products : productReview(report.text))?.[
+      Number(index)
+    ]
     if (!product?.photo) return c.notFound()
     const bytes = await host.workspace.reportPhoto(key, product.folder, product.photo).catch(() => undefined)
     if (!bytes) return c.notFound()
@@ -409,6 +421,12 @@ export function createAgentRoutes(
     const key = c.req.param('key')
     const selected = Id.optional().safeParse(c.req.query('id'))
     if (!selected.success) return c.json({ message: 'Choose a valid assignment.' }, 400)
+    const sample = z
+      .string()
+      .regex(/^(?:[a-f0-9]{64}|final)$/)
+      .optional()
+      .safeParse(c.req.query('sample'))
+    if (!sample.success) return c.json({ message: 'Choose a valid update.' }, 400)
     let command: AssignmentCommand | undefined
     if (c.req.method === 'POST') {
       const parsed = AssignmentCommand.safeParse(await c.req.json().catch(() => null))
@@ -419,13 +437,15 @@ export function createAgentRoutes(
     const identity = host.identity()
     if (key !== selfKey) {
       if (identity) return c.json({ message: 'Agents cannot delegate to another notebook.' }, 403)
-      return c.json(await agentRequest(host, key, command, selected.data))
+      return c.json(await agentRequest(host, key, command, selected.data, sample.data))
     }
     if (!identity || !projects) return c.notFound()
     const agent = identity.folder ?? agentKey(identity.name)
     if (!command && c.req.query('check') === '1') return c.json({ protocol: 1, agent, items: [] })
     const guest = guestAssignments(projects)
-    const report = command ? await guest.submit(agent, command) : await guest.report(agent, selected.data)
+    const report = command
+      ? await guest.submit(agent, command)
+      : await guest.report(agent, selected.data, false, sample.data)
     if (!command && !selected.data && c.req.query('initiative') === '1' && host.heartbeat) {
       try {
         const job = await host.heartbeat()

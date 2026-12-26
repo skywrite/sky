@@ -689,6 +689,7 @@ export class WorkstreamStore {
     input: SkySettings,
     revision: string,
     decision?: { activityId: string; assumptions: DecisionAssumption[] },
+    adoption?: Pick<Workstream, 'assignment' | 'activities' | 'history'> & { grantRevision: string },
   ): Promise<WorkstreamRecord> {
     await this.initialize()
     return withLock(path.join(this.stateDir, 'write.lock'), async () => {
@@ -698,6 +699,19 @@ export class WorkstreamStore {
         throw new WorkstreamError('The project changed. Reload before changing Sky’s responsibility.', 409)
       const settings = SkySchema.parse(input)
       const previousGrant = await this.getGrant(id)
+      if (adoption) {
+        if (!current.assignment || previousGrant.mode === 'off' || previousGrant.revision !== adoption.grantRevision)
+          throw new WorkstreamError('Assignment permissions changed. Review the latest settings.', 409)
+        current = {
+          ...current,
+          ...WorkstreamSchema.parse({
+            ...current,
+            assignment: adoption.assignment,
+            activities: adoption.activities,
+            history: adoption.history,
+          }),
+        }
+      }
       if (decision) {
         const policy = settings.decisionPolicies[decision.activityId]
         const activity = current.activities.find((entry) => entry.id === decision.activityId)

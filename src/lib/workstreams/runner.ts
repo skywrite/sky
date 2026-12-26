@@ -37,6 +37,7 @@ import {
   isHealthInvestigation,
   lastOwnerAction,
   lastPreview,
+  snapshotPreview,
   latestFirst,
   prerequisitesMet,
   repairBaseline,
@@ -187,7 +188,7 @@ async function artifactsFor(store: WorkstreamStore, workstream: WorkstreamRecord
   for (const artifact of workstream.artifacts.slice(-6).reverse()) {
     try {
       const saved = await store.readArtifact(workstream.id, artifact.id)
-      const content = saved.content.slice(0, Math.min(remaining, 12_000))
+      const content = saved.content.slice(0, Math.min(remaining, isAssignment(workstream) ? 24_000 : 12_000))
       remaining -= content.length
       snapshots.push({
         id: artifact.id,
@@ -727,7 +728,11 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         (preferred === undefined ||
           preferred === 'profile' ||
           preferred === 'heartbeat' ||
-          workstream.history.some((entry) => entry.actor === 'human' && entry.kind === 'revise'))
+          workstream.history.some(
+            (entry) =>
+              entry.actor === 'human' &&
+              (entry.kind === 'approveApproach' || (entry.kind === 'revise' && !entry.proposalOnly)),
+          ))
       const actions =
         autonomous && delegated && preferred !== 'health' ? assignmentActions(store, workstream) : undefined
       await actions?.reconcile(AbortSignal.timeout(15000))
@@ -828,7 +833,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               share: async (preview) => {
                 // The run owns interim results. Publishing one must not change the project revision
                 // that guards this turn, its terminal session and the independently verified draft.
-                run = { ...run, preview }
+                run = { ...run, preview, samples: [...(run.samples ?? []), snapshotPreview(preview)] }
                 await store.putRun(run)
               },
               probe: status ? () => checkRecovery(status) : undefined,
@@ -1024,7 +1029,12 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
             if (assignment.todos) updateProjectTodos(next, assignment.todos)
             if (assignment.progress) {
               continuing = true
-              if (assignment.preview) run = { ...run, preview: assignment.preview }
+              if (assignment.preview)
+                run = {
+                  ...run,
+                  preview: assignment.preview,
+                  samples: [...(run.samples ?? []), snapshotPreview(assignment.preview)],
+                }
               const activity = next.activities.find((a) => a.id === draftActivity)!
               activity.state = 'ready'
               activity.waitingFor = ''
@@ -1509,7 +1519,8 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           assigned &&
           !applied &&
           current?.state === 'active' &&
-          owner?.kind === 'steer' &&
+          owner &&
+          ['steer', 'choose', 'dismiss', 'adoptPolicy'].includes(owner.kind) &&
           owner.id !== run.ownerAction
         ) {
           run = {

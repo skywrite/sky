@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { AssignmentPreview, Id, WorkstreamSchema } from '#lib/workstreams/types.ts'
 import { agentDocument, documentName } from './document.ts'
+import { ProductList } from './productReview.ts'
+import { WorkPolicy } from './workPolicy.ts'
 
 // The only data the two installations exchange. No destination, paths, credentials, tools or callbacks.
 const note = z.string().trim().min(1).max(4000)
@@ -30,6 +32,15 @@ export type ChatHandoff = z.infer<typeof ChatHandoff>
 export const AssignmentCommand = z.discriminatedUnion('action', [
   assign,
   revise,
+  z.strictObject({ action: z.literal('approveApproach'), ...review }),
+  z.strictObject({ action: z.literal('adoptPolicy'), ...review, policy: WorkPolicy }),
+  z.strictObject({ action: z.literal('dismiss'), ...review }),
+  z.strictObject({
+    action: z.literal('choose'),
+    ...review,
+    index: z.number().int().min(0).max(999),
+    choice: z.enum(['pass', 'research']),
+  }),
   z.strictObject({ action: z.literal('approve'), ...review }),
   z.strictObject({ action: z.literal('cancel'), ...review }),
   z.strictObject({ action: z.literal('retry'), ...review }),
@@ -55,6 +66,14 @@ const Details = Summary.extend({
   // Active feedback is bound to the owner’s instructions. Only draft decisions use the full review revision.
   steeringRevision: review.revision.optional(),
   preview: AssignmentPreview.optional(),
+  products: ProductList.optional(),
+  awaitingGoAhead: z.boolean().optional(),
+  policy: WorkPolicy.optional(),
+  availablePolicy: WorkPolicy.optional(),
+  invitations: z.array(z.strictObject({ revision: review.revision, summary: z.string().max(160) })).optional(),
+  choices: z
+    .array(z.strictObject({ index: z.number().int().nonnegative(), choice: z.enum(['pass', 'research']) }))
+    .optional(),
 })
 export type AssignmentDetails = z.infer<typeof Details>
 export const AssignmentReport = z.strictObject({

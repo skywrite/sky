@@ -20,7 +20,7 @@ import type { AssignmentChecks } from './assignmentChecks.ts'
 import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
 import { AssignmentPreview, WorkstreamError } from './types.ts'
 
-const draft = z.string().trim().min(1).max(12000)
+const draft = z.string().trim().min(1).max(24000)
 const summary = z.string().trim().min(1).max(1200)
 const todos = checklist
   .optional()
@@ -30,7 +30,7 @@ const todos = checklist
 const finish = z.strictObject({ draft, summary, todos })
 const ask = z.strictObject({
   summary,
-  draft: z.string().trim().max(12000),
+  draft: z.string().trim().max(24000),
   question: z.string().trim().min(1).max(1000),
   scope: z
     .enum(['item', 'assignment'])
@@ -193,16 +193,18 @@ export async function superviseAssignment(
   if (context.initiativeSource !== 'health') {
     const share = checks.share
     if (share) {
-      let shared = false
+      const shared = new Set<string>()
       tools.share_progress = tool({
         description:
-          'Show the owner one early result and optionally ask for feedback in Chat and Work. Use once per turn for a meaningful sample or change. Include the table in report for linked photos. Keep working without waiting.',
+          'Show the owner one early result and optionally ask for feedback in Chat and Work. Use a separate update for each batch of results. Include the table in report for linked photos. Keep working without waiting.',
         inputSchema: AssignmentPreview,
         execute: (preview) =>
           once(async () => {
-            if (shared) return { error: 'An update is already visible. Continue working or save your progress.' }
+            const key = JSON.stringify(preview)
+            if (shared.has(key))
+              return { error: 'This update is already visible. Continue working or save your progress.' }
             await share(preview)
-            shared = true
+            shared.add(key)
             return { shared: true, continuing: true }
           }),
       })

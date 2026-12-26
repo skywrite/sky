@@ -9,7 +9,7 @@ import type {
   AssignmentSummary,
 } from '#lib/agents/assignments.ts'
 import { asksForProductChoices, asksForWebAccess, productReport, productReview } from '#lib/agents/productReview.ts'
-import { selfKey, type AgentSummary } from '#lib/agents/types.ts'
+import { policySummary, selfKey, type AgentSummary } from '#lib/agents/types.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { sharing } from '../collections/api.ts'
 import { lexInline, plainText } from '../editor/wysiwyg/lexer.ts'
@@ -85,7 +85,7 @@ function Review({
   const attempt = useRef<AgentMessage | null>(null)
   const [canceling, setCanceling] = useState(false)
   const { id, revision, status } = item
-  const decision = (action: 'cancel' | 'retry' | 'approve') => submit({ id, revision, action })
+  const decision = (action: 'cancel' | 'retry' | 'approve' | 'approveApproach') => submit({ id, revision, action })
   const inline = !!openWork && !!item.draft && ['review', 'completed', 'approved'].includes(status)
   const canRespond = !openWork && (status === 'review' || status === 'waiting' || !!guiding)
   const stale = !!guiding && guiding !== item.steeringRevision
@@ -112,6 +112,20 @@ function Review({
         <details>
           <summary>Brief{item.due && ' · Due ' + item.due}</summary>
           <div className="sky-assignment-text">{item.brief}</div>
+          {item.policy && <p>{policySummary(item.policy)}</p>}
+          {item.availablePolicy && (
+            <details>
+              <summary>Review updated agent settings</summary>
+              <p>For this assignment — {policySummary(item.availablePolicy)}</p>
+              <p>Existing approval holds and resource limits stay in place.</p>
+              <Button
+                disabled={busy}
+                onClick={() => void submit({ id, revision, action: 'adoptPolicy', policy: item.availablePolicy! })}
+              >
+                Apply to this assignment
+              </Button>
+            </details>
+          )}
           {item.feedback && (
             <>
               <strong>Your Feedback</strong>
@@ -215,6 +229,15 @@ function Review({
             Give feedback
           </Button>
         )}
+        {item.awaitingGoAhead && status === 'waiting' && (
+          <Button
+            variant="primary"
+            disabled={busy || !!feedback.trim()}
+            onClick={() => void decision('approveApproach')}
+          >
+            Approve approach
+          </Button>
+        )}
         {status === 'review' && (
           <Button variant="primary" disabled={busy || !!feedback.trim()} onClick={() => void decision('approve')}>
             Approve draft
@@ -226,7 +249,13 @@ function Review({
             disabled={busy || stale || !feedback.trim()}
             onClick={() => void respond()}
           >
-            {guiding ? 'Send feedback' : status === 'waiting' ? 'Continue with answer' : 'Request changes'}
+            {guiding
+              ? 'Send feedback'
+              : item.awaitingGoAhead
+                ? 'Revise approach'
+                : status === 'waiting'
+                  ? 'Continue with answer'
+                  : 'Request changes'}
           </Button>
         )}
         {status === 'failed' && (
@@ -298,6 +327,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
   const [refresh, refreshNow] = useState(0)
   const path = '/' + agent.key
   const active = report?.selected?.id === selected ? report.selected : undefined
+  const [sample, selectSample] = useState('')
   const [productTitle, setProductTitle] = useState('')
   const photoReport =
     view === 'Work' &&
@@ -307,7 +337,8 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
       ? productReport(active)
       : undefined
   const draft = photoReport?.text ?? ''
-  const products = useMemo(() => productReview(draft), [draft])
+  const savedProducts = photoReport?.preview ? active?.products : undefined
+  const products = useMemo(() => savedProducts ?? productReview(draft), [draft, savedProducts])
   const title = selected
     ? (products && productTitle ? productTitle + ' · ' : '') + (active?.title || 'Assignment')
     : view
@@ -320,6 +351,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
   useEffect(() => {
     setLoadError('')
     setError('')
+    selectSample('')
   }, [view, selected])
   useEffect(() => {
     if (!ready || busy || view === 'Settings' || view === 'Activity' || view === 'Money') return
@@ -338,11 +370,17 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
           if (page.turns.some((turn) => turn.image?.status === 'creating')) interval = 2500
         } else {
           const data = await request<AssignmentReport>(
-            path + '/assignments' + (selected ? '?id=' + encodeURIComponent(selected) : ''),
+            path +
+              '/assignments' +
+              (selected
+                ? '?id=' + encodeURIComponent(selected) + (sample ? '&sample=' + encodeURIComponent(sample) : '')
+                : ''),
             options,
           )
           if (controller.signal.aborted) return
           setReport(data)
+          if (!sample && data.selected?.invitations && data.selected.steeringRevision)
+            selectSample(data.selected.steeringRevision)
           items = data.items
         }
         setLoadError('')
@@ -357,7 +395,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [path, ready, busy, view, selected, refresh])
+  }, [path, ready, busy, view, selected, refresh, sample])
   async function submit(command: AssignmentCommand | AgentMessage) {
     if (busy || !ready) return false
     setBusy(true)
@@ -373,6 +411,8 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
       } else {
         const data = await request<AssignmentReport>(path + '/assignments', options)
         if (!data.selected) throw new Error('No change was confirmed. Refresh Work before retrying.')
+        if (data.selected.invitations && data.selected.steeringRevision) selectSample(data.selected.steeringRevision)
+        else selectSample('')
         setReport(data)
         setChat(
           (current) =>
@@ -406,10 +446,10 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
     }
   }
   const disabled = busy || !ready || !!loadError
-  const webAccess = active?.status === 'waiting' && asksForWebAccess(active.summary)
+  const webAccess = !photoReport?.preview && active?.status === 'waiting' && asksForWebAccess(active.summary)
   const choosing =
-    active?.status === 'review' ||
-    (active?.status === 'waiting' && !webAccess && asksForProductChoices(active.summary)) ||
+    (!photoReport?.preview && active?.status === 'review') ||
+    (!photoReport?.preview && active?.status === 'waiting' && !webAccess && asksForProductChoices(active.summary)) ||
     (!!photoReport?.preview && asksForProductChoices(active?.preview?.question ?? ''))
   const compact =
     !!products && !choosing && !webAccess && active?.status !== 'approved' && active?.status !== 'completed'
@@ -489,6 +529,35 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
             >
               ‹ All work
             </a>
+            {active?.invitations && (
+              <div className="sky-agent-buttons">
+                <select
+                  aria-label="Feedback requests"
+                  style={{ minWidth: 0, maxWidth: '100%' }}
+                  disabled={disabled}
+                  value={active.steeringRevision ?? 'final'}
+                  onChange={(e) => selectSample(e.currentTarget.value)}
+                >
+                  {active.invitations.map(({ revision, summary }, i) => (
+                    <option key={revision} value={revision}>
+                      Update {active.invitations!.length - i} · {summary}
+                    </option>
+                  ))}
+                  {!!active.draft && <option value="final">Full report</option>}
+                </select>
+                {active.preview && active.steeringRevision && (
+                  <Button
+                    variant="subtle"
+                    disabled={disabled}
+                    onClick={() =>
+                      void submit({ action: 'dismiss', id: active.id, revision: active.steeringRevision! })
+                    }
+                  >
+                    Dismiss feedback request
+                  </Button>
+                )}
+              </div>
+            )}
             {active && products ? (
               <>
                 <Status item={active} />

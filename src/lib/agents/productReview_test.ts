@@ -1,3 +1,4 @@
+import { AssignmentPreview } from '#lib/workstreams/types.ts'
 import { assert, test } from '#test'
 import { asksForProductChoices, productReview } from './productReview.ts'
 
@@ -94,5 +95,33 @@ test('Only a readable product table with a local image name is a card review', (
       invalid.filter((path) => productReview(table(path))),
     ],
     expected: [['Desk', '$24', 'Spring/Desk 1.PNG', 'Catalog'], undefined, undefined, undefined, []],
+  })
+})
+
+test('A detailed catalog of 150 photos fits an update without losing the final card', () => {
+  const report = [
+    '| Product | Seller | Price | Photo | Concerns | Recommendation |',
+    '|---|---|---|---|---|---|',
+    ...Array.from(
+      { length: 150 },
+      (_, i) =>
+        '| Lamp ' +
+        i +
+        ' | Example | $20 | Sample-' +
+        i +
+        '.jpg | Check the dimensions against the listing | Check the bulb type before purchase |',
+    ),
+  ].join('\n')
+  const products = productReview(report)
+  assert({
+    given: 'a detailed 150-row photo report',
+    should: 'preserve every product with its own photo',
+    actual: [
+      report.length > 12000,
+      AssignmentPreview.safeParse({ summary: 'Results', report }).success,
+      products?.length,
+      products?.at(-1)?.photo,
+    ],
+    expected: [true, true, 150, 'Sample-149.jpg'],
   })
 })

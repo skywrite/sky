@@ -96,11 +96,12 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
         ? previous.image
         : undefined
     const latest = replyTo?.id ?? turns.findLast((turn) => turn.workId)?.workId
-    const selected = latest ? await work.details(latest) : undefined
+    const selected = latest ? await work.details(latest, replyTo?.revision) : undefined
     if (replyTo && selected?.revision !== replyTo.revision && selected?.steeringRevision !== replyTo.revision)
       throw new AgentError('The work changed. Check the latest version before replying again.')
+    const canSteer = !!replyTo && replyTo.revision === selected?.steeringRevision
     function steer(reply: string): Entry {
-      if (!replyTo || !selected?.steeringRevision)
+      if (!canSteer || !selected?.steeringRevision)
         throw new AgentError('The project is no longer in progress. Check the latest update in Work before replying.')
       if (input.document) throw new AgentError('Send feedback as text. The attachment was not added to the project.')
       if (text.length > 4000) throw new AgentError('Shorten your feedback to 4,000 characters and resend.')
@@ -117,7 +118,11 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
         pending: { action: 'steer', id: selected.id, revision: selected.steeringRevision, feedback: text },
       }
     }
-    if (input.asFeedback) return steer('I’ll use your feedback in the next step.')
+    if (input.asFeedback) {
+      if (replyTo?.revision !== selected?.steeringRevision)
+        throw new AgentError('Review the latest feedback request in Work.')
+      return steer('I’ve saved your feedback with this result.')
+    }
     const profile = await work.profile()
     const sharedDocuments = await store.sharedSources(text)
     const result = await replyToOwner(
@@ -141,7 +146,8 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
           status: selected.status,
           summary: selected.summary,
           preview: selected.preview,
-          canSteer: !!replyTo && !!selected.steeringRevision,
+          awaitingGoAhead: selected.awaitingGoAhead,
+          canSteer,
           resumeAtUTC: selected.resumeAt,
           due: selected.due,
           ...(replyTo && { brief: selected.brief, feedback: selected.feedback, draft: selected.draft }),
@@ -201,8 +207,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
         },
       }
     }
-    if (result.intent === 'steer' || (result.intent === 'revise' && selected?.steeringRevision))
-      return steer(result.reply)
+    if (result.intent === 'steer' || (result.intent === 'revise' && canSteer)) return steer(result.reply)
     if (result.intent === 'revise') {
       if (!selected || !replyTo || !['review', 'waiting'].includes(selected.status))
         throw new AgentError('No draft is waiting for this reply. Open Work to check its status.')

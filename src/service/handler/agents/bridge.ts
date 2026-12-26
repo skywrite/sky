@@ -97,10 +97,23 @@ export async function updateRequest(host: AgentsHost, key: string, id: string, i
   return send(input)
 }
 
-export async function agentRequest(host: AgentsHost, key: string, input?: AssignmentCommand, id?: string) {
+export async function agentRequest(
+  host: AgentsHost,
+  key: string,
+  input?: AssignmentCommand,
+  id?: string,
+  sample?: string,
+) {
   // Ask for the extra status only on list reads. Older hosts expect a strict assignment report.
   const query = id ? '?id=' + encodeURIComponent(id) + '&progress=1&reports=1' : input ? '' : '?initiative=1&progress=1'
-  return exchange(host, key, 'assignments', AssignmentReport, input, query)
+  return exchange(
+    host,
+    key,
+    'assignments',
+    AssignmentReport,
+    input,
+    query + (sample ? '&sample=' + encodeURIComponent(sample) : ''),
+  )
 }
 
 export async function chatRequest(host: AgentsHost, key: string, input?: AgentMessage, before?: string) {
@@ -127,7 +140,7 @@ async function exchange<T extends AssignmentReport>(
   let finish: ((reported: boolean, selected?: string) => Promise<void>) | undefined
   try {
     const get = (suffix: string) => fetch(url + suffix, options).then((response) => readReport(response, key, schema))
-    if (!input) return await get(query + '&completion=1')
+    if (!input) return await get(query + '&completion=1&decisions=1')
     // Verify the protocol and recipient before handing any owner text to a running guest.
     const attached = channel === 'chat' && 'document' in input && input.document
     const recipient = await get(attached ? '?check=1&documents=1' : '?check=1')
@@ -142,7 +155,7 @@ async function exchange<T extends AssignmentReport>(
       'id' in input ? input.id : 'replyTo' in input ? input.replyTo?.id : undefined,
     )
     const response = await fetch(
-      url + (channel === 'chat' ? '?documents=1&' : '?') + 'progress=1&reports=1&completion=1',
+      url + (channel === 'chat' ? '?documents=1&' : '?') + 'progress=1&reports=1&completion=1&decisions=1',
       {
         ...options,
         signal: channel === 'chat' ? AbortSignal.timeout(130_000) : options.signal,

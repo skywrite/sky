@@ -464,7 +464,7 @@ test(
       browser = await launchSharedBrowser()
       const page = await browser.newPage({ viewport: { width: 1240, height: 920 } })
       page.setDefaultTimeout(8000)
-      const sent: { asFeedback?: boolean; replyTo?: { revision: string }; action?: string }[] = []
+      const sent: { revision?: string; index?: number; choice?: string; action?: string }[] = []
       page.on('request', (request) => {
         if (request.method() === 'POST' && [chat, endpoint].some((path) => request.url().endsWith(path)))
           sent.push(request.postDataJSON())
@@ -480,13 +480,14 @@ test(
       const latest = await get(id)
       assert({
         given: 'the last choice on a live sample and a follow-up about web access',
-        should: 'send feedback once with the original rows, retire that invitation, and expose no access approval',
+        should: 'save each row immediately against its original update, retire the invitation, and grant no access',
         actual: [
-          sent.length,
-          sent[0].asFeedback,
-          sent[0].replyTo?.revision,
+          sent.map((s) => [s.action, s.index, s.choice, s.revision]),
           (await photo(sample.steeringRevision!)).status,
-          (inputs[1].clarifications as { question: string }[])[0].question,
+          (inputs[1].productChoices as { item: string; decision: string }[]).map((c) => [
+            JSON.parse(c.item).name,
+            c.decision,
+          ]),
           inputs[1].progress,
           latest.status,
           await page.getByRole('textbox', { name: 'Your answer' }).count(),
@@ -494,11 +495,12 @@ test(
           await page.getByRole('link', { name: 'Software & Updates' }).getAttribute('href'),
         ],
         expected: [
-          1,
-          true,
-          sample.steeringRevision,
+          [
+            ['choose', 0, 'research', sample.steeringRevision],
+            ['choose', 1, 'pass', sample.steeringRevision],
+          ],
           404,
-          [summary, photoReport, sample.preview?.question].join('\n\n'),
+          [['Atlas lamp', 'research']],
           { summary, notes, resumeAt: today + ' 09:05' },
           'waiting',
           0,
@@ -518,13 +520,13 @@ test(
         should: 'resume only the same project with a scoped revision and preserve prior decisions',
         actual: [
           sent.length,
-          sent[1].action,
+          sent[2].action,
           continued.status,
           continued.feedback.startsWith(latest.feedback),
           continued.feedback.includes('no new access or purchase approval'),
           (await store.get(id))?.assignment?.approvedDigest,
         ],
-        expected: [2, 'revise', 'queued', true, true, undefined],
+        expected: [3, 'revise', 'queued', true, true, undefined],
       })
     } finally {
       await browser?.close()
@@ -1148,6 +1150,43 @@ test('a sample appears in Chat mid-run and guidance supersedes the old result wi
   }
 })
 
+test('A reply to a blocking question cannot consume an unrelated sample in Chat', async () => {
+  const { say, get, close, execution, store } = await fixture()
+  const { select } = simulatedModel(conversation[1], conversation[2])
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const lock = spyOn(software, 'betweenUpdates').mockImplementation(async (run) => run())
+  try {
+    execution.draft = async (context, _signal, checks) => {
+      if (context.feedback) return { summary: 'Updated.', draft: answer, question: '' }
+      await checks!.share!({ summary: 'First sentence.', question: 'Which headline do you prefer?' })
+      return { summary: 'Need one fact.', draft: '', question }
+    }
+    const id = AgentChat.parse(await (await say(message(brief))).json()).selected!.id
+    const waiting = await get(id)
+    const replied = await say(message(answer, waiting))
+    const revised = await get(id)
+    const record = await store.get(id)
+    assert({
+      given: 'an answer addressed to the waiting revision with an earlier feedback request still open',
+      should: 'revise the draft and keep the original sample available',
+      actual: [
+        waiting.status,
+        !!waiting.steeringRevision,
+        replied.status,
+        revised.status,
+        revised.steeringRevision === waiting.steeringRevision,
+        record?.history.findLast((entry) => entry.actor === 'human')?.kind,
+      ],
+      expected: ['waiting', true, 200, 'review', true, 'revise'],
+    })
+  } finally {
+    lock.mockRestore()
+    guest.mockRestore()
+    select.mockRestore()
+    await close()
+  }
+})
+
 test('feedback on a sample wakes a scheduled continuation and keeps the private checkpoint', async () => {
   const { say, get, close, execution, calls, guest } = await fixture()
   const { model, select } = simulatedModel(conversation[1])
@@ -1407,20 +1446,29 @@ test('an agent asked for suggestions only waits for an owner answer, even after 
       missingInputs: [],
       requiresExternalResult: false,
     })
-    const response = await send({
+    const revision = await send({
       action: 'revise',
       id: proposed.id,
       revision: proposed.revision,
-      feedback: 'Go ahead.',
+      feedback: 'Do not start. Show the approach.',
     })
+    const held = await get(proposed.id)
+    const stale = await send({ action: 'approveApproach', id: proposed.id, revision: proposed.revision })
+    assert({
+      given: 'a request to revise a held proposal and a stale approval',
+      should: 'retain the hold on the new approach',
+      actual: [revision.status, held.status, held.awaitingGoAhead, stale.status, calls.length],
+      expected: [200, 'waiting', true, 409, 0],
+    })
+    const response = await send({ action: 'approveApproach', id: proposed.id, revision: held.revision })
     const ready = await get(proposed.id)
     assert({
       given: 'a new suggestion, more evidence and an explicit answer',
-      should: 'ask once in Chat and only draft the same assignment after the owner replies',
+      should: 'only draft the same assignment after the owner approves its current approach',
       actual: [
         proposal.outcome,
         proposed.status,
-        proposed.summary.includes('Should I go ahead'),
+        proposed.summary.includes('Proposed approach'),
         proposed.draft,
         drafts,
         response.status,

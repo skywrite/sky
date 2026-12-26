@@ -8,6 +8,8 @@ import type {
   AssignmentSummary,
 } from '#lib/agents/assignments.ts'
 import { AgentError } from '#lib/agents/host.ts'
+import { configuredPolicy } from '#lib/agents/managedGuest.ts'
+import { legacyPolicy, policySummary } from '#lib/agents/types.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
 import {
   cutOff,
@@ -15,11 +17,11 @@ import {
   isAssignment,
   isHealthInvestigation,
   lastOwnerAction,
-  lastPreview,
+  openPreviews,
   latestFirst,
 } from '#lib/workstreams/assignment.ts'
 import { resumeHold } from '#lib/workstreams/assignmentProgress.ts'
-import { acceptAssignment, agentProfile } from '#lib/workstreams/handoff.ts'
+import { acceptAssignment, agentProfile, proposedApproach } from '#lib/workstreams/handoff.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
@@ -33,7 +35,12 @@ const changed = 'The assignment changed. Reload it and review the latest draft b
 /** Runs only inside the receiving Sky. Personal Sky never reads this notebook or its project records. */
 export function guestAssignments(projects: Projects) {
   const { store, now = workstreamNow } = projects
-  async function describe(work: WorkstreamRecord, running: boolean): Promise<AssignmentDetails> {
+  async function describe(
+    work: WorkstreamRecord,
+    running: boolean,
+    sample?: string,
+    detailed = true,
+  ): Promise<AssignmentDetails> {
     const task = work.activities.find((a) => a.id === draftActivity)
     if (!isAssignment(work) || !task) throw new AgentError('Assignment unavailable. Check the agent’s Projects page.')
     const draftId = task.artifactIds.at(-1)
@@ -46,7 +53,7 @@ export function guestAssignments(projects: Projects) {
     const approved = work.assignment?.approvedDigest
     const completed = work.assignment?.completedDigest
     const revision = hash(JSON.stringify([work.revision, draftId, draft]))
-    const runs = running && task.state === 'ready' ? await store.runs(work) : []
+    const runs = detailed || (running && task.state === 'ready') ? await store.runs(work) : []
     const activeRun = runs.find((run) => run.status === 'running')
     const previous = latestFirst(runs).at(0)
     const progress = work.assignment?.progress
@@ -115,23 +122,44 @@ export function guestAssignments(projects: Projects) {
         (draft ? 'A revision is queued for the next project check.' : 'Queued in the agent’s notebook.')
     }
     const active = (status === 'queued' || status === 'working') && !isHealthInvestigation(work)
-    const preview = active ? lastPreview(work, runs) : undefined
+    const invitations =
+      detailed &&
+      !isHealthInvestigation(work) &&
+      !work.assignment?.awaitingGoAhead &&
+      ['working', 'queued', 'waiting', 'review', 'completed'].includes(status)
+        ? openPreviews(work, runs).filter(({ preview }) => preview.question || preview.report)
+        : []
+    const invitation =
+      sample === 'final' ? undefined : (invitations.find((i) => i.revision === sample) ?? invitations[0])
+    const preview =
+      invitation?.preview ?? (active && !invitations.length ? openPreviews(work, runs)[0]?.preview : undefined)
+    const policy = work.assignment!.workPolicy ?? {
+      ...legacyPolicy(work.assignment!.profile),
+      autonomous: !!work.assignment!.autonomous,
+      autoComplete: !!work.assignment!.autoComplete,
+    }
+    const available =
+      detailed && work.state === 'active' && !isHealthInvestigation(work) && status !== 'paused'
+        ? configuredPolicy(store.agentConfigFile)
+        : undefined
     // A progress checkpoint can land while an owner types. Bind steering to the same assignment and
     // owner input across checkpoints, never to a waiting question, approval or another project.
-    const steeringRevision = active
-      ? hash(
-          JSON.stringify([
-            'steer',
-            work.id,
-            work.assignment?.requestHash,
-            work.intent,
-            task.notes,
-            lastOwnerAction(work),
-            preview?.question || preview?.report ? preview : undefined,
-          ]),
-        )
-      : undefined
-    if (preview && (!progress || activeRun?.preview)) summary = preview.summary
+    const steeringRevision =
+      invitation?.revision ??
+      (active
+        ? hash(
+            JSON.stringify([
+              'steer',
+              work.id,
+              work.assignment?.requestHash,
+              work.intent,
+              task.notes,
+              lastOwnerAction(work),
+              preview?.question || preview?.report ? preview : undefined,
+            ]),
+          )
+        : undefined)
+    if (active && preview && (!progress || activeRun?.preview)) summary = preview.summary
     return {
       id: work.id,
       title: work.title,
@@ -144,11 +172,26 @@ export function guestAssignments(projects: Projects) {
       draft,
       steeringRevision,
       preview,
+      policy,
+      availablePolicy: available && JSON.stringify(available) !== JSON.stringify(policy) ? available : undefined,
+      awaitingGoAhead: work.assignment?.awaitingGoAhead,
+      invitations: invitations.length
+        ? invitations.map((i) => ({ revision: i.revision, summary: i.preview.summary.slice(0, 160) }))
+        : undefined,
+      products: invitation?.products,
+      choices: invitation
+        ? work.history.flatMap((h) => (h.invitation === invitation.revision && h.selection ? [h.selection] : []))
+        : undefined,
       resumeAt: status === 'queued' && progress && resumeHold(work, now()) ? progress.resumeAt : undefined,
     }
   }
 
-  async function report(agent: string, selectedId?: string, forChat = false): Promise<AssignmentReport> {
+  async function report(
+    agent: string,
+    selectedId?: string,
+    forChat = false,
+    sample?: string,
+  ): Promise<AssignmentReport> {
     const records = (await store.list()).filter(isAssignment).sort((a, b) => b.created.localeCompare(a.created))
     // A self-started draft has no owner turn to hang from. Surface it directly without inventing
     // a user message or displacing the open assignment the conversation is already about.
@@ -161,7 +204,7 @@ export function guestAssignments(projects: Projects) {
     let selected: AssignmentDetails | undefined
     for (const work of records) {
       if (items.length >= 100 && work.id !== selectedId) continue
-      const details = await describe(work, running)
+      const details = await describe(work, running, sample, work.id === selectedId)
       if (work.id === selectedId) selected = details
       const {
         brief: _brief,
@@ -169,6 +212,12 @@ export function guestAssignments(projects: Projects) {
         draft: _draft,
         steeringRevision: _steer,
         preview: _sample,
+        awaitingGoAhead: _hold,
+        policy: _policy,
+        availablePolicy: _available,
+        invitations: _invitations,
+        products: _products,
+        choices: _choices,
         ...summary
       } = details
       if (items.length < 100) items.push(summary)
@@ -193,17 +242,75 @@ export function guestAssignments(projects: Projects) {
       )
     )
       return { id: work.id, wake: false }
-    const current = await describe(work, (await projects.automation())?.status === 'active')
-    const expected = input.action === 'steer' ? current.steeringRevision : current.revision
-    if (input.revision !== expected || ['completed', 'approved', 'canceled'].includes(current.status))
+    const sampleCommand = input.action === 'steer' || input.action === 'choose' || input.action === 'dismiss'
+    const current = await describe(
+      work,
+      (await projects.automation())?.status === 'active',
+      sampleCommand ? input.revision : undefined,
+    )
+    const expected = sampleCommand ? current.steeringRevision : current.revision
+    const invitation = sampleCommand && current.invitations?.some((i) => i.revision === input.revision)
+    if (
+      input.revision !== expected ||
+      ['approved', 'canceled'].includes(current.status) ||
+      (current.status === 'completed' && !invitation)
+    )
       throw new AgentError(changed)
     const task = work.activities.find((a) => a.id === draftActivity)!
     const assignment = work.assignment!
     const at = now()
     let summary: string
     let wake = false
-    if (assignment.progress) delete assignment.progress.waitForAction
+    if (assignment.progress && input.action !== 'dismiss') delete assignment.progress.waitForAction
+    let selection: { index: number; choice: 'research' | 'pass' } | undefined
+    let resolved = false
+    let reply = current.preview
+      ? [current.preview.summary, current.preview.report, current.preview.question].filter(Boolean).join('\n\n')
+      : current.summary
     switch (input.action) {
+      case 'adoptPolicy': {
+        const policy = current.availablePolicy
+        if (!policy || JSON.stringify(policy) !== JSON.stringify(input.policy)) throw new AgentError(changed)
+        const grant = await store.getGrant(work.id)
+        if (grant.mode === 'off' || !grant.actionPolicies[draftActivity]) throw new AgentError(changed)
+        assignment.workPolicy = policy
+        assignment.autonomous = policy.autonomous
+        assignment.autoComplete = policy.autonomous && policy.autoComplete
+        if (policy.checkFirst && !current.policy?.checkFirst && task.state === 'ready') {
+          assignment.awaitingGoAhead = true
+          task.state = 'waiting'
+          task.waitingFor = proposedApproach(work.intent)
+        }
+        work.history.push({ id: randomUUID(), actor: 'human', kind: input.action, at, summary: policySummary(policy) })
+        await store.configureSky(
+          work.id,
+          {
+            ...work.sky,
+            mode: policy.autonomous ? 'drive' : 'assist',
+            actionPolicies: grant.actionPolicies,
+            decisionPolicies: grant.decisionPolicies,
+            maxRunsPerDay: grant.maxRunsPerDay,
+            maxRunsTotal: grant.maxRunsTotal,
+          },
+          work.revision,
+          undefined,
+          { ...work, grantRevision: grant.revision },
+        )
+        return { id: work.id, wake: task.state === 'ready' }
+      }
+      case 'approveApproach':
+        if (!assignment.awaitingGoAhead || current.status !== 'waiting') throw new AgentError(changed)
+        delete assignment.awaitingGoAhead
+        task.state = 'ready'
+        task.waitingFor = ''
+        delete work.sky.waitingFor
+        summary = 'Approved the proposed approach. Separate action approvals still apply.'
+        wake = true
+        break
+      case 'dismiss':
+        if (!invitation) throw new AgentError(changed)
+        summary = 'Dismissed the request for feedback.'
+        break
       case 'approve':
         if (current.status !== 'review' || !current.draft) throw new AgentError(changed)
         delete assignment.completedDigest
@@ -223,12 +330,42 @@ export function guestAssignments(projects: Projects) {
         task.state = 'canceled'
         summary = 'Canceled the assignment.'
         break
+      case 'choose':
       case 'steer':
-        // Preserve the current objective, grant, saved progress and terminal mission budget.
-        // In particular this is not a human revision authorizing a new terminal mission.
-        if (!turnId || !current.steeringRevision) throw new AgentError(changed)
-        summary = input.feedback
-        wake = true
+        // A response can reopen a verified result, never an approved draft or a start hold.
+        if (input.action === 'choose') {
+          const products = invitation ? current.products : undefined
+          const product = products?.[input.index]
+          if (!product || !products || current.choices?.some((c) => c.index === input.index))
+            throw new AgentError(changed)
+          selection = { index: input.index, choice: input.choice }
+          resolved = (current.choices?.length ?? 0) + 1 === products.length
+          reply = JSON.stringify({
+            name: product.name,
+            photo: product.photo,
+            folder: product.folder,
+            seller: product.seller.slice(0, 160),
+          })
+          summary =
+            (input.choice === 'research' ? 'Research further' : 'Pass') +
+            ' · ' +
+            input.revision.slice(0, 12) +
+            ' row ' +
+            (input.index + 1) +
+            '. No purchase authorized.'
+        } else {
+          if (!turnId || !current.steeringRevision) throw new AgentError(changed)
+          summary = input.feedback
+        }
+        if (invitation && ['completed', 'review'].includes(current.status)) {
+          delete assignment.completedDigest
+          delete task.actionVerification
+          task.state = 'ready'
+          task.waitingFor = ''
+          work.state = 'active'
+          delete work.sky.waitingFor
+        }
+        wake = task.state === 'ready'
         break
       case 'retry':
       case 'revise':
@@ -236,8 +373,11 @@ export function guestAssignments(projects: Projects) {
           throw new AgentError(changed)
         if (input.action === 'revise') {
           if ('document' in input && input.document) assignment.document = input.document
-          delete assignment.awaitingGoAhead
           summary = input.feedback
+          if (assignment.awaitingGoAhead) {
+            task.waitingFor = proposedApproach(work.intent, undefined, input.feedback)
+            break
+          }
         } else {
           assignment.retries++
           summary = 'Requested another attempt.'
@@ -254,8 +394,8 @@ export function guestAssignments(projects: Projects) {
         wake = true
         break
     }
-    if (input.action === 'revise' || input.action === 'steer') {
-      task.notes = [task.notes, input.feedback].filter(Boolean).join('\n\n')
+    if (input.action === 'revise' || input.action === 'steer' || input.action === 'choose') {
+      task.notes = [task.notes, summary].filter(Boolean).join('\n\n')
       if (task.notes.length > 24000)
         throw new AgentError('Start a fresh brief. This assignment has reached its feedback limit.')
     }
@@ -266,11 +406,9 @@ export function guestAssignments(projects: Projects) {
       at,
       summary,
       ...(input.action === 'revise' && current.status === 'waiting' && { inReplyTo: current.summary }),
-      ...(input.action === 'steer' && {
-        inReplyTo: current.preview
-          ? [current.preview.summary, current.preview.report, current.preview.question].filter(Boolean).join('\n\n')
-          : current.summary,
-      }),
+      ...(assignment.awaitingGoAhead && input.action === 'revise' && { proposalOnly: true }),
+      ...(invitation && { invitation: input.revision, selection, resolved }),
+      ...((input.action === 'steer' || input.action === 'choose') && { inReplyTo: reply }),
       activityId: draftActivity,
     })
     try {
@@ -278,7 +416,7 @@ export function guestAssignments(projects: Projects) {
     } catch (error) {
       // A checkpoint can win the write race. Recheck the exact target and question under the
       // assignment lock, never rebase a draft decision or blindly overwrite another change.
-      if (retry && input.action === 'steer' && error instanceof WorkstreamError && error.status === 409)
+      if (retry && sampleCommand && error instanceof WorkstreamError && error.status === 409)
         return respond(input, turnId, false)
       throw error
     }
@@ -309,10 +447,10 @@ export function guestAssignments(projects: Projects) {
         }),
       )
     },
-    async details(id: string) {
+    async details(id: string, sample?: string) {
       const item = await store.get(id)
       if (!item || !isAssignment(item)) return undefined
-      return describe(item, (await projects.automation())?.status === 'active')
+      return describe(item, (await projects.automation())?.status === 'active', sample)
     },
     async submit(agent: string, input: AssignmentCommand | ChatHandoff, turnId?: string) {
       await store.initialize()
@@ -329,7 +467,7 @@ export function guestAssignments(projects: Projects) {
           // The runner records failures on the project; the scheduled scan can retry.
         })
       }
-      return report(agent, id)
+      return report(agent, id, false, input.action === 'choose' ? input.revision : undefined)
     },
   }
 }

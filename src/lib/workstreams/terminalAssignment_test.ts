@@ -1209,6 +1209,147 @@ test('An interrupted external effect is never replayed on restart', async () => 
   )
 })
 
+test('Earlier review cards stay answerable across checkpoints and verified completion', async () => {
+  await withAssignment(
+    'Review the product catalog.',
+    async (store, id) => {
+      const owner = guestAssignments({
+        store,
+        now: () => now,
+        planDay: async (key) => (await store.get(key))!,
+        setup: async () => {},
+        automation: async () => ({ name: 'projects', status: 'active' }),
+        run: async () => {
+          throw new Error('Manual test worker')
+        },
+      })
+      const post = async (index: number) => {
+        const summary = 'Checked group ' + index
+        const draft =
+          '| Product | Seller | Photo |\n|---|---|---|\n| Lamp ' + index + ' | Example | Lamp-' + index + '.png |'
+        await runWorkstream({
+          store,
+          id,
+          now,
+          trigger: 'manual',
+          draft: async () => ({
+            summary,
+            draft,
+            question: 'Which products should I research further?',
+            progress: { notes: summary },
+          }),
+        })
+        return (await owner.details(id))!
+      }
+      const first = await post(1)
+      const repeated = await post(1)
+      const second = await post(2)
+      await runWorkstream({
+        store,
+        id,
+        now,
+        trigger: 'manual',
+        draft: async () => ({ summary: 'Reviewed both.', draft: 'Checked two lamps.', question: '' }),
+        verifyAction: async () => ({
+          satisfied: true,
+          rationale: 'Reviewed both.',
+          artifactEvidence: ['Checked two lamps.'],
+          sourceEvidence: [],
+          missingInputs: [],
+          requiresExternalResult: false,
+          requiresOwnerReview: false,
+        }),
+      })
+      const complete = (await owner.details(id, first.steeringRevision))!
+      const answer = {
+        action: 'choose' as const,
+        id,
+        revision: first.steeringRevision!,
+        choice: 'research' as const,
+        index: 0,
+      }
+      const result = (await owner.submit('atlas', answer)).selected!
+      const stale = await owner.submit('atlas', answer).then(
+        () => false,
+        () => true,
+      )
+      assert({
+        given: 'two updates followed by completion and a late decision on the first card',
+        should: 'reopen only that work and preserve the other invitation',
+        actual: [
+          first.steeringRevision === repeated.steeringRevision,
+          complete.status,
+          complete.products?.[0]?.name,
+          complete.invitations?.length,
+          result.status,
+          result.steeringRevision === second.steeringRevision,
+          result.products?.[0]?.name,
+          stale,
+        ],
+        expected: [true, 'completed', 'Lamp 1', 2, 'queued', true, 'Lamp 2', true],
+      })
+    },
+    undefined,
+    autonomousProfile,
+  )
+})
+
+test('Assignments keep the saved policy until the owner adopts the previewed settings', async () => {
+  await withAssignment('Check the catalog.', async (store, id) => {
+    const owner = guestAssignments({
+      store,
+      now: () => now,
+      planDay: async (key) => (await store.get(key))!,
+      setup: async () => {},
+      automation: async () => ({ name: 'projects', status: 'active' }),
+      run: async () => {
+        throw new Error('Manual test worker')
+      },
+    })
+    const policy = {
+      version: 1 as const,
+      autonomous: true,
+      initiative: true,
+      autoComplete: true,
+      checkFirst: true,
+      automaticCheckout: false,
+      monitorFolders: false,
+    }
+    store.agentConfigFile = join(store.stateDir, 'test.json')
+    const save = async (automaticCheckout: boolean) =>
+      writeFile(
+        store.agentConfigFile!,
+        JSON.stringify({ agent: { name: 'Atlas', role: 'Catalog', workPolicy: { ...policy, automaticCheckout } } }),
+      )
+    await save(false)
+    const before = (await owner.details(id))!
+    await save(true)
+    const adoption = { action: 'adoptPolicy' as const, id, revision: before.revision, policy: before.availablePolicy! }
+    const stale = await owner.submit('atlas', adoption).then(
+      () => false,
+      () => true,
+    )
+    await save(false)
+    const after = (await owner.submit('atlas', adoption)).selected!
+    const approved = (await owner.submit('atlas', { action: 'approveApproach', id, revision: after.revision }))
+      .selected!
+    assert({
+      given: 'an old assignment, a stale migration and explicit adoption of the current choices',
+      should: 'keep the original private scope until confirmed and still require start approval',
+      actual: [
+        before.policy?.autonomous,
+        stale,
+        after.policy,
+        after.status,
+        after.awaitingGoAhead,
+        approved.status,
+        (await store.getGrant(id)).mode,
+      ],
+      expected: [false, true, policy, 'waiting', true, 'queued', 'drive'],
+    })
+  })
+})
+
 test('A wait on one action observes the other outstanding references and does not stop a ready to-do', async () => {
   await withAssignment(
     'Review both lamps.',

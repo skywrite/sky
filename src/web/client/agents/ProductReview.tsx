@@ -59,8 +59,32 @@ export function ProductReview({ agent, item, products, busy, canChoose, webAcces
   const { revision, preview } = productReport(item)
   const attempt = useRef<AgentMessage | null>(null)
   const key = ['sky', 'products', agent.key, id, revision].join('/')
-  const [choices, setChoices] = useState(() => restore(key, products.length))
-  const [index, setIndex] = useState(() => Math.max(0, choices.indexOf(undefined)))
+  const immediate = preview && !!item.choices
+  const [localChoices, setChoices] = useState(() => restore(key, products.length))
+  const choices = immediate ? Array.from<Choice>({ length: products.length }) : localChoices
+  if (immediate) for (const answer of item.choices!) choices[answer.index] = answer.choice
+  const [index, setIndex] = useState(() => {
+    try {
+      const position = sessionStorage.getItem(key + '/position')
+      if (
+        position !== null &&
+        Number.isInteger(Number(position)) &&
+        Number(position) >= 0 &&
+        Number(position) < products.length
+      )
+        return Number(position)
+    } catch {
+      /* Storage is optional. */
+    }
+    return Math.max(0, choices.indexOf(undefined))
+  })
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(key + '/position', String(index))
+    } catch {
+      /* Storage is optional. */
+    }
+  }, [key, index])
   const product = products[index]
   const chosen = choices.filter(Boolean).length
   const [sending, setSending] = useState(false)
@@ -127,6 +151,17 @@ export function ProductReview({ agent, item, products, busy, canChoose, webAcces
     if (busy || sending) return
     const next = [...choices]
     next[index] = choice
+    if (immediate && choice) {
+      setSending(true)
+      void submit({ action: 'choose', id, revision, index, choice }).then((saved) => {
+        setSending(false)
+        if (!saved) return
+        const remaining = next.indexOf(undefined, index + 1)
+        const nextIndex = remaining < 0 ? next.indexOf(undefined) : remaining
+        if (nextIndex >= 0) setIndex(nextIndex)
+      })
+      return
+    }
     setChoices(next)
     try {
       sessionStorage.setItem(key, next.map((c) => (c === 'research' ? 'r' : c === 'pass' ? 'p' : '-')).join(''))
@@ -206,7 +241,7 @@ export function ProductReview({ agent, item, products, busy, canChoose, webAcces
               <p>Leaves this open. No new access or purchase approval.</p>
             </div>
           )}
-          {canChoose && (
+          {canChoose && !(immediate && choice) && (
             <div className="sky-agent-buttons">
               <Button
                 variant={choice === 'pass' ? 'default' : 'primary'}
@@ -237,16 +272,20 @@ export function ProductReview({ agent, item, products, busy, canChoose, webAcces
         <div className="sky-product-footer">
           <span role="status">
             {preview && !sending && !chosen && 'Optional feedback. '}
-            {sending
-              ? 'Sending choices…'
-              : chosen === products.length
-                ? 'Delivery unconfirmed.'
-                : (chosen ? chosen + ' of ' + products.length + ' chosen. ' : '') +
-                  'Your last choice sends the answers to ' +
-                  agent.name +
-                  '.'}
+            {immediate
+              ? sending
+                ? 'Saving choice…'
+                : chosen + ' of ' + products.length + ' saved. Each choice goes to ' + agent.name + ' immediately.'
+              : sending
+                ? 'Sending choices…'
+                : chosen === products.length
+                  ? 'Delivery unconfirmed.'
+                  : (chosen ? chosen + ' of ' + products.length + ' chosen. ' : '') +
+                    'Your last choice sends the answers to ' +
+                    agent.name +
+                    '.'}
           </span>
-          {!!chosen && !sending && (
+          {!immediate && !!chosen && !sending && (
             <Button variant="subtle" disabled={busy} onClick={() => void finish(choices)}>
               {chosen === products.length ? 'Try again' : 'Finish early'}
             </Button>

@@ -29,6 +29,18 @@ export async function agentProfile(store: WorkstreamStore) {
   return text
 }
 
+export function proposedApproach(brief: string, reason?: string, feedback?: string) {
+  return [
+    reason?.slice(0, 400),
+    'Proposed approach for “' + brief.slice(0, 700) + '”',
+    feedback && 'Apply your revision first — ' + feedback.slice(0, 650),
+    'I’ll check the available sources and permissions, work through one example, share the result for feedback, then continue and verify the remaining work. Separate approvals still apply.',
+    'Choose “Approve approach” to start. Replies only revise this plan.',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
 /** The caller holds assignments.lock and has checked the owner request or the agent's current responsibilities.
  * Neither a model nor a shared document can choose the executor, tools, limits or review policy. */
 export async function acceptAssignment(
@@ -67,11 +79,7 @@ export async function acceptAssignment(
     executor: 'sky',
     ...(askFirst && {
       state: 'waiting',
-      waitingFor:
-        (initiative?.reason ?? 'You asked to check the approach first.') +
-        ' Should I go ahead with “' +
-        input.title +
-        '”?',
+      waitingFor: proposedApproach(input.brief, initiative?.reason),
     }),
     due: input.due,
   })

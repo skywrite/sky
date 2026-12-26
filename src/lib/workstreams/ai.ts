@@ -150,7 +150,7 @@ export const assessWorkstreamAction: ActionAssessor = (context, signal) =>
 
 const AssignmentResult = z.object({
   summary: z.string().trim().min(1).max(1200),
-  draft: z.string().trim().max(12000),
+  draft: z.string().trim().max(24000),
   question: z.string().trim().max(1000),
   progress: progress.optional(),
   todos: checklist.optional(),

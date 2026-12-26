@@ -1,18 +1,26 @@
 import { Lexer, type Tokens } from 'marked'
+import { z } from 'zod'
 import type { AssignmentDetails } from './assignments.ts'
 import { photoPath } from './folders/protocol.ts'
 
-export type Product = {
-  name: string
-  seller: string
-  price: string
-  match: string
-  concern: string
-  recommendation: string
-  folder: string
-  photo?: string
-  uncertainPhoto?: boolean
-}
+const cell = z.string().max(24000)
+export const ProductList = z
+  .array(
+    z.strictObject({
+      name: z.string().min(1).max(200),
+      seller: cell,
+      price: cell,
+      match: cell,
+      concern: cell,
+      recommendation: cell,
+      folder: cell,
+      photo: z.string().refine(photoPath).optional(),
+      uncertainPhoto: z.boolean().optional(),
+    }),
+  )
+  .min(1)
+  .max(1000)
+export type Product = z.infer<typeof ProductList>[number]
 
 // Keep all cells as text. A photo is an exact relative name in a linked folder, never a Markdown image or a URL.
 const value = (cell?: Tokens.TableCell) => (cell?.text ?? '').trim().replace(/^(?:\*\*(.*)\*\*|`([^`]+)`)$/, '$1$2')
@@ -66,7 +74,11 @@ function attachEvidence(products: Product[], rows: { photo?: string; evidence: s
 // An interim table can change within a single project revision. Use its exact feedback
 // revision for both the photo endpoint and any choices, even as the next attempt starts.
 export function productReport(item: AssignmentDetails) {
-  if (item.steeringRevision && item.preview?.report && (item.status === 'working' || item.status === 'queued'))
+  if (
+    item.steeringRevision &&
+    item.preview?.report &&
+    (item.invitations?.length || item.status === 'working' || item.status === 'queued')
+  )
     return { text: item.preview.report, revision: item.steeringRevision, preview: true }
   return { text: item.draft, revision: item.revision, preview: false }
 }
@@ -113,7 +125,7 @@ export function productReview(draft: string): Product[] | undefined {
       photo: photo(get('photo', 'file', 'screenshot')),
     }
   })
-  if (!products.length || products.length > 100 || products.some((p) => !p.name || p.name.length > 200)) return
+  if (!products.length || products.length > 1000 || products.some((p) => !p.name || p.name.length > 200)) return
   if (!products.some((p) => p.photo)) {
     const evidence = tables
       .filter((t) => t !== table)

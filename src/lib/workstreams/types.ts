@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { agentDocument } from '#lib/agents/document.ts'
+import { ProductList } from '#lib/agents/productReview.ts'
 import { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { ActionPolicySchema, ActionVerificationSchema, RequiredEffect } from './actionOutcome.ts'
@@ -162,6 +163,10 @@ export const HistorySchema = z
     kind: z.string(),
     summary: z.string(),
     inReplyTo: z.string().optional(),
+    invitation: z.string().optional(),
+    resolved: z.boolean().optional(),
+    proposalOnly: z.boolean().optional(),
+    selection: z.object({ index: z.number().int().nonnegative(), choice: z.enum(['pass', 'research']) }).optional(),
     activityId: Id.optional(),
     operationId: z.string().optional(),
   })
@@ -322,7 +327,7 @@ export const AssignmentPreview = z.strictObject({
     .string()
     .trim()
     .min(1)
-    .max(12000)
+    .max(24000)
     .optional()
     .describe('Optional partial results in Markdown, including the product table for linked photos.'),
 })
@@ -338,6 +343,7 @@ export const RunSchema = z
     finished: z.string().optional(),
     summary: z.string().default(''),
     preview: AssignmentPreview.optional(),
+    samples: z.array(z.object({ preview: AssignmentPreview, products: ProductList.optional() })).optional(),
     error: z.string().optional(),
     artifactIds: z.array(Id).default([]),
   })

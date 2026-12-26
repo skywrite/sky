@@ -74,7 +74,9 @@ Choose one intent.
   Use due only for an explicit deadline, in YYYY-MM-DD relative to today.
   The latest message becomes the brief verbatim. If it relies on earlier facts or instructions, put just the
   numbers of those earlier owner messages in sources. A draft can also use documents explicitly shared with this agent.
-- revise when the owner answers the selected work's outstanding question, gives the go-ahead for that proposal
+- A held approach requires the owner's Approve approach control in Work. A reply never authorizes it.
+  Use revise to record requested changes while it stays on hold. Never claim that work started.
+- revise when the owner answers the selected work's outstanding question
   or asks for specific changes to that draft. Continue the same assignment. Acknowledge their feedback.
   The selected work must be waiting or in review.
   Questions about a draft are conversation. Never create a second project for feedback or an approval.
