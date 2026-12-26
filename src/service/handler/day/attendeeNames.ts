@@ -17,6 +17,15 @@ export interface Attendee {
   self?: boolean
 }
 
+export interface AttendeeNameOptions {
+  /**
+   * Only shorten to a short name that is explicitly listed on the profile and uniquely resolves
+   * back to it in PeopleStore. Used when writing YAML frontmatter references (e.g. email captures)
+   * so captured names never become unresolved bare first names.
+   */
+  resolvableOnly?: boolean
+}
+
 /**
  * Read the current contacts once per schedule or email capture; only explicit
  * email matches identify a person.
@@ -24,12 +33,16 @@ export interface Attendee {
 export function createAttendeeNames(
   people?: PeopleStore | null,
   scores: readonly Pick<PersonScore, 'name' | 'familiarityScore'>[] = [],
+  options: AttendeeNameOptions = {},
 ): (attendees: readonly Attendee[]) => string[] {
   const byName = new Map(scores.map((person) => [normalizeName(person.name), person.familiarityScore ?? 0]))
   const profiles = [...(people?.getAll() ?? [])]
   const owners = new Map<string, Set<string>>()
   for (const { doc, path } of profiles) {
-    for (const name of doc.names.filter((name): name is string => typeof name === 'string')) {
+    const indexedNames = [...doc.names, ...(doc.alt ? [doc.alt] : [])].filter(
+      (name): name is string => typeof name === 'string',
+    )
+    for (const name of indexedNames) {
       const key = normalizeName(name)
       const files = owners.get(key) ?? new Set<string>()
       files.add(path)
@@ -44,9 +57,12 @@ export function createAttendeeNames(
       .filter((name) => name.length > 0 && !/[\/@]/.test(name))
     const preferred = names[0]
     // An explicit short alias wins. Preserve compound given names recorded before a longer name.
-    const familiar =
-      names.find((name) => !/\s/.test(name) || names.some((other) => other.startsWith(`${name} `))) ??
-      preferred?.split(/\s+/)[0]
+    const explicitShort = names.find((name) => !/\s/.test(name) || names.some((other) => other.startsWith(`${name} `)))
+    const familiar = options.resolvableOnly
+      ? explicitShort && owners.get(normalizeName(explicitShort))?.size === 1
+        ? explicitShort
+        : preferred
+      : (explicitShort ?? preferred?.split(/\s+/)[0])
     const full = names.find((name) => name !== familiar && /\s/.test(name)) ?? preferred
     // Scores already combine aliases. Take one total, and never borrow a shared name's score.
     const familiarity = Math.max(

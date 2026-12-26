@@ -10,14 +10,20 @@ export type ParticipantNames = (participants: readonly Attendee[]) => string[]
 export type MessageParticipants = { from: string; to: string; cc: string; bcc: string }
 
 /**
- * A capture names people the way the day's schedule names meeting attendees.
- * An address on exactly one person profile becomes that person's name, the
- * short one once they are familiar. Any other address keeps the name the mail
- * gave it, or stays an address.
+ * A capture names people from explicit email matches, writing only names that resolve back to
+ * their profile (canonical full name, or an explicit unique short alias when familiar). Any other
+ * address keeps the name the mail gave it, or stays an address.
  */
+export function createParticipantNames(
+  people?: PeopleStore | null,
+  familiarity: readonly { name: string; familiarityScore: number }[] = [],
+): ParticipantNames {
+  return createAttendeeNames(people, familiarity, { resolvableOnly: true })
+}
+
 export async function loadParticipantNames(): Promise<ParticipantNames> {
   const [people, familiarity] = await Promise.all([PeopleStore.build([DIR_PEOPLE, DIR_PEOPLE_OLD]), fetchFamiliarity()])
-  return createAttendeeNames(people, familiarity)
+  return createParticipantNames(people, familiarity)
 }
 
 /**
