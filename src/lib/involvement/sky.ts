@@ -1,9 +1,12 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { copyFile, lstat, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { reviewPatch } from '#lib/agents/repositories.ts'
+import { missing } from '#lib/jobs/files.ts'
 import { runCommand } from '#lib/sys/command.ts'
-import { gitText } from '#lib/upgrade/git.ts'
+import { checkoutHazard, gitText } from '#lib/upgrade/git.ts'
+import { ReviewError } from './owner.ts'
 import {
   maxPatch,
   request,
@@ -56,7 +59,13 @@ export function checkSubmission(item: InvolvementRequest) {
     throw new Error('A possible credential was found. Remove it from the proposal and retry.')
 }
 
-const env = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_LAZY_FETCH: '1', LC_ALL: 'C' }
+const env = {
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_NO_LAZY_FETCH: '1',
+  GIT_OPTIONAL_LOCKS: '0',
+  LC_ALL: 'C',
+}
 async function git(dir: string, args: string[], index?: string) {
   const result = await runCommand(
     'git',
@@ -138,7 +147,15 @@ export async function withReviewCheckout<T>(
 
 /** Reconstruct against a known commit, never against the owner's working files. The bare repository
  * reads shared objects, but its index and all objects produced by the review are disposable. */
-export async function assessSky(code: string, item: InvolvementRequest): Promise<Assessment> {
+export function assessSky(code: string, item: InvolvementRequest): Promise<Assessment> {
+  return withAssessment(code, item, async (assessment) => assessment)
+}
+
+async function withAssessment<T>(
+  code: string,
+  item: InvolvementRequest,
+  run: (assessment: Assessment, repo: string, path: string, removals: string[]) => Promise<T>,
+) {
   checkSubmission(item)
   const { base, patch } = item.review
   const head = await gitText(code, 'rev-parse', 'HEAD')
@@ -159,15 +176,17 @@ export async function assessSky(code: string, item: InvolvementRequest): Promise
       throw new Error('The patch does not match the reconstructed Sky change. Ask the agent to regenerate it.')
     const entries = (await git(repo, ['diff', '--raw', '--no-renames', '-z', base, result.tree])).split('\0')
     const files: string[] = []
+    const removals: string[] = []
     for (let i = 0; i < entries.length - 1; i += 2) {
       if (!/^:(?:100644|100755|000000) (?:100644|100755|000000) /.test(entries[i]))
         throw new Error('Only regular files can be reviewed. Ask the agent to omit links and submodules.')
       files.push(entries[i + 1])
+      if (entries[i].endsWith(' D')) removals.push(entries[i + 1])
     }
     checkFiles(files)
-    if (base === head) return { head, files, check: 'current' }
-    await git(repo, ['read-tree', head])
     const path = join(scratch, 'check.patch')
+    if (base === head) return await run({ head, files, check: 'current' }, repo, path, removals)
+    await git(repo, ['read-tree', head])
     await writeFile(path, patch, { mode: 0o600 })
     const applies = (...flags: string[]) =>
       git(repo, ['apply', '--cached', '--check', ...flags, path]).then(
@@ -175,8 +194,101 @@ export async function assessSky(code: string, item: InvolvementRequest): Promise
         () => false,
       )
     const check = (await applies('--reverse')) ? 'present' : (await applies()) ? 'applies' : 'conflict'
-    return { head, files, check }
+    return await run({ head, files, check }, repo, path, removals)
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }
+}
+
+/** Inspect before asking, then repeat from fresh evidence after confirmation.
+ * --index compares every affected worktree file against HEAD, including edits
+ * outside the patch hunks. Its index and objects live in the disposable repo. */
+export function reviewCheckout(
+  code: string,
+  item: InvolvementRequest,
+  head: string,
+  operation: 'inspect' | 'verify' | { signal: AbortSignal; trash: (file: string) => Promise<string> },
+) {
+  return withAssessment(code, item, async (assessment, repo, path, removals) => {
+    const { files, check } = assessment
+    if (head !== assessment.head || check === 'conflict' || check === 'present')
+      throw new ReviewError(
+        'The checkout changed. Read the proposal again and review the current commit before asking for approval.',
+      )
+    const root = await realpath(code)
+    if (root !== (await gitText(code, 'rev-parse', '--show-toplevel')))
+      throw new ReviewError('Reopen the review from the root of the Sky checkout.')
+    await git(repo, ['read-tree', head])
+    await writeFile(path, item.review.patch, { mode: 0o600 })
+    const isolated = (...args: string[]) =>
+      git(code, ['--git-dir=' + repo, '--work-tree=' + code, '--literal-pathspecs', ...args])
+    if (operation === 'verify') {
+      // Include untracked additions, which the owner's git diff omits.
+      await git(repo, ['apply', '--cached', '--whitespace=nowarn', path])
+      await isolated('diff', '--quiet', '--no-ext-diff', '--no-textconv', '--', ...files)
+      for (const file of removals) {
+        const absent = await lstat(join(root, file)).then(() => false, missing)
+        if (!absent) throw new ReviewError('A removed file reappeared during verification.')
+      }
+      return files
+    }
+    const hazard = await checkoutHazard(code)
+    if (hazard)
+      throw new ReviewError('Resolve the active Git operation or hidden tracked files before applying this change.')
+    const dirty = await git(code, [
+      '--literal-pathspecs',
+      'status',
+      '--porcelain=v1',
+      '--untracked-files=all',
+      '--ignored',
+      '-z',
+      '--',
+      ...files,
+    ])
+    if (dirty) {
+      const affected = files.find((file) => dirty.split('\0').some((line) => line.slice(3) === file || line === file))
+      throw new ReviewError(
+        'Local changes overlap ' +
+          (affected ?? 'the reviewed files') +
+          '. Preserve them and resolve the overlap before retrying.',
+      )
+    }
+    const tracked = (await isolated('ls-files', '-z', '--', ...files)).split('\0').filter(Boolean)
+    if (tracked.length) await isolated('add', '--refresh', '--', ...tracked)
+    const apply = (...flags: string[]) => isolated('apply', '--index', '--whitespace=nowarn', ...flags, path)
+    await apply('--check').catch(() => {
+      throw new ReviewError(
+        'The reviewed files no longer match the checkout. Inspect local changes and retry with a clean copy of those files.',
+      )
+    })
+    if (operation !== 'inspect') {
+      if (head !== (await gitText(code, 'rev-parse', 'HEAD')))
+        throw new ReviewError('The commit changed during approval. Review it again.')
+      operation.signal.throwIfAborted()
+      // The complete patch passed --check above. Exclude removals from the
+      // worktree write so that every original goes through the system Trash.
+      const moved = new Map<string, string>()
+      try {
+        for (const file of removals) {
+          const source = join(root, file)
+          if ((await realpath(source)) !== source || !(await lstat(source)).isFile())
+            throw new ReviewError('One of the files to move to Trash changed.')
+          moved.set(source, await operation.trash(source))
+        }
+        if (removals.length < files.length) await apply(...removals.map((file) => '--exclude=' + file))
+      } catch {
+        const restored = await Promise.allSettled(
+          [...moved].map(([source, backup]) => copyFile(backup, source, constants.COPYFILE_EXCL)),
+        )
+        if (restored.some((result) => result.status === 'rejected'))
+          throw new ReviewError(
+            'Couldn’t finish the change. Check the affected files and recover any missing originals from Trash.',
+          )
+        throw new ReviewError('Git could not apply the approved diff. Inspect the affected files before retrying.')
+      }
+    }
+    return files.map(
+      (file) => (removals.includes(file) ? 'Move to Trash · ' : tracked.includes(file) ? 'Edit · ' : 'Add · ') + file,
+    )
+  })
 }

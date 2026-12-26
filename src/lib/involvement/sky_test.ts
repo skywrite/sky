@@ -1,5 +1,5 @@
 import { spyOn } from 'bun:test'
-import { symlink } from 'node:fs/promises'
+import { readFile, rename, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { localSky, proposeSky } from '#lib/agents/maintenance/localSky.ts'
 import * as guests from '#lib/agents/managedGuest.ts'
@@ -9,7 +9,7 @@ import { assert, test } from '#test'
 import { guestRequests } from './guest.ts'
 import { createInvolvement } from './owner.ts'
 import { revisionOf } from './protocol.ts'
-import { assessSky, skyProject, skyProposal } from './sky.ts'
+import { assessSky, reviewCheckout, skyProject, skyProposal } from './sky.ts'
 
 const file = 'src/commands/all/service/start.ts'
 const files = { [file]: 'const value = 1\n' }
@@ -20,6 +20,68 @@ const brief = {
   checks: 'Retry passed',
   risks: 'Slow networks',
 }
+
+test('Reviewed removals use Trash and verification includes new files', async () => {
+  const first = 'src/a.ts'
+  const second = 'src/b.ts'
+  const next = 'src/moved.ts'
+  await fixture(
+    async ({ install: { code, home }, base }) => {
+      const a = join(code, first)
+      const b = join(code, second)
+      const moved = join(code, next)
+      const backup = join(home, 'copy.ts')
+      await rename(a, moved)
+      await rename(b, backup)
+      const proposal = await skyProposal(code, base, brief, [first, second, next])
+      await rename(moved, a)
+      await rename(backup, b)
+      const status = () => gitText(code, 'status', '--porcelain')
+      const signal = AbortSignal.timeout(10000)
+      const list = await reviewCheckout(code, proposal, base, 'inspect')
+      const before = await status()
+      const failed = await problem(
+        reviewCheckout(code, proposal, base, {
+          signal,
+          trash: async (path) => {
+            if (path === b) throw new Error('Trash unavailable')
+            await rename(path, backup)
+            return backup
+          },
+        }),
+      )
+      assert({
+        given: 'a rename, a removal and an interrupted move to Trash',
+        should: 'identify every operation and restore prior originals without adding the new file',
+        actual: [list, before, !!failed, await status()],
+        expected: [['Move to Trash · src/a.ts', 'Move to Trash · src/b.ts', 'Add · src/moved.ts'], '', true, ''],
+      })
+      const trash: string[] = []
+      await reviewCheckout(code, proposal, base, {
+        signal,
+        trash: async (path) => {
+          const saved = join(home, 'trashed-' + trash.length)
+          await rename(path, saved)
+          trash.push(await readFile(saved, 'utf8'))
+          return saved
+        },
+      })
+      await reviewCheckout(code, proposal, base, 'verify')
+      await note(code, next, 'a concurrent edit\n')
+      assert({
+        given: 'an approved move followed by an edit to the new unstaged file',
+        should: 'keep the originals recoverable, leave the index intact and reject stale verification',
+        actual: [
+          trash,
+          await gitText(code, 'diff', '--cached', '--name-only'),
+          !!(await problem(reviewCheckout(code, proposal, base, 'verify'))),
+        ],
+        expected: [['first\n', 'second\n'], '', true],
+      })
+    },
+    { [first]: 'first\n', [second]: 'second\n' },
+  )
+})
 
 test('An agent can submit selected worktree edits for private review, even while the parent has other changes', async () => {
   await fixture(
