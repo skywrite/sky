@@ -1,0 +1,16 @@
+{
+  "oxfmt-format": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "../scripts/oxfmt-hook.sh",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
