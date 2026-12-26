@@ -12,10 +12,13 @@ import { assert, test } from '#test'
 import { piCall as call } from '#test/pi.ts'
 import { withAgentAutonomy } from '../autonomyPrompt.ts'
 import { forward } from '../inference/policy.ts'
-import { openJob } from './jobs.ts'
+import { failure, ModelRejection, rejected } from '../inference/rejection.ts'
+import { legacyPublicRead, openJob } from './jobs.ts'
 import { createTerminalTools, delegateToTerminalAgent, terminalGuest, terminalMission } from './mod.ts'
+import * as terminal from './mod.ts'
 import { incomplete, observedOutcome } from './outcome.ts'
 import { piSession, runPi } from './pi.ts'
+import * as browser from './publicPage.ts'
 
 test('The terminal tool is absent outside a provisioned VM, including direct execution', async () => {
   if (terminalGuest()) return
@@ -208,6 +211,16 @@ test('A failed or stopped Pi session never passes off an intermediate response a
       piSession({ provider: 'anthropic', model, network }, cwd, { objective: 'Check the record count.' }, signal)
     const stopped = await run(interrupted, stop.signal).catch((error: unknown) => error)
     const failed = await run(refused, AbortSignal.timeout(5000)).catch((error: Error) => error.message)
+    const problem = failure('external_reference', 'messages[0].content[1].source.url')
+    const structured = await run(async () => rejected(problem), AbortSignal.timeout(5000)).catch(
+      (error: unknown) => error,
+    )
+    assert({
+      given: 'a host diagnostic on a refused Pi request',
+      should: 'preserve the safe reason across the SDK boundary',
+      actual: structured instanceof ModelRejection && structured.problem,
+      expected: problem,
+    })
     assert({
       given: 'cancellation during a model request and a provider refusal',
       should: 'honor the stop signal and report a connection issue without disclosing provider details',
@@ -434,5 +447,76 @@ test('A job holds on to the shared connection while the owner’s Sky restarts',
     relay.mockRestore()
     sharing.mockRestore()
     preset.mockRestore()
+  }
+})
+
+test('An interrupted lookup on an old relay continues with inline history on a new host', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'sky-legacy-lookup-'))
+  const job = 'a'.repeat(64) + '-0'
+  const folder = await openJob(job, root)
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const signal = AbortSignal.timeout(10000)
+  const read = browser.publicPageTool(signal)
+  const lookup = spyOn(browser, 'publicPageTool').mockReturnValue({
+    ...read,
+    execute: async () => ({ content: [{ type: 'text', text: 'Desk listing' }], details: {} }),
+  })
+  try {
+    const home = 'https://catalog.example.org/'
+    const start = () => call('toolu_read', 'read_public_page', { url: home })
+    const mission = { objective: 'Verify the desk listing.' }
+    const submit = (network: (url: string, init: RequestInit) => Promise<Response>) =>
+      piSession({ provider: 'anthropic', model, network }, root, mission, signal, undefined, undefined, folder)
+    let requests = 0
+    await submit(async () =>
+      ++requests === 1
+        ? start()
+        : Response.json(
+            {
+              error: { message: 'This operation is outside the agent’s shared model access.' },
+            },
+            { status: 403 },
+          ),
+    ).catch(() => {})
+    const recognized = await legacyPublicRead(job, root)
+    const sent: string[] = []
+    const result = await submit(async (url, init) => {
+      const req = new Request(url, init)
+      return forward(
+        {
+          id: 1,
+          url,
+          type: 'application/json',
+          beta: '',
+          data: Buffer.from(await req.arrayBuffer()).toString('base64'),
+        },
+        req.signal,
+        async () => true,
+        (async (_url, options) => {
+          sent.push(String(options?.body))
+          return sent.length === 1
+            ? start()
+            : call('toolu_finish', 'finish_mission', {
+                outcome: 'completed',
+                report: 'Checked the desk.',
+                evidence: ['Desk listing'],
+                checks: ['Read the page.'],
+                changes: [],
+                outstanding: [],
+              })
+        }) as typeof fetch,
+        async () => 'mock',
+      )
+    })
+    assert({
+      given: 'an actual Pi journal with a successful guest read followed by the legacy 403',
+      should: 'recognize that exact error, accept the saved browser input and stop recognizing it after success',
+      actual: [recognized, sent[0]?.includes(home), result.outcome, await legacyPublicRead(job, root)],
+      expected: [true, true, 'completed', false],
+    })
+  } finally {
+    lookup.mockRestore()
+    guest.mockRestore()
+    await rm(root, { recursive: true, force: true })
   }
 })

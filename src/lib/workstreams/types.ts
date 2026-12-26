@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { agentDocument } from '#lib/agents/document.ts'
+import { modelFailure } from '#lib/agents/inference/rejection.ts'
 import { ProductList } from '#lib/agents/productReview.ts'
 import { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -169,6 +170,11 @@ export const HistorySchema = z
     invitation: z.string().optional(),
     resolved: z.boolean().optional(),
     proposalOnly: z.boolean().optional(),
+    recoveryKey: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    retryOf: Id.optional(),
     selection: z.object({ index: z.number().int().nonnegative(), choice: z.enum(['pass', 'research']) }).optional(),
     activityId: Id.optional(),
     operationId: z.string().optional(),
@@ -353,6 +359,14 @@ export const RunSchema = z
     finished: z.string().optional(),
     summary: z.string().default(''),
     preview: AssignmentPreview.optional(),
+    modelFailure: modelFailure.optional(),
+    toolFailures: z.record(z.string().regex(/^[a-z_]{1,64}$/), z.number().int().positive()).optional(),
+    terminalFailed: z.boolean().optional(),
+    terminalVerified: z.boolean().optional(),
+    progressDigest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     samples: z.array(z.object({ preview: AssignmentPreview, products: ProductList.optional() })).optional(),
     error: z.string().optional(),
     artifactIds: z.array(Id).default([]),

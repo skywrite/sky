@@ -8,6 +8,7 @@ import type {
   AssignmentSummary,
 } from '#lib/agents/assignments.ts'
 import { AgentError } from '#lib/agents/host.ts'
+import { describeFailure } from '#lib/agents/inference/rejection.ts'
 import { addAgentLesson, extractDurableFeedback } from '#lib/agents/lessons.ts'
 import { assignmentLimits, configuredPolicy } from '#lib/agents/managedGuest.ts'
 import { probeGuestResource, reconsiderQuestion, recoverableQuestion } from '#lib/agents/recovery.ts'
@@ -108,10 +109,9 @@ export function guestAssignments(projects: Projects) {
     } else if (activeRun) {
       status = 'working'
       summary =
-        progress?.summary ??
-        (activeRun.phase === 'terminal' || activeRun.phase === 'terminal_review'
+        activeRun.phase === 'terminal' || activeRun.phase === 'terminal_review'
           ? activeRun.summary
-          : 'Working on the assignment and checking results against the brief.')
+          : (progress?.summary ?? 'Working on the assignment and checking results against the brief.')
     } else if (previous?.phase === 'awaiting_recovery') {
       status = 'queued'
       summary = previous.summary
@@ -120,13 +120,16 @@ export function guestAssignments(projects: Projects) {
       summary = work.sky.error
     } else if (work.sky.error) {
       status = 'failed'
-      summary = work.sky.error.includes('Terminal work stopped')
-        ? 'Terminal work stopped. Check the project history and Reasoning model access, then retry to continue where it left off.'
-        : work.sky.error.includes('effort limit')
-          ? 'The project reached its effort limit. Review its limits in Projects.'
-          : /times in a row|No model has answered/.test(work.sky.error)
-            ? work.sky.error
-            : 'The assignment stopped. Check the agent’s Reasoning model connection and project history, then retry.'
+      summary =
+        previous?.modelFailure && previous.summary === work.sky.error
+          ? describeFailure(previous.modelFailure)
+          : work.sky.error.includes('Terminal work stopped')
+            ? 'Terminal work stopped. Check the project history and Reasoning model access, then retry to continue where it left off.'
+            : work.sky.error.includes('effort limit')
+              ? 'The project reached its effort limit. Review its limits in Projects.'
+              : /times in a row|No model has answered/.test(work.sky.error)
+                ? work.sky.error
+                : 'The assignment stopped. Check the agent’s Reasoning model connection and project history, then retry.'
     } else if (cutOff(previous)) {
       status = 'queued'
       summary =
@@ -175,7 +178,8 @@ export function guestAssignments(projects: Projects) {
             ]),
           )
         : undefined)
-    if (active && preview && (!progress || activeRun?.preview)) summary = preview.summary
+    if (active && preview && (activeRun ? activeRun.preview : !progress && work.history.at(-1)?.kind !== 'recheck'))
+      summary = preview.summary
     const todoList = detailed
       ? plannedTodos(work)
           .slice(0, 32)

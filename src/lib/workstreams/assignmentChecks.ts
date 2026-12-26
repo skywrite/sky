@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { SharedSource, SharedPassage } from '#lib/agents/collectionSources.ts'
+import { rejectionFrom } from '#lib/agents/inference/rejection.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { temporary, waitedEnough } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { verifyActionArtifact, type ActionVerification } from './actionOutcome.ts'
@@ -186,7 +187,7 @@ export function assignmentChecks(options: {
         try {
           assessment = await assessDraft()
         } catch (error) {
-          if (!temporary(error) || waitedEnough(error)) throw error
+          if (rejectionFrom(error)?.retryable === false || !temporary(error) || waitedEnough(error)) throw error
           await delay(400, undefined, { signal })
           await options.checkCurrent?.()
           assessment = await assessDraft()
@@ -194,7 +195,7 @@ export function assignmentChecks(options: {
       } catch (error) {
         if ((temporary(error) || signal.aborted) && summary) options.interrupted?.({ draft: content, summary, todos })
         signal.throwIfAborted()
-        if (temporary(error) || error instanceof WorkstreamError) throw error
+        if (temporary(error) || rejectionFrom(error) || error instanceof WorkstreamError) throw error
         throw new WorkstreamError(
           'The independent draft check failed. Check the Reasoning model in the agent’s settings and retry.',
         )

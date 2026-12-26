@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm, stat, utimes } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DIR_SKY_LOCAL } from '#config'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
@@ -24,4 +24,58 @@ export async function openJob(job: string, root = saved): Promise<string> {
 /** Only once the job's result is recorded elsewhere, or a crash in between would lose the work. */
 export async function closeJob(job: string, root = saved): Promise<void> {
   await rm(join(root, job), { recursive: true, force: true })
+}
+
+// Older installations kept only a generic failure on the project. Recover this one known
+// refusal from the unfinished Pi job. Never copy a transcript or a URL into shared state.
+export async function legacyPublicRead(job: string, root = saved) {
+  if (!/^[a-f0-9]{64}-\d+$/.test(job)) return false
+  try {
+    const dir = join(root, job)
+    const name = (await readdir(dir))
+      .filter((entry) => entry.endsWith('.jsonl'))
+      .sort()
+      .at(-1)
+    if (!name) return false
+    const file = join(dir, name)
+    if ((await stat(file)).size > 32 * 1024 * 1024) return false
+    const calls = new Set<string>()
+    let read = false
+    let refused = false
+    for (const line of (await readFile(file, 'utf8')).split('\n')) {
+      if (!line.trim()) continue
+      const entry = JSON.parse(line)
+      if (entry.type !== 'message') continue
+      const message = entry.message
+      refused = false
+      if (message.role === 'toolResult') {
+        if (message.isError === false && calls.has(message.toolCallId)) read = true
+        continue
+      }
+      if (message.role === 'assistant' && message.stopReason === 'error') {
+        refused =
+          read &&
+          message.provider === 'anthropic' &&
+          message.errorMessage ===
+            '403 {"error":{"message":"This operation is outside the agent’s shared model access."}}'
+        continue
+      }
+      read = false
+      calls.clear()
+      if (message.role !== 'assistant' || message.stopReason !== 'toolUse') continue
+      for (const block of message.content) {
+        if (
+          block.type === 'toolCall' &&
+          block.name === 'read_public_page' &&
+          typeof block.id === 'string' &&
+          typeof block.arguments?.url === 'string' &&
+          block.arguments.url.startsWith('https://')
+        )
+          calls.add(block.id)
+      }
+    }
+    return refused
+  } catch {
+    return false
+  }
 }

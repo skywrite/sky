@@ -151,6 +151,12 @@ test('Account scope, hosted approval and one-time delivery survive a worker rest
     ])
     const review = await worker.request(body)
     const duplicate = await worker.request(body)
+    assert({
+      given: 'a missing grant, an out-of-scope target, malformed requests and a pending send',
+      should: 'return stable reasons and never direct a second attempt at a pending operation',
+      actual: [denied.map((r) => r.diagnostic?.rule), review.diagnostic?.rule, duplicate.diagnostic?.retryable],
+      expected: [['grant', 'grant', 'invalid_request', 'invalid_request'], 'review', false],
+    })
     const status = { op: 'review.status', reference: review.reference }
     const pending = await worker.request(status)
     body.text = 'Changed later'

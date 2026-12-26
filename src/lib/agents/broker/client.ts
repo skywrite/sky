@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
+import { diagnostic } from '../diagnostic.ts'
 import { action, type Result } from './protocol.ts'
 
 export const folderDescription =
@@ -18,7 +19,13 @@ export async function requestBroker(
   turn?: string,
 ): Promise<Result> {
   const parsed = action.safeParse(input)
-  if (!parsed.success) return { ok: false, message: 'Check the broker operation and its required fields.' }
+  if (!parsed.success)
+    return {
+      ok: false,
+      diagnostic: diagnostic('parent.broker', 'request', 'invalid_request', 'request'),
+      message: 'Check the broker operation and its required fields.',
+    }
+  const problem = (rule: Parameters<typeof diagnostic>[2]) => diagnostic('parent.broker', parsed.data.op, rule)
   const options: RequestInit & { unix: string; timeout: false } = {
     unix,
     method: 'POST',
@@ -32,15 +39,25 @@ export async function requestBroker(
     const response = await fetch('http://localhost/request', options)
     if (response.ok) return (await response.json()) as Result
     if (response.status === 409)
-      return { ok: false, state: 'not_started', message: 'The agent broker is busy. This action was not started.' }
+      return {
+        ok: false,
+        state: 'not_started',
+        diagnostic: problem('busy'),
+        message: 'The agent broker is busy. This action was not started.',
+      }
     if (response.status === 413)
       return {
         ok: false,
         state: 'not_started',
+        diagnostic: problem('request_size'),
         message: 'The broker request exceeded the maximum size. This action was not started.',
       }
   } catch {
     signal?.throwIfAborted()
   }
-  return { ok: false, message: 'The broker did not confirm this action. Check the owner’s Activity before retrying.' }
+  return {
+    ok: false,
+    diagnostic: problem('unconfirmed'),
+    message: 'The broker did not confirm this action. Check the owner’s Activity before retrying.',
+  }
 }

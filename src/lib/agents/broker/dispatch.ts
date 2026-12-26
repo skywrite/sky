@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { MoneyError, type MoneyStore } from '#lib/money/store.ts'
 import type { PurchaseOrder } from '#lib/money/types.ts'
+import { diagnostic } from '../diagnostic.ts'
 import { folderRequest } from '../folders/broker.ts'
 import type { FolderAction } from '../folders/protocol.ts'
 import { AgentError, type AgentsHost } from '../host.ts'
@@ -164,6 +165,7 @@ export function broker(
     let source: Activity['source'] = 'policy',
       detail = 'Invalid broker request',
       reference: string | undefined
+    let operation = 'request'
     let limit = false
     let retryAfterSeconds: number | undefined
     let folderStarted = false
@@ -220,6 +222,7 @@ export function broker(
         const envelope = review ? undefined : turnRequest.safeParse(body)
         if (envelope?.success) facts.turn = envelope.data.turn
         const parsed = action.safeParse(approved?.request ?? (envelope?.success ? envelope.data.request : body))
+        if (parsed.success) operation = parsed.data.op
         if (!review) {
           const current = now()
           if (parsed.success && isReadOnlyPoll(parsed.data)) {
@@ -411,7 +414,16 @@ export function broker(
         reference = (await logEvent(local, source, 'started', detail, approved?.id, facts)).id
         return { input, auth, settings: state.settings, automatic }
       })
-      if (prepared.result) return prepared.result
+      if (prepared.result) {
+        const result: Result = prepared.result
+        if (!result.ok && !result.diagnostic)
+          result.diagnostic = diagnostic(
+            'parent.broker',
+            operation,
+            result.reference && !result.state ? 'review' : 'unconfirmed',
+          )
+        return result
+      }
       const { input, auth, settings } = prepared
       const check = async () =>
         locked(async (state, accounts, automatic) => {
@@ -691,6 +703,12 @@ export function broker(
               : undefined,
         }),
       )
+      if (!result.ok && !result.diagnostic)
+        result.diagnostic = diagnostic(
+          'parent.broker',
+          operation,
+          result.state === 'blocked' ? 'denied' : 'unconfirmed',
+        )
       return result
     } catch (error) {
       const message =
@@ -714,13 +732,30 @@ export function broker(
           ),
         ).catch(() => {})
       // Once an effect may have started, a missing acknowledgement is never evidence of a refusal.
-      if (noEffect) return { ok: false, message, state: 'not_started' }
-      if (orderReference) return { ok: false, message, state: 'unconfirmed', reference: orderReference }
+      const problem = (rule: Parameters<typeof diagnostic>[2]) => diagnostic('parent.broker', operation, rule)
+      if (noEffect) return { ok: false, message, state: 'not_started', diagnostic: problem('not_started') }
+      if (orderReference)
+        return {
+          ok: false,
+          message,
+          state: 'unconfirmed',
+          reference: orderReference,
+          diagnostic: problem('unconfirmed'),
+        }
       const denied =
         !reference && (!facts.operation?.startsWith('folder.') || !facts.grant || facts.permission === 'off')
+      const refusal = () => {
+        if (limit) return problem('rate_limit')
+        if (!denied) return problem('unconfirmed')
+        if (facts.permission === 'paused') return problem('paused')
+        if (operation === 'request') return problem('invalid_request')
+        if (['outside grant', 'no grant', 'off'].includes(facts.permission ?? '')) return problem('grant')
+        return problem('denied')
+      }
       return {
         ok: false,
         message,
+        diagnostic: refusal(),
         ...(denied && { state: 'denied' }),
         ...(retryAfterSeconds !== undefined && { retryAfterSeconds }),
       }

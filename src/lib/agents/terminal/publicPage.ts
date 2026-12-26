@@ -10,6 +10,7 @@ import { guardBrowserRequests } from '#lib/browser/signIn/network.ts'
 import { acquireBrowserProfile, prepareBrowserProfile } from '#lib/browser/signIn/profile.ts'
 import { ensureVirtualDisplay, resolveBrowserHeadless } from '#lib/browser/xvfb.ts'
 import { isolatedWorkerEnv } from '#lib/jobs/mod.ts'
+import { diagnostic, type Diagnostic } from '../diagnostic.ts'
 
 const request = z.strictObject({
   url: z
@@ -27,10 +28,20 @@ const request = z.strictObject({
     .describe('Optional visible text to wait for on a dynamic page, such as the product name.'),
 })
 
+// Pi sends the message of a thrown tool error to the model. Keep the diagnostic there
+// too, without reflecting request URLs (which can contain credentials).
+function pageError(rule: Diagnostic['rule'], message: string, field?: string, status?: number) {
+  return new Error(JSON.stringify({ ...diagnostic('guest.browser', 'read_public_page', rule, field), status, message }))
+}
+
 function publicUrl(value: string) {
-  const url = safeWebUrl(value)
-  if (url.protocol !== 'https:') throw new Error('Use a public HTTPS page for browser research.')
-  return url
+  try {
+    const url = safeWebUrl(value)
+    if (url.protocol === 'https:') return url
+  } catch {
+    // Do not forward URL parser diagnostics.
+  }
+  throw pageError('public_https', 'Use a public HTTPS page without credentials for browser research.', 'url')
 }
 
 // The VM enforces private-network isolation and the owner's network policy. Also reject
@@ -61,15 +72,19 @@ export function publicRequests(resolve: Resolve = (host) => lookup(host, { all: 
 async function read(page: Page, target: URL, waitForText: string | undefined) {
   page.on('dialog', (dialog) => void dialog.dismiss().catch(() => {}))
   const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {
-    throw new Error(
+    throw pageError(
+      'navigation',
       'Chromium could not open ' +
         target.hostname +
         '. The site, a redirect or the VM network may be unavailable. Leave this lookup unverified and continue independent work.',
     )
   })
   if (!response?.ok())
-    throw new Error(
+    throw pageError(
+      'http',
       target.hostname + ' returned HTTP ' + (response?.status() ?? 'unknown') + '. Do not bypass access restrictions.',
+      'url',
+      response?.status(),
     )
   if (waitForText) {
     await page
@@ -77,8 +92,10 @@ async function read(page: Page, target: URL, waitForText: string | undefined) {
       .first()
       .waitFor({ state: 'visible', timeout: 7000 })
       .catch(() => {
-        throw new Error(
+        throw pageError(
+          'content',
           'The expected text did not appear on ' + target.hostname + '. The requested detail is unverified.',
+          'waitForText',
         )
       })
   } else {
@@ -103,7 +120,7 @@ async function read(page: Page, target: URL, waitForText: string | undefined) {
     }
   })
   if (!result.text || publicUrl(page.url()).href !== url)
-    throw new Error('No stable page text was available for ' + target.hostname + '.')
+    throw pageError('content', 'No stable page text was available for ' + target.hostname + '.')
   const links = result.links.flatMap(([href, label]) => {
     try {
       const link = publicUrl(href)
@@ -168,7 +185,10 @@ async function launchPublicSession(profile: string, signal: AbortSignal): Promis
   signal.throwIfAborted()
   const executablePath = await browserBinary()
   if (!executablePath)
-    throw new Error('Chromium is missing in this VM. Report the missing browser and continue other items.')
+    throw pageError(
+      'browser_missing',
+      'Chromium is missing in this VM. Report the missing browser and continue other items.',
+    )
   const release = await acquireBrowserProfile(profile, signal, 15000)
   let context: BrowserContext | undefined
   let display: Awaited<ReturnType<typeof ensureVirtualDisplay>> | undefined

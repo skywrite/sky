@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
+import { diagnostic } from '../diagnostic.ts'
 import { installRequest, type Receipt } from './policy.ts'
 
 export const installDescription =
@@ -18,6 +19,7 @@ export async function requestPackages(
     return {
       success: false,
       status: 'denied',
+      diagnostic: diagnostic('parent.software', 'install', 'invalid_request', 'packages'),
       message: 'Use 1 to 32 exact Ubuntu package names without flags, paths or versions.',
       packages: [],
     }
@@ -38,10 +40,18 @@ export async function requestPackages(
         return {
           success: false,
           status: 'failed',
+          diagnostic: diagnostic('parent.software', 'install', response.status === 409 ? 'busy' : 'unconfirmed'),
           message: 'The package worker is busy. Check Profile → Software and retry.',
           packages: [],
         }
-      return (await response.json()) as Receipt
+      const receipt = (await response.json()) as Receipt
+      if (!receipt.success)
+        receipt.diagnostic ??= diagnostic(
+          'parent.software',
+          'install',
+          receipt.status === 'review' ? 'review' : receipt.status === 'denied' ? 'disabled' : 'unconfirmed',
+        )
+      return receipt
     } catch (error) {
       signal?.throwIfAborted()
       // Retry only before a connection. An interrupted installation may still be running.
@@ -55,6 +65,7 @@ export async function requestPackages(
       return {
         success: false,
         status: 'failed',
+        diagnostic: diagnostic('parent.software', 'install', 'unconfirmed'),
         message: 'The package connection closed. Check Profile → Software on the owner’s Sky before retrying.',
         packages: [],
       }

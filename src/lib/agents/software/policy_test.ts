@@ -1,6 +1,23 @@
 import { assert, test } from '#test'
+import { requestPackages } from './client.ts'
 import { due, installRequest, parseInventory, parsePlan, reviewReason, softwareCommand } from './policy.ts'
 import { entry } from './state.ts'
+
+test('Package request errors identify the bad field without reflecting the input', async () => {
+  const result = await requestPackages({ packages: ['/invalid'] })
+  assert({
+    given: 'an invalid package name',
+    should: 'identify a non-retryable input error before opening the host connection',
+    actual: [
+      result.status,
+      result.diagnostic?.rule,
+      result.diagnostic?.field,
+      result.diagnostic?.retryable,
+      JSON.stringify(result).includes('/invalid'),
+    ],
+    expected: ['denied', 'invalid_request', 'packages', false, false],
+  })
+})
 
 test('The guest can select only bounded lists of exact Ubuntu names', () => {
   const valid = (...packages: string[]) => installRequest.safeParse({ packages }).success

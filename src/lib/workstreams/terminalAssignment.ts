@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { z } from 'zod'
+import { modelFailure, ModelRejection } from '#lib/agents/inference/rejection.ts'
 import { plans } from '#lib/agents/resources.ts'
 import { closeJob } from '#lib/agents/terminal/jobs.ts'
 import {
@@ -7,6 +8,7 @@ import {
   terminalMission,
   type TerminalHarness,
   type TerminalMission,
+  type TerminalProgress,
 } from '#lib/agents/terminal/mod.ts'
 import { incomplete, terminalResult } from '#lib/agents/terminal/outcome.ts'
 import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
@@ -21,6 +23,7 @@ const receipt = z.strictObject({
       mission: terminalMission,
       attempt,
       revision: z.string().optional(),
+      diagnostic: modelFailure.optional(),
       result: terminalResult.optional(),
     }),
   ),
@@ -51,7 +54,7 @@ export function assignmentTerminal(
   resume = false,
   missionLimit = plans.Standard.work.missions,
   autonomous = false,
-  onProgress?: (status: string) => void,
+  onProgress?: TerminalProgress,
 ) {
   const { requestHash, retries } = work.assignment!
   const revision = work.history.findLast((entry) => entry.kind === 'revise' && entry.actor === 'human')?.id
@@ -210,18 +213,26 @@ export function assignmentTerminal(
         active.throwIfAborted()
         watch = setInterval(() => void check().catch((error) => revoked.abort(error)), 1000)
         const missionLabel = `Mission ${missions.length - start}/${missionLimit}`
-        const reportProgress = onProgress
-          ? (text: string) => {
+        const reportProgress: TerminalProgress | undefined = onProgress
+          ? (text, observation) => {
               const clean = text.replace(/\s+/g, ' ').trim()
               if (!clean) return
               try {
-                onProgress(`${missionLabel} · ${clean}`.slice(0, 200))
+                onProgress(`${missionLabel} · ${clean}`.slice(0, 200), observation)
               } catch {
                 // Progress callbacks must never interrupt terminal execution.
               }
             }
           : undefined
-        const result = terminalResult.parse(await run(entry.mission, active, reportProgress, job))
+        const result = terminalResult.parse(
+          await run(entry.mission, active, reportProgress, job).catch(async (error) => {
+            if (error instanceof ModelRejection && !active.aborted) {
+              entry.diagnostic = error.problem
+              await save()
+            }
+            throw error
+          }),
+        )
         active.throwIfAborted()
         await check()
         entry.result = result
@@ -230,7 +241,7 @@ export function assignmentTerminal(
         return result
       } catch (error) {
         if (revoked.signal.aborted) throw revoked.signal.reason
-        if (error instanceof WorkstreamError) throw error
+        if (error instanceof WorkstreamError || error instanceof ModelRejection) throw error
         const reason = signal.aborted
           ? 'Time expired.'
           : error instanceof Error

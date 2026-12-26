@@ -5,6 +5,8 @@ import { delegation } from '#lib/coding/harness.ts'
 import { brokerDescription, folderDescription, requestBroker } from '../broker/client.ts'
 import { brokerOutput } from '../broker/output.ts'
 import { action, type Action } from '../broker/protocol.ts'
+import { diagnostic } from '../diagnostic.ts'
+import { ModelRejection } from '../inference/rejection.ts'
 import { configuredPolicy, managedGuest } from '../managedGuest.ts'
 import { betweenUpdates } from '../software/activity.ts'
 import { installDescription, requestPackages } from '../software/client.ts'
@@ -33,10 +35,11 @@ export const terminalMission = z.strictObject({
 })
 
 export type TerminalMission = z.infer<typeof terminalMission>
+export type TerminalProgress = (text: string, observation?: { tool: string; failures: number }) => void
 export type TerminalHarness = (
   mission: TerminalMission,
   signal: AbortSignal,
-  progress?: (text: string) => void,
+  progress?: TerminalProgress,
   /** Saves the work under this name until closeJob. Running the same name again continues it. */
   job?: string,
 ) => Promise<TerminalResult>
@@ -148,7 +151,11 @@ export function createTerminalTools(progress?: (text: string) => void): ToolSet 
       inputSchema: z.strictObject({ request: action }),
       execute: async ({ request }, options) => {
         if (!automatic && request.op === 'purchasing.purchase')
-          return { ok: false, message: 'The owner reviews every order in Money.' }
+          return {
+            ok: false,
+            diagnostic: diagnostic('parent.broker', request.op, 'review'),
+            message: 'The owner reviews every order in Money.',
+          }
         const input = !automatic && request.op === 'purchasing.buy' ? { ...request, op: 'purchasing.propose' } : request
         return output.remember(options.toolCallId, await requestBroker(input, options.abortSignal))
       },
@@ -180,6 +187,7 @@ export function createTerminalTools(progress?: (text: string) => void): ToolSet 
           return {
             success: false,
             error: error instanceof Error ? error.message : 'Terminal delegation failed.',
+            ...(error instanceof ModelRejection && { diagnostic: error.problem }),
             recovery: 'Inspect any partial changes in the VM before retrying.',
           }
         }

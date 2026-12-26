@@ -63,6 +63,18 @@ test('The read tool accepts only a page and optional visible text and honors can
       () => true,
     )
   const url = 'https://catalog.example.org/'
+  const problem = await tool
+    .execute('visit', { url: 'https://user:private@catalog.example.org/' }, undefined, undefined, {} as never)
+    .then(
+      () => '',
+      (error: Error) => error.message,
+    )
+  assert({
+    given: 'a URL with embedded credentials',
+    should: 'explain the public page rule to Pi without returning the credential',
+    actual: [JSON.parse(problem).rule, JSON.parse(problem).field, problem.includes('private')],
+    expected: ['public_https', 'url', false],
+  })
   const fields = await Promise.all(
     ['profile', 'headers', 'method', 'script', 'password'].map((field) => run({ url, [field]: 'forbidden' })),
   )

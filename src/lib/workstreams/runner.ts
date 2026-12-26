@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
+import { describeFailure, rejectionFrom } from '#lib/agents/inference/rejection.ts'
 import { checkRecovery, repairOperation, waitingForRetry } from '#lib/agents/maintenance/repair.ts'
 import { assignmentLimits } from '#lib/agents/managedGuest.ts'
 import { betweenUpdates } from '#lib/agents/software/activity.ts'
 import { delegateToTerminalAgent, terminalGuest } from '#lib/agents/terminal/mod.ts'
+import { checked } from '#lib/agents/terminal/outcome.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { modelsConnected, sharingModels } from '#shared/ai/sharedInference.ts'
 import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
@@ -47,7 +49,13 @@ import {
 } from './assignment.ts'
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
-import { readyTodos, resumeHold, updateProjectTodos, verificationCandidate } from './assignmentProgress.ts'
+import {
+  projectTodos,
+  readyTodos,
+  resumeHold,
+  updateProjectTodos,
+  verificationCandidate,
+} from './assignmentProgress.ts'
 import { applyDecisionEvaluation, evaluateDecision } from './decisionPolicy.ts'
 import type { createReportDelivery, ReportDeliveryGrant } from './delivery.ts'
 import { modelAnswers } from './modelCheck.ts'
@@ -806,6 +814,14 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                 let report
                 try {
                   report = await delegateToTerminalAgent(request, active, progress, job)
+                  if (checked(report)) run.terminalVerified = true
+                  if (report.outcome === 'failed') run.terminalFailed = true
+                } catch (error) {
+                  if (!active.aborted) {
+                    run.terminalFailed = true
+                    run.modelFailure = rejectionFrom(error)
+                  }
+                  throw error
                 } finally {
                   terminalActive = false
                   await progressWrite
@@ -820,8 +836,13 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               cutOff(previous) || previous?.status === 'completed',
               limits?.missions,
               autonomous,
-              (status) => {
+              (status, observation) => {
                 if (!terminalActive) return
+                if (observation && /^[a-z_]{1,64}$/.test(observation.tool)) {
+                  run.toolFailures ??= {}
+                  if (observation.failures) run.toolFailures[observation.tool] = observation.failures
+                  else delete run.toolFailures[observation.tool]
+                }
                 const nowMs = performance.now()
                 if (nowMs - lastProgressAt < 3000) return
                 lastProgressAt = nowMs
@@ -1087,6 +1108,17 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                   }),
                 resumeAt: later(now, Math.max(autonomous ? 0 : 5, assignment.progress.resumeInMinutes ?? 0)),
               }
+              // A later alarm by itself is not evidence of progress.
+              if (!next.assignment.progress.waitForAction)
+                run.progressDigest = hash(
+                  JSON.stringify([
+                    assignment.summary,
+                    assignment.progress.notes,
+                    projectTodos(next).map((todo) => [todo.title, todo.state]),
+                    run.samples,
+                    sharedVersions,
+                  ]),
+                )
             } else if (!assignment.waitingFor) delete next.assignment.progress
           }
           summary =
@@ -1545,7 +1577,8 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         )
         return run
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
+        const refusal = assigned && !signal.aborted ? rejectionFrom(error) : undefined
+        const message = refusal ? describeFailure(refusal) : error instanceof Error ? error.message : String(error)
         const current = await store.get(id)
         const applied =
           current?.history.some((entry) => entry.operationId === run.id) &&
@@ -1577,7 +1610,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           assigned &&
           !applied &&
           !signal.aborted &&
-          (temporary(error) || (run.sharedModels === true && !(await modelsConnected())))
+          (refusal ? refusal.retryable : temporary(error) || (run.sharedModels === true && !(await modelsConnected())))
         const stale = assigned && !applied && error instanceof WorkstreamError && error.status === 409
         const cut = modelAway
           ? 'The model was temporarily unavailable during this attempt.'
@@ -1588,6 +1621,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               : undefined
         run = {
           ...run,
+          ...(!applied && refusal && { modelFailure: refusal }),
           ...(modelAway && { modelAway }),
           ...(stale && { artifactIds: [] }),
           status: applied
@@ -1598,7 +1632,9 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           finished: now,
           summary: applied
             ? 'The project result was recorded; later bookkeeping needs reconciliation.'
-            : (cut ?? 'Sky could not complete this attempt.'),
+            : refusal
+              ? message
+              : (cut ?? 'Sky could not complete this attempt.'),
           error: cut ? undefined : message,
         }
         await store.putRun(run)
@@ -1632,7 +1668,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           }
         }
         if (!cut && (run.status === 'failed' || run.status === 'interrupted'))
-          await attention(store, id, now, `${run.summary} ${message}`)
+          await attention(store, id, now, refusal ? message : `${run.summary} ${message}`)
         await atomicWrite(
           stateFile,
           JSON.stringify({

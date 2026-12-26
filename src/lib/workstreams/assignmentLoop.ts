@@ -4,6 +4,7 @@ import { folderDescription, requestBroker } from '#lib/agents/broker/client.ts'
 import { brokerOutput } from '#lib/agents/broker/output.ts'
 import { accountAction } from '#lib/agents/broker/protocol.ts'
 import { folderAction } from '#lib/agents/folders/protocol.ts'
+import { ModelRejection } from '#lib/agents/inference/rejection.ts'
 import { installDescription } from '#lib/agents/software/client.ts'
 import { installRequest } from '#lib/agents/software/policy.ts'
 import {
@@ -73,7 +74,8 @@ installing user tools and managing your own processes. Preserve other work. Requ
 Include changed files, commands, results, outstanding checks and recovery instructions in the report.
 Each mission starts fresh. Include just the needed prior facts, scope, safety constraints and expected checks.
 The most recent missions are in history. Read older reports via read_artifact with terminal-1 through terminal-{earlierMissions}.
-The last mission in history without a result was cut off. Delegate it again and the terminal agent continues where it stopped.
+The last mission in history without a result was interrupted. Check its diagnostic and any partial effects.
+Resume it after the cause clears. Respect denials, continue independent work and never repeat an uncertain action.
 For an investigation define what proves the answer and separate later remediation from the requested work.
 When the evidence already supports the requested answer, submit it. Do not delegate extra work just for detail.
 Never repeat a completed action. Recover prior work from mission history. Investigate a partial or contradictory
@@ -105,6 +107,7 @@ export async function superviseAssignment(
   const failure = new AbortController()
   const active = AbortSignal.any([signal, failure.signal])
   let answer: AssignmentAnswer | undefined
+  let rejectedMission: ModelRejection | undefined
   let used = false
   let lastDraft = memory?.revision?.draft ?? ''
   let feedback = memory?.revision?.feedback ?? ''
@@ -294,13 +297,35 @@ export async function superviseAssignment(
       inputSchema: terminalMission,
       execute: (mission) =>
         once(async () => {
+          if (rejectedMission)
+            return { success: false, diagnostic: rejectedMission.problem, error: rejectedMission.message }
           const reason = terminal.pauseReason()
           if (reason) return { success: false, error: reason }
-          const result = await terminal.delegate(mission, active)
-          return {
-            ...result,
-            success: result.outcome === 'completed',
-            remaining: terminal.remaining(),
+          try {
+            const result = await terminal.delegate(mission, active)
+            return {
+              ...result,
+              success: result.outcome === 'completed',
+              remaining: terminal.remaining(),
+            }
+          } catch (error) {
+            // The model request was refused. The mission itself may already have had effects.
+            // Keep it in the journal, and let the supervisor work on unrelated ready to-dos.
+            if (
+              !(error instanceof ModelRejection) ||
+              !terminal.autonomous ||
+              !checks.hasReady() ||
+              !['external_reference', 'hosted_tool', 'payload', 'options', 'depth'].includes(error.problem.rule)
+            )
+              throw error
+            rejectedMission = error
+            return {
+              success: false,
+              diagnostic: error.problem,
+              error: error.message,
+              recovery:
+                'Leave this mission pending. Work on independent items and save progress. Do not replay its actions.',
+            }
           }
         }),
     })
@@ -333,6 +358,7 @@ export async function superviseAssignment(
       },
     })
     active.throwIfAborted()
+    if (rejectedMission && (!answer?.progress || turn.stopped || turn.cutShort)) throw rejectedMission
     if (answer && !turn.stopped && !turn.cutShort) return answer
     if (!turn.stopped && tools.save_progress && (checks.steps || (turn.cutShort === 'steps' && turn.text.trim()))) {
       const atLimit = turn.cutShort === 'steps'

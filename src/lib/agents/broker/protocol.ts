@@ -191,6 +191,7 @@ export type Coverage = Pick<Report, 'connected' | 'network' | 'heartbeat' | 'aud
 export type Message = { id: string; from: string; text: string; subject?: string; thread?: string }
 export type Available = Pick<Account, 'id' | 'provider' | 'label'> & Permissions & { personal: boolean }
 export type Result = {
+  diagnostic?: import('../diagnostic.ts').Diagnostic
   ok: boolean
   message: string
   folders?: Resource[]

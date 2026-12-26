@@ -64,6 +64,7 @@ export interface SoftwareReport {
   connected: boolean
 }
 export interface Receipt {
+  diagnostic?: import('../diagnostic.ts').Diagnostic
   success: boolean
   status: Entry['status']
   message: string

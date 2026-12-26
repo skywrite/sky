@@ -5,6 +5,7 @@ import type { LanguageModelV4StreamPart } from '@ai-sdk/provider'
 import { APICallError, simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import * as broker from '#lib/agents/broker/client.ts'
+import { failure, ModelRejection } from '#lib/agents/inference/rejection.ts'
 import * as activity from '#lib/agents/software/activity.ts'
 import * as jobs from '#lib/agents/terminal/jobs.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
@@ -18,6 +19,7 @@ import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { now, withAssignment } from '../../test/assignmentTrial.ts'
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
+import { updateProjectTodos } from './assignmentProgress.ts'
 import { runWorkstream } from './runner.ts'
 import type { WorkstreamStore } from './store.ts'
 import { assignmentTerminal } from './terminalAssignment.ts'
@@ -1719,4 +1721,64 @@ test('Dual tool calls preserve tool #1 answer and transient read-only tool error
       guest.mockRestore()
     }
   })
+})
+
+test('A refused model input stops that mission and leaves unrelated items actionable', async () => {
+  const model = new MockLanguageModelV4({
+    doStream: [
+      step('a', 'delegate_to_terminal_agent', mission),
+      step('b', 'delegate_to_terminal_agent', mission),
+      step('c', 'linked_folders', { request: { op: 'folders' } }),
+      step('d', 'save_progress', { summary: 'Checked available folders.', notes: 'Review the independent item.' }),
+    ],
+  })
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const lock = spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run())
+  const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+  const refusal = failure('external_reference', 'messages[0].content[0].source.url')
+  const delegate = spyOn(terminal, 'delegateToTerminalAgent').mockRejectedValue(new ModelRejection(refusal))
+  const folders = spyOn(broker, 'requestBroker').mockResolvedValue({ ok: true, message: 'Available.', folders: [] })
+  try {
+    await withAssignment(
+      mission.objective,
+      async (store, id) => {
+        const work = (await store.get(id))!
+        updateProjectTodos(work, [{ title: 'Check available folders', done: false }])
+        await store.put(work, work.revision)
+        const result = await runWorkstream({ store, id, now, trigger: 'scheduled' })
+        const saved = (await store.get(id))!
+        const journal = await assignmentTerminal(
+          store,
+          saved,
+          (await store.getGrant(id)).revision,
+          undefined,
+          true,
+          undefined,
+          true,
+        ).recover()
+        assert({
+          given: 'a relay rejection, a duplicate delegation and an independent read',
+          should: 'tell the supervisor why, save the diagnostic, prevent repeated execution and record the read',
+          actual: [
+            delegate.mock.calls.length,
+            folders.mock.calls.length,
+            result.modelFailure,
+            journal.missions[0]?.diagnostic,
+            JSON.stringify(model.doStreamCalls[1]?.prompt).includes(refusal.field),
+            saved.assignment?.progress?.summary,
+          ],
+          expected: [1, 1, refusal, refusal, true, 'Checked available folders.'],
+        })
+      },
+      undefined,
+      undefined,
+      { autonomous: true },
+    )
+  } finally {
+    folders.mockRestore()
+    delegate.mockRestore()
+    select.mockRestore()
+    lock.mockRestore()
+    guest.mockRestore()
+  }
 })

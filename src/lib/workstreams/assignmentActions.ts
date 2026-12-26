@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { requestBroker } from '#lib/agents/broker/client.ts'
 import { action, type Action, type Result } from '#lib/agents/broker/protocol.ts'
+import { diagnostic } from '#lib/agents/diagnostic.ts'
 import { purchaseRequest, type BuyItemInput } from '#lib/agents/terminal/mod.ts'
 import { assignmentPolicy } from '#lib/agents/types.ts'
 import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
@@ -115,6 +116,7 @@ export function assignmentActions(
         ok: false,
         reference: prior.reference,
         state: prior.state,
+        diagnostic: diagnostic('parent.broker', op.op, 'receipt'),
         message: 'Already requested. No repeat action taken. Check the saved reference or Activity.',
       }
     }

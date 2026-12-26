@@ -21,11 +21,18 @@ import { PROVIDER_KEYS } from '#shared/ai/llm/providerKeys.ts'
 import { getProfile, taskProfile, type ModelProfile } from '#shared/ai/models.ts'
 import { modelTransport, sharingModels } from '#shared/ai/sharedInference.ts'
 import { withAgentAutonomy } from '../autonomyPrompt.ts'
+import { ModelRejection, readFailure, type ModelFailure } from '../inference/rejection.ts'
 import { proposalInput, proposeSky } from '../maintenance/localSky.ts'
 import { installDescription } from '../software/client.ts'
 import { installRequest } from '../software/policy.ts'
 import { openJob } from './jobs.ts'
-import { installPackages, terminalGuest, type TerminalHarness, type TerminalMission } from './mod.ts'
+import {
+  installPackages,
+  terminalGuest,
+  type TerminalHarness,
+  type TerminalMission,
+  type TerminalProgress,
+} from './mod.ts'
 import { incomplete, observedOutcome, reporting, terminalResult, type TerminalResult } from './outcome.ts'
 
 const instructions = [
@@ -89,7 +96,7 @@ export const runPi: TerminalHarness = async (mission, signal, progress, job) => 
 
 // Only the selected provider's inference endpoint can receive a signed request. The SDK
 // gets a placeholder key. Sky's normal transport handles local keys and the VM relay.
-function inference({ provider, model, network }: Connection): typeof fetch {
+function inference({ provider, model, network }: Connection, observe: (failure?: ModelFailure) => void): typeof fetch {
   const endpoint = {
     anthropic: 'https://api.anthropic.com/v1/messages',
     openai: 'https://api.openai.com/v1/responses',
@@ -110,7 +117,8 @@ function inference({ provider, model, network }: Connection): typeof fetch {
     headers.delete('authorization')
     headers.delete('x-api-key')
     headers.delete('x-goog-api-key')
-    return network(endpoint, {
+    observe()
+    const response = await network(endpoint, {
       method: 'POST',
       headers,
       body: await request.arrayBuffer(),
@@ -118,6 +126,8 @@ function inference({ provider, model, network }: Connection): typeof fetch {
       redirect: 'error',
       timeout: false,
     })
+    if (!response.ok) observe(readFailure(response.headers))
+    return response
   }) as typeof fetch
 }
 
@@ -140,7 +150,7 @@ export async function piSession(
   cwd: string,
   mission: TerminalMission,
   signal: AbortSignal,
-  progress?: (text: string) => void,
+  progress?: TerminalProgress,
   onUsage?: (stats: { tokens: { total: number }; cost: number }) => void,
   folder?: string,
 ): Promise<TerminalResult> {
@@ -153,7 +163,7 @@ export async function piSession(
     executionMode: 'sequential',
     async execute(_id, input) {
       const result = await installPackages(input, signal)
-      if (!result.success) throw new Error(result.message)
+      if (!result.success) throw new Error(JSON.stringify({ diagnostic: result.diagnostic, message: result.message }))
       return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result }
     },
   }
@@ -201,7 +211,7 @@ type SessionTask<T> = {
   | {
       kind: 'terminal'
       folder?: string
-      progress?: (text: string) => void
+      progress?: TerminalProgress
       onUsage?: (stats: { tokens: { total: number }; cost: number }) => void
       finish: { name: string; description: string; schema: z.ZodType<T> }
     }
@@ -233,7 +243,10 @@ async function runSession<T>(
       )
     await runtime.setRuntimeApiKey(model.provider, 'sky-managed')
     const stream = runtime.streamSimple.bind(runtime)
-    const transport = inference(connection)
+    let rejection: ModelFailure | undefined
+    const transport = inference(connection, (problem) => {
+      rejection = problem
+    })
     // Keep the history inline even when Pi supports provider-side conversation state.
     // Scope the transport to this session, including any compaction requests.
     runtime.streamSimple = (selected, context, options) => {
@@ -302,6 +315,7 @@ async function runSession<T>(
       let observed = false
       let lastFailed = false
       let unanswered = false
+      const failures = new Map<string, number>()
       session.subscribe((event) => {
         // Pi has asked again as often as it does. A refusal ends without this event, because asking again is no use.
         if (event.type === 'auto_retry_end') unanswered = !event.success
@@ -314,6 +328,14 @@ async function runSession<T>(
         if (event.type === 'tool_execution_end' && event.toolName !== end?.name) {
           lastFailed = event.isError
           observed ||= !lastFailed
+          const before = failures.get(event.toolName) ?? 0
+          const after = lastFailed ? before + 1 : 0
+          failures.set(event.toolName, after)
+          if (after >= 3 || before >= 3)
+            terminal?.progress?.('Pi · ' + event.toolName + (after ? ' failed' : ' recovered'), {
+              tool: event.toolName,
+              failures: after,
+            })
         }
         if (event.type === 'tool_execution_start' && event.toolName !== end?.name)
           terminal?.progress?.('Pi · ' + ++count + ' · ' + event.toolName)
@@ -335,6 +357,7 @@ async function runSession<T>(
         return { result: finished.result, observed, lastFailed }
       }
       if (last?.role !== 'assistant' || last.stopReason !== 'stop') {
+        if (rejection) throw new ModelRejection(rejection)
         if (last?.role === 'assistant' && last.stopReason === 'length')
           throw new Error('Pi’s answer was cut off. Narrow the objective and check the work already done.')
         throw Object.assign(

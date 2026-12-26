@@ -54,7 +54,10 @@ export async function folderRequest(
       resultCount,
       evidence: status === 'complete' ? 'confirmed' : 'observed',
     })
-  if (state.settings.paused) throw new AgentError('Broker access is paused.')
+  if (state.settings.paused) {
+    facts.permission = 'paused'
+    throw new AgentError('Broker access is paused.')
+  }
   const folders = (state.folders ?? []).filter((g) => !g.suspended)
   if (input.op === 'folders') {
     // A single metadata-only poll covers readable links that include future files.
