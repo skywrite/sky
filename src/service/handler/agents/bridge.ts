@@ -99,14 +99,14 @@ export async function updateRequest(host: AgentsHost, key: string, id: string, i
 
 export async function agentRequest(host: AgentsHost, key: string, input?: AssignmentCommand, id?: string) {
   // Ask for the extra status only on list reads. Older hosts expect a strict assignment report.
-  const query = id ? '?id=' + encodeURIComponent(id) + '&progress=1' : input ? '' : '?initiative=1&progress=1'
+  const query = id ? '?id=' + encodeURIComponent(id) + '&progress=1&reports=1' : input ? '' : '?initiative=1&progress=1'
   return exchange(host, key, 'assignments', AssignmentReport, input, query)
 }
 
 export async function chatRequest(host: AgentsHost, key: string, input?: AgentMessage, before?: string) {
   // Older hosts validate a strict report. Only request the extra image reference on the live page.
   const query = before ? '?before=' + encodeURIComponent(before) : '?latestImage=1'
-  return exchange(host, key, 'chat', AgentChat, input, query + '&documents=1&progress=1')
+  return exchange(host, key, 'chat', AgentChat, input, query + '&documents=1&progress=1&reports=1')
 }
 
 /** Only the owner initiates requests. Neither caller can provide a URL, headers or a callback. */
@@ -141,13 +141,16 @@ async function exchange<T extends AssignmentReport>(
       'requestId' in input ? input.requestId : undefined,
       'id' in input ? input.id : 'replyTo' in input ? input.replyTo?.id : undefined,
     )
-    const response = await fetch(url + (channel === 'chat' ? '?documents=1&progress=1' : '?progress=1'), {
-      ...options,
-      signal: channel === 'chat' ? AbortSignal.timeout(130_000) : options.signal,
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input),
-    })
+    const response = await fetch(
+      url + (channel === 'chat' ? '?documents=1&progress=1&reports=1' : '?progress=1&reports=1'),
+      {
+        ...options,
+        signal: channel === 'chat' ? AbortSignal.timeout(130_000) : options.signal,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      },
+    )
     const report = await readReport(response, key, schema)
     const selected = workReference(report, input)
     // A logging failure after dispatch must not invite a duplicate submission.

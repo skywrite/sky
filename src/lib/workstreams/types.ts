@@ -309,7 +309,14 @@ export const WorkstreamSchema = z
 // A sample is visible during a run. It never becomes a draft, a decision or evidence of completion.
 export const AssignmentPreview = z.strictObject({
   summary: z.string().trim().min(1).max(1200),
-  question: z.string().trim().min(1).max(400).optional(),
+  question: z.string().trim().min(1).max(1000).optional(),
+  report: z
+    .string()
+    .trim()
+    .min(1)
+    .max(12000)
+    .optional()
+    .describe('Optional partial results in Markdown, including the product table for linked photos.'),
 })
 export type AssignmentPreview = z.infer<typeof AssignmentPreview>
 

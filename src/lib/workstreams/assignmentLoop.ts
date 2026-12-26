@@ -25,11 +25,25 @@ const ask = z.strictObject({
   summary,
   draft: z.string().trim().max(12000),
   question: z.string().trim().min(1).max(1000),
+  scope: z
+    .enum(['item', 'assignment'])
+    .describe(
+      'Choose item if any authorized work can continue. Choose assignment only if every remaining step requires this answer.',
+    ),
+  reason: z
+    .string()
+    .trim()
+    .min(1)
+    .max(1200)
+    .describe(
+      'For item, give yourself the next independent step and where to resume. For assignment, explain why nothing else can proceed.',
+    ),
   todos,
 })
 
 const guidance = `Decide the next useful action against the original brief and success criteria. Use the tools individually.
-Use save_progress when available to continue working, finish_assignment for a complete private draft or work report, or ask_owner for a necessary decision. Plain text cannot finish.
+Use save_progress for continuing work, finish_assignment for a complete result or ask_owner for a necessary decision.
+Plain text cannot finish. A question about one item leaves the assignment active. Never pause a batch for feedback.
 For long or repeated work use share_progress as soon as you have a representative result, before scaling up.
 Invite one useful correction and continue independent work. A feedback invitation never grants permission.
 Your project persists across turns. Use its to-dos, your Day file, reminders, scripts or other private tools as useful.
@@ -51,7 +65,9 @@ The last mission in history without a result was cut off. Delegate it again and 
 For an investigation define what proves the answer and separate later remediation from the requested work.
 When the evidence already supports the requested answer, submit it. Do not delegate extra work just for detail.
 Never repeat a completed action. Recover prior work from mission history. Investigate a partial or contradictory
-result with a specific new check when authorized. Stop for permissions or external decisions. Never bypass a restriction.
+result with a specific new check when authorized. Stop the affected action at a restriction, never bypass it.
+A terminal limit or failed lookup leaves independent linked-folder reads subject to their own grants.
+Group related public lookups within the available missions. Continue the rest of the work after a lookup fails.
 An independent check runs on submission. Fix rejected drafts or collect missing evidence within scope, then resubmit.
 Revise wording yourself. End when the objective is met. If no safe progress remains, tell the owner exactly what is missing.
 For system packages use only install_packages where available. Respect read-only limits and denials.
@@ -138,11 +154,18 @@ export async function superviseAssignment(
     }),
     ask_owner: tool({
       description:
-        'Pause for a decision or missing authority. Include useful partial work in draft or use an empty string.',
+        'Save a question with useful partial results in draft. Item questions keep Projects working. Only a blocker of the entire assignment can pause it.',
       inputSchema: ask,
       execute: (input) =>
         once(async () => {
-          answer = input
+          const { scope, reason, ...result } = input
+          if (scope === 'item') {
+            if (context.initiativeSource === 'health')
+              return { error: 'Report the investigation or identify what blocks the entire investigation.' }
+            answer = { ...result, progress: { notes: reason } }
+            return { waiting: false, continuing: true }
+          }
+          answer = { ...result, summary: [result.summary, reason].join(' ').slice(0, 1200) }
           return { waiting: true }
         }),
     }),
@@ -183,7 +206,10 @@ export async function superviseAssignment(
       inputSchema: z.strictObject({ request: folderAction }),
       execute: ({ request }, options) =>
         once(async () => {
-          const reason = terminal?.pauseReason()
+          // A failed public lookup can block the terminal. Independent photo reads still
+          // go through the owner's folder grant and broker limits. Keep writes on hold.
+          const reading = ['folders', 'folder.list', 'folder.read'].includes(request.op)
+          const reason = reading ? undefined : terminal?.pauseReason()
           if (reason) return { error: reason }
           return output.remember(options.toolCallId, await requestBroker(request, active))
         }),

@@ -637,16 +637,20 @@ For long assignments, show a representative result early with `share_progress`.
 One sample per turn can include a question for the owner while independent work continues.
 The sample lives on the run so showing it never changes the project revision or makes a draft eligible for approval.
 The next turn sees the latest sample until the owner responds.
-Use `ask_owner` for a decision that actually blocks progress.
-If more work remains, `save_progress` records a summary for Work, notes for the next turn and an optional delay.
+An `ask_owner` question must identify its scope.
+For an item, the agent supplies the next independent step. Projects saves it as progress and shows the question
+and any partial report as a sample. Only a question that blocks the whole assignment puts it on hold.
+A structured response with both progress and a question follows the same rule.
+For other continuing work, `save_progress` records a summary for Work, notes for the next turn and an optional delay.
 Projects can resume on the first eligible scan after that delay (five minutes by default).
-The agent can keep working on independent items while an approval is pending.
-A blocking question pauses the assignment and preserves its notes for the answer.
+Neither kind of progress grants approval for a pending action.
 The agent can update its own supporting to-dos in the same write. Only the assigned outcome goes through verification.
 
 Research is scoped to this assignment. The model cannot choose a filesystem path for the supervisor to open.
 Reference search covers project sources and shared documents. Requested public research can use a read-only
 terminal mission within the VM's network policy. Private files and context stay out of public queries.
+A blocked terminal mission stops further delegation and folder changes.
+Independent folder reads still require the owner's active grant and pass through the broker.
 The terminal is available for owner assignments and verified duties from **About Me** or **Heartbeat**.
 Shared excerpts and notebook items alone cannot launch a terminal job.
 A human revision can authorize further work on an assignment that began as a suggestion.

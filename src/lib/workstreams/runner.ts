@@ -960,6 +960,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
             if (assignment.todos) updateProjectTodos(next, assignment.todos)
             if (assignment.progress) {
               continuing = true
+              if (assignment.preview) run = { ...run, preview: assignment.preview }
               const activity = next.activities.find((a) => a.id === draftActivity)!
               activity.state = 'ready'
               activity.waitingFor = ''

@@ -144,6 +144,11 @@ function Review({
           )}
         </details>
       )}
+      {!openWork && item.preview?.report && (
+        <div className="sky-assignment-text">
+          <DraftText text={item.preview.report} />
+        </div>
+      )}
       {item.draft && (
         <div className="sky-assignment-draft">
           {(!inline || status === 'approved') && (

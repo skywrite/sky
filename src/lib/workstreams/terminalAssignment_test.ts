@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider'
 import { APICallError, simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
+import * as broker from '#lib/agents/broker/client.ts'
 import * as activity from '#lib/agents/software/activity.ts'
 import * as jobs from '#lib/agents/terminal/jobs.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
@@ -33,6 +34,8 @@ const done = {
   outstanding: [],
 }
 const followUp = { objective: 'Run the candidate reader on a copy.' }
+const blocked = { scope: 'assignment', reason: 'All remaining steps require the missing input.' }
+const decision = { ...blocked, summary: 'Inspected.', draft: report, question: 'Which reader is required?' }
 
 async function fixture(check: (store: WorkstreamStore, work: WorkstreamRecord, grant: string) => Promise<void>) {
   const lock = spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run())
@@ -76,6 +79,91 @@ test('A change of coding budget preserves earlier mission evidence', async () =>
       actual: [terminal.pauseReason(), reset.evidence().length, !!reset.pauseReason()],
       expected: [undefined, 5, true],
     })
+  })
+})
+
+test('An item question keeps the project ready for the next scheduled attempt without an owner reply', async () => {
+  await fixture(async (store, work) => {
+    const summary = 'One item checked. Continuing the catalog.'
+    const question = 'Which finish do you prefer?'
+    const draft = 'Desk lamp at example.org. Finish unconfirmed.'
+    const reason = 'Leave the lamp open. Check the next desk.'
+    const folder = 'ed23ff46-8a72-44ed-a921-149c5752fa6e'
+    const read = { op: 'folder.read', folder, path: 'Desk.png', version: 'd'.repeat(32) }
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step('lookup', 'delegate_to_terminal_agent', {
+          objective: 'Check the public listing at example.org read-only.',
+        }),
+        step('one', 'ask_owner', {
+          scope: 'item',
+          reason,
+          summary,
+          draft,
+          question,
+          todos: [{ title: 'Check the next desk', done: false }],
+        }),
+        step('read', 'linked_folders', { request: read }),
+        step('write', 'linked_folders', { request: { op: 'folder.mkdir', folder, path: 'Verified' } }),
+        step('more', 'save_progress', { summary: 'Desk checked.', notes: 'Check the last chair.' }),
+        step('end', 'ask_owner', { ...decision, question, draft }),
+      ],
+    })
+    const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    const calls = spyOn(terminal, 'delegateToTerminalAgent').mockResolvedValue({
+      ...done,
+      outcome: 'blocked',
+      report: 'Website denied the lookup.',
+    })
+    const reads = spyOn(broker, 'requestBroker').mockResolvedValue({ ok: true, message: 'Desk photo.' })
+    const run = (at: string) => runWorkstream({ store, id: work.id, now: at, trigger: 'scheduled' })
+    try {
+      const initial = await run(now)
+      const project = (await store.get(work.id))!
+      assert({
+        given: 'a blocked public lookup and one open preference in a larger batch',
+        should: 'keep the question visible, with no approvable draft or project hold',
+        actual: [
+          initial.status,
+          initial.preview,
+          project.activities[0].state,
+          project.activities[0].waitingFor,
+          project.assignment?.progress?.notes,
+          project.artifacts.length,
+          project.activities[1].title,
+          calls.mock.calls.length,
+        ],
+        expected: ['completed', { summary, question, report: draft }, 'ready', '', reason, 0, 'Check the next desk', 1],
+      })
+      const next = await run('2025-06-01 12:05')
+      const prompt = JSON.stringify(model.doStreamCalls[2].prompt)
+      const end = await run('2025-06-01 12:10')
+      const stopped = (await store.get(work.id))!
+      const later = await run('2025-06-01 12:15')
+      assert({
+        given: 'no reply, then a genuine assignment-wide blocker after the other items were checked',
+        should: 'resume with the partial result, wait only at the end, and avoid a retry loop',
+        actual: [
+          next.status,
+          prompt.includes(question),
+          prompt.includes(reason),
+          prompt.includes(draft),
+          end.status,
+          stopped.activities[0].state,
+          stopped.activities[0].waitingFor,
+          later.status,
+          model.doStreamCalls.length,
+          reads.mock.calls.map(([request]) => request),
+        ],
+        expected: ['completed', true, true, true, 'completed', 'waiting', question, 'nothing', 6, [read]],
+      })
+    } finally {
+      reads.mockRestore()
+      calls.mockRestore()
+      select.mockRestore()
+      guest.mockRestore()
+    }
   })
 })
 
@@ -400,10 +488,7 @@ test('An unattended run continues a mission that was cut off, but not one that f
         })
         const select = spyOn(models, 'aiModel').mockReturnValue({
           model: new MockLanguageModelV4({
-            doStream: [
-              step('a', 'delegate_to_terminal_agent', mission),
-              step('b', 'ask_owner', { summary: 'Inspected.', draft: report, question: 'Is this enough?' }),
-            ],
+            doStream: [step('a', 'delegate_to_terminal_agent', mission), step('b', 'ask_owner', decision)],
           }),
         })
         try {
@@ -558,7 +643,7 @@ async function outage(
       doStream: async () =>
         turns++ % 2 === 0
           ? step('a' + turns, 'delegate_to_terminal_agent', mission)
-          : step('b' + turns, 'ask_owner', { summary: 'Inspected.', draft: report, question: 'Is this enough?' }),
+          : step('b' + turns, 'ask_owner', decision),
     })
     const mocks = [
       spyOn(terminal, 'terminalGuest').mockReturnValue(true),
@@ -762,7 +847,12 @@ test('A restriction prevents another mission and cannot be accepted by an optimi
         step('a', 'delegate_to_terminal_agent', mission),
         step('b', 'finish_assignment', { summary: 'All done.', draft: 'Finished.' }),
         step('c', 'delegate_to_terminal_agent', followUp),
-        step('d', 'ask_owner', { summary: 'Blocked.', draft: '', question: 'Can you supply the missing input?' }),
+        step('d', 'ask_owner', {
+          ...blocked,
+          summary: 'Blocked.',
+          draft: '',
+          question: 'Can you supply the missing input?',
+        }),
       ],
     })
     const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)

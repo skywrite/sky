@@ -4,7 +4,14 @@ import type { draftAssignment, WorkstreamReview } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
 import { progress, projectTodos, type AssignmentAnswer } from './assignmentProgress.ts'
 import type { WorkstreamStore } from './store.ts'
-import { WorkstreamError, type Activity, type SkyGrant, type Workstream, type WorkstreamRun } from './types.ts'
+import {
+  AssignmentPreview,
+  WorkstreamError,
+  type Activity,
+  type SkyGrant,
+  type Workstream,
+  type WorkstreamRun,
+} from './types.ts'
 
 /** Project IDs remain readable. The creation operation identifies a retried handoff from the owner. */
 export const assignmentPrefix = 'agent-assignment:'
@@ -154,7 +161,7 @@ export async function assignmentReview(
   signal: AbortSignal,
   sharedDocuments: SharedSource[] = [],
   checks?: AssignmentChecks,
-): Promise<WorkstreamReview & Pick<AssignmentAnswer, 'progress' | 'todos'>> {
+): Promise<WorkstreamReview & Pick<AssignmentAnswer, 'progress' | 'todos'> & { preview?: AssignmentPreview }> {
   const activity = work.activities.find((a) => a.id === draftActivity)!
   if (previous?.error || previous?.truncated)
     throw new WorkstreamError('Restore the last draft or shorten it before requesting changes.')
@@ -186,14 +193,23 @@ export async function assignmentReview(
         signal,
         checks,
       )
-  const { draft, question, summary } = result
-  if (result.progress && (draft || question || isHealthInvestigation(work)))
-    throw new WorkstreamError('Progress must be saved separately from a draft, decision or health investigation.')
+  const { summary } = result
+  if (result.progress && isHealthInvestigation(work))
+    throw new WorkstreamError('Health investigations cannot save assignment progress.')
+  // A question with a next step is a checkpoint. Its partial report can never enter the
+  // approval path, and its question cannot set waitingFor or prevent a scheduled run.
+  const preview =
+    result.progress && (result.draft || result.question)
+      ? AssignmentPreview.parse({ summary, question: result.question || undefined, report: result.draft || undefined })
+      : undefined
+  const draft = preview ? '' : result.draft
+  const question = preview ? '' : result.question
   if (!draft && !question && !result.progress)
     throw new WorkstreamError(
       'The agent stopped without saving progress, a draft or a question. Retry this assignment.',
     )
   return {
+    preview,
     progress: result.progress && progress.parse(result.progress),
     todos: result.todos,
     summary,

@@ -118,7 +118,7 @@ export function guestAssignments(projects: Projects) {
             work.intent,
             task.notes,
             lastOwnerAction(work),
-            preview?.question ? preview : undefined,
+            preview?.question || preview?.report ? preview : undefined,
           ]),
         )
       : undefined
@@ -255,7 +255,7 @@ export function guestAssignments(projects: Projects) {
       ...(input.action === 'revise' && current.status === 'waiting' && { inReplyTo: current.summary }),
       ...(input.action === 'steer' && {
         inReplyTo: current.preview
-          ? [current.preview.summary, current.preview.question].filter(Boolean).join('\n\n')
+          ? [current.preview.summary, current.preview.report, current.preview.question].filter(Boolean).join('\n\n')
           : current.summary,
       }),
       activityId: draftActivity,

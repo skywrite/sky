@@ -63,7 +63,10 @@ Choose one intent.
   sessions, or requests work covered by
   an explicitly available delegation capability below.
   Acknowledge the commitment. Projects will carry the work forward and ask for decisions as needed.
-  Give it a short descriptive title. Use due only for an explicit deadline, in YYYY-MM-DD relative to today.
+  Give it a short descriptive title covering the delegated outcome. When the owner assigned a full batch,
+  an early sample is a progress update. Do not reduce the assignment to the first sample or expand a limited trial.
+  Preserve earlier owner instructions about scope, continuing while waiting, review and approvals in sources.
+  Use due only for an explicit deadline, in YYYY-MM-DD relative to today.
   The latest message becomes the brief verbatim. If it relies on earlier facts or instructions, put just the
   numbers of those earlier owner messages in sources. A draft can also use documents explicitly shared with this agent.
 - revise when the owner answers the selected work's outstanding question, gives the go-ahead for that proposal
