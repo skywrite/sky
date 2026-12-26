@@ -40,7 +40,7 @@ const Summary = z.strictObject({
   ...review,
   title: z.string().max(200),
   due: WorkstreamSchema.shape.due,
-  status: z.enum(['queued', 'working', 'waiting', 'review', 'approved', 'canceled', 'paused', 'failed']),
+  status: z.enum(['queued', 'working', 'waiting', 'review', 'completed', 'approved', 'canceled', 'paused', 'failed']),
   summary: z.string().max(2400),
   resumeAt: z
     .string()

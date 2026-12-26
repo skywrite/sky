@@ -5,7 +5,14 @@ import { ActivitySchema, type Workstream } from './types.ts'
 
 export const progress = z.strictObject({
   notes: z.string().trim().min(1).max(12000),
-  resumeInMinutes: z.number().int().min(5).max(10080).optional(),
+  resumeInMinutes: z.number().int().min(0).max(10080).optional(),
+  waitForAction: z
+    .string()
+    .trim()
+    .min(1)
+    .max(160)
+    .optional()
+    .describe('Only when no independent step remains, give the pending broker reference to recheck before resuming.'),
 })
 
 const title = z

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import * as config from '#config'
 import { receivedIndex } from '#lib/agents/collectionSources.ts'
+import { delegatedWork, verifiedCompletion } from '#lib/agents/types.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { guestAssignments } from '#service/handler/agents/assignments.ts'
 import { createWorkstreamsHost } from '#service/handler/workstreams/createWorkstreamsHost.ts'
@@ -804,6 +805,49 @@ test('an owner handoff immediately wakes the same supervised queue without waiti
   } finally {
     draft.mockRestore()
     verify.mockRestore()
+    await f.close()
+  }
+})
+
+test('Projects drains ready work fairly without a timer, honors a daily budget and resumes after reset', async () => {
+  const f = await fixture()
+  try {
+    await f.put(
+      path.join(f.book, 'me/about.md'),
+      [profile, '### Approvals', delegatedWork, verifiedCompletion].join('\n\n'),
+    )
+    await f.put(
+      f.settings,
+      JSON.stringify({ agent: { name: 'Atlas', role: 'Writer', work: { minutes: 15, missions: 2, runsPerDay: 2 } } }),
+    )
+    const id = await f.assign(second)
+    await f.assign(first)
+    let items = 0
+    f.execution.draft = async (input) => {
+      f.calls.push(String(input.title))
+      if (input.title === second && ++items < 3)
+        return {
+          draft: '',
+          question: '',
+          summary: 'Completed item ' + items,
+          progress: { notes: 'Continue with item ' + (items + 1) },
+        }
+      return { draft: 'Ready for review.', question: '', summary: 'Prepared.' }
+    }
+    await f.scan()
+    const grant = await f.store.getGrant(id)
+    const held = await f.store.get(id)
+    await f.scan()
+    const beforeReset = f.calls.slice()
+    f.changeDay('2026-01-13')
+    await f.scan()
+    assert({
+      given: 'two ready assignments, one with more items than the daily budget',
+      should: 'give both a turn, continue immediately, hold only until reset and resume without an owner retry',
+      actual: [grant.maxRunsPerDay, held?.assignment?.progress?.notes, beforeReset, f.calls],
+      expected: [2, 'Continue with item 3', [second, first, second], [second, first, second, second]],
+    })
+  } finally {
     await f.close()
   }
 })

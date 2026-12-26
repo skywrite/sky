@@ -44,6 +44,7 @@ export function guestAssignments(projects: Projects) {
         )
       : ''
     const approved = work.assignment?.approvedDigest
+    const completed = work.assignment?.completedDigest
     const revision = hash(JSON.stringify([work.revision, draftId, draft]))
     const runs = running && task.state === 'ready' ? await store.runs(work) : []
     const activeRun = runs.find((run) => run.status === 'running')
@@ -63,6 +64,11 @@ export function guestAssignments(projects: Projects) {
     } else if (approved && approved === hash(draft) && work.state === 'completed') {
       status = 'approved'
       summary = 'Approved by the owner. Nothing was published.'
+    } else if (completed && completed === hash(draft) && work.state === 'completed') {
+      status = 'completed'
+    } else if (completed && draft) {
+      status = 'review'
+      summary = 'This result changed after verification. Review the new wording.'
     } else if (approved && draft) {
       status = 'review'
       summary = 'This draft changed after approval. Review the new wording.'
@@ -85,6 +91,9 @@ export function guestAssignments(projects: Projects) {
     } else if (previous?.phase === 'awaiting_recovery') {
       status = 'queued'
       summary = previous.summary
+    } else if (work.assignment?.autonomous && work.sky.error?.includes('today’s effort limit')) {
+      status = 'queued'
+      summary = work.sky.error
     } else if (work.sky.error) {
       status = 'failed'
       summary = work.sky.error.includes('Terminal work stopped')
@@ -186,15 +195,18 @@ export function guestAssignments(projects: Projects) {
       return { id: work.id, wake: false }
     const current = await describe(work, (await projects.automation())?.status === 'active')
     const expected = input.action === 'steer' ? current.steeringRevision : current.revision
-    if (input.revision !== expected || ['approved', 'canceled'].includes(current.status)) throw new AgentError(changed)
+    if (input.revision !== expected || ['completed', 'approved', 'canceled'].includes(current.status))
+      throw new AgentError(changed)
     const task = work.activities.find((a) => a.id === draftActivity)!
     const assignment = work.assignment!
     const at = now()
     let summary: string
     let wake = false
+    if (assignment.progress) delete assignment.progress.waitForAction
     switch (input.action) {
       case 'approve':
         if (current.status !== 'review' || !current.draft) throw new AgentError(changed)
+        delete assignment.completedDigest
         assignment.approvedDigest = hash(current.draft)
         task.state = 'done'
         task.waitingFor = ''
@@ -231,6 +243,7 @@ export function guestAssignments(projects: Projects) {
           summary = 'Requested another attempt.'
         }
         if (assignment.progress) assignment.progress.resumeAt = at
+        delete assignment.completedDigest
         delete assignment.approvedDigest
         delete task.actionVerification
         delete work.sky.error
@@ -276,13 +289,21 @@ export function guestAssignments(projects: Projects) {
     profile: () => agentProfile(store),
     report,
     async autonomousWork() {
-      const open = (await store.report()).items
-        .filter((work) => isAssignment(work) && work.assignment?.initiativeSource && work.state === 'active')
+      const recent = (await store.report()).items
+        .filter(
+          (work) =>
+            isAssignment(work) &&
+            work.assignment?.initiativeSource &&
+            (work.state === 'active' || work.assignment.completedDigest),
+        )
+        .sort(
+          (a, b) => Number(b.state === 'active') - Number(a.state === 'active') || b.updated.localeCompare(a.updated),
+        )
         .slice(0, 5)
-      if (!open.length) return
+      if (!recent.length) return
       const running = (await projects.automation())?.status === 'active'
       return Promise.all(
-        open.map(async (work) => {
+        recent.map(async (work) => {
           const { title, status, summary } = await describe(work, running)
           return { title, status, summary }
         }),

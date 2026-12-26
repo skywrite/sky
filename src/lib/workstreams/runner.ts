@@ -42,6 +42,7 @@ import {
   repairBaseline,
   repairIncident,
 } from './assignment.ts'
+import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
 import { resumeHold, updateProjectTodos } from './assignmentProgress.ts'
 import { applyDecisionEvaluation, evaluateDecision } from './decisionPolicy.ts'
@@ -703,6 +704,29 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       )
         return nothing(id, now, trigger, 'No new selected context or scheduled review is due.')
 
+      // Only an owner request, a verified duty, or a later human revision can commission a mission.
+      const guest = assigned && terminalGuest()
+      const autonomous = !!workstream.assignment?.autonomous && grant.mode === 'drive'
+      const limits = guest ? assignmentLimits(autonomous, store.agentConfigFile) : undefined
+      const delegated =
+        guest &&
+        !!grant.actionPolicies[draftActivity] &&
+        (preferred === undefined ||
+          preferred === 'profile' ||
+          preferred === 'heartbeat' ||
+          workstream.history.some((entry) => entry.actor === 'human' && entry.kind === 'revise'))
+      const actions =
+        autonomous && delegated && preferred !== 'health' ? assignmentActions(store, workstream) : undefined
+      const waitingOn = workstream.assignment?.progress?.waitForAction
+      if (
+        waitingOn &&
+        actions &&
+        trigger !== 'manual' &&
+        !evidence?.changed.length &&
+        (await actions.stillWaiting(waitingOn, AbortSignal.timeout(15000)))
+      )
+        return nothing(id, now, trigger, 'Waiting for the broker to confirm the pending action.')
+
       let run: WorkstreamRun = {
         id: randomUUID(),
         workstreamId: id,
@@ -724,18 +748,8 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         }),
       }
       await store.putRun(run)
-      // Heartbeat verifies standing duties against the role and charter before handoff.
-      // Shared material can inform a mission, but cannot itself commission one.
-      const guest = assigned && terminalGuest()
-      const limits = guest ? assignmentLimits() : undefined
       const terminal =
-        guest &&
-        grant.actionPolicies[draftActivity] &&
-        (preferred === undefined ||
-          preferred === 'profile' ||
-          preferred === 'heartbeat' ||
-          isHealthInvestigation(workstream) ||
-          workstream.history.some((entry) => entry.actor === 'human' && entry.kind === 'revise'))
+        delegated || (guest && grant.actionPolicies[draftActivity] && isHealthInvestigation(workstream))
           ? assignmentTerminal(
               store,
               workstream,
@@ -762,6 +776,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               },
               cutOff(previous) || previous?.status === 'completed',
               limits?.missions,
+              autonomous,
             )
           : undefined
       const signal = AbortSignal.timeout(limits ? limits.minutes * 60_000 : 75_000)
@@ -775,9 +790,14 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               now,
               signal,
               terminal,
+              steps: autonomous ? limits?.steps : undefined,
+              actions,
               preview: lastPreview(workstream, runs),
               checkCurrent: async () => {
-                if ((await store.get(id))?.revision !== workstream.revision)
+                if (
+                  (await store.get(id))?.revision !== workstream.revision ||
+                  (await store.getGrant(id)).revision !== grant.revision
+                )
                   throw new WorkstreamError('The assignment changed before the next step.', 409)
               },
               share: async (preview) => {
@@ -817,6 +837,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         let summary = ''
         let communication: WorkstreamReview['communication'] = null
         let actionVerification: ActionVerification | undefined
+        let finishVerified = false
         let actionNeedsRevision = false
         let checkingPartial = false
         let continuing = false
@@ -968,7 +989,11 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               next.assignment.progress = {
                 summary: assignment.summary,
                 notes: assignment.progress.notes,
-                resumeAt: later(now, assignment.progress.resumeInMinutes ?? 5),
+                ...(assignment.progress.waitForAction &&
+                  actions?.pending(assignment.progress.waitForAction) && {
+                    waitForAction: assignment.progress.waitForAction,
+                  }),
+                resumeAt: later(now, Math.max(autonomous ? 0 : 5, assignment.progress.resumeInMinutes ?? 0)),
               }
             } else if (!assignment.waitingFor) delete next.assignment.progress
           }
@@ -1090,6 +1115,12 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               if (assigned) {
                 if (!checks) throw new WorkstreamError('The assignment has no active review policy.')
                 actionVerification = await checks.verify(content)
+                finishVerified =
+                  autonomous &&
+                  !!workstream.assignment?.autoComplete &&
+                  !workstream.assignment.awaitingGoAhead &&
+                  actionVerification.outcome === 'accepted' &&
+                  actionVerification.requiresOwnerReview === false
               } else {
                 const evidence = sources.map((source) => reportingSource(source, workstream))
                 let assessment: ActionAssessment
@@ -1139,11 +1170,13 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                   'The prepared deliverable does not yet meet the agreed success criteria.'
               summary +=
                 actionVerification.outcome === 'accepted'
-                  ? assigned
-                    ? incident
-                      ? '\nRecovery verified. The private repair report is ready.'
-                      : '\nDraft checked and ready for owner review.'
-                    : `\nCompleted the agreed deliverable: ${activity.title}.`
+                  ? finishVerified
+                    ? '\nCompleted and independently verified.'
+                    : assigned
+                      ? incident
+                        ? '\nRecovery verified. The private repair report is ready.'
+                        : '\nDraft checked and ready for owner review.'
+                      : `\nCompleted the agreed deliverable: ${activity.title}.`
                   : actionNeedsRevision
                     ? `\nSky will revise the deliverable against the agreed success criteria: ${activity.title}.`
                     : `\nThe deliverable needs review: ${actionVerification.reasons.join(' ')}`
@@ -1235,7 +1268,12 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         if (prepared?.activityId) {
           // A failed quality check can be revised with the same inputs. Evidence failures need new context.
           const reviseNow = actionNeedsRevision
-          const completion = !assigned && actionVerification?.outcome === 'accepted' ? actionVerification : undefined
+          const completion =
+            (!assigned || finishVerified) && actionVerification?.outcome === 'accepted' ? actionVerification : undefined
+          if (finishVerified && next.assignment && content !== undefined) {
+            next.assignment.completedDigest = hash(content)
+            next.state = 'completed'
+          }
           const waitingFor =
             assigned && next.sky.waitingFor
               ? String(next.sky.waitingFor)

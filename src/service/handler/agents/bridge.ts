@@ -127,7 +127,7 @@ async function exchange<T extends AssignmentReport>(
   let finish: ((reported: boolean, selected?: string) => Promise<void>) | undefined
   try {
     const get = (suffix: string) => fetch(url + suffix, options).then((response) => readReport(response, key, schema))
-    if (!input) return await get(query)
+    if (!input) return await get(query + '&completion=1')
     // Verify the protocol and recipient before handing any owner text to a running guest.
     const attached = channel === 'chat' && 'document' in input && input.document
     const recipient = await get(attached ? '?check=1&documents=1' : '?check=1')
@@ -142,7 +142,7 @@ async function exchange<T extends AssignmentReport>(
       'id' in input ? input.id : 'replyTo' in input ? input.replyTo?.id : undefined,
     )
     const response = await fetch(
-      url + (channel === 'chat' ? '?documents=1&progress=1&reports=1' : '?progress=1&reports=1'),
+      url + (channel === 'chat' ? '?documents=1&' : '?') + 'progress=1&reports=1&completion=1',
       {
         ...options,
         signal: channel === 'chat' ? AbortSignal.timeout(130_000) : options.signal,

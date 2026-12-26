@@ -82,6 +82,7 @@
 .sky-assignment-state:is([data-state='failed'], [data-state='waiting']) {
   color: var(--mantine-color-orange-7);
 }
+.sky-assignment-state[data-state='completed'],
 .sky-assignment-state[data-state='approved'] {
   color: var(--mantine-color-teal-7);
 }

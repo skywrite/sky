@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { z } from 'zod'
-import { plans, workLimits } from '#lib/agents/resources.ts'
+import { plans } from '#lib/agents/resources.ts'
 import { closeJob } from '#lib/agents/terminal/jobs.ts'
 import {
   delegateToTerminalAgent,
@@ -16,15 +16,13 @@ const attempt = z.number().int().nonnegative()
 const receipt = z.strictObject({
   key: z.string(),
   legacyReport: z.boolean().optional(),
-  missions: z
-    .array(
-      z.strictObject({
-        mission: terminalMission,
-        attempt,
-        result: terminalResult.optional(),
-      }),
-    )
-    .max(workLimits.shape.missions.maxValue!),
+  missions: z.array(
+    z.strictObject({
+      mission: terminalMission,
+      attempt,
+      result: terminalResult.optional(),
+    }),
+  ),
   revision: z.object({ draft: z.string().max(12000), feedback: z.string().max(4000) }).optional(),
 })
 type Receipt = z.infer<typeof receipt>
@@ -40,7 +38,8 @@ const normalize = (text: string) =>
 
 export type AssignmentTerminal = ReturnType<typeof assignmentTerminal>
 
-/** The project run lock serializes this journal. Only a new owner brief resets the budget.
+/** The project run lock serializes this journal. New attempts renew the mission budget for autonomous work,
+ * but only a new brief resets the record of what happened.
  * Write the pending mission before starting it. Generation retries recover its result, never its effects.
  * A mission without a result waits for the owner's Retry unless the last attempt was cut off and can resume. */
 export function assignmentTerminal(
@@ -50,12 +49,14 @@ export function assignmentTerminal(
   run: TerminalHarness = delegateToTerminalAgent,
   resume = false,
   missionLimit = plans.Standard.work.missions,
+  autonomous = false,
 ) {
   const { requestHash, retries } = work.assignment!
   const revision = work.history.findLast((entry) => entry.kind === 'revise' && entry.actor === 'human')?.id
   const key = hash(JSON.stringify([work.id, requestHash, revision]))
   const file = join(store.stateDir, work.id + '.terminal.json')
   const data: Receipt = { key, missions: [] }
+  let start = 0
   let loaded = false
   let busy = false
   const save = () => atomicWrite(file, JSON.stringify(data), { sync: true })
@@ -91,6 +92,10 @@ export function assignmentTerminal(
           if (parsed.key === key) Object.assign(data, parsed)
         }
       }
+      if (autonomous) {
+        const last = data.missions.at(-1)
+        start = last && !last.result ? data.missions.length - 1 : data.missions.length
+      }
       loaded = true
     }
     const last = data.missions.at(-1)
@@ -98,11 +103,14 @@ export function assignmentTerminal(
     return data
   }
 
+  const remaining = () => Math.max(0, missionLimit - (data.missions.length - start))
   function pauseReason() {
     if (data.legacyReport)
       return 'The previous terminal version recorded no objective. Review its results with the owner before new work.'
     const latest = data.missions.at(-1)?.result
     if (!latest) return
+    // Repeated objectives reuse their result, including denials. A different objective still has its own checks.
+    if (autonomous) return remaining() ? undefined : 'This attempt used its terminal budget. Save progress to continue.'
     if (latest.outcome === 'blocked') return 'Respect the restriction reported by the terminal agent.'
     const prior = data.missions.at(-2)?.result
     if (prior && latest.outcome !== 'completed' && JSON.stringify(prior) === JSON.stringify(latest))
@@ -112,7 +120,13 @@ export function assignmentTerminal(
 
   return {
     missionLimit,
+    autonomous,
+    remaining,
     recover,
+    history() {
+      if (!autonomous) return data
+      return { ...data, missions: data.missions.slice(-8), earlierMissions: Math.max(0, data.missions.length - 8) }
+    },
     pauseReason,
     async remember(draft: string, feedback: string) {
       await recover()
@@ -120,8 +134,11 @@ export function assignmentTerminal(
       data.revision = { draft, feedback: feedback.slice(0, 4000) }
       await save()
     },
-    evidence() {
-      return data.missions.flatMap(({ result }, i) => {
+    evidence(all = false) {
+      // Keep the supervisor context and required citations bounded. Older reports remain addressable by stable ID.
+      const offset = autonomous && !all ? Math.max(0, data.missions.length - 8) : 0
+      return data.missions.slice(offset).flatMap(({ result }, index) => {
+        const i = offset + index
         if (!result) return []
         const content = [
           result.report,
@@ -157,6 +174,8 @@ export function assignmentTerminal(
         if (existing?.result) return existing.result
         const reason = pauseReason()
         if (reason) throw new WorkstreamError(reason)
+        if (autonomous && last && !last.result && normalize(last.mission.objective) !== normalize(mission.objective))
+          throw new WorkstreamError('Resume the unfinished terminal mission before starting a different one.')
         if (last && !last.result) missions.pop() // cut off, or retried by the owner
         const job = key + '-' + missions.length // the same place in the journal, so this continues its work
         const entry: Receipt['missions'][number] = { mission: terminalMission.parse(mission), attempt: retries }

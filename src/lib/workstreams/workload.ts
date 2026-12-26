@@ -211,6 +211,7 @@ async function drain(options: Options) {
   let saved = await readOptional(file)
   let previous: State = saved ? checkpoint.parse(JSON.parse(saved)) : { context: {}, order: [], entries: {} }
   const attempted = new Set<string>()
+  const turns = new Map<string, number>()
   const seen = new Set<string>()
   const finished = new Set<string>()
   const active = async () => {
@@ -277,10 +278,14 @@ async function drain(options: Options) {
       previous = state
     }
     await save()
-    const next = ready.find((item) => !attempted.has(item.input))
+    // Ready checkpoints can continue immediately. Give each other ready project a turn first.
+    const next = ready
+      .filter((item) => !attempted.has(item.input))
+      .sort((a, b) => (turns.get(a.work.id) ?? 0) - (turns.get(b.work.id) ?? 0))[0]
     if (!next || (options.limit !== undefined && attempted.size >= options.limit)) break
     const { work, input, grant, evidence, candidate, reason } = next
     attempted.add(input)
+    turns.set(work.id, (turns.get(work.id) ?? 0) + 1)
     try {
       const run = await options.run(work.id, {
         revision: work.revision,

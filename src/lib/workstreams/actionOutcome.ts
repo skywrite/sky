@@ -14,6 +14,7 @@ export const ActionAssessmentSchema = z.object({
   sourceEvidence: z.array(z.object({ sourceId: z.string(), quote: z.string().trim().min(1).max(2000) })).max(20),
   missingInputs: z.array(z.string().min(1).max(1000)).max(10),
   requiresExternalResult: z.boolean(),
+  requiresOwnerReview: z.boolean().optional(),
 })
 
 export const ActionVerificationSchema = ActionAssessmentSchema.extend({

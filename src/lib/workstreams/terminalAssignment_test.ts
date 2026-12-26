@@ -8,6 +8,7 @@ import * as broker from '#lib/agents/broker/client.ts'
 import * as activity from '#lib/agents/software/activity.ts'
 import * as jobs from '#lib/agents/terminal/jobs.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
+import { delegatedWork, finalReview, verifiedCompletion } from '#lib/agents/types.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { guestAssignments } from '#service/handler/agents/assignments.ts'
 import * as models from '#shared/ai/models.ts'
@@ -15,6 +16,7 @@ import * as shared from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { now, withAssignment } from '../../test/assignmentTrial.ts'
+import { assignmentActions } from './assignmentActions.ts'
 import { runWorkstream } from './runner.ts'
 import type { WorkstreamStore } from './store.ts'
 import { assignmentTerminal } from './terminalAssignment.ts'
@@ -937,4 +939,271 @@ test('Repeated partial missions stop even when the requested objectives keep cha
       expected: [2, true],
     })
   })
+})
+
+const autonomousProfile = ['Review the catalog.', '### Approvals', delegatedWork, verifiedCompletion].join('\n\n')
+const workDetails = (store: WorkstreamStore, id: string) =>
+  guestAssignments({
+    store,
+    now: () => now,
+    planDay: async (key) => (await store.get(key))!,
+    automation: async () => ({ name: 'projects', status: 'active' }),
+    run: async () => {
+      throw new Error('Unexpected run')
+    },
+    setup: async () => {},
+  }).details(id)
+
+test('Verified completion is distinct from owner approval and binds the exact artifact', async () => {
+  for (const [profile, requiresOwnerReview, status] of [
+    [autonomousProfile, false, 'completed'],
+    [autonomousProfile, true, 'review'],
+    [autonomousProfile, undefined, 'review'],
+    [autonomousProfile.replace(verifiedCompletion, finalReview), false, 'review'],
+  ] as const) {
+    await withAssignment(
+      'Check compatibility.',
+      async (store, id) => {
+        const run = await runWorkstream({
+          store,
+          id,
+          now,
+          trigger: 'scheduled',
+          draft: async () => ({ draft: report, summary: 'Checked compatibility.', question: '' }),
+          verifyAction: async () => ({
+            satisfied: true,
+            rationale: 'Found the heading.',
+            artifactEvidence: [report],
+            sourceEvidence: [],
+            requiresExternalResult: false,
+            missingInputs: [],
+            requiresOwnerReview,
+          }),
+        })
+        const project = (await store.get(id))!
+        const details = await workDetails(store, id)
+        assert({
+          given: 'a verified result with final review determined by the brief and the independent checker',
+          should: 'complete only with explicit policy and verification, without inventing an owner approval',
+          actual: [run.status, project.sky.mode, project.state, details?.status, project.assignment?.approvedDigest],
+          expected: ['completed', 'drive', status === 'completed' ? 'completed' : 'active', status, undefined],
+        })
+        if (status === 'completed') {
+          const file = await store.resolveFile(project.artifacts[0].path)
+          await writeFile(file, (await readFile(file, 'utf8')).replace(report, 'Changed after verification.'))
+          assert({
+            given: 'a changed result',
+            should: 'require review again',
+            actual: (await workDetails(store, id))?.status,
+            expected: 'review',
+          })
+        }
+      },
+      undefined,
+      profile,
+    )
+  }
+})
+
+test('A denied lookup and an order awaiting approval leave the next item runnable', async () => {
+  const listing = {
+    action: 'buy',
+    product: 'Desk lamp',
+    url: 'https://example.org/desk-lamp',
+    seller: 'Example',
+    itemCents: 2400,
+  }
+  const orderRef = 'order-atlas'
+  const read = { op: 'folder.mkdir', folder: 'ed23ff46-8a72-44ed-a921-149c5752fa6e', path: 'Checked' }
+  const model = new MockLanguageModelV4({
+    doStream: [
+      step('a', 'delegate_to_terminal_agent', { objective: 'Verify a lamp listing.' }),
+      step('b', 'delegate_to_terminal_agent', { objective: 'Verify an independent lamp listing.' }),
+      step('c', 'buy_item', { action: 'limits' }),
+      step('d', 'buy_item', listing),
+      step('e', 'linked_folders', { request: read }),
+      step('f', 'finish_assignment', { draft: report, summary: 'Premature completion.' }),
+      step('g', 'save_progress', {
+        summary: 'Lamp proposed. Checking another item.',
+        notes: 'Check the second item and the order status.',
+      }),
+      step('h', 'buy_item', { ...listing, requestId: 'different-key' }),
+      step('i', 'save_progress', {
+        summary: 'All items checked. Awaiting the order.',
+        notes: 'Verify the order.',
+        waitForAction: orderRef,
+      }),
+      step('j', 'finish_assignment', { draft: report, summary: 'Checked the catalog.' }),
+    ],
+  })
+  const lock = spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run())
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+  const delegate = spyOn(terminal, 'delegateToTerminalAgent')
+    .mockResolvedValueOnce({ ...done, outcome: 'blocked', report: 'Unavailable.' })
+    .mockResolvedValue(done)
+  let confirmed = false
+  const requests = spyOn(broker, 'requestBroker').mockImplementation(async (request) => {
+    const { op } = request as { op: string }
+    if (op === 'purchasing.capabilities') return { ok: true, message: 'Available.', capabilities: { canAutoBuy: true } }
+    if (op === 'purchasing.propose')
+      return { ok: true, state: 'proposed', reference: orderRef, message: 'Awaiting review.' }
+    if (op === 'purchasing.status')
+      return {
+        ok: true,
+        state: confirmed ? 'confirmed' : 'proposed',
+        reference: orderRef,
+        message: confirmed ? 'Order confirmed.' : 'Waiting.',
+      }
+    if (op === 'folder.mkdir') return { ok: true, message: 'Created.' }
+    throw new Error('Unexpected action ' + op)
+  })
+  try {
+    await withAssignment(
+      'Review all items. Request approval before buying a lamp.',
+      async (store, id) => {
+        const run = () =>
+          runWorkstream({
+            store,
+            id,
+            now,
+            trigger: 'scheduled',
+            verifyAction: async () => ({
+              satisfied: true,
+              rationale: 'Checked the results.',
+              artifactEvidence: [report],
+              sourceEvidence: [
+                { sourceId: 'terminal-1', quote: 'Unavailable.' },
+                { sourceId: 'terminal-2', quote: report },
+                { sourceId: 'action-history', quote: orderRef },
+              ],
+              requiresExternalResult: false,
+              requiresOwnerReview: false,
+              missingInputs: [],
+            }),
+          })
+        const first = await run()
+        const checkpoint = (await store.get(id))!
+        const second = await run()
+        const waiting = await run()
+        const attempts = (await store.runs((await store.get(id))!)).length
+        confirmed = true
+        await run()
+        const final = (await store.get(id))!
+        assert({
+          given:
+            'a blocked site, a second lookup, an optimistic verifier, an order pending review and a retried purchase',
+          should:
+            'request review once, continue the folder work and resume immediately, then verify confirmation separately',
+          actual: [
+            first.status,
+            checkpoint.state,
+            checkpoint.artifacts.length,
+            checkpoint.assignment?.progress?.summary,
+            second.status,
+            waiting.status,
+            attempts,
+            final.state,
+            delegate.mock.calls.length,
+            requests.mock.calls.map(([op]) => (op as { op: string }).op),
+          ],
+          expected: [
+            'completed',
+            'active',
+            0,
+            'Lamp proposed. Checking another item.',
+            'completed',
+            'nothing',
+            2,
+            'completed',
+            2,
+            ['purchasing.capabilities', 'purchasing.propose', 'folder.mkdir', 'purchasing.status', 'purchasing.status'],
+          ],
+        })
+      },
+      undefined,
+      autonomousProfile,
+    )
+  } finally {
+    requests.mockRestore()
+    delegate.mockRestore()
+    select.mockRestore()
+    guest.mockRestore()
+    lock.mockRestore()
+  }
+})
+
+test('Autonomous missions renew at attempt boundaries without replaying denied or completed objectives', async () => {
+  await withAssignment(
+    'Verify catalog.',
+    async (store, id) => {
+      const work = (await store.get(id))!
+      const grant = await store.getGrant(id)
+      const calls: string[] = []
+      const start = () =>
+        assignmentTerminal(
+          store,
+          work,
+          grant.revision,
+          async (input) => {
+            calls.push(input.objective)
+            return { ...done, outcome: input.objective === mission.objective ? 'blocked' : 'completed' }
+          },
+          false,
+          1,
+          true,
+        )
+      const signal = AbortSignal.timeout(5000)
+      const first = start()
+      await first.delegate(mission, signal)
+      const exhausted = first.remaining()
+      const second = start()
+      const previous = await second.delegate(mission, signal)
+      const before = second.remaining()
+      await second.delegate(followUp, signal)
+      assert({
+        given: 'a one-mission budget and a recorded refusal',
+        should: 'continue other work while preserving the refusal',
+        actual: [exhausted, before, previous.outcome, calls, second.evidence().map((e) => e.id)],
+        expected: [0, 1, 'blocked', [mission.objective, followUp.objective], ['terminal-1', 'terminal-2']],
+      })
+    },
+    undefined,
+    autonomousProfile,
+  )
+})
+
+test('An interrupted external effect is never replayed on restart', async () => {
+  await withAssignment(
+    'Notify the delegated account.',
+    async (store, id) => {
+      const work = (await store.get(id))!
+      let attempts = 0
+      const session = () =>
+        assignmentActions(store, work, async () => {
+          attempts++
+          throw new Error('Lost acknowledgement')
+        })
+      const send = {
+        op: 'send' as const,
+        account: 'ed23ff46-8a72-44ed-a921-149c5752fa6e',
+        target: 'C0123456',
+        text: 'Message body',
+      }
+      const signal = AbortSignal.timeout(5000)
+      await session()
+        .request(send, signal)
+        .catch(() => {})
+      const retry = await session().request({ ...send, requireReview: true }, signal)
+      const saved = await readFile(join(store.stateDir, id + '.actions.json'), 'utf8')
+      assert({
+        given: 'a lost acknowledgement after dispatch',
+        should: 'preserve the reservation without storing the message body',
+        actual: [attempts, retry.ok, retry.state, saved.includes(send.text)],
+        expected: [1, false, 'unconfirmed', false],
+      })
+    },
+    undefined,
+    autonomousProfile,
+  )
 })

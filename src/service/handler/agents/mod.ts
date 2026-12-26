@@ -44,6 +44,14 @@ import { builderSessions } from './sessions.ts'
 
 // Older owner installations validate a strict protocol. Only include live feedback controls when requested.
 function compatibleProgress(report: AssignmentReport, query: Record<string, string>) {
+  // A legacy owner has no read-only completed state other than approved or paused.
+  if (query.completion !== '1') {
+    for (const item of [...report.items, report.selected]) {
+      if (item?.status !== 'completed') continue
+      item.status = 'paused'
+      item.summary = 'Completed and verified. Update Sky to see the completed status.'
+    }
+  }
   if (query.progress === '1') {
     const preview = report.selected?.preview
     if (preview && query.reports !== '1') {

@@ -2,10 +2,17 @@ import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
 import { folderDescription, requestBroker } from '#lib/agents/broker/client.ts'
 import { brokerOutput } from '#lib/agents/broker/output.ts'
+import { accountAction } from '#lib/agents/broker/protocol.ts'
 import { folderAction } from '#lib/agents/folders/protocol.ts'
 import { installDescription } from '#lib/agents/software/client.ts'
 import { installRequest } from '#lib/agents/software/policy.ts'
-import { installPackages, terminalGuest, terminalDescription, terminalMission } from '#lib/agents/terminal/mod.ts'
+import {
+  buyItemSchema,
+  installPackages,
+  terminalGuest,
+  terminalDescription,
+  terminalMission,
+} from '#lib/agents/terminal/mod.ts'
 import { aiModel } from '#shared/ai/models.ts'
 import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
 import type { WorkstreamAIContext } from './ai.ts'
@@ -63,6 +70,7 @@ With terminal access you can diagnose and repair your own environment, including
 installing user tools and managing your own processes. Preserve other work. Require concrete verification.
 Include changed files, commands, results, outstanding checks and recovery instructions in the report.
 Each mission starts fresh. Include just the needed prior facts, scope, safety constraints and expected checks.
+The most recent missions are in history. Read older reports via read_artifact with terminal-1 through terminal-{earlierMissions}.
 The last mission in history without a result was cut off. Delegate it again and the terminal agent continues where it stopped.
 For an investigation define what proves the answer and separate later remediation from the requested work.
 When the evidence already supports the requested answer, submit it. Do not delegate extra work just for detail.
@@ -73,7 +81,14 @@ Group related public lookups within the available missions. Continue the rest of
 An independent check runs on submission. Fix rejected drafts or collect missing evidence within scope, then resubmit.
 Revise wording yourself. End when the objective is met. If no safe progress remains, tell the owner exactly what is missing.
 For system packages use only install_packages where available. Respect read-only limits and denials.
-Leave official updates and migrations to the updater. Keep sending, publication, purchases, remote changes and the parent notebook out of scope.`
+Leave official updates and migrations to the updater. Use only the matching broker tool for an authorized external action.
+Keep the parent notebook out of scope. When a broker tool is unavailable, keep working on independent parts.
+Use agent_broker for authorized accounts or host browser operations. Check accounts and exact targets first.
+Use buy_item only when the assignment calls for a purchase or proposal. Check limits first. Research never implies purchase.
+Confirm the product, seller, price, quantity and variant. Request review whenever the owner requires it.
+Use saved action references to check outcomes. Never repeat an action to discover its status.
+Continue other items while approvals are open. When the only remaining step depends on a queued action,
+use save_progress with waitForAction set to its broker reference. Projects checks it without asking the owner again.`
 
 /** A bounded Sky turn. The project owns authority and durable work, Pi owns each terminal session. */
 export async function superviseAssignment(
@@ -82,8 +97,9 @@ export async function superviseAssignment(
   checks: AssignmentChecks,
   prompt: string,
 ): Promise<AssignmentAnswer> {
-  const { terminal } = checks
+  const { terminal, actions } = checks
   const memory = await terminal?.recover()
+  const actionHistory = await actions?.recover()
   const failure = new AbortController()
   const active = AbortSignal.any([signal, failure.signal])
   let answer: AssignmentAnswer | undefined
@@ -146,7 +162,8 @@ export async function superviseAssignment(
       execute: (input) => once(() => evaluate(input.draft)),
     }),
     finish_assignment: tool({
-      description: 'Submit the complete private draft. The checker returns any unmet criteria for you to resolve.',
+      description:
+        'Submit the complete result for independent verification. The checker returns any unmet criteria for you to resolve.',
       inputSchema: finish,
       execute: (input) =>
         once(async () => {
@@ -192,41 +209,64 @@ export async function superviseAssignment(
     }
     tools.save_progress = tool({
       description:
-        'Save a handoff to yourself and end this turn. Put the owner-facing update in summary and practical next steps in notes. Projects resumes after resumeInMinutes (default 5). Leave time for slow dependencies. Never infer an approval.',
+        'Save a handoff to yourself and end this turn. Put the owner-facing update in summary and practical next steps in notes. Omit resumeInMinutes when ready to continue. Set a delay for slow dependencies. Never infer an approval.',
       inputSchema: progress.extend({ summary, todos }),
       execute: (input) =>
         once(async () => {
           const { summary, todos, ...saved } = input
+          if (saved.waitForAction && !actions?.pending(saved.waitForAction))
+            return {
+              error: 'This reference is not pending. Check the status and continue or save progress without it.',
+            }
           answer = { draft: '', question: '', summary, progress: saved, todos }
           return { continuing: true }
         }),
     })
   }
-  if (terminalGuest() && context.initiativeSource !== 'health' && (!context.initiativeNote || terminal)) {
+  if (terminalGuest() && context.initiativeSource !== 'health' && (!context.initiativeSource || terminal)) {
     const output = brokerOutput()
     tools.linked_folders = tool({
       description: folderDescription,
       inputSchema: z.strictObject({ request: folderAction }),
       execute: ({ request }, options) =>
         once(async () => {
-          // A failed public lookup can block the terminal. Independent photo reads still
-          // go through the owner's folder grant and broker limits. Keep writes on hold.
+          // Older briefs hold writes on a terminal denial. Autonomous assignments check each change separately.
           const reading = ['folders', 'folder.list', 'folder.read'].includes(request.op)
-          const reason = reading ? undefined : terminal?.pauseReason()
+          const reason = reading || terminal?.autonomous ? undefined : terminal?.pauseReason()
           if (reason) return { error: reason }
-          return output.remember(options.toolCallId, await requestBroker(request, active))
+          return output.remember(
+            options.toolCallId,
+            await (actions ? actions.request(request, active) : requestBroker(request, active)),
+          )
         }),
       toModelOutput: output.toModelOutput,
     })
   }
   if (terminal && memory) {
+    if (actions && terminalGuest() && context.initiativeSource !== 'health') {
+      tools.agent_broker = tool({
+        description:
+          'List accounts. Use exact granted targets for read, draft, openDraft or send. For an authorized host browser use browse or submit on permitted sites only. Set requireReview to true when the owner wants to approve a send or submission even if the grant permits it. Use review.status with a saved reference for pending sends, submissions or folder changes. Never repeat an uncertain action.',
+        inputSchema: z.strictObject({ request: accountAction }),
+        execute: ({ request }) => once(() => actions.request(request, active)),
+      })
+      tools.buy_item = tool({
+        description:
+          'Use limits first. Use propose for a proposal only. Use buy for an assigned purchase, then check status or receipt using the saved orderRef. Supply the exact HTTPS listing, seller, variant, quantity and price in integer cents. ' +
+          (actions.automatic
+            ? 'Buy can charge automatically within Money grants. Use propose when the owner requires review.'
+            : 'All orders go to Money for owner review. Even buy can only submit a proposal.'),
+        inputSchema: buyItemSchema,
+        execute: (input) => once(() => actions.purchase(input, active)),
+      })
+    }
     if (terminalGuest() && context.initiativeSource !== 'health')
       tools.install_packages = tool({
         description: installDescription,
         inputSchema: installRequest,
         execute: (input) =>
           once(async () => {
-            const reason = terminal.pauseReason()
+            const reason = terminal.autonomous ? undefined : terminal.pauseReason()
             if (reason) return { success: false, error: reason }
             return installPackages(input, active)
           }),
@@ -242,14 +282,14 @@ export async function superviseAssignment(
           return {
             ...result,
             success: result.outcome === 'completed',
-            remaining: Math.max(0, terminal.missionLimit - memory.missions.length),
+            remaining: terminal.remaining(),
           }
         }),
     })
   }
   const engine = new ChatEngine({
     model: aiModel('reasoning', { maxRetries: 0, maxOutputTokens: 16_000 }),
-    maxSteps: Math.max(12, (terminal?.missionLimit ?? 0) + 8),
+    maxSteps: checks.steps ?? Math.max(12, (terminal?.missionLimit ?? 0) + 8),
     approvalHandler: async () => ({ approved: false, reason: 'Assignments have no authority to approve actions.' }),
   })
   engine.appendUserMessage(
@@ -259,7 +299,8 @@ export async function superviseAssignment(
       successCriteria: checks.criteria,
       artifactIds: checks.artifacts,
       projectReferences: checks.references,
-      history: memory,
+      history: terminal?.history(),
+      actionHistory,
     }),
   )
   try {
@@ -276,12 +317,22 @@ export async function superviseAssignment(
     })
     active.throwIfAborted()
     if (answer && !turn.stopped && !turn.cutShort) return answer
-    if (turn.cutShort === 'steps' && tools.save_progress && turn.text.trim()) {
+    if (!turn.stopped && tools.save_progress && (checks.steps || (turn.cutShort === 'steps' && turn.text.trim()))) {
+      const atLimit = turn.cutShort === 'steps'
+      const prior = progress.pick({ notes: true }).strip().safeParse(context.progress)
+      const notes = turn.text.trim() || (prior.success ? prior.data.notes : '')
       return {
         draft: '',
         question: '',
-        summary: 'Saved partial work at the turn limit. Projects will continue.',
-        progress: { notes: turn.text.trim().slice(0, 12000) },
+        summary: atLimit
+          ? 'Saved partial work at the turn limit. Projects will continue.'
+          : 'This attempt ended without a verified result. Projects will check the saved work and try again.',
+        progress: {
+          notes: (
+            notes || 'Check saved progress, receipts and mission history before continuing the original brief.'
+          ).slice(0, 12000),
+          ...(!atLimit && { resumeInMinutes: 5 }),
+        },
       }
     }
     if (!turn.stopped && !turn.cutShort)

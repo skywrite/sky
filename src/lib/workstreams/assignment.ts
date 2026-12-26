@@ -92,6 +92,8 @@ export function lastPreview(work: Workstream, runs: WorkstreamRun[]) {
  * Retry, an answer or new feedback starts a new count. */
 const attempts = 4
 export function continueLimit(work: Workstream, runs: WorkstreamRun[]) {
+  // Autonomous work already has a daily attempt budget and an unchanged input can only run once per scan.
+  if (work.assignment?.autonomous) return
   const latest = latestFirst(runs).slice(0, attempts)
   const action = lastOwnerAction(work)
   if (latest.length === attempts && latest.every((run) => cutOff(run) && run.ownerAction === action))
@@ -123,6 +125,7 @@ export async function assignmentEvidence(store: WorkstreamStore, work: Workstrea
 export function assignmentContext(work: Workstream) {
   return {
     profile: work.assignment?.profile,
+    autoComplete: work.assignment?.autoComplete,
     initiativeSource: work.assignment?.initiativeSource,
     heartbeat: work.assignment?.heartbeat,
     initiativeNote: work.assignment?.initiativeNote,

@@ -40,6 +40,7 @@ const labels = {
   working: 'Working',
   waiting: 'Needs input',
   review: 'Ready for review',
+  completed: 'Completed',
   approved: 'Approved',
   canceled: 'Canceled',
   paused: 'Paused',
@@ -85,7 +86,7 @@ function Review({
   const [canceling, setCanceling] = useState(false)
   const { id, revision, status } = item
   const decision = (action: 'cancel' | 'retry' | 'approve') => submit({ id, revision, action })
-  const inline = !!openWork && !!item.draft && ['review', 'approved'].includes(status)
+  const inline = !!openWork && !!item.draft && ['review', 'completed', 'approved'].includes(status)
   const canRespond = !openWork && (status === 'review' || status === 'waiting' || !!guiding)
   const stale = !!guiding && guiding !== item.steeringRevision
 
@@ -126,8 +127,16 @@ function Review({
       )}
       {item.draft && (
         <div className="sky-assignment-draft">
-          {(!inline || status === 'approved') && (
-            <h3>{status === 'approved' ? 'Approved Draft' : status === 'review' ? 'Draft' : 'Latest Draft'}</h3>
+          {(!inline || status === 'approved' || status === 'completed') && (
+            <h3>
+              {status === 'completed'
+                ? 'Verified Result'
+                : status === 'approved'
+                  ? 'Approved Draft'
+                  : status === 'review'
+                    ? 'Draft'
+                    : 'Latest Draft'}
+            </h3>
           )}
           {/* Guest output stays inert. Embedded images or links must never issue requests from the owner’s browser. */}
           <div className="sky-assignment-text">
@@ -230,7 +239,7 @@ function Review({
             View project ↗
           </a>
         )}
-        {!openWork && !['approved', 'canceled'].includes(status) && !canceling && (
+        {!openWork && !['completed', 'approved', 'canceled'].includes(status) && !canceling && (
           <Button variant="subtle" disabled={busy} onClick={() => setCanceling(true)}>
             Cancel assignment
           </Button>
@@ -294,7 +303,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
     view === 'Work' &&
     agent.key !== selfKey &&
     active &&
-    ['waiting', 'review', 'approved', 'working', 'queued'].includes(active.status)
+    ['waiting', 'review', 'completed', 'approved', 'working', 'queued'].includes(active.status)
       ? productReport(active)
       : undefined
   const draft = photoReport?.text ?? ''
@@ -402,7 +411,8 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
     active?.status === 'review' ||
     (active?.status === 'waiting' && !webAccess && asksForProductChoices(active.summary)) ||
     (!!photoReport?.preview && asksForProductChoices(active?.preview?.question ?? ''))
-  const compact = !!products && !choosing && !webAccess && active?.status !== 'approved'
+  const compact =
+    !!products && !choosing && !webAccess && active?.status !== 'approved' && active?.status !== 'completed'
   const review = active && (
     <Review key={active.id} item={active} submit={submit} busy={disabled} notebook={notebook} compact={compact} />
   )

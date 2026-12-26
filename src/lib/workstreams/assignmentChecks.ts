@@ -3,6 +3,7 @@ import { hash } from '#lib/outbox/files.ts'
 import { verifyActionArtifact, type ActionVerification } from './actionOutcome.ts'
 import type { ActionAssessor } from './ai.ts'
 import { assignmentContext, assignmentSources, repairIncident } from './assignment.ts'
+import type { AssignmentActions } from './assignmentActions.ts'
 import type { WorkstreamStore } from './store.ts'
 import type { AssignmentTerminal } from './terminalAssignment.ts'
 import {
@@ -28,6 +29,8 @@ export function assignmentChecks(options: {
   assess: ActionAssessor
   signal: AbortSignal
   terminal?: AssignmentTerminal
+  actions?: AssignmentActions
+  steps?: number
   preview?: AssignmentPreview
   share?: (preview: AssignmentPreview) => Promise<void>
   checkCurrent?: () => Promise<void>
@@ -46,6 +49,7 @@ export function assignmentChecks(options: {
   const queries = new Map<string, SharedSource[]>()
   const opened = new Map<string, SharedPassage[]>()
   const cache = new Map<string, ActionVerification>()
+  const recalled = new Map<string, ReturnType<AssignmentTerminal['evidence']>[number]>()
   const sources = () => {
     const docs = new Map([...linked, ...shared].map((s) => [s.id, s]))
     for (const hits of queries.values()) {
@@ -62,20 +66,32 @@ export function assignmentChecks(options: {
         truncated: !!first.partial || !continuous || parts.at(-1)?.next !== undefined,
       })
     }
-    return [...assignmentSources(work), ...docs.values(), ...(terminal?.evidence() ?? [])]
+    return [
+      ...assignmentSources(work),
+      ...docs.values(),
+      ...recalled.values(),
+      ...(terminal?.evidence() ?? []),
+      ...(options.actions?.evidence() ?? []),
+    ]
   }
   const reviewKey = (content: string) => hash(JSON.stringify([content, sources()]))
   return {
     terminal,
+    steps: options.steps,
+    actions: options.actions,
     preview: options.preview,
     share: options.share,
     checkCurrent: options.checkCurrent,
-    canReview: (content: string) => cache.size < 4 || cache.has(reviewKey(content)),
+    canReview: (content: string) => cache.size < (options.steps ?? 4) || cache.has(reviewKey(content)),
     criteria: policy.successCriteria,
     artifacts: artifacts.map((a) => a.id),
     references: linked.map(({ id, title }) => ({ id, title })),
     read(id: string) {
-      return artifacts.find((a) => a.id === id) ?? sources().find((s) => s.id === id)
+      const hit = artifacts.find((a) => a.id === id) ?? sources().find((s) => s.id === id)
+      if (hit || !terminal?.autonomous || !/^terminal-\d+$/.test(id)) return hit
+      const earlier = terminal.evidence(true).find((s) => s.id === id)
+      if (earlier) recalled.set(id, earlier)
+      return earlier
     },
     async passage(id: string, offset: number) {
       const hit = sources().find((s) => s.id === id)
@@ -99,7 +115,8 @@ export function assignmentChecks(options: {
         .slice(0, 3)
       const saved = queries.get(query)
       if (saved) return [...local, ...saved]
-      if (queries.size >= 3) return { error: 'Research budget reached. Review the evidence already collected.' }
+      if (queries.size >= (options.steps ?? 3))
+        return { error: 'Research budget reached. Review the evidence already collected.' }
       const hits = await search(query)
       queries.set(query, hits)
       return [...local, ...hits]
@@ -117,6 +134,7 @@ export function assignmentChecks(options: {
     async verify(content: string) {
       signal.throwIfAborted()
       const journal = await terminal?.recover()
+      await options.actions?.recover()
       const evidence = sources()
       const key = reviewKey(content)
       const previous = cache.get(key)
@@ -130,6 +148,7 @@ export function assignmentChecks(options: {
           ...policy.requiredSourceIds,
           ...(observation ? ['independent-check'] : []),
           ...terminalEvidence.map((s) => s.id),
+          ...(options.actions?.evidence().map((s) => s.id) ?? []),
           ...(preferred ? [preferred] : []),
         ]),
       ]
@@ -163,6 +182,18 @@ export function assignmentChecks(options: {
         now,
         policyRevision: grant.revision,
       })
+      const outstanding = options.actions?.outstanding() ?? []
+      if (outstanding.length) {
+        checked.outcome = 'needs_review'
+        checked.requiresExternalResult = true
+        checked.reasons.push(
+          'Check outstanding actions before completion. ' +
+            outstanding
+              .slice(0, 3)
+              .map(({ op, state, reference }) => [op, state, reference].filter(Boolean).join(' '))
+              .join(', '),
+        )
+      }
       const latest = journal?.missions.at(-1)
       const last = latest?.result
       if (repairing && !observation?.verified) {
