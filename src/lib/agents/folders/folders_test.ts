@@ -518,3 +518,39 @@ test({ name: 'Scope and path checks cover nested folders, replacements, links an
     await close()
   }
 })
+
+test(
+  { name: 'Folder polls expose a scoped change signal and collisions never reserve an effect', ignore },
+  async () => {
+    const f = await fixture()
+    try {
+      const selection = await f.pick()
+      await f.host.create(f.brief, {
+        folders: [{ ...selection, access: { ...readOnly, subfolders: true, future: true, mkdir: 'allow' } }],
+      })
+      const { request } = await f.connect()
+      const poll = () => request({ op: 'folders', changes: true })
+      const before = await poll()
+      await writeFile(join(f.folder, 'Lamp.txt'), 'Catalog entry')
+      const after = await poll()
+      const create = { op: 'folder.mkdir', folder: selection.id, path: 'Reviewed' }
+      await request(create)
+      const collision = await request(create)
+      const corrected = await request({ ...create, path: 'Checked' })
+      assert({
+        given: 'a readable folder including future files and an occupied destination',
+        should: 'expose only an inventory digest and allow a corrected request',
+        actual: [
+          before.folderVersion?.length,
+          after.folderVersion !== before.folderVersion,
+          JSON.stringify(after).includes('Lamp'),
+          collision.state,
+          corrected.ok,
+        ],
+        expected: [64, true, false, 'not_started', true],
+      })
+    } finally {
+      await f.close()
+    }
+  },
+)

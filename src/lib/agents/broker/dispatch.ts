@@ -7,6 +7,7 @@ import { folderRequest } from '../folders/broker.ts'
 import type { FolderAction } from '../folders/protocol.ts'
 import { AgentError, type AgentsHost } from '../host.ts'
 import type { Binding } from '../software/connection.ts'
+import { assignmentPolicy } from '../types.ts'
 import { openSession } from './accounts.ts'
 import { browser, webDecision } from './browser.ts'
 import {
@@ -126,10 +127,15 @@ export function broker(
   trashDir?: string,
 ) {
   const local = localOf(b)
-  function locked<T>(operation: (state: Policy, accounts: Account[]) => Promise<T>) {
+  function locked<T>(operation: (state: Policy, accounts: Account[], automatic: boolean) => Promise<T>) {
     return host.withAgent(b.key, async (current) => {
       if (current.registration !== b.registration) throw new AgentError(changed)
-      return operation(await policy(local, b.registration), visible(await registry(b.owner), b))
+      const p = current.workPolicy ?? assignmentPolicy(current.responsibilities ?? '')
+      return operation(
+        await policy(local, b.registration),
+        visible(await registry(b.owner), b),
+        p.autonomous && p.automaticCheckout,
+      )
     })
   }
   async function request(body: unknown, review?: { id: string; approve: boolean }): Promise<Result> {
@@ -137,6 +143,9 @@ export function broker(
       detail = 'Invalid broker request',
       reference: string | undefined
     let limit = false
+    let folderStarted = false
+    let noEffect = false
+    let orderReference: string | undefined
     const trace = review?.id ?? randomUUID()
     const facts: ActivityFacts = {
       trace,
@@ -145,7 +154,7 @@ export function broker(
       approval: review?.id,
     }
     try {
-      const prepared = await locked(async (state, accounts) => {
+      const prepared = await locked(async (state, accounts, automatic) => {
         facts.policyVersion = state.version
         let approved: Review | undefined
         if (review) {
@@ -209,12 +218,48 @@ export function broker(
         if (envelope.success) facts.turn = envelope.data.turn
         const parsed = action.safeParse(approved?.request ?? (envelope.success ? envelope.data.request : body))
         if (!parsed.success) throw new AgentError('Invalid broker request.')
-        const input = parsed.data
+        // Apply the owner's checkout preference even for raw broker requests and older guests.
+        if (!automatic && parsed.data.op === 'purchasing.purchase')
+          throw new AgentError('The owner reviews every order. Open this proposal in Money for approval.')
+        const input =
+          !automatic && parsed.data.op === 'purchasing.buy'
+            ? { ...parsed.data, op: 'purchasing.propose' as const }
+            : parsed.data
         // Only expose the state of this registration's exact one-shot review. Approval itself is
         // not delivery. The host must have recorded a confirmed effect before we report success.
         if (input.op === 'review.status') {
           if (state.settings.paused) throw new AgentError('Broker access is paused.')
           const reference = input.reference
+          if (input.byTurn) {
+            const pending = state.pending.find((p) => p.turn === reference)
+            if (pending)
+              return {
+                result: { ok: true, state: 'pending', reference: pending.id, message: 'Waiting for owner approval.' },
+              }
+            for await (const event of history(local)) {
+              if (event.turn !== reference || event.operation === 'review') continue
+              if (event.evidence !== 'confirmed') break
+              if (event.status === 'denied')
+                return {
+                  result: {
+                    ok: true,
+                    state: event.approval ? 'declined' : 'not_started',
+                    message: 'No action was executed.',
+                  },
+                }
+              if (event.status !== 'complete') break
+              const purchase = event.operation?.startsWith('purchasing.')
+              return {
+                result: {
+                  ok: true,
+                  state: purchase ? 'unconfirmed' : 'completed',
+                  reference: event.receipt ?? event.approval,
+                  message: purchase ? 'Check the order reference in Money.' : 'The broker confirmed the action.',
+                },
+              }
+            }
+            return { result: { ok: false, state: 'unconfirmed', message: 'No confirmed outcome in Activity.' } }
+          }
           if (state.pending.some((p) => p.id === reference))
             return { result: { ok: true, reference, state: 'pending', message: 'Still waiting for owner approval.' } }
           for await (const event of history(local)) {
@@ -242,7 +287,11 @@ export function broker(
         if (input.op === 'folders' || 'folder' in input) {
           source = 'work'
           detail = input.op + ('path' in input ? ' · ' + input.path : '')
-          return { result: await folderRequest(local, state, input, facts, approved, trashDir) }
+          return {
+            result: await folderRequest(local, state, input, facts, approved, trashDir, () => {
+              folderStarted = true
+            }),
+          }
         }
         source = isPurchasingOp(input)
           ? 'policy'
@@ -319,29 +368,37 @@ export function broker(
           }
         }
         reference = (await logEvent(local, source, 'started', detail, approved?.id, facts)).id
-        return { input, auth, settings: state.settings }
+        return { input, auth, settings: state.settings, automatic }
       })
       if (prepared.result) return prepared.result
       const { input, auth, settings } = prepared
       const check = async () =>
-        locked(async (state, accounts) => {
+        locked(async (state, accounts, automatic) => {
+          if (!automatic && (input.op === 'purchasing.buy' || input.op === 'purchasing.purchase'))
+            throw new AgentError(changed)
           const current = authorize(state, accounts, input)
           if (current.version !== auth.version || current.mode !== auth.mode) throw new AgentError(changed)
         })
       let result: Result
       if (isPurchasingOp(input)) {
-        if (!money) throw new AgentError('Purchasing is not configured on the owner’s Sky.')
+        if (!money) {
+          noEffect = true
+          throw new AgentError('Purchasing is not configured on the owner’s Sky.')
+        }
         try {
           if (input.op === 'purchasing.capabilities') {
             const { grant, authority } = await money.getAgentGrant(b.key)
             result = {
               ok: true,
-              message: authority.limitingRule,
+              message:
+                !prepared.automatic && authority.canPropose
+                  ? 'The owner reviews every order in Money.'
+                  : authority.limitingRule,
               capabilities: {
                 level: grant.level,
                 canPropose: authority.canPropose,
-                canExecute: authority.canExecute,
-                canAutoBuy: authority.canAutoBuy,
+                canExecute: prepared.automatic && authority.canExecute,
+                canAutoBuy: prepared.automatic && authority.canAutoBuy,
                 paused: authority.paused,
                 currency: authority.currency,
                 perOrderCapMinor: authority.perOrderCapMinor,
@@ -410,6 +467,7 @@ export function broker(
               s.orders.find((o) => o.id === input.orderRef && o.source.agentKey === b.key),
             )
             if (!existing) throw new AgentError('This purchase reference is unavailable.')
+            await check()
             const updated = await money.submitPurchase({
               orderId: existing.id,
               requestId: input.requestId,
@@ -446,6 +504,7 @@ export function broker(
               addressId: input.deliveryAddressId,
               recipientLabel: input.recipientLabel,
             })
+            orderReference = proposed.id
             const { authority } = await money.getAgentGrant(b.key)
             if (!authority.canExecute) {
               result = {
@@ -466,6 +525,7 @@ export function broker(
                       actor: { kind: 'agent', agentKey: b.key },
                     })
                   : proposed
+              await check()
               const updated =
                 quoted.state === 'quoted'
                   ? await money.submitPurchase({
@@ -530,7 +590,10 @@ export function broker(
             }
           }
         } catch (err) {
-          if (err instanceof MoneyError) throw new AgentError(err.message)
+          if (err instanceof MoneyError) {
+            if (err.code === 'propose_disabled' && !orderReference) noEffect = true
+            throw new AgentError(err.message)
+          }
           throw err
         }
       } else if (input.op === 'browse' || input.op === 'submit') {
@@ -581,7 +644,10 @@ export function broker(
           ...facts,
           evidence: 'confirmed',
           resultCount: result.messages?.length,
-          receipt: input.op === 'send' ? result.reference?.replace(/[\p{C}]/gu, ' ').slice(0, 256) : undefined,
+          receipt:
+            input.op === 'send' || isPurchasingOp(input)
+              ? result.reference?.replace(/[\p{C}]/gu, ' ').slice(0, 256)
+              : undefined,
         }),
       )
       return result
@@ -590,14 +656,25 @@ export function broker(
         error instanceof AgentError
           ? error.message
           : 'Delivery or operation unconfirmed. Check Activity and the provider before retrying.'
+      noEffect ||=
+        !!facts.operation?.startsWith('folder.') && !!facts.grant && facts.permission !== 'off' && !folderStarted
       if (!limit)
         await locked(async () =>
-          logEvent(local, source, reference ? 'failed' : 'denied', detail + ' · ' + message, reference, {
-            ...facts,
-            evidence: reference ? 'unconfirmed' : 'confirmed',
-          }),
+          logEvent(
+            local,
+            source,
+            (reference || folderStarted) && !noEffect ? 'failed' : 'denied',
+            detail + ' · ' + message,
+            reference,
+            {
+              ...facts,
+              evidence: (reference || folderStarted) && !noEffect ? 'unconfirmed' : 'confirmed',
+            },
+          ),
         ).catch(() => {})
       // Once an effect may have started, a missing acknowledgement is never evidence of a refusal.
+      if (noEffect) return { ok: false, message, state: 'not_started' }
+      if (orderReference) return { ok: false, message, state: 'unconfirmed', reference: orderReference }
       const denied =
         !reference && (!facts.operation?.startsWith('folder.') || !facts.grant || facts.permission === 'off')
       return { ok: false, message, ...(denied && { state: 'denied' }) }

@@ -717,6 +717,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           workstream.history.some((entry) => entry.actor === 'human' && entry.kind === 'revise'))
       const actions =
         autonomous && delegated && preferred !== 'health' ? assignmentActions(store, workstream) : undefined
+      await actions?.reconcile(AbortSignal.timeout(15000))
       const waitingOn = workstream.assignment?.progress?.waitForAction
       if (
         waitingOn &&

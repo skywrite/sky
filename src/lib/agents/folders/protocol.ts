@@ -98,7 +98,7 @@ export const folderChange = z.discriminatedUnion('op', [
   }),
 ])
 export const folderAction = z.discriminatedUnion('op', [
-  z.strictObject({ op: z.literal('folders') }),
+  z.strictObject({ op: z.literal('folders'), changes: z.literal(true).optional() }),
   z.strictObject({ op: z.literal('folder.list'), folder, query: label.optional(), after: relative.optional() }),
   z.strictObject({ op: z.literal('folder.read'), ...file }),
   ...folderChange.options,

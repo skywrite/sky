@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { requestBroker } from '#lib/agents/broker/client.ts'
@@ -10,6 +11,7 @@ import { WorkstreamError, type WorkstreamRecord } from './types.ts'
 
 const record = z.strictObject({
   key: z.string(),
+  turn: z.uuid().optional(),
   op: z.string(),
   target: z.string(),
   state: z.string(),
@@ -26,7 +28,8 @@ function target(input: Action) {
   }
   if ('target' in input) return input.target
   if (input.op === 'submit') return new URL(input.destination).origin
-  if ('path' in input) return input.path
+  if ('path' in input)
+    return [input.folder, input.path, input.op === 'folder.move' ? input.destination : ''].filter(Boolean).join(' · ')
   if ('folder' in input) return input.folder
   return input.op
 }
@@ -44,7 +47,8 @@ export function assignmentActions(
   let entries: Entry[] = []
   let loaded = false
   const save = () => atomicWrite(file, JSON.stringify({ brief, entries }), { sync: true })
-  const receipts = () => entries.map(({ key: _key, ...entry }, index) => ({ id: 'action-' + (index + 1), ...entry }))
+  const receipts = () =>
+    entries.map(({ key: _key, turn: _turn, ...entry }, index) => ({ id: 'action-' + (index + 1), ...entry }))
   async function recover() {
     if (!loaded) {
       const raw = await readOptional(file)
@@ -101,15 +105,22 @@ export function assignmentActions(
         : { ...op, requireReview: undefined }
     const key = hash(JSON.stringify([work.id, brief, identity]))
     const prior = entries.find((item) => item.key === key)
-    if (prior && !['not_started', 'denied'].includes(prior.state))
+    if (prior && !['not_started', 'denied'].includes(prior.state)) {
+      // A later instruction to buy an already proposed item requires the merchant result.
+      if ('listing' in op && execution && !prior.requiresExecution) {
+        prior.requiresExecution = true
+        await save()
+      }
       return {
         ok: false,
         reference: prior.reference,
         state: prior.state,
         message: 'Already requested. No repeat action taken. Check the saved reference or Activity.',
       }
+    }
     const entry: Entry = {
       key,
+      turn: randomUUID(),
       op: op.op,
       target: target(op),
       state: 'unconfirmed',
@@ -119,7 +130,7 @@ export function assignmentActions(
     else entries.push(entry)
     await save()
     signal.throwIfAborted()
-    const result = await call('listing' in op ? { ...op, requestId: 'work-' + key } : op, signal)
+    const result = await call('listing' in op ? { ...op, requestId: 'work-' + key } : op, signal, undefined, entry.turn)
     entry.reference = result.reference
     entry.state = result.state ?? (result.ok ? 'completed' : result.reference ? 'pending' : 'unconfirmed')
     await save()
@@ -131,28 +142,56 @@ export function assignmentActions(
         entry.reference === reference &&
         ['pending', 'needs_review', 'processing', 'proposed', 'quoted'].includes(entry.state),
     )
+  async function checkPending(entry: Entry, signal: AbortSignal) {
+    const reference = entry.reference!
+    const state = entry.state
+    const result = await request(
+      entry.op.startsWith('purchasing.')
+        ? { op: 'purchasing.status', orderRef: reference }
+        : { op: 'review.status', reference },
+      signal,
+    )
+    return result.ok && entry.state !== state
+  }
   return {
     automatic,
+    receipts,
+    // Recover a lost response from the host's Activity record. An absent record never releases a reservation.
+    async reconcile(signal: AbortSignal) {
+      await recover()
+      for (const entry of entries) {
+        if (entry.state !== 'unconfirmed' || signal.aborted) continue
+        try {
+          if (!entry.reference && entry.turn) {
+            const record = await call({ op: 'review.status', reference: entry.turn, byTurn: true }, signal)
+            if (!record.ok || !record.state) continue
+            if (entry.op.startsWith('purchasing.') && record.state !== 'not_started' && !record.reference) continue
+            entry.reference = record.reference
+            entry.state = record.state
+            await save()
+          }
+          if (entry.reference && entry.state === 'unconfirmed') await checkPending(entry, signal)
+        } catch {
+          // The reservation survives a failed read. Retry the status check on the next pass.
+        }
+      }
+    },
     pending,
     // The existing Projects scan can wait on a broker receipt without spending model steps or daily attempts.
     async stillWaiting(reference: string, signal: AbortSignal) {
       await recover()
       const entry = pending(reference)
       if (!entry) return false
-      const state = entry.state
-      try {
-        const result = await request(
-          entry.op.startsWith('purchasing.')
-            ? { op: 'purchasing.status', orderRef: reference }
-            : { op: 'review.status', reference },
-          signal,
-        )
-        return result.state === state || result.state === 'not_started'
-      } catch (error) {
-        // This is a read-only check. A slow host can be checked again on the next scan.
-        if (signal.aborted) return true
-        throw error
+      const others = entries.filter((e) => e !== entry && e.reference && pending(e.reference))
+      for (const candidate of [entry, ...others]) {
+        try {
+          if (await checkPending(candidate, signal)) return false
+        } catch {
+          // A failed read cannot imply refusal, delivery or permission to replay.
+          if (signal.aborted) break
+        }
       }
+      return true
     },
     recover,
     request,
@@ -161,7 +200,7 @@ export function assignmentActions(
     outstanding: () =>
       entries.filter(
         (entry) =>
-          entry.requiresExecution &&
+          (entry.requiresExecution || entry.state === 'unconfirmed') &&
           !['confirmed', 'completed', 'declined', 'denied', 'cancelled', 'blocked', 'not_started'].includes(
             entry.state,
           ),

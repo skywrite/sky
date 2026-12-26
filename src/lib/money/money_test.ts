@@ -377,6 +377,7 @@ test('Agent broker enforces purchasing grants, shared profile caps, review thres
         port: 49999,
         registration,
         status: 'running',
+        workPolicy: { version: 1, autonomous: true, automaticCheckout: true },
         createdAt: '2026-12-24T00:00:00.000Z',
       } as never)
 
@@ -706,6 +707,7 @@ test('Agent one-shot purchasing.buy issues Privacy single-use card, runs checkou
         port: 19901,
         registration,
         status: 'running',
+        workPolicy: { version: 1, autonomous: true, automaticCheckout: true },
         createdAt: '2026-12-24T00:00:00.000Z',
       } as never)
     const service = broker(host, binding, undefined, undefined, store)
@@ -826,6 +828,7 @@ test('Approve every purchase routes all requests to review and Buy automatically
         port: 19902,
         registration,
         status: 'running',
+        workPolicy: { version: 1, autonomous: true, automaticCheckout: true },
         createdAt: '2026-12-24T00:00:00.000Z',
       } as never)
     const service = broker(host, binding, undefined, undefined, store)

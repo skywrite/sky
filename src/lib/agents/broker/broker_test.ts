@@ -938,3 +938,79 @@ test('The assignment journal, host grant and Needs You share one exact proposal 
     await f.close()
   }
 })
+
+test('The assignment journal reconciles a lost host response without repeating the effect', async () => {
+  const f = await setup()
+  try {
+    await f.grant({ ...access, send: 'allow' })
+    const worker = broker(f.host, f.b, f.open)
+    await withAssignment('Notify the team.', async (store, id) => {
+      const work = (await store.get(id))!
+      const signal = AbortSignal.timeout(5000)
+      const message = { op: 'send' as const, account: f.agent.id, target, text: 'Ready.' }
+      const session = () =>
+        assignmentActions(store, work, async (request, _signal, _unix, turn) => {
+          const result = await worker.request(turn ? { request, turn } : request)
+          if (turn) throw new Error('Connection lost after sending.')
+          return result
+        })
+      await session()
+        .request(message, signal)
+        .catch(() => {})
+      const retry = session()
+      await retry.reconcile(signal)
+      const result = await retry.request(message, signal)
+      assert({
+        given: 'a confirmed send whose acknowledgement was lost',
+        should: 'recover the saved receipt only once',
+        actual: [f.events.length, retry.outstanding().length, result.state, result.reference],
+        expected: [1, 0, 'completed', 'provider-reference'],
+      })
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('A raw buy obeys the same review choice and a disabled grant does not poison a retry', async () => {
+  const f = await setup()
+  try {
+    const money = createMoneyStore({ dataDir: join(f.owner, 'money') })
+    const host = broker(f.host, f.b, f.open, undefined, money)
+    const raw = {
+      op: 'purchasing.buy',
+      requestId: 'order-1',
+      listing: {
+        url: 'https://example.org/lamp',
+        seller: 'Example',
+        product: 'Lamp',
+        quantity: 1,
+        observedPrice: { minor: 100, currency: 'USD' },
+      },
+    }
+    const off = await host.request(raw)
+    await money.saveAgentGrant(f.b.key, { level: 'execute_review' })
+    const order = await host.request(raw)
+    const direct = await host.request({
+      op: 'purchasing.purchase',
+      requestId: 'submit-1',
+      orderRef: order.reference,
+      quoteRevision: 1,
+    })
+    const limits = await host.request({ op: 'purchasing.capabilities' })
+    assert({
+      given: 'a legacy agent without automatic checkout and a Money grant allowing execution',
+      should: 'allow one proposal only, independently of the tool or caller',
+      actual: [
+        off.state,
+        order.state,
+        direct.ok,
+        limits.capabilities?.canExecute,
+        (await money.read((s) => s.orders)).map((o) => o.attempts.length),
+      ],
+      expected: ['not_started', 'proposed', false, false, [0]],
+    })
+  } finally {
+    await f.close()
+  }
+})

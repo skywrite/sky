@@ -5,7 +5,7 @@ import { delegation } from '#lib/coding/harness.ts'
 import { brokerDescription, folderDescription, requestBroker } from '../broker/client.ts'
 import { brokerOutput } from '../broker/output.ts'
 import { action, type Action } from '../broker/protocol.ts'
-import { managedGuest } from '../managedGuest.ts'
+import { configuredPolicy, managedGuest } from '../managedGuest.ts'
 import { betweenUpdates } from '../software/activity.ts'
 import { installDescription, requestPackages } from '../software/client.ts'
 import { installRequest } from '../software/policy.ts'
@@ -140,12 +140,18 @@ export const buyItemDescription =
 export function createTerminalTools(progress?: (text: string) => void): ToolSet {
   if (!terminalGuest()) return {}
   const output = brokerOutput()
+  const policy = configuredPolicy()
+  const automatic = !!policy?.autonomous && policy.automaticCheckout
   return {
     agent_broker: tool({
       description: folderDescription + ' ' + brokerDescription,
       inputSchema: z.strictObject({ request: action }),
-      execute: async ({ request }, options) =>
-        output.remember(options.toolCallId, await requestBroker(request, options.abortSignal)),
+      execute: async ({ request }, options) => {
+        if (!automatic && request.op === 'purchasing.purchase')
+          return { ok: false, message: 'The owner reviews every order in Money.' }
+        const input = !automatic && request.op === 'purchasing.buy' ? { ...request, op: 'purchasing.propose' } : request
+        return output.remember(options.toolCallId, await requestBroker(input, options.abortSignal))
+      },
       toModelOutput: output.toModelOutput,
     }),
     buy_item: tool({
@@ -153,7 +159,7 @@ export function createTerminalTools(progress?: (text: string) => void): ToolSet 
       inputSchema: buyItemSchema,
       execute: (input: BuyItemInput, options) => {
         const id = ('requestId' in input && input.requestId) || `buy-${randomUUID().slice(0, 12)}`
-        return requestBroker(purchaseRequest(input, id, true), options.abortSignal)
+        return requestBroker(purchaseRequest(input, id, automatic), options.abortSignal)
       },
     }),
     install_packages: tool({

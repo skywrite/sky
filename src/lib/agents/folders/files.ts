@@ -238,6 +238,7 @@ export async function changeFile(
   change: Exclude<FolderChange, { op: 'folder.request' }>,
   execute: boolean,
   trashDir?: string,
+  starting?: () => void,
 ) {
   const { path, op } = change
   const parent = await parentOf(grant, path)
@@ -266,6 +267,7 @@ export async function changeFile(
     function move(fileVersion: string, name: string) {
       const current = lstatSync(join(grant.location, path), { bigint: true })
       if (!regular(current) || version(current) !== fileVersion) throw new AgentError(changed)
+      starting?.()
       moveExclusive(parent.fd, leaf, destination!.fd, name)
     }
     if (op === 'folder.move') move(change.version, basename(change.destination))
@@ -286,14 +288,17 @@ export async function changeFile(
       if (bytes.includes(0) || !isUtf8(bytes)) throw new AgentError('Only existing UTF-8 text files can be modified.')
       if (version(await source!.stat({ bigint: true })) !== change.version) throw new AgentError(changed)
       const replacement = Buffer.from(change.content)
+      starting?.()
       await source!.writeFile(replacement)
       await source!.truncate(replacement.length)
     }
     if (op === 'folder.mkdir') {
+      starting?.()
       createDirectory(parent.fd, leaf)
       grant.members?.push(identity(await stat(join(grant.location, path))))
     }
     if (op === 'folder.create') {
+      starting?.()
       const handle = await open(
         join(grant.location, path),
         noLinks | constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,

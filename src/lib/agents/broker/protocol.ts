@@ -91,7 +91,7 @@ const delivery = {
   taxMinor: z.number().int().min(0).max(10_000_000).optional(),
 }
 export const accountAction = z.discriminatedUnion('op', [
-  z.strictObject({ op: z.literal('review.status'), reference: id }),
+  z.strictObject({ op: z.literal('review.status'), reference: id, byTurn: z.literal(true).optional() }),
   z.strictObject({ op: z.literal('accounts') }),
   z.strictObject({ op: z.literal('read'), ...address, query: line.optional(), thread: line.optional() }),
   z.strictObject({ op: z.literal('draft'), ...compose }),
@@ -195,6 +195,7 @@ export type Result = {
   message: string
   folders?: Resource[]
   entries?: Entry[]
+  folderVersion?: string
   after?: string
   image?: { mediaType: 'image/jpeg'; data: string }
   accounts?: Available[]

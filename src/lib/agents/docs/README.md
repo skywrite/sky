@@ -720,11 +720,14 @@ The terminal returns evidence to the supervisor and must never perform these act
 A send or submission can request stricter review. The agent cannot approve its own request.
 Purchase proposals go to Money for review. **Use automatic checkout rules** also permits delegated checkout
 when the brief and the owner's current Money rules allow it.
+The host applies this limit to Chat and Work, including raw broker requests.
 A proposed order is evidence of a request only. A purchase needs a confirmed order.
 
 The project reserves each exact effect before dispatch. Its journal keeps the request fingerprint, action,
 target, reference and outcome without copying message bodies, forms or credentials.
-Repeated requests recover the reservation. A lost acknowledgement requires reconciliation before further action.
+A proven preflight failure permits a corrected request. A lost acknowledgement keeps the reservation.
+The guest looks up the exact attempt in host Activity and checks the order in Money for a purchase.
+Missing records cannot prove success or authorize another attempt.
 Check a queued action with `review.status` or an order with `purchasing.status` using its saved reference.
 An approval alone cannot prove execution.
 

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { hash } from '#lib/outbox/files.ts'
 import type { ActivityFacts, Result, Review } from '../broker/protocol.ts'
 import { changed, logEvent, now, savePolicy, type Policy } from '../broker/state.ts'
 import { AgentError } from '../host.ts'
@@ -43,6 +44,7 @@ export async function folderRequest(
   facts: ActivityFacts,
   approved?: Review,
   trashDir?: string,
+  starting?: () => void,
 ): Promise<Result> {
   const detail = detailFor(input)
   facts.operation = input.op
@@ -55,6 +57,18 @@ export async function folderRequest(
   if (state.settings.paused) throw new AgentError('Broker access is paused.')
   const folders = (state.folders ?? []).filter((g) => !g.suspended)
   if (input.op === 'folders') {
+    // A single metadata-only poll covers readable links that include future files.
+    // Never expose names, bytes or versions for excluded, suspended or write-only grants.
+    if (input.changes) {
+      const stamps: string[] = []
+      for (const grant of folders) {
+        if (!grant.access.future || !grant.access.read) continue
+        await verifyRoot(grant)
+        const entries = await inventory(grant, grant.access.subfolders, grant.members)
+        stamps.push(hash(JSON.stringify([grant.id, grant.version, entries.map((e) => [e.path, e.version]).sort()])))
+      }
+      return { ok: true, message: 'Linked folder check complete.', folderVersion: hash(JSON.stringify(stamps.sort())) }
+    }
     await event('complete', folders.length)
     return {
       ok: true,
@@ -115,6 +129,7 @@ export async function folderRequest(
           version: grant.version,
           turn: facts.turn,
         })
+        starting?.()
         await event('review')
         await savePolicy(local, state)
       }
@@ -123,13 +138,14 @@ export async function folderRequest(
     await event('started')
     if (input.op === 'folder.request') {
       if (!approved) throw new AgentError(changed)
+      starting?.()
       if (input.permission === 'read') grant.access.read = true
       else grant.access[input.permission] = 'review'
       grant.version = randomUUID()
       invalidate(state, grant.id)
       await savePolicy(local, state)
     } else {
-      await changeFile(grant, input, true, trashDir)
+      await changeFile(grant, input, true, trashDir, starting)
       if (grant.members && (input.op === 'folder.mkdir' || input.op === 'folder.create')) await savePolicy(local, state)
     }
     await event('complete')
