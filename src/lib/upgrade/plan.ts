@@ -99,7 +99,13 @@ export async function createPlan(
       install,
       range.target,
       dir,
-      (candidate) => review(install.code, range, { scratch: dir, candidate, book }, files, migrator, signal),
+      async (candidate) => {
+        const workspace = { scratch: dir, candidate, book }
+        if (!install.headless) return review(install.code, range, workspace, files, migrator, signal)
+        const { stageAgentBriefs } = await import('#lib/agents/upgradeBrief.ts')
+        const prepared = await stageAgentBriefs(install.home, book, files)
+        return review(install.code, range, { ...workspace, prepared }, files, migrator, signal)
+      },
       signal,
     )
     let edits: Edit[] = []

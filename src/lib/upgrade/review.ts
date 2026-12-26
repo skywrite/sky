@@ -42,6 +42,8 @@ export interface MigrationWorkspace {
   range: Range
   base: string
   commits: number
+  /** Generated settings migrated in staging before the harness reviews the remaining files. */
+  prepared?: string[]
 }
 
 export type Migrator = (workspace: MigrationWorkspace, signal?: AbortSignal) => Promise<void>
@@ -49,7 +51,7 @@ export type Migrator = (workspace: MigrationWorkspace, signal?: AbortSignal) => 
 export class IncompleteReview extends Error {}
 export class MissingReviewKey extends Error {}
 
-const PROMPT_VERSION = 2
+const PROMPT_VERSION = 3
 
 export function migrationPrompt(ws: MigrationWorkspace): string {
   const baseline = ws.range.lastMigratedHead
@@ -68,6 +70,13 @@ export function migrationPrompt(ws: MigrationWorkspace): string {
     `- Staging copy of the notebook (edit files directly here): ${ws.book}`,
     `- Report file to write when finished: ${ws.resultPath}`,
     '',
+    ...(ws.prepared?.length
+      ? [
+          'Sky already migrated generated agent defaults in these staging files: ' + ws.prepared.join(', '),
+          'Check those changes against the candidate and include them in the report. Preserve custom instructions, pauses and schedules.',
+          '',
+        ]
+      : []),
     'Goal:',
     `1. Inspect what changed between ${ws.base} and ${ws.range.target} in ${ws.candidate} that affects how Sky reads or writes existing notebook files (paths, YAML frontmatter, headings, links, or file formats). Ignore UI-only changes, tests, and changes that remain backwards-compatible with existing files.`,
     `2. Check the staging notebook in ${ws.book}. If existing files already work with ${ws.range.target}, leave ${ws.book} untouched.`,
@@ -144,7 +153,7 @@ export interface Review {
 export async function review(
   code: string,
   range: Range,
-  workspace: { scratch: string; candidate: string; book: string },
+  workspace: Pick<MigrationWorkspace, 'scratch' | 'candidate' | 'book' | 'prepared'>,
   files: NotebookFile[],
   migrator?: Migrator,
   signal?: AbortSignal,

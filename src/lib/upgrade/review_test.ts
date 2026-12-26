@@ -10,7 +10,7 @@ import { gitText } from './git.ts'
 import { diffNotebook, fingerprint, scan } from './notebook.ts'
 import { createPlan, readPlan } from './plan.ts'
 import { parsedRecord } from './probe.ts'
-import { review, type Assessment, type Migrator } from './review.ts'
+import { migrationPrompt, review, type Assessment, type Migrator } from './review.ts'
 import { checkpoint, recordCheckpoint } from './state.ts'
 
 const okAssessment: Assessment = {
@@ -292,4 +292,83 @@ test('Notebook scanning still rejects symlinks outside the notebook tree', async
       expected: true,
     })
   })
+})
+
+test('Agent upgrades stage only generated defaults, with exact before images for rollback', async () => {
+  await fixture(
+    async ({ base, install, origin }) => {
+      const { notebook, home, code } = install
+      await advance(origin, source('routines'), 'Update agent defaults', base)
+      await recordCheckpoint(install, base)
+      await writeFile(path.join(code, '.git/info/exclude'), 'node_modules/\n')
+      await note(home, '.sky/config.jsonc', JSON.stringify({ agent: { name: 'Atlas', role: 'Catalog research' } }))
+      const custom = '## Responsibilities\n\nReview the catalog.\n\n### How to work\n\nAsk before ordering.'
+      const generated =
+        '\n\n### Initiative\n\nSuggest new work within this role. Wait for my go-ahead.\n\n### Approvals\n\nBring me the result for final review.'
+      const tail = '\n\n## Success\n\nAccount for each item.\n'
+      const header = '---\nkind: system\nrun: agent:heartbeat\nevery: 15m\nstatus: paused\n---\n\n'
+      const original = [
+        'Look for timely work within my role.\n',
+        'Review my commitments, open to-dos, reminders, projects, responsibilities in About Me and material shared with me.',
+        'Notice upcoming commitments, changed facts and opportunities that need attention.',
+        'Suggest a next step when the owner wants to decide first. Otherwise make useful progress within my authority.',
+        'Leave existing assignments to Projects. Stay quiet when there is nothing useful to do.\n',
+      ].join('\n')
+      await note(notebook, 'me/about.md', custom + generated + tail)
+      await note(notebook, 'automations/heartbeat.md', header + original)
+      await note(notebook, 'automations/agent-heartbeat.md', header + original + 'Review on Fridays.\n')
+      const before = fingerprint(await scan(notebook))
+      const tools: EngineTools = {
+        ci: async (_c, sha, options) => ({
+          status: 'passed',
+          gate: options?.gate ?? DEFAULT_CI_GATE,
+          target: sha,
+          reason: 'Passed',
+        }),
+        builds: makeBuilds(),
+        migrator: async (ws) => {
+          assert({
+            given: 'a paused guest heartbeat, a customized charter and a generated start hold',
+            should: 'present the two known edits for review and preserve the custom text',
+            actual: [
+              migrationPrompt(ws).includes('me/about.md, automations/heartbeat.md'),
+              await readFile(path.join(ws.book, 'me/about.md'), 'utf8'),
+              (await readFile(path.join(ws.book, 'automations/heartbeat.md'), 'utf8')).startsWith(
+                header + 'Start from my brief',
+              ),
+              await readFile(path.join(ws.book, 'automations/agent-heartbeat.md'), 'utf8'),
+            ],
+            expected: [true, custom + tail, true, header + original + 'Review on Fridays.\n'],
+          })
+          await writeFile(
+            ws.resultPath,
+            JSON.stringify({
+              ...okAssessment,
+              changes: ws.prepared?.map((within) => ({
+                kind: 'edit',
+                within,
+                from: 'Legacy generated text',
+                to: 'Current defaults',
+                evidence: 'Agent policy migration',
+              })),
+            }),
+          )
+        },
+      }
+      const plan = await manual(install, { action: 'plan' }, tools)
+      if (!plan) throw new Error('Expected agent upgrade plan')
+      const unchanged = fingerprint(await scan(notebook)) === before
+      await manual(install, { action: 'apply', id: plan.id }, tools)
+      const applied = await readFile(path.join(notebook, 'me/about.md'), 'utf8')
+      await manualRollback(install, true)
+      assert({
+        given: 'the verified upgrade plan',
+        should: 'apply only the staged edits and restore the exact source on rollback',
+        actual: [plan.edits.length, unchanged, applied, fingerprint(await scan(notebook))],
+        expected: [2, true, custom + tail, before],
+      })
+    },
+    undefined,
+    { headless: true },
+  )
 })

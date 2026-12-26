@@ -124,7 +124,11 @@ Pauses, revocations, custom grants, explicit reviews and unconfirmed effects rem
 The immutable registration is read through a migration adapter. Guest preferences are written to the current format.
 A disabled checkout setting stays disabled even if an older registration also contained a dormant checkout flag.
 
-The notebook updater owns changes to the written profile.
+The notebook updater owns changes to the written profile and Heartbeat charter.
+For a guest with notebook changes enabled, it prepares exact generated text changes on the staging copy for review.
+Keep custom instructions, dates, schedules and pauses. Never strip a matching phrase outside a generated block.
+While a notebook update is pending, readers recognize the original builder block and unedited default charter.
+This lets an app-only update honor the current settings without overwriting the notebook.
 
 ## Sharing model access
 
