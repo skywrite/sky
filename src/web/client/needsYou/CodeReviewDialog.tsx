@@ -53,7 +53,7 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
   const act = (input: ReviewAction) =>
     ask<{ session?: Session; closed?: boolean }>(url, { registration: need.registration, input })
   async function decide(decision: Decision, says: string) {
-    await act({ action: 'decide', decision })
+    await act({ action: 'decide', decision, seen: details?.seen })
     settled(says)
   }
   const acts: Act[] = []

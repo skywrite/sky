@@ -14,6 +14,7 @@ import { operationalIssues, operationalMonitor } from '#lib/agents/maintenance/h
 import { recoveryIssues } from '#lib/agents/maintenance/recovery.ts'
 import { guestReport } from '#lib/agents/maintenance/report.ts'
 import { reviewUpdate } from '#lib/agents/maintenance/review.ts'
+import { assignmentLimits } from '#lib/agents/managedGuest.ts'
 import { migrateAgentState } from '#lib/agents/migrations.ts'
 import { createAgentSoftware } from '#lib/agents/software/manager.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
@@ -25,6 +26,7 @@ import { createLiveSlackEmojiFetcher, createSlackEmojiStore } from '#lib/emoji/m
 import { listOwnAddresses } from '#lib/google/ownAddresses.ts'
 import { guestRequests } from '#lib/involvement/guest.ts'
 import { createInvolvement } from '#lib/involvement/owner.ts'
+import { collectFromOwner } from '#lib/involvement/replies.ts'
 import { skyProject } from '#lib/involvement/sky.ts'
 import { createLinkedInHost } from '#lib/linkedin/mod.ts'
 import { createPrivacyConnectionHost } from '#lib/money/providers.ts'
@@ -218,7 +220,17 @@ const needsResponse = createServiceNeedsResponseHost({
 const agents: AgentsHost = createAgentsHost(config)
 const workstreams = createWorkstreamsHost(config)
 if (guestMonitor) {
-  agents.requests = guestRequests(config.DIR_SKY_LOCAL)
+  agents.requests = guestRequests(config.DIR_SKY_LOCAL, {
+    collect: (original, id) => collectFromOwner(config.DIR_SKY_LOCAL, original, id),
+    hold: () => hold('answering a code review'),
+    timeoutMs: () => assignmentLimits().minutes * 60_000,
+    work: async (...args) => {
+      const { reviewInGuest } = await import('#lib/agents/terminal/review.ts')
+      const identity = agents.identity()
+      if (!identity || upgrading()) throw new Error('The agent is unavailable during an update.')
+      return reviewInGuest(identity.name)(...args)
+    },
+  })
   agents.reviewUpdate = (key, id, input) => reviewUpdate(currentInstallation(), key, id, input)
   agents.maintenance = (key) => guestReport(key, config.DIR_SKY_LOCAL, currentInstallation(), workstreams.store)
 }

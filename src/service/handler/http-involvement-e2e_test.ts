@@ -1,12 +1,21 @@
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { serve } from '@hono/node-server'
+import { policy, savePolicy } from '#lib/agents/broker/state.ts'
 import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
+import { checkoutReviewer } from '#lib/agents/terminal/review.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
 import { herdrDesktop } from '#lib/coding/herdr.ts'
+import { collectMessage } from '#lib/involvement/collect.ts'
+import type { ReviewWorker } from '#lib/involvement/discussion.ts'
 import { guestRequests } from '#lib/involvement/guest.ts'
-import { createInvolvement } from '#lib/involvement/owner.ts'
+import { createInvolvement, proposalStore } from '#lib/involvement/owner.ts'
+import { reviewer } from '#lib/involvement/reviewer.ts'
 import { skyProposal, skyProject } from '#lib/involvement/sky.ts'
-import { fixture, note } from '#lib/upgrade/fixtures.ts'
+import { advance, fixture, note } from '#lib/upgrade/fixtures.ts'
+import { gitText } from '#lib/upgrade/git.ts'
 import { loadSkyConfig } from '#shared/config/loader.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
@@ -15,7 +24,7 @@ import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
 import type { Need, NeedsYouReport } from './needsYou/types.ts'
 
-const where = { terminal: 'herdr', harness: 'codex', space: 's2' }
+const where = { terminal: 'herdr', harness: 'codex', space: 's2' } as const
 const source = 'src/start.ts'
 const brief = {
   title: 'Resume the scheduler after an update',
@@ -99,7 +108,7 @@ function windowFixture(local: string, code: string) {
   return { desktop, commands, tabs }
 }
 
-async function setup(code: string, root: string, base: string) {
+async function setup(code: string, root: string, base: string, work?: ReviewWorker) {
   const local = join(root, 'parent')
   const agentsAt = (dir: string): AgentsHost =>
     createAgentsHost({
@@ -110,7 +119,15 @@ async function setup(code: string, root: string, base: string) {
     })
   const guest = agentsAt(root)
   await note(root, 'config.jsonc', JSON.stringify({ agent: { name: 'Atlas', role: 'Engineer' } }))
-  const queue = (guest.requests = guestRequests(root))
+  const queue = (guest.requests = guestRequests(
+    root,
+    work && {
+      work,
+      hold: () => () => {},
+      timeoutMs: () => 10000,
+      collect: (version, id) => collectMessage(agents, binding, { op: 'review.collect', version, id }),
+    },
+  ))
   await note(code, source, 'export const ready = true\n')
   const { version } = await queue.submit(await skyProposal(code, base, brief, [source]))
   const vm = createTestHttpApp([join(root, 'time')], { agents: guest })
@@ -128,7 +145,15 @@ async function setup(code: string, root: string, base: string) {
     timezone: 'UTC',
   }
   const agents = agentsAt(local)
+  const binding = {
+    binary: 'mock',
+    owner: local,
+    key: agent.key,
+    registration: agent.registration,
+    roots: { DIR_SKY_LOCAL: local, DIR_BASE: join(local, 'notes'), DIR_USER_DATA: join(local, 'data') },
+  }
   agents.withAgent = async (_key, run) => run(agent)
+  agents.assignmentPort = async () => address.port
   agents.list = async () => ({ available: true, agents: [agent], timezone: 'UTC' })
   const { desktop, commands, tabs } = windowFixture(local, code)
   const owner = (agents.involvement = createInvolvement({
@@ -163,12 +188,303 @@ async function setup(code: string, root: string, base: string) {
   try {
     await owner.sync(agent)
     await owner.sync(agent)
-    return { owner, app, close, version, queue, agent, commands, tabs }
+    return { owner, app, close, version, queue, guest, agent, commands, tabs, agents, local, binding, code }
   } catch (error) {
     await close()
     throw error
   }
 }
+
+type ReviewFixture = Awaited<ReturnType<typeof setup>>
+
+async function reviewerFor({ agent, version, local, agents, code }: ReviewFixture, launch?: string) {
+  const record = await proposalStore(local, agent.registration).load(version)
+  const link = { agent: agent.key, registration: agent.registration, version, launch: launch ?? record.entry.launch! }
+  const call = reviewer({
+    link,
+    host: agents,
+    local,
+    project: skyProject(code),
+    waitMs: 0,
+    exchange: (port, key, original, id) => involvementPeer(port, key).discuss(original, id),
+  })
+  const signal = AbortSignal.timeout(30000)
+  return {
+    read: () => call('read_proposal', {}, signal),
+    ask: (round: number, message: string, kind: 'question' | 'revision' = 'question') =>
+      call('discuss_with_agent', { round, kind, message }, signal),
+    async wait() {
+      for (;;) {
+        const next = await call('wait_for_agent', {}, signal)
+        if ('stage' in next && next.stage !== 'waiting') return next
+        await delay(30, undefined, { signal })
+      }
+    },
+    report: (round: number) => call('propose_final_fixes', { round, ...recommendation }, signal),
+  }
+}
+
+const question = 'What happens if the service starts slowly?'
+const revision = 'Please handle a delayed start and add a regression test.'
+const recommendation = {
+  recommendation: 'ready',
+  summary: 'The revised patch covers delayed starts.',
+  fixes: 'Await readiness before resuming scheduled work and keep the startup regression test.',
+  checks: 'I reviewed the updated diff. Atlas reports that the test passed.',
+  risks: 'A service that never becomes ready could still delay startup.',
+}
+const rejected = async (action: Promise<unknown>) =>
+  action.then(
+    () => false,
+    () => true,
+  )
+
+function syntheticReviewer(code: string) {
+  const calls: string[] = []
+  const work = checkoutReviewer(code, 'Atlas', async (dir, prompt, revise) => {
+    const input = JSON.parse(prompt)
+    const original = await readFile(join(dir, source), 'utf8')
+    calls.push(input.reviewer)
+    if (original !== 'export const ready = true\n' || input.conversation.length !== (revise ? 1 : 0))
+      throw new Error('Expected the latest proposal and earlier replies.')
+    if (revise) {
+      await note(dir, source, 'export const ready = await serviceReady()\n')
+      await note(dir, 'src/start_test.ts', 'await testSlowStart()\n')
+    }
+    return {
+      message: revise
+        ? 'I added a readiness check and a slow startup test.'
+        : 'The current test misses delayed startup.',
+      blocked: false,
+      checks: revise ? 'The slow startup test passed.' : 'Read the startup routine.',
+      risks: 'Startup can take longer.',
+      files: revise ? ['src/start_test.ts'] : [],
+    }
+  })
+  return { work, calls }
+}
+
+test(
+  { name: 'A review stays scoped to one registration, terminal, proposal and verified revision', timeout: 30000 },
+  async () => {
+    await fixture(
+      async ({ install, base }) => {
+        const { work, calls } = syntheticReviewer(install.code)
+        const ctx = await setup(install.code, install.home, base, work)
+        const { agent, agents, binding, owner, local, version, queue, tabs } = ctx
+        const key = { op: 'review.collect', version, id: randomUUID() }
+        const start = { action: 'open', destination: where, focus: false, head: base } as const
+        const store = proposalStore(local, agent.registration)
+        try {
+          const before = await reviewerFor(ctx, randomUUID())
+          const peer = involvementPeer(agent.port, agent.key)
+          await peer.discuss(version, key.id)
+          await owner.act(agent, version, start)
+          const session = await reviewerFor(ctx)
+          const wrong = await reviewerFor(ctx, randomUUID())
+          assert({
+            given: 'a forged wake-up, a different launch and a reviewer who has not read the patch',
+            should: 'withhold questions, the recommendation and private evidence',
+            actual: [
+              await collectMessage(agents, binding, key),
+              await rejected(before.read()),
+              await rejected(wrong.read()),
+              await rejected(session.ask(0, question)),
+              calls.length,
+            ],
+            expected: [null, true, true, true, 0],
+          })
+          await session.read()
+          const premature = await rejected(session.report(0))
+          const privateText = await rejected(session.ask(0, 'Inspect ~/.sky/config.jsonc'))
+          await session.ask(0, question)
+          const saved = await store.load(version)
+          const first = saved.entry.discussion!.rounds[0]
+          const ticket = { ...key, id: first.id }
+          await peer.discuss(version, first.id)
+          const answered = await session.wait()
+          assert({
+            given: 'a duplicate delivery and a guest holding a different registration',
+            should: 'answer once, deny stale or unrelated access and reject a premature or private response',
+            actual: [
+              premature,
+              privateText,
+              answered.stage,
+              answered.lastReply?.text,
+              calls.slice(),
+              await collectMessage(agents, { ...binding, registration: 'different' }, ticket),
+              await collectMessage(agents, binding, ticket),
+              await rejected(session.ask(0, question)),
+            ],
+            expected: [
+              true,
+              true,
+              'discussing',
+              'The current test misses delayed startup.',
+              [question],
+              null,
+              null,
+              true,
+            ],
+          })
+          const stale = await owner.progress(agent, version)
+          await session.ask(1, revision, 'revision')
+          const changed = await session.wait()
+          const rejectedStale = await rejected(session.report(2))
+          const ownerMissed = await rejected(
+            owner.act(agent, version, { action: 'decide', decision: { action: 'local' }, seen: stale.seen }),
+          )
+          tabs.length = 0
+          await owner.act(agent, version, { action: 'continue' })
+          const disconnected = (await owner.pending(agent))[0]?.stage
+          await owner.act(agent, version, start)
+          const resumed = await reviewerFor(ctx)
+          const latest = await resumed.read()
+          const next = await advance(
+            install.code,
+            { [source]: 'export const ready = false\n', 'src/other.ts': 'export {}\n' },
+            'Other change',
+            base,
+          )
+          await gitText(install.code, 'update-ref', 'HEAD', next)
+          assert({
+            given: 'a closed review followed by a new commit in the owner checkout',
+            should: 'show the pause and require Codex to recheck the new commit before recommending the diff',
+            actual: [disconnected, await rejected(resumed.report(2))],
+            expected: ['paused', true],
+          })
+          await resumed.read()
+          await resumed.report(2)
+          const final = await owner.details(agent, version, true)
+          assert({
+            given: 'a new test in a disposable checkout, a stale decision and a replacement terminal',
+            should:
+              'require rereading, retain both rounds, leave the original intact and keep integration with the owner',
+            actual: [
+              !!changed.lastReply?.revision,
+              rejectedStale,
+              ownerMissed,
+              await rejected(session.read()),
+              'patch' in latest && typeof latest.patch === 'string' && latest.patch.includes('testSlowStart'),
+              final.assessment?.files,
+              final.discussion?.rounds.length,
+              final.discussion?.final?.fixes,
+              (await owner.pending(agent))[0]?.stage,
+              await queue.pending(),
+              calls,
+              await readFile(join(install.code, source), 'utf8'),
+              (await queue.read(version))?.review.patch.includes('testSlowStart'),
+              await rejected(resumed.ask(2, question)),
+              await resumed.report(2),
+            ],
+            expected: [
+              true,
+              true,
+              true,
+              true,
+              true,
+              [source, 'src/start_test.ts'],
+              2,
+              recommendation.fixes,
+              'final',
+              [version],
+              [question, revision],
+              'export const ready = true\n',
+              false,
+              true,
+              { delivered: true, revision: changed.lastReply?.revision, applied: false },
+            ],
+          })
+          await owner.act(agent, version, { action: 'decide', decision: { action: 'local' }, seen: final.seen })
+          await owner.sync(agent)
+          assert({
+            given: 'the owner’s decision after the final review',
+            should: 'end access and settle just the original proposal',
+            actual: [
+              await rejected(resumed.read()),
+              await owner.pending(agent),
+              await queue.pending(),
+              (await queue.list())[0].decision,
+            ],
+            expected: [true, [], [], { action: 'local' }],
+          })
+        } finally {
+          await ctx.close()
+        }
+      },
+      { [source]: 'export const ready = false\n' },
+    )
+  },
+)
+
+test('Delivery can recover on the original ticket across an agent update, pause and disconnect', async () => {
+  await fixture(
+    async ({ install, base }) => {
+      const { work, calls } = syntheticReviewer(install.code)
+      const ctx = await setup(install.code, install.home, base, work)
+      const { agents, owner, local, queue, guest, agent, version, binding } = ctx
+      try {
+        await owner.act(agent, version, { action: 'open', destination: where, head: base, focus: false })
+        const session = await reviewerFor(ctx)
+        await session.read()
+        guest.requests = { ...queue, discuss: undefined }
+        await session.ask(0, question)
+        const progress = async () => (await owner.progress(agent, version)).discussion!
+        const unsupported = await progress()
+        const ticket = { op: 'review.collect', version, id: unsupported.rounds[0].id }
+        const port = agents.assignmentPort
+        agents.assignmentPort = async () => {
+          throw new Error('Offline')
+        }
+        await session.wait()
+        const stopped = await progress()
+        agents.assignmentPort = port
+        guest.requests = queue
+        const access = await policy(local, agent.registration)
+        access.settings.paused = true
+        await savePolicy(local, access)
+        await session.wait()
+        const paused = await progress()
+        access.settings.paused = false
+        await savePolicy(local, access)
+        assert({
+          given: 'the same question sent to an older build, then a stopped VM and a paused broker',
+          should: 'explain recovery, keep one ticket, deny other registrations and never authorize a different task',
+          actual: [
+            unsupported.help,
+            stopped.help,
+            paused.help,
+            calls.length,
+            paused.rounds.length,
+            paused.rounds[0].id,
+            await rejected(session.report(1)),
+            await rejected(session.ask(1, revision, 'revision')),
+            await collectMessage(agents, { ...binding, registration: 'other' }, ticket),
+            await collectMessage(agents, binding, { ...ticket, message: 'Extra instructions' }),
+            (await collectMessage(agents, binding, ticket))?.message,
+          ],
+          expected: ['software', 'machine', 'security', 0, 1, ticket.id, true, true, null, null, question],
+        })
+        const recovered = await session.wait()
+        assert({
+          given: 'the same guest after reconnecting',
+          should: 'resume the pending question with one response and clear the warning',
+          actual: [
+            recovered.stage,
+            recovered.problem,
+            (await progress()).help,
+            calls,
+            await collectMessage(agents, binding, ticket),
+          ],
+          expected: ['discussing', undefined, undefined, [question], null],
+        })
+      } finally {
+        await ctx.close()
+      }
+    },
+    { [source]: 'export const ready = false\n' },
+  )
+})
 
 test('A guest proposes a change, an offline review opens only on the owner’s action and one decision goes back', async () => {
   await fixture(
@@ -226,7 +542,13 @@ test('A guest proposes a change, an offline review opens only on the owner’s a
             action.folder,
             action.space,
             action.focus,
-            action.argv,
+            action.argv.slice(0, 4),
+            action.argv[4].startsWith('mcp_servers.sky_review='),
+            action.argv[4].includes(version),
+            action.argv[4].match(/approval_mode="approve"/g)?.length,
+            action.argv[4].includes('approval_policy'),
+            action.task.includes('discuss_with_agent'),
+            action.task.includes('propose_final_fixes'),
             action.task.includes(brief.change),
             saved.desktop?.preferred,
           ],
@@ -237,7 +559,13 @@ test('A guest proposes a change, an offline review opens only on the owner’s a
             install.code,
             's2',
             false,
-            ['/bin/codex', '--sandbox', 'read-only'],
+            ['/bin/codex', '--sandbox', 'read-only', '-c'],
+            true,
+            true,
+            4,
+            false,
+            true,
+            true,
             false,
             where,
           ],

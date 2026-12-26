@@ -3,8 +3,10 @@ import { z } from 'zod'
 import { AgentError, type AgentsHost } from '#lib/agents/host.ts'
 import { agentKey } from '#lib/agents/types.ts'
 import { DesktopError } from '#lib/coding/desktop.ts'
+import { discussionKey } from '#lib/involvement/discussion.ts'
 import { reviewAction, ReviewError } from '#lib/involvement/owner.ts'
 import { receipt, version } from '#lib/involvement/protocol.ts'
+import { ReviewUnavailable } from '#lib/involvement/replies.ts'
 import { hold } from '../../activity.ts'
 import { isLocalRequest } from '../localRequest.ts'
 
@@ -25,8 +27,7 @@ export function requestRoutes(host: AgentsHost, ownerOnly: MiddlewareHandler) {
   }
   app.use('/:key/requests', guard)
   app.use('/:key/requests/:version', guard)
-  // The guest only exposes immutable evidence and a receipt. No browser or agent can ask
-  // the parent service to import a path, run a command, or start an unattended session.
+  // No guest request may select a host path, run a command or open a terminal.
   app.on(['GET', 'POST'], '/_self/requests', async (c) => {
     const identity = host.identity()
     if (!identity || !host.requests) return c.notFound()
@@ -45,6 +46,20 @@ export function requestRoutes(host: AgentsHost, ownerOnly: MiddlewareHandler) {
     const item = await host.requests.read(key.data)
     if (!item) return c.notFound()
     return c.json({ protocol: 1, agent: identity.folder ?? agentKey(identity.name), item })
+  })
+  app.post('/_self/requests/:version', async (c) => {
+    const identity = host.identity()
+    if (!identity || !host.requests?.discuss) return c.notFound()
+    const input = discussionKey.safeParse(await c.req.json().catch(() => null))
+    if (!input.success || input.data.version !== c.req.param('version'))
+      return c.json({ message: 'Check the review reference.' }, 400)
+    try {
+      const reply = await host.requests.discuss(input.data.version, input.data.id)
+      return c.json({ protocol: 1, agent: identity.folder ?? agentKey(identity.name), ...input.data, reply })
+    } catch (error) {
+      if (error instanceof ReviewUnavailable) return c.json({ message: error.message }, 503)
+      return c.json({ message: 'The agent could not find this open review.' }, 409)
+    }
   })
   app.on(['GET', 'POST'], '/:key/requests/:version', ownerOnly, async (c) => {
     const key = c.req.param('key')
@@ -67,6 +82,10 @@ export function requestRoutes(host: AgentsHost, ownerOnly: MiddlewareHandler) {
     const release = hold('reviewing an agent request')
     try {
       return await host.withAgent(key, async (agent) => {
+        if (!action && c.req.query('discussion') === '1') {
+          const { seen, discussion } = await requests.progress(agent, id.data)
+          return c.json({ registration: agent.registration, seen, problem: discussion?.problem })
+        }
         if (!action)
           return c.json({ registration: agent.registration, ...(await requests.details(agent, id.data, local)) })
         if (action.registration !== agent.registration)

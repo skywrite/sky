@@ -653,8 +653,11 @@ export function createAgentsHost(
       requireOwner()
       if (await runtime.findSmolvm()) await warmImage(config.DIR_SKY_LOCAL)
     },
-    async assignmentPort(key: string) {
-      const agent = await withAgent(key, async (record) => summary(record, await runtime.findSmolvm()))
+    async assignmentPort(key: string, registration?: string) {
+      const agent = await withAgent(key, async (record) => {
+        if (registration && registration !== record.registration) throw new AgentError('The agent has changed.')
+        return summary(record, await runtime.findSmolvm())
+      })
       if (agent.status !== 'running' && agent.status !== 'degraded') throw new AgentError(agent.message)
       return agent.port
     },

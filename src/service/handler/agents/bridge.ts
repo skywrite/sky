@@ -5,6 +5,7 @@ import { isChatPng, maxImageBytes } from '#lib/agents/image.ts'
 import { maintenanceReport } from '#lib/agents/maintenance/report.ts'
 import { updateReview, type UpdateAnswer } from '#lib/agents/maintenance/review.ts'
 import { selfKey } from '#lib/agents/types.ts'
+import { discussionReport } from '#lib/involvement/discussion.ts'
 import { pendingReport, reviewReport, receiptReport, type Decision } from '#lib/involvement/protocol.ts'
 
 export async function readReport<T extends { agent: string }>(
@@ -57,6 +58,19 @@ export function involvementPeer(port: number, key: string) {
     },
     async read(version: string) {
       return (await readReport(await fetch(url + '/' + encodeURIComponent(version), options), key, reviewReport)).item
+    },
+    async discuss(version: string, id: string) {
+      const response = await fetch(url + '/' + encodeURIComponent(version), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version, id }),
+      })
+      if (response.status === 404 || response.status === 405) return 'unsupported' as const
+      if (response.status === 503) return 'unavailable' as const
+      const result = await readReport(response, key, discussionReport)
+      if (result.version !== version || result.id !== id) throw new AgentError('The agent answered a different review.')
+      return result.reply
     },
     async answer(version: string, decision: Decision) {
       const response = await fetch(url, {

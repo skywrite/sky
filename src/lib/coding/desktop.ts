@@ -40,6 +40,8 @@ export interface Handoff {
   folder: string
   name: string
   task: string
+  /** A single local Codex launch can speak only for this pending review. */
+  discussion?: { agent: string; registration: string; version: string; launch: string }
 }
 export interface Session {
   destination: Destination

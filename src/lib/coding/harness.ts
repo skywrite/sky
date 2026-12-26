@@ -1,7 +1,9 @@
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { TerminalHarness } from '#lib/agents/terminal/mod.ts'
+import type { ReviewTool } from '#lib/involvement/discussion.ts'
 import type { ModelProfile } from '#shared/ai/models.ts'
-import type { CodingHarness } from './desktop.ts'
+import type { CodingHarness, Handoff } from './desktop.ts'
 
 export interface MigrationTask {
   cwd: string
@@ -39,6 +41,30 @@ export async function reviewCommand(
 ) {
   const path = (await find(name)) ?? (name === 'pi' ? await find(join(code, 'src/node_modules/.bin/pi')) : undefined)
   if (path) return [path, ...adapters[name].reviewArgs]
+}
+
+/** This override belongs to just the interactive process started by the owner.
+ * Neither the evidence nor anything supplied by the guest becomes an argument. */
+export function discussionArgs(link: NonNullable<Handoff['discussion']>) {
+  const file = fileURLToPath(new URL('./reviewMcp.ts', import.meta.url))
+  const args = ['--no-env-file', file, link.agent, link.registration, link.version, link.launch]
+  // The owner's click authorizes this conversation. Leave Codex's normal
+  // approvals in place for the shell, files and all other servers and tools.
+  const allowed = [
+    'read_proposal',
+    'discuss_with_agent',
+    'wait_for_agent',
+    'propose_final_fixes',
+  ] satisfies ReviewTool[]
+  const server = [
+    'command=' + JSON.stringify(process.execPath),
+    'args=' + JSON.stringify(args),
+    'required=true',
+    'tool_timeout_sec=150',
+    'enabled_tools=' + JSON.stringify(allowed),
+    'tools={' + allowed.map((name) => name + '={approval_mode="approve"}').join(', ') + '}',
+  ].join(', ')
+  return ['-c', 'mcp_servers.sky_review={' + server + '}']
 }
 
 export function delegation(name: CodingHarness) {

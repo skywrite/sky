@@ -1,5 +1,6 @@
 import process from 'node:process'
 import { createInterface } from 'node:readline'
+import { collectMessage } from '#lib/involvement/collect.ts'
 import { createPrivacyConnectionHost } from '#lib/money/providers.ts'
 import { createMoneyStore } from '#lib/money/store.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
@@ -23,6 +24,9 @@ input.once('line', async (line) => {
     async (body) => {
       process.stdout.write('B')
       try {
+        // Internal delivery, separate from model-facing account and purchase tools.
+        if (body && typeof body === 'object' && 'op' in body && body.op === 'review.collect')
+          return { review: await collectMessage(host, binding, body) }
         return await service.request(body)
       } finally {
         process.stdout.write('E')
