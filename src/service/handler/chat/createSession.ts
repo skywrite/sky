@@ -29,7 +29,7 @@ import {
   getApprovalSessionKey,
   withoutBlankStrings,
 } from '#commands/lib/chat/notebookTools.ts'
-import { PdfReader } from '#commands/lib/chat/pdfReader.ts'
+import { pdfModel, PdfReader } from '#commands/lib/chat/pdfReader.ts'
 import { createPeopleByOrgTool } from '#commands/lib/chat/peopleByOrg.ts'
 import { contextProducers } from '#commands/lib/chat/producers.ts'
 import { createReadChatTool } from '#commands/lib/chat/readChat.ts'
@@ -530,7 +530,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
     // so the providers' caches still hold it. Only this thread's own snapshot has a prompt beside it.
     const kept = restore ? await readChatPrompt(snapshotPath(id, startTime)) : undefined
 
-    const pdfReader = new PdfReader()
+    const pdfReader = new PdfReader(pdfModel(() => session.resolvedModel))
     const imageReader = new ImageReader({
       model: () => toolModel('read_image', session.resolvedModel),
       stateDir: config.DIR_STATE,

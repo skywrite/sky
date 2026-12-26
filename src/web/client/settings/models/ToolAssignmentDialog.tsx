@@ -17,6 +17,12 @@ import { EffectiveModel } from './EffectiveModel.tsx'
 import { ModelPresetSelect } from './ModelPresetSelect.tsx'
 import { effortText, presetTitle, toolMethods, toolPreset } from './presets.ts'
 
+const INTRO: Record<ModelTool['id'], string> = {
+  me_voice: 'Choose how Ghostwriter drafts and revises messages in chat.',
+  read_image: 'Choose a model that can read images and screenshots.',
+  read_file: 'Choose a model that can see images. It reads scanned PDF pages and answers questions about long PDFs.',
+}
+
 export function ToolAssignmentDialog({
   tool,
   current,
@@ -102,11 +108,7 @@ export function ToolAssignmentDialog({
           void save()
         }}
       >
-        <p className="sky-model-intro">
-          {tool.id === 'read_image'
-            ? 'Choose a model that can read images and screenshots.'
-            : 'Choose how Ghostwriter drafts and revises messages in chat.'}
-        </p>
+        <p className="sky-model-intro">{INTRO[tool.id]}</p>
         <SegmentedControl
           aria-label="Assignment method"
           className="sky-tool-method"

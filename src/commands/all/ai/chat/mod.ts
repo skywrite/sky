@@ -19,7 +19,7 @@ import {
   getApprovalFormatter,
   getApprovalSessionKey,
 } from '#commands/lib/chat/notebookTools.ts'
-import { PdfReader } from '#commands/lib/chat/pdfReader.ts'
+import { pdfModel, PdfReader } from '#commands/lib/chat/pdfReader.ts'
 import { createPeopleByOrgTool } from '#commands/lib/chat/peopleByOrg.ts'
 import { contextProducers } from '#commands/lib/chat/producers.ts'
 import { createReadChatTool } from '#commands/lib/chat/readChat.ts'
@@ -560,7 +560,7 @@ export default class AiChatTask extends Command {
     const webTools = { ...publicWebTools, ...(env.PERPLEXITY_API_KEY ? { web_search } : {}) }
     let messageTool: ReturnType<typeof createSendMessageTool>
     let trashBatch: ReturnType<typeof createGmailTrashBatchTool>
-    const pdfReader = new PdfReader()
+    const pdfReader = new PdfReader(pdfModel(() => session.resolvedModel))
     const imageReader = new ImageReader({
       model: () => toolModel('read_image', session.resolvedModel),
       stateDir: context.config.DIR_STATE,

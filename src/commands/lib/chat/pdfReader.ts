@@ -3,12 +3,12 @@ import { generateText, Output, type UserContent } from 'ai'
 import { z } from 'zod'
 import {
   aiModel,
-  aiModelForTask,
   getAllProfiles,
   type ResolvedModel,
   resolveProfile,
   type Role,
   ROLES,
+  toolModel,
 } from '#shared/ai/models.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 import { runWorker } from '#shared/sys/worker.ts'
@@ -27,15 +27,19 @@ export interface PdfRequest {
   model?: string
 }
 
-function pdfModel(name?: string): ResolvedModel {
-  if (!name) return aiModelForTask('pdf-reading')
-  if (Object.hasOwn(ROLES, name)) return aiModel(name as Role)
-  const profiles = getAllProfiles()
-  if (!Object.hasOwn(profiles, name))
-    throw new Error(
-      `Unknown PDF reader "${name}". Use a role such as frontier, a saved preset name, or omit model for the PDF reading default.`,
-    )
-  return resolveProfile(profiles[name]!)
+/**
+ * The reader runs on the chat that called it, at that chat's effort, unless Settings → AI → Models → By Tool
+ * names another model or one call asks for a role or saved preset.
+ */
+export function pdfModel(parent: () => ResolvedModel) {
+  return (name?: string): ResolvedModel => {
+    if (!name) return toolModel('read_file', parent())
+    if (Object.hasOwn(ROLES, name)) return aiModel(name as Role)
+    const profiles = getAllProfiles()
+    if (!Object.hasOwn(profiles, name))
+      throw new Error(`Unknown PDF reader "${name}". Use a role such as frontier, a saved preset name, or omit model.`)
+    return resolveProfile(profiles[name]!)
+  }
 }
 
 async function runPdfWorker<T extends PdfWindow | OriginalPage>(
@@ -143,7 +147,8 @@ async function interpret(model: ResolvedModel, pages: PdfWindow['pages'], questi
 export class PdfReader {
   private readonly cache = new Map<string, Promise<Findings>>()
 
-  constructor(private readonly resolveModel: (name?: string) => ResolvedModel = pdfModel) {}
+  /** A host passes pdfModel with its chat's model. Without a chat, the reader follows the model new chats open on. */
+  constructor(private readonly resolveModel: (name?: string) => ResolvedModel = pdfModel(() => aiModel('chat'))) {}
 
   async read(data: Uint8Array, request: PdfRequest, signal?: AbortSignal): Promise<PdfReading> {
     signal?.throwIfAborted()
@@ -162,7 +167,7 @@ export class PdfReader {
       request.model != null &&
       (typeof request.model !== 'string' || !request.model.trim() || request.model.length > 200)
     )
-      throw new Error('Choose a model role or saved preset name, or omit model for the PDF reading default.')
+      throw new Error('Choose a model role or saved preset name, or omit model.')
     const override = request.model?.trim()
     if (search && override)
       throw new Error('PDF search runs locally. Omit model or ask a question instead of searching.')
@@ -239,7 +244,7 @@ export class PdfReader {
       if (pictures.length) result.visualPages = pictures.map((p) => p.page)
     } catch {
       signal?.throwIfAborted()
-      const note = `PDF interpretation failed for pages ${start}–${through}. Try originals=true with one page, or choose an image-capable model in Settings → AI → Models → By Task → PDF reading.`
+      const note = `PDF interpretation failed for pages ${start}–${through}. Try originals=true with one page, or choose an image-capable model in Settings → AI → Models → By Tool → Read File.`
       if (!excerpts.length) throw new Error(note)
       result.warnings.push(note, 'Only extracted text is available. Read without question for the original wording.')
       // A focused batch can be much larger than the chat excerpt. Resume at the first omitted character.

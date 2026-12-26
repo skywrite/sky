@@ -24,6 +24,12 @@ export const MODEL_TOOLS = [
     description: 'Reads text and details in images and screenshots',
     defaultAssignment: { kind: 'role', value: 'vision' },
   },
+  {
+    id: 'read_file',
+    label: toolDisplayName('read_file'),
+    description: 'Reads scanned PDF pages and answers questions about long PDFs',
+    defaultAssignment: { kind: 'parent' },
+  },
 ] as const
 
 export type ModelTool = (typeof MODEL_TOOLS)[number]

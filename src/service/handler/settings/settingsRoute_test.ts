@@ -3,7 +3,15 @@ import { writeWav } from '#lib/podcast/wav.ts'
 import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { taskProfile as decisionTaskProfile } from '#shared/ai/decisions.ts'
-import { aiModelForTask, newChatEffort, PROFILES, roleProfile, taskProfile } from '#shared/ai/models.ts'
+import {
+  aiModelForTask,
+  newChatEffort,
+  PROFILES,
+  resolveProfile,
+  roleProfile,
+  taskProfile,
+  toolModel,
+} from '#shared/ai/models.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
@@ -249,32 +257,35 @@ test('decision tasks follow Frontier at different efforts and respect model chan
   })
 })
 
-test('PDF questions follow the Balanced role, an explicit preset and a reset', async () => {
+test('the PDF reader follows the calling chat, an explicit preset and a reset', async () => {
   const config = structuredClone(CONFIG)
-  config.ai.roles = { balanced: 'default-sonnet-5.6' }
   config.ai.profiles = { atlas: { provider: 'ollama', model: 'sample-vision' } }
   const app = await appWith(hostWith(config).host)
-  const assign = async (kind: string, value: string) =>
+  const assign = async (choice: unknown) =>
     (
-      await app.request('/settings/_api/tasks/pdf-reading', {
+      await app.request('/settings/_api/tools/read_file', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind, value }),
+        body: JSON.stringify(choice),
       })
     ).status
-  const current = () => taskProfile('pdf-reading', config.ai)
+  const chat = resolveProfile({ provider: 'ollama', model: 'sample-chat' })
+  const current = () => {
+    const { model } = toolModel('read_file', chat, config.ai)
+    return typeof model === 'string' ? model : model.modelId
+  }
   assert({
-    given: 'the PDF reading assignment is changed and reset',
-    should: 'resolve each new choice immediately',
+    given: 'the Read File assignment is changed and reset',
+    should: 'use the chat’s own model until a preset is chosen, and again after the reset',
     actual: [
       current(),
-      await assign('preset', 'atlas'),
+      await assign({ kind: 'preset', value: 'atlas' }),
       current(),
-      await assign('role', 'balanced'),
+      await assign({ kind: 'parent' }),
       current(),
-      config.ai.taskAssignments,
+      config.ai.toolAssignments,
     ],
-    expected: ['default-sonnet-5.6', 200, 'atlas', 200, 'default-sonnet-5.6', {}],
+    expected: ['sample-chat', 200, 'sample-vision', 200, 'sample-chat', {}],
   })
 })
 

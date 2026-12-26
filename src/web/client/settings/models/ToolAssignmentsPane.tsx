@@ -55,7 +55,8 @@ export function ToolAssignmentsPane({
       })}
       <p className="sky-model-footnote">
         <ModelIcon name="info" />
-        Changes apply the next time a chat calls the tool. Image reads through Read File use the Read Image setting too.
+        Changes apply the next time a chat calls the tool. Read File’s setting covers PDFs. Its image reads use the Read
+        Image setting.
       </p>
       {editing && (
         <ToolAssignmentDialog
