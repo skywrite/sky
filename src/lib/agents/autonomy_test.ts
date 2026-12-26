@@ -2,7 +2,6 @@ import { spyOn } from 'bun:test'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
-import { wakeAgentProjects } from '#commands/all/agent/heartbeat.ts'
 import { withDayNotebook } from '#commands/all/day/_testNotebook.ts'
 import DayStart from '#commands/all/day/start.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
@@ -35,6 +34,7 @@ import { createAgentsHost } from './host.ts'
 import { addAgentLesson, readAgentLessonsDocument, saveAgentLessons } from './lessons.ts'
 import { operationalIssues, operationalMonitor } from './maintenance/health.ts'
 import { guestReport } from './maintenance/report.ts'
+import { projectWake, wakeAgentProjects } from './projectWake.ts'
 import * as activity from './software/activity.ts'
 import * as terminal from './terminal/mod.ts'
 import { delegatedWork, verifiedCompletion, waitForGoAhead, waitForRequest } from './types.ts'
@@ -161,6 +161,31 @@ test('the scheduler runs an agent’s first role check before any journal day or
     })
   } finally {
     plan.mockRestore()
+    await f.close()
+  }
+})
+
+test('Heartbeat hands Projects off to a bounded worker that rechecks the automation before running', async () => {
+  const f = await fixture()
+  try {
+    await setupWorkstreams(f.local.DIR_AUTOMATIONS, f.store.stateDir, day)
+    const charter = await readFile(f.projects, 'utf8')
+    await writeFile(f.projects, charter.replace('status: active', 'status: paused'))
+    const home = path.dirname(f.local.DIR_BASE)
+    await mkdir(path.join(home, '.sky'))
+    await writeFile(path.join(home, '.sky/config.jsonc'), guestConfig)
+    const worker = projectWake({ ...f.local, DIR_HOME: home })
+    const started = await worker.start(day + ' 08:30')
+    const outcome = await worker.wait(started.id)
+    await writeFile(f.projects, charter)
+    const active = await worker.wait((await worker.start(day + ' 08:35')).id)
+    assert({
+      given: 'a wake request and a paused Projects schedule',
+      should: 'acknowledge before the process finishes and leave Projects paused',
+      actual: [started.status, outcome, active, (await f.store.list()).length],
+      expected: ['running', 'inactive', 'nothing', 0],
+    })
+  } finally {
     await f.close()
   }
 })
