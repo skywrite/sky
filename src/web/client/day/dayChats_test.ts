@@ -168,3 +168,59 @@ test('Today carries every open chat while historical days show only their own ac
     expected: ['live:live-root'],
   })
 })
+
+test('Today lists open chats from other days by when each was last used', () => {
+  const used = (id: string, day: string, when: string, later: ThreadSummary['activity'] = {}) =>
+    live({ id, day, when, activity: { [day]: { when, turns: 1 }, ...later } })
+  const rows = dayChatRows(
+    DAY,
+    [],
+    [
+      used('m-oldest', '2026-01-23', '20:00'),
+      used('a-continued', '2026-01-24', '21:00', { '2026-01-25': { when: '15:00', turns: 1 } }),
+      used('z-late-night', '2026-01-25', '24:30'),
+      used('b-started-last', '2026-01-26', '08:00'),
+      used('today', DAY, '09:30'),
+    ],
+    true,
+  )
+  assert({
+    given: 'open chats last used on four earlier days, one after midnight and one continued a day later',
+    should: 'lead with today’s chat, then the rest by date and time, whatever their ids or start days',
+    actual: rows.map((row) => [row.key, row.time]),
+    expected: [
+      ['live:today', '09:30'],
+      ['live:b-started-last', ''],
+      ['live:z-late-night', ''],
+      ['live:a-continued', ''],
+      ['live:m-oldest', ''],
+    ],
+  })
+})
+
+test('day chats place a family by its most recently used chat', () => {
+  const rows = dayChatRows(
+    DAY,
+    [saved(ROOT, 'Atlas')],
+    [
+      live({ id: 'solo', title: 'Widget-V2', activity: { [DAY]: { when: '12:00', turns: 1 } } }),
+      live({
+        id: 'live-branch',
+        title: 'Board',
+        parent: { id: null, chat: ROOT, turn: 1, title: 'Atlas' },
+        inherited: 2,
+        activity: { [DAY]: { when: '15:00', turns: 1 } },
+      }),
+    ],
+  )
+  assert({
+    given: 'a chat from the morning whose branch was used after a midday chat',
+    should: 'keep the branch under its chat and list that family first',
+    actual: rows.map((row) => [row.title, row.depth, row.time]),
+    expected: [
+      ['Atlas', 0, '09:00'],
+      ['Board', 1, '15:00'],
+      ['Widget-V2', 0, '12:00'],
+    ],
+  })
+})

@@ -1,3 +1,4 @@
+import { lastActive, newestFirst, type Recency, wallClock } from '../chat/lastActive.ts'
 import type { DayData, ThreadSummary } from './day.tsx'
 
 export interface DayChatRow {
@@ -18,6 +19,8 @@ export interface DayChatRow {
 
 interface ChatNode extends Omit<DayChatRow, 'parent' | 'depth'> {
   parent: { chat: string; turn: number; id?: string | null; title?: string | null } | null
+  /** A saved chat has its time on this day; a live one its last message on any day. */
+  recency: Recency
 }
 
 function fileTitle(file: string): string {
@@ -55,10 +58,11 @@ export function dayChatRows(
           path: chat.path,
           parent: chat.parent,
           started: chat.started ?? null,
+          recency: { active: wallClock(ymd, chat.time), rank: live.length },
         }),
       ),
     ...live.map(
-      (thread): ChatNode => ({
+      (thread, rank): ChatNode => ({
         key: `live:${thread.id}`,
         title: thread.title ?? (thread.parent ? 'New branch' : 'New chat'),
         time: thread.activity?.[ymd]?.when ?? (thread.day === ymd ? thread.when : '') ?? '',
@@ -70,6 +74,7 @@ export function dayChatRows(
         path: thread.saved,
         parent: thread.parent,
         started: thread.day,
+        recency: { active: lastActive(thread), rank },
       }),
     ),
   ]
@@ -79,7 +84,6 @@ export function dayChatRows(
   )
   const parentOf = (node: ChatNode) =>
     node.parent ? (byId.get(node.parent.id ?? '') ?? byPath.get(node.parent.chat)) : undefined
-  const byTime = (a: ChatNode, b: ChatNode) => b.time.localeCompare(a.time) || a.key.localeCompare(b.key)
   const children = new Map<string, ChatNode[]>()
   for (const node of nodes) {
     const parent = parentOf(node)
@@ -88,8 +92,14 @@ export function dayChatRows(
     siblings.push(node)
     children.set(parent.key, siblings)
   }
+  // The most recently used chat first. Today carries chats last used on other days, so the date counts too.
+  const newest = newestFirst<ChatNode>(
+    (node) => node.recency,
+    (node) => children.get(node.key) ?? [],
+  )
+  const byRecency = (a: ChatNode, b: ChatNode) => newest(a, b) || a.key.localeCompare(b.key)
   for (const siblings of children.values()) {
-    siblings.sort((a, b) => (a.parent?.turn ?? 0) - (b.parent?.turn ?? 0) || byTime(a, b))
+    siblings.sort((a, b) => (a.parent?.turn ?? 0) - (b.parent?.turn ?? 0) || byRecency(a, b))
   }
 
   const rows: DayChatRow[] = []
@@ -116,7 +126,7 @@ export function dayChatRows(
     })
     for (const child of children.get(node.key) ?? []) visit(child, depth + 1)
   }
-  const ordered = [...nodes].sort(byTime)
+  const ordered = [...nodes].sort(byRecency)
   for (const node of ordered.filter((node) => !parentOf(node))) visit(node, 0)
   // Hand-edited parent keys can form a cycle; still show each chat once.
   for (const node of ordered) visit(node, 0)
