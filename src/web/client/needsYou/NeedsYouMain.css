@@ -125,6 +125,41 @@
 .sky-ny-group[data-urgent][data-clear] .sky-ny-ghead {
   color: var(--sky-dim);
 }
+.sky-ny-group[data-requests]:not([data-clear]) {
+  background: color-mix(in srgb, var(--sky-accent-soft) 55%, var(--sky-side));
+}
+.sky-ny-group[data-requests] .sky-ny-ghead {
+  color: var(--sky-accent);
+}
+.sky-ny-group[data-requests='waiting']:not([data-clear]) {
+  background: color-mix(in srgb, var(--sky-amber) 7%, var(--sky-side));
+}
+.sky-ny-group[data-requests='waiting'] .sky-ny-ghead {
+  color: var(--sky-amber);
+}
+.sky-ny-group[data-requests][data-clear] .sky-ny-ghead {
+  color: var(--sky-dim);
+}
+.sky-ny-context {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--sky-text-2);
+  font-size: 16px;
+  line-height: 1.4;
+}
+.sky-ny-item[data-code-review] .sky-ny-row-line {
+  font-weight: 600;
+}
+.sky-ny-item[data-code-review] .sky-ny-context {
+  font-weight: 400;
+}
+.sky-ny-group .sky-ny-item[data-code-review] .sky-ny-btn {
+  background: var(--sky-action-primary);
+  color: var(--sky-action-primary-text);
+}
+.sky-ny-group .sky-ny-item[data-code-review] .sky-ny-btn:hover {
+  background: var(--sky-action-primary-hover);
+}
 /* A first visit: a block that holds only the one thing to do. */
 .sky-ny-group:has(> .sky-ny-acts) {
   padding-bottom: 24px;

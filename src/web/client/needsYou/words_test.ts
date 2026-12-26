@@ -18,6 +18,12 @@ const due = (at: string, word: string, tone?: NeedDue['tone']): NeedDue => ({ at
 test('glance()', () => {
   const cases: [string, Parameters<typeof glance>, string][] = [
     ['one urgent thing', [{ urgent: 1, rest: 4, until: null }, 'ok'], 'One thing can’t wait.'],
+    ['only an agent request', [{ urgent: 0, agents: 1, rest: 0, until: null }, 'ok'], 'One request from an agent.'],
+    [
+      'agent requests and a deadline',
+      [{ urgent: 1, agents: 3, rest: 9, until: null }, 'ok'],
+      'Three requests from agents and one urgent item.',
+    ],
     ['urgent things and a failed check', [{ urgent: 3, rest: 0, until: null }, 'failed'], 'Three things can’t wait.'],
     [
       'a failed check with nothing found',

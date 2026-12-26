@@ -5,6 +5,7 @@ import {
   NEED_KINDS,
   type NeedsYouReport,
 } from '../../../service/handler/needsYou/types.ts'
+import { byPriority, groupOf } from './agentRequests.ts'
 import type { Settled } from './dialog.ts'
 import { FailedCheck } from './FailedCheck.tsx'
 import { FirstVisit } from './FirstVisit.tsx'
@@ -31,8 +32,7 @@ const WAY_BACK: Record<AsideReason, string> = {
 }
 
 /**
- * The page once Sky knows what is on it: what can't wait first, then everything else, folded under one
- * line for as long as something can't wait. A row opens its work on its own, over the list.
+ * Holds, deadlines and agent requests stay visible. Each item has one place, including after settlement.
  */
 export function NeedsList({
   open,
@@ -51,16 +51,24 @@ export function NeedsList({
 }) {
   const { rows, marks, settle, reopen } = usePlaces(report)
   const live = rows.filter(({ id }) => !marks[id])
-  const urgent = rows.filter((need) => need.urgent)
-  const sections = [
-    ...NEED_KINDS.map((kind) => ({
-      title: KIND_TITLE[kind],
-      rows: rows.filter((need) => !need.urgent && need.via !== 'agents' && need.kind === kind),
-    })),
-    { title: 'From Agents', rows: rows.filter((need) => !need.urgent && need.via === 'agents') },
+  const { waiting = [], urgent = [], agents = [], later = [] } = Object.groupBy(rows, groupOf)
+  const outstanding = (items: Need[]) => items.filter(({ id }) => !marks[id])
+  const featured = [
+    { title: 'Waiting on You', rows: waiting, group: 'waiting' },
+    { title: urgentTitle(urgent, report.today), rows: urgent, group: 'urgent' },
+    { title: 'From Agents', rows: agents.sort(byPriority), group: 'agents' },
   ].filter((section) => section.rows.length > 0)
-  const rest = live.filter((need) => !need.urgent)
-  const counts = { urgent: live.length - rest.length, rest: rest.length, until: restUntil(rest, report.today) }
+  const sections = NEED_KINDS.map((kind) => ({
+    title: KIND_TITLE[kind],
+    rows: later.filter((need) => need.kind === kind),
+  })).filter((section) => section.rows.length > 0)
+  const rest = outstanding(later)
+  const counts = {
+    urgent: outstanding(urgent).length,
+    agents: outstanding(waiting).length + outstanding(agents).length,
+    rest: rest.length,
+    until: restUntil(rest, report.today),
+  }
   const failed = report.failed.length > 0
   const state = unconnected
     ? 'unconnected'
@@ -136,7 +144,7 @@ export function NeedsList({
     if (isOpen(id)) close()
   }
 
-  const first = urgent.find(({ id }) => !marks[id])
+  const first = outstanding(urgent)[0]
   // The reply dialog steps from one message to the next in the order the page shows them.
   const messages = [urgent, ...sections.map((section) => section.rows)]
     .flat()
@@ -156,25 +164,38 @@ export function NeedsList({
       {failed && <FailedCheck failed={report.failed} check={needsYou.check} navigate={navigate} />}
       {unconnected && <FirstVisit navigate={navigate} />}
 
-      {urgent.length > 0 && (
-        <section className="sky-ny-group" data-first data-urgent data-clear={counts.urgent === 0 || undefined}>
-          <h2 className="sky-ny-ghead">{urgentTitle(urgent, report.today)}</h2>
-          {urgent.map((need) => (
-            <Row
-              key={need.id}
-              need={need}
-              settled={marks[need.id]}
-              first={need === first}
-              open={openNeed}
-              navigate={navigate}
-            />
-          ))}
-        </section>
-      )}
+      {featured.map(({ title, rows: items, group }, index) => {
+        const count = outstanding(items).length
+        return (
+          <section
+            key={group}
+            className="sky-ny-group"
+            data-first={index === 0 || undefined}
+            data-urgent={group === 'urgent' || undefined}
+            data-requests={group !== 'urgent' ? group : undefined}
+            data-clear={count === 0 || undefined}
+          >
+            <h2 className="sky-ny-ghead">
+              {title}
+              {group !== 'urgent' && count > 0 && <span>{count}</span>}
+            </h2>
+            {items.map((need) => (
+              <Row
+                key={need.id}
+                need={need}
+                settled={marks[need.id]}
+                first={need === first}
+                open={openNeed}
+                navigate={navigate}
+              />
+            ))}
+          </section>
+        )
+      })}
       <Fold
-        folds={urgent.length > 0 && sections.length > 0}
+        folds={featured.length > 0 && sections.length > 0}
         counts={counts}
-        openInside={shown !== null && !shown.urgent}
+        openInside={shown !== null && groupOf(shown) === 'later'}
         busy={open !== null}
       >
         {sections.map((section, index) => (

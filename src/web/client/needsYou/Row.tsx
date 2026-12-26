@@ -35,12 +35,14 @@ function answersOf(need: Need): { short: string; says: string }[] {
 /** One thing that needs the owner: who wants what, when it is needed by, and one quiet button. */
 export function Row({
   need,
+  inAgent,
   settled,
   first,
   open,
   navigate,
 }: {
   need: Need
+  inAgent?: boolean
   settled?: Settled
   /** The one to start with */
   first?: boolean
@@ -51,21 +53,40 @@ export function Row({
   if (settled) return <SettledRow settled={settled} navigate={navigate} />
   const page = need.type === 'page' ? need.href : null
   const answers = answersOf(need)
+  const source = need.line.names[0]
   const verb =
     need.type === 'code-review' && need.reviewing
       ? 'Continue'
-      : page || (need.type === 'assignment' && need.status === 'failed')
-        ? 'Open'
-        : VERB[need.kind]
+      : need.type === 'page'
+        ? (need.action ?? 'Open')
+        : need.type === 'assignment' && need.status === 'failed'
+          ? 'Open'
+          : VERB[need.kind]
   const go = () => (page ? navigate(page) : open(need))
   return (
-    <article className="sky-ny-item">
+    <article className="sky-ny-item" data-code-review={need.type === 'code-review' || undefined}>
       <div className="sky-ny-row" data-end={answers.length ? 'answers' : verb ? 'button' : 'arrow'} onClick={go}>
         <span className="sky-ny-row-via">
           <ViaMark via={need.via} />
         </span>
         <span className="sky-ny-row-line">
-          <Names line={need.line} navigate={navigate} />
+          {need.prompt ? (
+            <>
+              <span className="sky-ny-context">
+                {!inAgent && source && (
+                  <>
+                    <Names line={{ text: source.name, names: [source] }} navigate={navigate} /> ·{' '}
+                  </>
+                )}
+                {need.prompt.context}
+              </span>
+              {need.prompt.text}
+            </>
+          ) : inAgent ? (
+            need.line.text
+          ) : (
+            <Names line={need.line} navigate={navigate} />
+          )}
         </span>
         <Due due={need.due} first={first} />
         {answers.length > 0 ? (

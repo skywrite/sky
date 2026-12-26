@@ -41,15 +41,21 @@ export function outdated({ looking, checked }: Pick<NeedsYouReport, 'looking' | 
 
 export interface Counts {
   urgent: number
+  agents?: number
   rest: number
   until: string | null
 }
 
 /** The page's answer to its own question, in one sentence. */
 export function glance(
-  { urgent, rest, until }: Counts,
+  { urgent, agents = 0, rest, until }: Counts,
   state: 'ok' | 'reading' | 'failed' | 'unconnected' | 'unbegun',
 ): string {
+  if (agents) {
+    const requests = agents === 1 ? 'One request from an agent' : `${countWord(agents)} requests from agents`
+    if (!urgent) return requests + '.'
+    return `${requests} and ${countWord(urgent).toLowerCase()} urgent ${urgent === 1 ? 'item' : 'items'}.`
+  }
   if (urgent > 0) return `${countWord(urgent)} ${urgent === 1 ? 'thing' : 'things'} can’t wait.`
   // Sky says the day is clear, or that all of it can wait, only once it has seen all of it.
   if (state === 'unconnected') return 'Sky can’t see who is waiting on you yet.'

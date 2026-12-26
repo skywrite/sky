@@ -12,7 +12,7 @@ import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
-import { launchSharedBrowser, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+import { launchSharedBrowser, maybeScreenshot, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 test(
   {
@@ -205,6 +205,21 @@ test(
 
     const assignments = new Map<string, AssignmentDetails>([
       [
+        'samples',
+        {
+          id: 'samples',
+          revision: rev1,
+          title: 'Lamp finishes',
+          status: 'working',
+          summary: 'Checking the rest of the catalog.',
+          brief: 'Compare the samples.',
+          feedback: '',
+          draft: '',
+          hasOpenInvitation: true,
+          preview: { summary: 'Two finishes are available.', question: 'Should I include the brushed finish?' },
+        },
+      ],
+      [
         'approach-1',
         {
           id: 'approach-1',
@@ -279,7 +294,9 @@ test(
           const report: AssignmentReport = {
             protocol: 1,
             agent: 'atlas',
-            items: [...assignments.values()].map(({ brief: _b, feedback: _f, draft: _d, ...summary }) => summary),
+            items: [...assignments.values()].map(
+              ({ brief: _b, feedback: _f, draft: _d, preview: _p, ...summary }) => summary,
+            ),
             selected: 'id' in cmd ? assignments.get(cmd.id) : undefined,
           }
           return Response.json(report)
@@ -288,7 +305,9 @@ test(
         const report: AssignmentReport = {
           protocol: 1,
           agent: 'atlas',
-          items: [...assignments.values()].map(({ brief: _b, feedback: _f, draft: _d, ...summary }) => summary),
+          items: [...assignments.values()].map(
+            ({ brief: _b, feedback: _f, draft: _d, preview: _p, ...summary }) => summary,
+          ),
           ...(selectedId && assignments.has(selectedId) ? { selected: assignments.get(selectedId) } : {}),
         }
         return Response.json(report)
@@ -402,6 +421,23 @@ test(
       await page.goto(origin + '/needs-you')
       const row = (text: string) => page.locator('.sky-ny-row').filter({ hasText: text })
       const dialog = page.locator('.mantine-Modal-content')
+
+      const invitation = row('Should I include the brushed finish?')
+      await invitation.waitFor()
+      assert({
+        given: 'an approach hold and an agent working on an independent step with its question in the detail report',
+        should: 'keep the hold first and link the actual question directly to the assignment',
+        actual: [
+          await page
+            .locator('.sky-ny-group')
+            .first()
+            .getByRole('heading', { name: /Waiting on You/ })
+            .isVisible(),
+          await invitation.getByRole('link', { name: 'Answer' }).getAttribute('href'),
+        ],
+        expected: [true, '/agents/atlas/work/samples'],
+      })
+      await maybeScreenshot(page, 'agent-questions.png', { animations: 'disabled' })
 
       // 1. awaitingGoAhead: Request changes keeps approach on hold on Needs You until explicitly approved.
       await row('Launch plan').waitFor()
