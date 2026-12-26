@@ -208,6 +208,14 @@ export const TASK_GROUPS = [
         role: 'reasoning',
       },
       {
+        id: 'agent-code-review',
+        label: 'Agent review replies',
+        description: 'Discuss and revise an agent’s proposed Sky change with the owner’s coding harness',
+        instructions:
+          'Answer the reviewer and verify revisions in a private VM checkout. Choose an Anthropic, OpenAI, Gemini or OpenRouter preset supported by Pi.',
+        role: 'reasoning',
+      },
+      {
         id: 'migration-review',
         label: 'Migration review',
         description: 'Inspect Sky updates and migrate notebook files during upgrades',

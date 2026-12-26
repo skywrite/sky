@@ -17,7 +17,7 @@ import { legacyPublicRead, openJob } from './jobs.ts'
 import { createTerminalTools, delegateToTerminalAgent, terminalGuest, terminalMission } from './mod.ts'
 import * as terminal from './mod.ts'
 import { incomplete, observedOutcome } from './outcome.ts'
-import { piSession, runPi } from './pi.ts'
+import { piSession, runPi, runPiReview } from './pi.ts'
 import * as browser from './publicPage.ts'
 
 test('The terminal tool is absent outside a provisioned VM, including direct execution', async () => {
@@ -418,6 +418,80 @@ test('Pi asks again after a lost connection, but not after a refusal', async () 
     })
   } finally {
     quick.mockRestore()
+  }
+})
+
+test('A proposing agent answers the reviewer with the selected model and the tools for this turn', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'sky-review-pi-'))
+  const settings = spyOn(config, 'readSkyConfigFile')
+  const assign = (pin: boolean) =>
+    settings.mockReturnValue({
+      text: '{}',
+      parsed: {
+        ai: {
+          models: { strong: 'default-opus-5.6', fast: 'default-haiku-5.5', transcription: 'default-whisper' },
+          taskAssignments: pin ? { 'agent-code-review': { kind: 'preset', value: 'default-haiku-5.5' } } : {},
+        },
+      },
+    })
+  const sharing = spyOn(shared, 'sharingModels').mockReturnValue(true)
+  const seen: { model: string; tools: string[]; body: string }[] = []
+  const recorded = {
+    message: 'The service waits for readiness.',
+    checks: 'Read the startup code.',
+    risks: 'Delayed startup.',
+    files: [],
+    blocked: false,
+  }
+  const network = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const body = await new Request(url, init).text()
+    const input = JSON.parse(body)
+    const tools = input.tools
+      .map((tool: { name: string }) => tool.name)
+      .filter((name: string) => name !== '__pi_deferred_placeholder__')
+    seen.push({ model: input.model, tools: tools.sort(), body })
+    return seen.length % 2
+      ? call('toolu_1', 'read', { path: 'start.ts' }, input.model)
+      : call('toolu_2', 'reply_to_reviewer', recorded, input.model)
+  }) as typeof fetch
+  const relay = spyOn(shared, 'modelTransport').mockReturnValue(network)
+  try {
+    await writeFile(join(cwd, 'start.ts'), 'await serviceReady()\n')
+    assign(true)
+    const answer = await runPiReview(cwd, 'Check readiness.', false, AbortSignal.timeout(10000))
+    assign(false)
+    const afterReset = await runPiReview(cwd, 'Check the test.', true, AbortSignal.timeout(10000))
+    assert({
+      given: 'a question with a pinned model, then a revision request after resetting the assignment',
+      should: 'read the source before replying, reserve shell edits for revisions and keep unrelated tools out',
+      actual: [
+        answer,
+        afterReset,
+        seen.length,
+        seen[0]?.model,
+        seen[2]?.model,
+        seen[0]?.tools,
+        seen[2]?.tools,
+        seen[1]?.body.includes('serviceReady()'),
+        seen[0]?.body.includes('proposing Sky agent'),
+      ],
+      expected: [
+        recorded,
+        recorded,
+        4,
+        'claude-haiku-5-5',
+        models.getProfile(models.roleProfile('reasoning')).model,
+        ['find', 'grep', 'ls', 'read', 'reply_to_reviewer'],
+        ['bash', 'edit', 'find', 'grep', 'ls', 'read', 'reply_to_reviewer', 'write'],
+        true,
+        true,
+      ],
+    })
+  } finally {
+    relay.mockRestore()
+    sharing.mockRestore()
+    settings.mockRestore()
+    await rm(cwd, { recursive: true, force: true })
   }
 })
 

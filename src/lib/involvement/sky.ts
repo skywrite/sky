@@ -31,7 +31,19 @@ function checkFiles(files: string[]) {
     throw new Error('Choose up to 64 individual Sky source files. Omit private, hidden and generated files.')
 }
 
-// This is a first pass. The owner still reviews the text before sharing it with a coding tool.
+/** Discussion turns cross the VM boundary without an owner editing each message. */
+export function checkReviewText(...parts: string[]) {
+  if (
+    parts.some(
+      (value) =>
+        unsafe.test(value) ||
+        /(?:^|\s)(?:\/Users\/|\/home\/[^/]+\/(?:\.sky|Sky(?:-Data)?)\/|~\/(?:\.sky|Sky(?:-Data)?)\/)/i.test(value),
+    )
+  )
+    throw new Error('Remove credentials and private paths before sharing review feedback.')
+}
+
+// The first submission is reviewed by the owner before sharing it with a coding tool.
 export function checkSubmission(item: InvolvementRequest) {
   const patch = item.review.patch
   if (
@@ -94,6 +106,31 @@ export async function skyProposal(dir: string, base: string, brief: ReviewBrief,
     const item = request.parse({ project: 'sky', review: { ...brief, kind: 'code-review', base, patch } })
     checkSubmission(item)
     return item
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}
+
+/** Only the proposing VM uses this disposable checkout. Never change the agent's
+ * live repair or install a revision as a side effect of answering a reviewer. */
+export async function withReviewCheckout<T>(
+  code: string,
+  item: InvolvementRequest,
+  work: (dir: string, files: string[]) => Promise<T>,
+) {
+  const { files } = await assessSky(code, item)
+  const scratch = await mkdtemp(join(tmpdir(), 'sky-discussion-'))
+  const dir = join(scratch, 'source')
+  try {
+    const objects = await gitText(code, 'rev-parse', '--path-format=absolute', '--git-path', 'objects')
+    if (/[\r\n]/.test(objects)) throw new Error('Check the configured Sky checkout.')
+    await git(scratch, ['init', '--template=', 'source'])
+    await writeFile(join(dir, '.git/objects/info/alternates'), objects + '\n')
+    await git(dir, ['checkout', '--detach', item.review.base])
+    const patch = join(scratch, 'proposal.patch')
+    await writeFile(patch, item.review.patch, { mode: 0o600 })
+    await git(dir, ['apply', '--whitespace=nowarn', patch])
+    return await work(dir, files)
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }

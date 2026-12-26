@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { hash } from '#lib/outbox/files.ts'
+import type { ReviewStage } from './discussion.ts'
 
 // A request describes the work and the decision. A destination (machine, checkout, harness
 // or terminal) is always selected by the receiving Sky. No guest-supplied launch parameters.
@@ -74,4 +75,7 @@ export interface PendingRequest {
   project: InvolvementRequest['project']
   kind: InvolvementRequest['review']['kind']
   reviewing: boolean
+  stage?: ReviewStage
+  /** The recommendation is a new reason for the owner to look at the same proposal. */
+  outcome?: string
 }

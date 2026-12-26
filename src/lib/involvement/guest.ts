@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import { maxOpen, receipt, request, revisionOf, version, type Decision, type InvolvementRequest } from './protocol.ts'
+import { reviewReplies, type Respondent } from './replies.ts'
 
 interface Entry {
   version: string
@@ -12,18 +13,21 @@ interface Entry {
 export type GuestRequests = ReturnType<typeof guestRequests>
 
 // Private to the VM, including the owner's reply. A proposal can outlive its original worktree.
-export function guestRequests(local: string) {
+export function guestRequests(local: string, respondent?: Respondent) {
   const dir = join(local, 'involvement')
   const index = join(dir, 'requests.json')
   const list = async () => (await readJson<Entry[]>(index)) ?? []
   const file = (key: string) => join(dir, version.parse(key) + '.json')
+  const isOpen = async (key: string) => (await list()).some((item) => item.version === key && !item.decision)
+  const replies = respondent && reviewReplies(dir, isOpen, respondent)
   return {
     list,
+    discuss: replies?.discuss,
     async pending() {
       return (await list()).filter((item) => !item.decision).map((item) => item.version)
     },
     async read(key: string) {
-      if (!(await list()).some((item) => item.version === key && !item.decision)) return
+      if (!(await isOpen(key))) return
       const item = request.parse(await readJson(file(key)))
       if (revisionOf(item) !== key) throw new Error('The saved review changed. Submit the current fix again.')
       return item
@@ -52,6 +56,7 @@ export function guestRequests(local: string) {
         if (entry.decision) return JSON.stringify(entry.decision) === JSON.stringify(reply.decision)
         entry.decision = reply.decision
         await writeJson(index, all)
+        replies?.cancel(reply.version)
         return true
       })
     },
