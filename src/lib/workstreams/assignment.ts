@@ -85,6 +85,9 @@ export function prerequisitesMet(activity: Activity, records: Workstream[]) {
   })
 }
 
+export const dailyEffortLimit =
+  'Sky has reached today’s effort limit. Scheduled work can continue tomorrow after the daily limit resets.'
+
 /** Use the same limits and evidence gates for selection and under the project run lock. */
 export function effortLimit(grant: SkyGrant, runs: WorkstreamRun[], today: string) {
   const day = today.slice(0, 10)
@@ -92,7 +95,7 @@ export function effortLimit(grant: SkyGrant, runs: WorkstreamRun[], today: strin
   if (grant.maxRunsTotal !== undefined && attempted.length >= grant.maxRunsTotal)
     return 'Sky has reached the configured lifetime effort limit. Review its responsibility and limits to continue.'
   if (attempted.filter((run) => (run.day ?? run.started.slice(0, 10)) === day).length >= grant.maxRunsPerDay)
-    return 'Sky has reached today’s effort limit. Scheduled work can continue tomorrow after the daily limit resets.'
+    return dailyEffortLimit
 }
 
 /** A crash, a restart, the time limit or a model out of reach ended this attempt. One that failed has an error, which

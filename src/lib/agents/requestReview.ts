@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import {
   awaitingEvidence,
+  dailyEffortLimit,
   draftActivity,
   isAssignment,
   isHealthInvestigation,
@@ -199,7 +200,8 @@ async function reviewOne(
     !assignment ||
     !['active', 'completed'].includes(work.state) ||
     isHealthInvestigation(work) ||
-    work.sky.error ||
+    // A daily scheduling hold leaves existing questions reviewable. Never clear the hold or start another run.
+    (work.sky.error && work.sky.error !== dailyEffortLimit) ||
     assignment.awaitingGoAhead ||
     assignment.approvedDigest ||
     assignment.progress?.waitForAction

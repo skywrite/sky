@@ -194,6 +194,7 @@ function Review({
       )}
       <div aria-live="polite">
         <AgentMarkdown text={item.summary} />
+        {item.scheduleNote && <p className="sky-assignment-resume">{item.scheduleNote}</p>}
         {item.preview && (item.preview.summary !== item.summary || item.preview.question) && (
           <div className="sky-assignment-preview">
             {item.preview.summary !== item.summary && <AgentMarkdown text={item.preview.summary} />}
@@ -742,6 +743,7 @@ export function Assignments({
                   <strong>{item.title}</strong>
                   {item.due && <small>Due {item.due}</small>}
                   <span>{plainText(lexInline(item.summary))}</span>
+                  {item.scheduleNote && <span>{item.scheduleNote}</span>}
                 </span>
                 <Status item={item} />
               </a>

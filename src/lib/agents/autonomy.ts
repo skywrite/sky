@@ -9,6 +9,7 @@ import {
   assignmentPrefix,
   awaitingEvidence,
   cutOff,
+  dailyEffortLimit,
   draftActivity,
   isAssignment,
   isHealthInvestigation,
@@ -198,8 +199,7 @@ async function execution(store: WorkstreamStore, work: WorkstreamRecord, running
     !work.history.some((h) => h.actor === 'sky' && h.retryOf === last.id)
   if (current && cutOff(last) && last.modelAway)
     return { state: 'waiting', reason: 'Projects will resume when the model answers again.' }
-  if (work.sky.error?.includes('today’s effort limit'))
-    return { state: 'waiting', reason: 'Daily effort limit reached.' }
+  if (work.sky.error === dailyEffortLimit) return { state: 'waiting', reason: 'Daily effort limit reached.' }
   if (work.sky.error || (current && last.status === 'failed')) {
     const reason = last?.modelFailure
       ? describeFailure(last.modelFailure)

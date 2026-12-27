@@ -1,7 +1,7 @@
 import { writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { hash } from '#lib/outbox/files.ts'
-import { openPreviews } from '#lib/workstreams/assignment.ts'
+import { dailyEffortLimit, openPreviews } from '#lib/workstreams/assignment.ts'
 import { acceptAssignment } from '#lib/workstreams/handoff.ts'
 import { runWorkstream } from '#lib/workstreams/runner.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
@@ -277,6 +277,30 @@ test('A verified completion can retire an obsolete question without completing a
         saved.assignment?.approvedDigest,
       ],
       expected: ['deliverable', 1, 'completed', 0, quote, true, undefined],
+    })
+  })
+})
+
+test('Daily scheduling limits preserve question review without releasing work or ignoring real failures', async () => {
+  await withAssignment('Check the samples.', async (store, id) => {
+    await sample(store, id, 'Which finish?')
+    const calls = reviewer(store, () => keep)
+    const work = (await store.get(id))!
+    work.sky.error = 'The latest attempt failed.'
+    await store.put(work, work.revision)
+    await heartbeat(store)
+    const failed = calls()
+    const limited = (await store.get(id))!
+    limited.sky.error = dailyEffortLimit
+    await store.put(limited, limited.revision)
+    const { queued } = await heartbeat(store)
+    await heartbeat(store)
+    const saved = (await store.get(id))!
+    assert({
+      given: 'an old request on a failed assignment and then a daily hold',
+      should: 'review only during the hold, exactly once, without lifting it or scheduling execution',
+      actual: [failed, calls(), queued, saved.sky.error, (await open(store, id))[0].preview.category],
+      expected: [0, 1, [], dailyEffortLimit, 'decision'],
     })
   })
 })

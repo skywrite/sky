@@ -15,6 +15,7 @@ import { workPolicy } from '#lib/agents/managedGuest.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
 import {
   cutOff,
+  dailyEffortLimit,
   draftActivity,
   isAssignment,
   isHealthInvestigation,
@@ -137,6 +138,7 @@ export function guestAssignments(projects: Projects) {
     const activeRun = runs.find((run) => run.status === 'running')
     const previous = latestFirst(runs).at(0)
     const progress = work.assignment?.progress
+    let scheduleNote: string | undefined
     let status: AssignmentSummary['status']
     let summary = work.sky.lastSummary || 'Waiting to start.'
     if (work.state === 'canceled') {
@@ -177,9 +179,10 @@ export function guestAssignments(projects: Projects) {
     } else if (previous?.phase === 'awaiting_recovery' || previous?.phase === 'checking_repair') {
       status = 'queued'
       summary = previous.summary
-    } else if (work.sky.error?.includes('today’s effort limit')) {
+    } else if (work.sky.error === dailyEffortLimit) {
       status = 'queued'
-      summary = work.sky.error
+      scheduleNote = work.sky.error
+      summary = progress?.summary || (summary === scheduleNote ? 'No progress report yet.' : summary)
     } else if (work.sky.error) {
       status = 'failed'
       summary =
@@ -244,7 +247,12 @@ export function guestAssignments(projects: Projects) {
             ]),
           )
         : undefined)
-    if (active && preview && (activeRun ? activeRun.preview : !progress && work.history.at(-1)?.kind !== 'recheck'))
+    if (
+      active &&
+      !scheduleNote &&
+      preview &&
+      (activeRun ? activeRun.preview : !progress && work.history.at(-1)?.kind !== 'recheck')
+    )
       summary = preview.summary
     const todos = detailed || active ? plannedTodos(work).slice(0, 32) : []
     const continuingActions =
@@ -270,6 +278,7 @@ export function guestAssignments(projects: Projects) {
       revision,
       status,
       summary: summary.slice(0, 2400),
+      scheduleNote,
       brief: work.intent,
       feedback: task.notes,
       draft,

@@ -59,6 +59,7 @@ const Summary = z.strictObject({
   due: WorkstreamSchema.shape.due,
   status: z.enum(['queued', 'working', 'waiting', 'review', 'completed', 'approved', 'canceled', 'paused', 'failed']),
   summary: z.string().max(2400),
+  scheduleNote: z.string().max(400).optional(),
   resumeAt: z
     .string()
     .regex(/^\d{4}-\d\d-\d\d \d\d:\d\d$/)
