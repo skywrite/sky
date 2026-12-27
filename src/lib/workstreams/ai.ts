@@ -327,6 +327,44 @@ export const planInitiative = (context: WorkstreamAIContext, signal: AbortSignal
       : '',
   })
 
+export class InitiativeResponseError extends WorkstreamError {
+  constructor(readonly feedback: string) {
+    super('Heartbeat could not use the plan. ' + feedback, 503, true)
+  }
+}
+
+// Initiative is a strict schema with fixed keys. Only use its field paths, array indices and
+// local constraints. SDK messages, unrecognized keys and rejected values can all contain private text.
+function planFeedback(error: unknown) {
+  for (let depth = 0; depth < 4 && error instanceof Error; depth++, error = error.cause) {
+    if (!(error instanceof z.ZodError)) continue
+    return error.issues
+      .slice(0, 4)
+      .map((issue) => {
+        const field = issue.path.join('.').replace(/\.(\d+)/g, '[$1]') || 'plan'
+        switch (issue.code) {
+          case 'too_big':
+            return (
+              field + ' must have at most ' + issue.maximum + (issue.origin === 'array' ? ' entries.' : ' characters.')
+            )
+          case 'too_small':
+            return field + ' must have at least ' + issue.minimum + ' characters.'
+          case 'invalid_type':
+            return field + ' must be ' + issue.expected + '.'
+          case 'unrecognized_keys':
+            return field + ' must contain only the requested fields.'
+          default:
+            if (field.endsWith('.at')) return field + ' must use HH:MM in 24-hour time.'
+            if (field.endsWith('.on') || field === 'task.due') return field + ' must be a valid YYYY-MM-DD date.'
+            if (field === 'task.title') return 'task.title must fit on one line.'
+            return 'Check the format of ' + field + '.'
+        }
+      })
+      .join(' ')
+  }
+  return 'Return one valid JSON object with a summary and a task or null.'
+}
+
 interface OngoingWorkOptions {
   task?: AgentTaskId
   capability?: string
@@ -353,15 +391,17 @@ async function generateOngoingWork<T extends z.ZodType>(
   // The composite review shape needs a structural provider grammar, with all bounds enforced locally.
   const schema = workstreamGenerationSchema(validator)
   let incomplete = false
+  let feedback = ''
   for (let attempt = 0; attempt < 2; attempt += 1) {
     signal.throwIfAborted()
+    const retry = feedback ? retryHint + ' ' + feedback : retryHint
     const promptInstructions = cachePrompt
       ? (() => {
-          const cached = cachedInstructions(attempt ? [baseInstructions, retryHint] : [baseInstructions])
+          const cached = cachedInstructions(attempt ? [baseInstructions, retry] : [baseInstructions])
           return isOpenAIProvider(model) ? withOpenAIBreakpoints(cached) : cached
         })()
       : attempt
-        ? `${baseInstructions} ${retryHint}`
+        ? `${baseInstructions} ${retry}`
         : baseInstructions
     try {
       const result = await generateText({
@@ -381,14 +421,18 @@ async function generateOngoingWork<T extends z.ZodType>(
       // An empty answer leaves no output to read; it is retried like one that did not parse.
       if (NoOutputGeneratedError.isInstance(error)) {
         incomplete = false
-        continue
+      } else {
+        if (!NoObjectGeneratedError.isInstance(error)) throw error
+        checkFinishReason(error.finishReason)
+        incomplete = error.finishReason === 'length'
       }
-      if (!NoObjectGeneratedError.isInstance(error)) throw error
-      checkFinishReason(error.finishReason)
-      incomplete = error.finishReason === 'length'
+      if (purpose === 'initiative') feedback = planFeedback(error)
     }
+    if (purpose === 'initiative' && incomplete)
+      feedback = 'The plan was cut off. Shorten it and finish the JSON object.'
     // Only pure generation is repeated. No controller state, artifacts, decisions, or Outbox effects have run.
   }
+  if (purpose === 'initiative') throw new InitiativeResponseError(feedback)
   throw new WorkstreamError(
     incomplete
       ? 'Sky’s response was cut off twice. Try again with a smaller next step.'

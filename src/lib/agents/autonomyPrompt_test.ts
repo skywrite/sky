@@ -245,6 +245,76 @@ test('Agent Chat, Heartbeat and assignments receive autonomy as system instructi
   }
 })
 
+test('Heartbeat corrects individual fields without echoing rejected text, extra keys or raw model errors', async () => {
+  const response = (text: string, reason: 'stop' | 'length' = 'stop') => ({
+    content: [{ type: 'text' as const, text }],
+    finishReason: { unified: reason, raw: reason },
+    usage: {
+      inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+      outputTokens: { total: 1, text: 1, reasoning: 0 },
+    },
+    warnings: [],
+  })
+  const invalid = response(
+    JSON.stringify({
+      summary: 'private-value'.repeat(60),
+      revisit: [{ sourceId: 'profile', on: 'private-value', at: '32:01' }],
+      'private-key': 'private-value',
+      task: null,
+    }),
+  )
+  const valid = { summary: 'Nothing due.', task: null }
+  const model = new MockLanguageModelV4({
+    doGenerate: [
+      invalid,
+      response(JSON.stringify(valid)),
+      response('private-value'),
+      invalid,
+      response('incomplete', 'length'),
+      response('incomplete', 'length'),
+    ],
+  })
+  const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+  try {
+    const plan = () => planInitiative({}, AbortSignal.timeout(5000))
+    const corrected = await plan()
+    const rejected = await plan().then(
+      () => '',
+      (error: Error) => error.message,
+    )
+    const cut = await plan().then(
+      () => '',
+      (error: Error) => error.message,
+    )
+    const prompt = (index: number) =>
+      model.doGenerateCalls[index].prompt.find((part) => part.role === 'system')?.content ?? ''
+    const fields = (text: string) =>
+      [
+        'summary must have at most 600',
+        'revisit[0].on',
+        'YYYY-MM-DD',
+        'revisit[0].at',
+        'HH:MM',
+        'only the requested fields',
+      ].every((s) => text.includes(s))
+    assert({
+      given: 'a bad plan, an invalid response after correction and a truncated answer',
+      should: 'correct once per check and report only safe, actionable hints on exhaustion',
+      actual: {
+        corrected,
+        calls: model.doGenerateCalls.length,
+        specific: [fields(prompt(1)), fields(rejected)],
+        fallback: prompt(3).includes('valid JSON object'),
+        truncated: [prompt(5), cut].every((s) => s.includes('cut off')),
+        private: [prompt(1), prompt(3), rejected].some((s) => /private-(key|value)/.test(s)),
+      },
+      expected: { corrected: valid, calls: 6, specific: [true, true], fallback: true, truncated: true, private: false },
+    })
+  } finally {
+    select.mockRestore()
+  }
+})
+
 test('Agent AI tasks register in By Task, resolve runtime overrides, cache prompts and use a lightweight liveness probe', async () => {
   const ids = ['agent-heartbeat', 'agent-chat', 'agent-supervise', 'agent-verify', 'broker-auditor'] as const
   const registered = ids.map((id) => MODEL_TASKS.find((t) => t.id === id)?.role)
