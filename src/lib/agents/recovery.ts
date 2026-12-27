@@ -22,6 +22,8 @@ import {
 import { requestBroker } from './broker/client.ts'
 import { checkAssignments } from './maintenance/assignmentHealth.ts'
 import type { OperationalMonitor } from './maintenance/health.ts'
+import { revisitDiagnosis } from './maintenance/revisit.ts'
+import { reviewAgentRequests } from './requestReview.ts'
 import { terminalGuest } from './terminal/mod.ts'
 
 // A stable version is a reason to look again, never evidence or a grant. Null means
@@ -210,7 +212,8 @@ export async function recoverAssignments(
   const waiting = records.filter(recoverableQuestion)
   const queued: string[] = []
   const blocked: string[] = []
-  if ((!waiting.length && !monitor) || !(await active())) return { queued, blocked }
+  if ((!waiting.length && !monitor && !store.requestReviewer && !store.operationStatus) || !(await active()))
+    return { queued, blocked }
   if (monitor) {
     try {
       const results = await checkAssignments(store, records, monitor, now, active)
@@ -218,6 +221,15 @@ export async function recoverAssignments(
       blocked.push(...results.blocked)
     } catch {
       blocked.push('Could not check failed assignments. Check guest health and storage.')
+    }
+  }
+  for (const work of records.filter(isHealthInvestigation)) {
+    try {
+      const message = await revisitDiagnosis(store, work, now, active)
+      if (message) queued.push('Queued “' + work.title + '”. ' + message)
+    } catch (error) {
+      if (error instanceof WorkstreamError && error.status === 409) continue
+      blocked.push('Could not check the diagnosis for “' + work.title + '”. Heartbeat will retry.')
     }
   }
   const probes = new Map<AssignmentResource, ReturnType<ResourceProbe>>()
@@ -245,6 +257,11 @@ export async function recoverAssignments(
       if (error instanceof WorkstreamError && error.status === 409) continue
       blocked.push('Could not recheck ' + title + '. Review the project and its permissions in Projects.')
     }
+  }
+  if (store.requestReviewer && (await active())) {
+    const review = await reviewAgentRequests(store, queued.length ? await store.list() : records, now, active, once)
+    queued.push(...review.queued)
+    blocked.push(...review.blocked)
   }
   return { queued, blocked }
 }

@@ -124,6 +124,19 @@ Pauses, revocations, custom grants, explicit reviews and unconfirmed effects rem
 The immutable registration is read through a migration adapter. Guest preferences are written to the current format.
 A disabled checkout setting stays disabled even if an older registration also contained a dormant checkout flag.
 
+Version 4 classifies resource and maintenance waits locally.
+The first active Heartbeat reviews existing questions, including invitations on completed projects.
+It also rechecks them after a build, capability, permission, feedback or progress change.
+Projects checks its own questions after a milestone. Neither boot nor a project write lock waits on a model.
+The guest keeps only review fingerprints in local state. Project history holds the original question and the reason
+for each change. A classification preserves the invitation revision. Revising the question changes it.
+Retiring a question beside product cards leaves the cards and all prior choices intact.
+
+The reviewer can cite later owner input or progress on this assignment.
+It cannot supply an answer, accept a deliverable, change permissions or settle a broker request.
+A repair needs independent evidence from the original operation before a read-only diagnosis can return to verification.
+A possible write, rollback or interrupted repair still needs its own resolution.
+
 The notebook updater owns changes to the written profile and Heartbeat charter.
 For a guest with notebook changes enabled, it prepares exact generated text changes on the staging copy for review.
 Keep custom instructions, dates, schedules and pauses. Never strip a matching phrase outside a generated block.

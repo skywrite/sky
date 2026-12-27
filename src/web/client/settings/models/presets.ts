@@ -32,6 +32,7 @@ export const taskIcon: Record<TaskId, ModelIconName> = {
   'agent-chat': 'chat',
   'agent-supervise': 'tasks',
   'agent-verify': 'decision',
+  'agent-request-review': 'decision',
   'broker-auditor': 'search',
   'needs-you': 'sun',
   'waiting-on': 'clock',

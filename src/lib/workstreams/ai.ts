@@ -10,6 +10,7 @@ import {
 import { z } from 'zod'
 import { withAgentAutonomy } from '#lib/agents/autonomyPrompt.ts'
 import { requestBroker } from '#lib/agents/broker/client.ts'
+import { requestPlan } from '#lib/agents/requestPlan.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import {
   aiModel,
@@ -120,7 +121,14 @@ export type WorkstreamProposer = (context: WorkstreamAIContext, signal?: AbortSi
 export type WorkstreamReporter = (context: WorkstreamAIContext, signal?: AbortSignal) => Promise<WorkstreamReport>
 export type ActionAssessor = (context: WorkstreamAIContext, signal?: AbortSignal) => Promise<ActionAssessment>
 
-type OngoingPrompt = 'review' | 'report' | 'verify-action' | 'assignment' | 'agent-chat' | 'initiative'
+type OngoingPrompt =
+  | 'review-requests'
+  | 'review'
+  | 'report'
+  | 'verify-action'
+  | 'assignment'
+  | 'agent-chat'
+  | 'initiative'
 
 async function instructions(name: 'draft' | OngoingPrompt): Promise<string> {
   const file = new URL(`./prompts/${name}.prompt.md`, import.meta.url).pathname
@@ -172,7 +180,13 @@ const AssignmentResult = z.object({
   todos: checklist.optional(),
 })
 
-export type AgentTaskId = 'agent-heartbeat' | 'agent-chat' | 'agent-supervise' | 'agent-verify' | 'broker-auditor'
+export type AgentTaskId =
+  | 'agent-request-review'
+  | 'agent-heartbeat'
+  | 'agent-chat'
+  | 'agent-supervise'
+  | 'agent-verify'
+  | 'broker-auditor'
 
 /** Resolve a configured agent task, preserving role dispatch through aiModel() when following a role. */
 export function agentTaskModel(task: AgentTaskId, overrides?: ModelOverrides): ResolvedModel {
@@ -190,6 +204,13 @@ export function agentTaskModel(task: AgentTaskId, overrides?: ModelOverrides): R
 function isOpenAIProvider(resolved: ResolvedModel): boolean {
   const model = resolved.model as { provider?: unknown } | string | undefined
   return typeof model === 'object' && typeof model?.provider === 'string' && model.provider.startsWith('openai')
+}
+
+export function reviewRequests(context: WorkstreamAIContext, signal: AbortSignal) {
+  return generateOngoingWork('review-requests', requestPlan, context, signal, {
+    task: 'agent-request-review',
+    cachePrompt: true,
+  })
 }
 
 export async function draftAssignment(

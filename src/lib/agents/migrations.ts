@@ -38,7 +38,7 @@ function legacyResource(question: string): AssignmentResource | undefined {
 
 // Version 1 froze a policy snapshot. Version 3 removes that snapshot, including when
 // upgrading directly from an unversioned store. Version 2 identified resource waits.
-const currentVersion = 3
+const currentVersion = 4
 const generatedInstructions = new Set([
   'Work within this assignment. Prepare a private draft or ask the owner for missing facts. Stop for review.',
   'Work within this assignment. Return a private draft or verified work report. Ask for any missing facts.',
@@ -62,6 +62,24 @@ async function migratePreferences(store: WorkstreamStore) {
   if (raw?.version !== policy.version)
     setConfigValues([{ path: ['agent', 'workPolicy'], value: policy }], store.agentConfigFile)
   return policy
+}
+
+// Structural waits are known even offline. Free-form legacy questions, including
+// invitations on completed work, are reviewed on the first active Heartbeat.
+function classifyWait(work: WorkstreamRecord) {
+  const assignment = work.assignment!
+  const task = work.activities.find((a) => a.id === draftActivity)
+  if (
+    work.state !== 'active' ||
+    !task ||
+    !awaitingEvidence(task) ||
+    assignment.awaitingGoAhead ||
+    assignment.requestCategory ||
+    (!assignment.resourceWait && !isHealthInvestigation(work))
+  )
+    return false
+  assignment.requestCategory = 'problem'
+  return true
 }
 
 async function upgradeAssignment(store: WorkstreamStore, work: WorkstreamRecord, from: number, checkFirst: boolean) {
@@ -127,6 +145,7 @@ async function upgradeAssignment(store: WorkstreamStore, work: WorkstreamRecord,
     work.outcome = assignmentOutcome
     changed = true
   }
+  if (classifyWait(work)) changed = true
   const saved = changed ? await store.put(work, work.revision) : work
   if (inherited) {
     const { revision, ...settings } = grant
@@ -168,11 +187,16 @@ export async function migrateAgentState(store: WorkstreamStore) {
     const { items, errors } = await store.report()
     let updated = 0
     let failed = errors.length
-    const policy = await migratePreferences(store)
+    const policy = from < 3 ? await migratePreferences(store) : undefined
     for (const work of items) {
-      if (!isAssignment(work) || isHealthInvestigation(work) || !['active', 'paused'].includes(work.state)) continue
+      if (!isAssignment(work) || !['active', 'paused', 'completed'].includes(work.state)) continue
       try {
-        if (await upgradeAssignment(store, work, from, policy.checkFirst)) updated++
+        if (policy && work.state !== 'completed' && !isHealthInvestigation(work)) {
+          if (await upgradeAssignment(store, work, from, policy.checkFirst)) updated++
+        } else if (classifyWait(work)) {
+          await store.put(work, work.revision)
+          updated++
+        }
       } catch {
         failed++
       }

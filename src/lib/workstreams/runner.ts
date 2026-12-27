@@ -549,7 +549,23 @@ function reportingSource(source: SourceSnapshot, workstream: WorkstreamRecord): 
 
 /** One workstream-aware operation for a person, a context update, or the existing scheduler. */
 export async function runWorkstream(options: RunWorkstreamOptions): Promise<WorkstreamRun> {
-  return terminalGuest() ? betweenUpdates(() => runProject(options)) : runProject(options)
+  const run = await (terminalGuest() ? betweenUpdates(() => runProject(options)) : runProject(options))
+  const { store, id } = options
+  const reviewer = store.requestReviewer
+  if (reviewer && run.status === 'completed' && (run.workProgress || run.terminalVerified || run.samples?.length)) {
+    // Review the committed evidence outside the project lock. A missed review is
+    // retried by Heartbeat and cannot turn a finished run into a failure.
+    try {
+      const { reviewAgentRequests } = await import('#lib/agents/requestReview.ts')
+      const { probeGuestResource } = await import('#lib/agents/recovery.ts')
+      const work = await store.get(id)
+      if (work && (await reviewer.active()))
+        await reviewAgentRequests(store, [work], run.finished ?? options.now, reviewer.active, probeGuestResource)
+    } catch {
+      // Heartbeat reports persistent failures alongside the assignment.
+    }
+  }
+  return run
 }
 
 async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun> {

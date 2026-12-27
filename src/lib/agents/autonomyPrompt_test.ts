@@ -5,7 +5,14 @@ import * as path from 'node:path'
 import { MockLanguageModelV4 } from 'ai/test'
 import * as entities from '#commands/all/ai/context/_entityContext.ts'
 import { renderChatSystemPrompt } from '#commands/lib/chat/systemPrompt.ts'
-import { agentTaskModel, assessAssignment, draftAssignment, planInitiative, replyToOwner } from '#lib/workstreams/ai.ts'
+import {
+  agentTaskModel,
+  assessAssignment,
+  draftAssignment,
+  planInitiative,
+  replyToOwner,
+  reviewRequests,
+} from '#lib/workstreams/ai.ts'
 import type { AssignmentChecks } from '#lib/workstreams/assignmentChecks.ts'
 import { superviseAssignment } from '#lib/workstreams/assignmentLoop.ts'
 import { modelAnswers, probeModel } from '#lib/workstreams/modelCheck.ts'
@@ -316,7 +323,14 @@ test('Heartbeat corrects individual fields without echoing rejected text, extra 
 })
 
 test('Agent AI tasks register in By Task, resolve runtime overrides, cache prompts and use a lightweight liveness probe', async () => {
-  const ids = ['agent-heartbeat', 'agent-chat', 'agent-supervise', 'agent-verify', 'broker-auditor'] as const
+  const ids = [
+    'agent-heartbeat',
+    'agent-chat',
+    'agent-supervise',
+    'agent-verify',
+    'agent-request-review',
+    'broker-auditor',
+  ] as const
   const registered = ids.map((id) => MODEL_TASKS.find((t) => t.id === id)?.role)
   const aiConfig: SkyConfig['ai'] = {
     models: { strong: '', fast: '', transcription: '' },
@@ -324,6 +338,7 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
     profiles: { atlas: { provider: 'ollama', model: 'sample-local' } },
     taskAssignments: {
       'agent-heartbeat': { kind: 'preset', value: 'atlas' },
+      'agent-request-review': { kind: 'preset', value: 'atlas' },
       'agent-verify': { kind: 'role', value: 'balanced' },
       'broker-auditor': { kind: 'preset', value: 'atlas' },
     },
@@ -332,6 +347,7 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
   try {
     const modelId = (m: models.ResolvedModel['model']) => (typeof m === 'string' ? m : m.modelId)
     const heartbeatPinned = modelId(agentTaskModel('agent-heartbeat').model)
+    const reviewPinned = modelId(agentTaskModel('agent-request-review').model)
     const verifyBalanced = modelId(agentTaskModel('agent-verify').model)
     const auditorPinned = modelId(models.aiModelFor({ task: 'broker-auditor' }).model)
     const chatDefault = modelId(agentTaskModel('agent-chat').model)
@@ -342,6 +358,7 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
     const cerebrasProbe = probeModel()
     aiConfig.roles!.reasoning = 'default-opus-5.6'
     aiConfig.taskAssignments = {}
+    const reviewReset = modelId(agentTaskModel('agent-request-review').model)
     const heartbeatReset = modelId(agentTaskModel('agent-heartbeat').model)
     const auditorReset = modelId(models.aiModelFor({ task: 'broker-auditor' }).model)
 
@@ -395,6 +412,30 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
           usage,
           warnings: [],
         },
+        {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                reviews: [
+                  {
+                    id: 'sample',
+                    action: 'keep',
+                    category: 'question',
+                    reason: 'Unknown.',
+                    quote: null,
+                    source: null,
+                    into: null,
+                    question: null,
+                  },
+                ],
+              }),
+            },
+          ],
+          finishReason: { unified: 'stop', raw: 'stop' },
+          usage,
+          warnings: [],
+        },
       ],
     })
     const select = spyOn(models, 'aiModel')
@@ -406,6 +447,16 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
       const answered = await modelAnswers()
       await replyToOwner({ message: 'Check folders' }, AbortSignal.timeout(5000))
       await assessAssignment({ artifact: 'Sample' }, AbortSignal.timeout(5000))
+      const review = await reviewRequests(
+        { requests: [{ id: 'sample', question: 'Which address?' }] },
+        AbortSignal.timeout(5000),
+      )
+      assert({
+        given: 'the configured agent request task',
+        should: 'parse structured feedback without giving the reviewer any tools',
+        actual: [review.reviews[0].category, cacheModel.doGenerateCalls[3].tools?.length ?? 0],
+        expected: ['question', 0],
+      })
       const step0 = cacheModel.doGenerateCalls[0]!.prompt
       const step1 = cacheModel.doGenerateCalls[1]!.prompt
       const verifyCall = cacheModel.doGenerateCalls[2]!.prompt
@@ -418,6 +469,8 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
           'resolve task pins/roles/resets, cap probe tokens and effort safely, and attach Anthropic/OpenAI prompt cache breakpoints',
         actual: [
           registered,
+          reviewPinned,
+          reviewReset,
           heartbeatPinned,
           verifyBalanced,
           auditorPinned,
@@ -438,7 +491,9 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
           Boolean(verifySys?.providerOptions?.openai?.promptCacheBreakpoint),
         ],
         expected: [
-          ['reasoning', 'reasoning', 'reasoning', 'reasoning', 'reasoning'],
+          ['reasoning', 'reasoning', 'reasoning', 'reasoning', 'reasoning', 'reasoning'],
+          'sample-local',
+          'claude-opus-5-6',
           'sample-local',
           'claude-sonnet-5-6',
           'sample-local',

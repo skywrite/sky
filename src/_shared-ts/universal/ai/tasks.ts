@@ -266,6 +266,14 @@ export const TASK_GROUPS = [
         prompt: 'lib/workstreams/prompts/assignment.prompt.md',
       },
       {
+        id: 'agent-request-review',
+        label: 'Agent request review',
+        description: 'Review outstanding questions and decisions against progress and owner feedback',
+        instructions: 'Identify requests that are still useful and cite the evidence for any change.',
+        role: 'reasoning',
+        prompt: 'lib/workstreams/prompts/review-requests.prompt.md',
+      },
+      {
         id: 'agent-verify',
         label: 'Assignment verification',
         description: 'Assignment deliverable verification',

@@ -44,6 +44,7 @@ export type WorkstreamCreationOptions = { operationId?: string; identityTime?: s
 /** Files remain authoritative; discovery also handles folders renamed outside Sky. */
 export class WorkstreamStore {
   agentConfigFile?: string
+  requestReviewer?: import('#lib/agents/requestReview.ts').RequestReviewer
   operationStatus?: (id: string) => Promise<import('#lib/agents/maintenance/health.ts').OperationStatus>
   /** Owner's private, pinned context for interactive project reviews. */
   readProjectEvidence?: (id: string) => Promise<
