@@ -24,12 +24,14 @@ const missingKeys = new Set([
   MISSING_TYPESAFE_KEY,
 ])
 
+export const missingModelKey = (message: string) => missingKeys.has(message)
+
 export function lostSharedConnection(previous: WorkstreamRun | undefined, message: string) {
   return (
     (previous?.status === 'completed' || previous?.status === 'interrupted') &&
     !previous.error &&
     previous.sharedModels === true &&
-    missingKeys.has(message)
+    missingModelKey(message)
   )
 }
 

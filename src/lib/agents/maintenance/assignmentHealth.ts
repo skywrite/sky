@@ -21,6 +21,7 @@ import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { assignmentTerminal } from '#lib/workstreams/terminalAssignment.ts'
 import type { SkyGrant, WorkstreamRecord, WorkstreamRun } from '#lib/workstreams/types.ts'
 import { sharedModelReady } from '#shared/ai/sharedInference.ts'
+import { repairableRequest } from '../inference/rejection.ts'
 import { legacyPublicRead } from '../terminal/jobs.ts'
 import {
   failureThreshold,
@@ -64,9 +65,7 @@ function diagnose(item: Candidate, inline: boolean) {
   }
   if (inline) return record('inline', 'public-page')
   if (model) {
-    // A credential, price, account, resource or service denial cannot authorize a repair.
-    if (['options', 'payload', 'depth'].includes(model.rule))
-      record('request', [model.rule, model.field.replace(/\[\d+\]/g, '[]')])
+    if (repairableRequest(model)) record('request', [model.rule, model.field.replace(/\[\d+\]/g, '[]')])
     return
   }
   const tool = Object.entries(last.toolFailures ?? {}).find(([, n]) => n >= failureThreshold)

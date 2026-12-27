@@ -1900,6 +1900,219 @@ test('Scheduled at: charters and monitored folder changes repeat completed dutie
   }
 })
 
+test('Scheduled Heartbeat retains failed attempts across waits and repair handoff until the planner succeeds', async () => {
+  const f = await fixture()
+  f.local.HEADLESS = true
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const folders = spyOn(brokerClient, 'requestBroker').mockResolvedValue({ ok: false, message: 'No links.' })
+  const feedback = 'summary must have at most 600 characters.'
+  const badPlan = new ai.InitiativeResponseError(feedback)
+  const plan = spyOn(ai, 'planInitiative')
+    .mockRejectedValueOnce(badPlan)
+    .mockRejectedValueOnce(badPlan)
+    .mockRejectedValueOnce(badPlan)
+    .mockResolvedValue(idle)
+  const local = f.local.DIR_SKY_LOCAL
+  const checkpoint = async () => JSON.parse(await readFile(path.join(f.store.stateDir, 'initiative.json'), 'utf8'))
+  const poll = async (time: string) => {
+    const result = await scheduledPass(f.local, time)
+    const pass = { id: time, owner: 1, input: {}, status: 'complete' as const, result }
+    // Reopen the monitor and poll the same worker result twice, as a service restart can do.
+    await operationalMonitor(local).automation(pass)
+    await operationalMonitor(local).automation(pass)
+    const run = result.ran.find((entry) => entry.run === 'agent:heartbeat')!
+    return [run.outcome, !!run.deferred, (await checkpoint()).retryAt]
+  }
+  try {
+    const charter = await readFile(f.charter, 'utf8')
+    await writeFile(f.charter, charter.replace('every: 5m', 'every: 1m'))
+    const first = await poll('08:00')
+    const waiting = await poll('08:01')
+    const second = await poll('08:02')
+    const early = await poll('08:05')
+    const before = await operationalIssues(local)
+    const third = await poll('08:06')
+    const [issue] = await operationalIssues(local)
+    const handoff = await poll('08:07')
+    // Leave the investigation queued while the original operation is still waiting to retry.
+    const projects = await readFile(f.projects, 'utf8')
+    await writeFile(f.projects, projects.replace('status: active', 'status: paused'))
+    const held = await poll('08:08')
+    const status = async () => (await operationStatus(local, f.local.DIR_TIME, day, issue.id)).state
+    const unverified = await status()
+    const persisted = await checkpoint()
+    const recovered = await poll('08:14')
+    const saved = await checkpoint()
+    const jobs = await f.store.list()
+    assert({
+      given: 'three invalid plans, waiting ticks, an investigation and a valid plan with no new duties',
+      should: 'count only actual attempts, start one repair and require a real retry to clear the incident',
+      actual: {
+        attempts: [first, waiting, second, early, third, handoff, held, recovered],
+        incident: [before.length, issue.component, issue.attempts, unverified, await status()],
+        jobs: jobs.map((job) => [job.assignment?.initiativeSource, job.assignment?.repairIncident === issue.id]),
+        feedback: plan.mock.calls.map(([context]) => context.previousPlanFeedback),
+        counters: [persisted.checks, persisted.starts, saved.checks, saved.starts, saved.planRetry],
+      },
+      expected: {
+        attempts: [
+          ['failed', false, day + ' 08:02'],
+          ['nothing', true, day + ' 08:02'],
+          ['failed', false, day + ' 08:06'],
+          ['nothing', true, day + ' 08:06'],
+          ['failed', false, day + ' 08:14'],
+          ['acted', true, day + ' 08:14'],
+          ['nothing', true, day + ' 08:14'],
+          ['nothing', false, undefined],
+        ],
+        incident: [0, 'heartbeat', 3, 'failing', 'recovered'],
+        jobs: [['health', true]],
+        feedback: [undefined, feedback, feedback, feedback],
+        counters: [3, 1, 4, 1, undefined],
+      },
+    })
+  } finally {
+    plan.mockRestore()
+    folders.mockRestore()
+    guest.mockRestore()
+    await f.close()
+  }
+})
+
+test('Repeated shared model denials remain visible without opening an access repair', async () => {
+  const f = await fixture()
+  f.local.HEADLESS = true
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const folders = spyOn(brokerClient, 'requestBroker').mockResolvedValue({ ok: false, message: 'No links.' })
+  const plan = spyOn(ai, 'planInitiative')
+    .mockRejectedValueOnce(new ModelRejection(failure('daily_requests', 'request', 429)))
+    .mockRejectedValue(new ModelRejection(failure('disabled')))
+  const local = f.local.DIR_SKY_LOCAL
+  const tick = async (time: string) => {
+    const result = await scheduledPass(f.local, time)
+    await operationalMonitor(local).automation({ id: time, owner: 1, input: {}, status: 'complete', result })
+    return result.ran[0]
+  }
+  try {
+    const quota = await tick('08:00')
+    await tick('09:00')
+    await tick('10:00')
+    const held = await tick('10:05')
+    const [issue] = await operationalIssues(local)
+    plan.mockResolvedValueOnce(idle)
+    const resumed = await tick('11:00')
+    assert({
+      given: 'three refusals followed by a normal scheduled check once the model is accessible',
+      should: 'keep the reason and count during the hold and resume without creating a repair project',
+      actual: [
+        quota.message?.includes('daily_requests'),
+        held.deferred,
+        held.message?.includes('disabled'),
+        issue.attempts,
+        (await f.store.list()).length,
+        plan.mock.calls.length,
+        resumed.message,
+        (await operationStatus(local, f.local.DIR_TIME, day, issue.id)).state,
+      ],
+      expected: [true, true, true, 3, 0, 4, idle.summary, 'recovered'],
+    })
+  } finally {
+    plan.mockRestore()
+    folders.mockRestore()
+    guest.mockRestore()
+    await f.close()
+  }
+})
+
+test('Heartbeat caps planner backoff, resets on success and keeps policy refusals on the longer hold', async () => {
+  const f = await fixture()
+  const busy = new ModelRejection(failure('busy', 'request', 429))
+  const plan = spyOn(ai, 'planInitiative').mockRejectedValue(busy)
+  const checkpoint = async () => JSON.parse(await readFile(path.join(f.store.stateDir, 'initiative.json'), 'utf8'))
+  const retry = async (time: string) => {
+    await f.scan(time).catch(() => undefined)
+    return (await checkpoint()).retryAt?.slice(-5)
+  }
+  try {
+    const waits: string[] = []
+    for (const time of ['08:00', '08:02', '08:06', '08:14', '08:30', '09:02', '10:02']) waits.push(await retry(time))
+    plan.mockResolvedValueOnce(idle)
+    await f.scan('11:02')
+    const cleared = await checkpoint()
+    await f.share(fact)
+    const reset = await retry('11:03')
+    plan.mockRejectedValueOnce(new ModelRejection(failure('disabled')))
+    const refusal = await retry('11:05')
+    await f.scan('11:10')
+    const held = await checkpoint()
+    assert({
+      given: 'persistent overload across fresh runtimes, then a good plan, another outage and an explicit refusal',
+      should: 'bound retries by the schedule, keep the refusal visible and spend checks only on actual calls',
+      actual: [
+        waits,
+        cleared.retryAt,
+        cleared.planRetry,
+        reset,
+        refusal,
+        held.summary.includes('disabled'),
+        held.checks,
+        plan.mock.calls.length,
+      ],
+      expected: [
+        ['08:02', '08:06', '08:14', '08:30', '09:02', '10:02', '11:02'],
+        undefined,
+        undefined,
+        '11:05',
+        '12:05',
+        true,
+        10,
+        10,
+      ],
+    })
+  } finally {
+    plan.mockRestore()
+    await f.close()
+  }
+})
+
+test('Heartbeat recognizes a missing relay between checks after the first successful plan', async () => {
+  const f = await fixture()
+  const mocks = [
+    spyOn(terminal, 'terminalGuest').mockReturnValue(true),
+    spyOn(sharedInference, 'sharingModels').mockReturnValue(false),
+    spyOn(sharedInference, 'modelsConnected').mockResolvedValue(false),
+    spyOn(brokerClient, 'requestBroker').mockResolvedValue({ ok: false, message: 'No links.' }),
+    spyOn(ai, 'planInitiative')
+      .mockResolvedValueOnce(idle)
+      .mockRejectedValueOnce(new Error(MISSING_ANTHROPIC_KEY))
+      .mockResolvedValue(idle),
+  ]
+  try {
+    await f.scan('08:00')
+    await f.share(fact)
+    const message = await f.scan('08:05').catch((error: Error) => error.message)
+    const before = JSON.parse(await readFile(path.join(f.store.stateDir, 'initiative.json'), 'utf8'))
+    await f.scan('08:07')
+    const after = JSON.parse(await readFile(path.join(f.store.stateDir, 'initiative.json'), 'utf8'))
+    assert({
+      given: 'the shared relay disappears after a successful check and returns before the next one',
+      should: 'refund the unanswered check and retry without asking for local credentials',
+      actual: [
+        message?.includes('shared model connection'),
+        before.checks,
+        before.retryAt,
+        after.checks,
+        after.retryAt,
+        after.summary,
+      ],
+      expected: [true, 1, day + ' 08:07', 2, undefined, idle.summary],
+    })
+  } finally {
+    for (const mock of mocks) mock.mockRestore()
+    await f.close()
+  }
+})
+
 test('Heartbeat uses a short 2-minute retry backoff while shared models are still connecting on boot', async () => {
   const f = await fixture()
   const sharing = spyOn(sharedInference, 'sharingModels').mockReturnValue(true)

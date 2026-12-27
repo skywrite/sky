@@ -302,6 +302,14 @@ Configure both under **Machine & Work Limits**. Continuing an existing assignmen
 Changing a limit preserves the day's counters. Project work and verification have separate limits.
 All model requests count toward shared usage when enabled.
 
+The model receives a structural schema. Heartbeat checks field limits locally and gives one immediate
+correction attempt with the affected fields and constraints. Rejected values and unknown keys stay out of the feedback.
+If the plan still fails validation, the next planning check receives the correction as well.
+For invalid plans and temporary model failures, the first retry is eligible after two minutes.
+The delay doubles on each failed check up to an hour. The existing schedule determines when the check actually runs.
+Pending handoffs keep their original decision and use the longer delay.
+Shared access or quota refusals remain visible in health. They cannot start a local repair of the access policy.
+
 A scheduled duty needs a passage from the role or the Heartbeat instructions.
 Work prompted by Heartbeat instructions, a notebook item or a verified delivery must also cite the role responsibility.
 The original notebook entry is checked again before handoff. It cannot grant terminal access or authorize a purchase.
@@ -326,6 +334,8 @@ In a managed VM the service checks whether automatic day startup actually saved 
 It also observes the scheduled worker, automation settings and run history, and each active automation.
 Three consecutive failed attempts against the same operation appear in `/health` and `sky agent:maintenance --health`.
 Repeated polls of a worker result count once. A quiet minute leaves a job’s failure count alone.
+A deferred check can record other work, including starting an investigation, without clearing the original failure.
+A valid plan with no work due counts as a successful check.
 A successful retry clears the failure. Day failures apply only to the current local date.
 
 The service keeps counts, timestamps and known error codes in `~/.sky/agent-health.json` across restarts.

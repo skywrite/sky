@@ -4,7 +4,7 @@ import type { AutomationInvocation } from '#commands/lib/core/CommandContext.ts'
 import type * as Config from '#config'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
-import { Initiative, planInitiative } from '#lib/workstreams/ai.ts'
+import { Initiative, InitiativeResponseError, planInitiative } from '#lib/workstreams/ai.ts'
 import {
   assignmentPrefix,
   awaitingEvidence,
@@ -18,7 +18,7 @@ import {
 import { plannedTodos } from '#lib/workstreams/assignmentProgress.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { acceptAssignment, agentProfile, type AssignmentHost } from '#lib/workstreams/handoff.ts'
-import { strandedByRestart } from '#lib/workstreams/modelCheck.ts'
+import { missingModelKey, strandedByRestart } from '#lib/workstreams/modelCheck.ts'
 import { createWorkstreamStore, projectAutomation } from '#lib/workstreams/runtime.ts'
 import { setupWorkstreams } from '#lib/workstreams/setup.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
@@ -26,12 +26,13 @@ import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.t
 import { modelsConnected, sharingModels } from '#shared/ai/sharedInference.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
+import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { requestBroker } from './broker/client.ts'
 import { changedDocuments, digest, type SharedSource } from './collectionSources.ts'
 import { changedMessages, recentMessages, type DeliveredMessage } from './deliveredMessages.ts'
 import { readHeartbeat, type Heartbeat } from './heartbeat.ts'
-import { describeFailure, rejectionFrom } from './inference/rejection.ts'
+import { describeFailure, modelFailure, rejectionFrom, repairableRequest } from './inference/rejection.ts'
 import { openProjects, planningNotes } from './initiativeNotebook.ts'
 import { formatLessonsPrompt, readAgentLessons, type AgentLesson } from './lessons.ts'
 import {
@@ -66,6 +67,8 @@ const Checkpoint = z.object({
   summary: z.string(),
   checkedAt: z.string(),
   retryAt: z.string().optional(),
+  planRetry: z.object({ attempts: z.number().int().positive(), feedback: z.string().max(500).optional() }).optional(),
+  modelHold: modelFailure.optional(),
   revisit: z.record(z.string(), z.string()).default({}),
   pending: z.object({ decision: Initiative, version: digest.optional() }).optional(),
   pendingHealth: z.object({ id: digest, message: z.string().max(600), retryAt: z.string().optional() }).optional(),
@@ -155,8 +158,9 @@ export async function initiativeStatus(
   if (empty || review.retryAt || review.pendingHealth?.retryAt) return review.summary.slice(0, 800)
 }
 
-export type HeartbeatResult = { outcome: 'acted' | 'nothing'; message: string; id?: string }
+export type HeartbeatResult = { outcome: 'acted' | 'nothing'; message: string; id?: string; deferred?: true }
 const quiet = (message: string): HeartbeatResult => ({ outcome: 'nothing', message })
+const deferred = (message: string): HeartbeatResult => ({ ...quiet(message), deferred: true })
 
 export type InitiativeHost = AssignmentHost & {
   identity: () => AgentIdentity | undefined
@@ -340,6 +344,8 @@ function beginReview(
     pending: sameScope ? saved.pending : undefined,
     pendingHealth: sameScope ? saved.pendingHealth : undefined,
     retryAt: sameScope ? saved.retryAt : undefined,
+    planRetry: sameScope ? saved.planRetry : undefined,
+    modelHold: sameScope ? saved.modelHold : undefined,
     checkedAt: now,
     summary: 'Checking for work.',
   }
@@ -382,7 +388,13 @@ async function investigate(
   if (!issues) return
   const { store } = host
   const pending = review.pendingHealth
-  const issue = pending ? issues.find((item) => item.id === pending.id) : await unassignedIncident(store, issues)
+  // Keep an access denial visible in health without asking the denied model to repair its own access.
+  const issue = pending
+    ? issues.find((item) => item.id === pending.id)
+    : await unassignedIncident(
+        store,
+        issues.filter((item) => item.component !== 'heartbeat' || !review.modelHold),
+      )
   if (!issue) {
     if (pending) {
       delete review.pendingHealth
@@ -614,18 +626,19 @@ async function reviewInitiative(
     const health = await investigate(host, { profile, heartbeat: job.brief, review, save }, current)
     if (health) {
       if (health.outcome === 'acted') await wakeProjects(host)
-      return health
+      // Starting an investigation must not verify the very failure it is about to inspect.
+      return { ...health, deferred: true }
     }
   }
   if (!workPolicy(store.agentConfigFile).initiative) {
     await wakeWaitingForMessages(host)
-    return quiet(waiting)
+    return deferred(waiting)
   }
   if (!invocation?.manual && review.retryAt && review.retryAt > now) {
     await wakeWaitingForMessages(host)
-    return quiet('Waiting to retry. ' + saved?.summary)
+    const reason = review.modelHold ? describeFailure(review.modelHold) : (review.planRetry?.feedback ?? saved?.summary)
+    return deferred('Waiting to retry. ' + reason)
   }
-  delete review.retryAt
   const { checksPerDay, startsPerDay } = assignmentLimits(store.agentConfigFile)
   const startsAvailable = review.starts < startsPerDay
   if (
@@ -633,7 +646,7 @@ async function reviewInitiative(
     (review.checks >= checksPerDay || (!startsAvailable && !(await store.list()).some(canRevisit)))
   ) {
     await wakeWaitingForMessages(host)
-    return quiet(limitReached)
+    return deferred(limitReached)
   }
   const schedule =
     job.timeZone && invocation
@@ -692,7 +705,7 @@ async function reviewInitiative(
   const sharedDocuments = await host.changes(review.seen)
   const incomingMessages = (await host.messages?.(review.seen)) ?? []
   const documents = [...changedNotes, ...sharedDocuments, ...incomingMessages]
-  if (!review.pending && review.reviewedDuties && (!documents.length || !startsAvailable)) {
+  if (!review.pending && !review.retryAt && review.reviewedDuties && (!documents.length || !startsAvailable)) {
     // Remember the removal even on an idle check so a reopened item becomes visible again.
     if (saved && (removedNote || saved.folderVersion !== review.folderVersion)) {
       review.summary = saved.summary
@@ -701,14 +714,17 @@ async function reviewInitiative(
     await wakeWaitingForMessages(host, recordsBefore)
     return quiet('No changed documents or duties due.')
   }
-  if (!(await current())) return quiet('Heartbeat or the agent identity changed. No assignment was started.')
+  if (!(await current())) return deferred('Heartbeat or the agent identity changed. No assignment was started.')
   const activeLessons = (await host.lessons?.().catch(() => [])) ?? []
   const lessonsPrompt = formatLessonsPrompt(activeLessons)
+  let planning: AbortSignal | undefined
   try {
+    delete review.retryAt
     let decision = review.pending?.decision
     if (!decision) {
       review.checks++
       await save()
+      planning = AbortSignal.timeout(60_000)
       decision = await (host.plan ?? planInitiative)(
         {
           today,
@@ -722,6 +738,7 @@ async function reviewInitiative(
           clock,
           sharedDocuments,
           incomingMessages,
+          ...(review.planRetry?.feedback && { previousPlanFeedback: review.planRetry.feedback }),
           ...(lessonsPrompt ? { lessons: lessonsPrompt } : {}),
           reviewDuties: !review.reviewedDuties,
           startsAvailable,
@@ -729,11 +746,12 @@ async function reviewInitiative(
           linkedFolders: linkedFolders?.counts,
           workPolicy: workPolicy(store.agentConfigFile),
         },
-        AbortSignal.timeout(60_000),
+        planning,
       )
+      planning = undefined
     }
     const outcome = await withLock(assignmentLock(dir), async () => {
-      if (!(await current())) return quiet('Heartbeat or the agent identity changed. No assignment was started.')
+      if (!(await current())) return deferred('Heartbeat or the agent identity changed. No assignment was started.')
       const records = await store.list()
       if (
         store.today() !== today ||
@@ -756,6 +774,8 @@ async function reviewInitiative(
       )
       review.projects = version
       delete review.pending
+      delete review.planRetry
+      delete review.modelHold
       await save()
       return id ? { outcome: 'acted' as const, message: review.summary, id } : quiet(review.summary)
     })
@@ -764,15 +784,13 @@ async function reviewInitiative(
     return outcome
   } catch (error) {
     const refusal = rejectionFrom(error)
+    review.modelHold = refusal && !refusal.retryable && !repairableRequest(refusal) ? refusal : undefined
     const sharedModelsConnecting =
+      planning &&
+      !refusal &&
       !(error instanceof WorkstreamError) &&
-      !review.pending &&
-      ((sharingModels() && !(await modelsConnected())) ||
-        (!saved &&
-          terminalGuest() &&
-          !(await modelsConnected()) &&
-          error instanceof Error &&
-          /Settings → Connections|API[_ ]KEY|api key/i.test(error.message)))
+      (sharingModels() || (error instanceof Error && missingModelKey(error.message) && terminalGuest())) &&
+      !(await modelsConnected())
     if (error instanceof WorkstreamError) {
       delete review.pending
       review.summary = error.message.slice(0, 800)
@@ -786,8 +804,17 @@ async function reviewInitiative(
         ? 'Could not finish starting the assignment. Check Projects and Today in the agent’s notebook.'
         : 'Could not check for new work. Check the agent’s Reasoning model and shared model limits.'
     }
+    // The scheduler owns the cadence. Back off only on new failures, never on a waiting poll.
+    // Keep the longer hold for refusals, unverifiable proposals and interrupted handoffs.
+    const retrySoon =
+      planning && (refusal ? refusal.retryable : sharedModelsConnecting || temporary(error) || planning.aborted)
+    const attempts = (review.planRetry?.attempts ?? 0) + 1
+    const minutes = retrySoon ? Math.min(60, 2 ** attempts) : 60
+    if (retrySoon) {
+      review.planRetry = { attempts, feedback: error instanceof InitiativeResponseError ? error.feedback : undefined }
+    } else delete review.planRetry
     review.retryAt = new PlainDateTime(now)
-      .addHours(sharedModelsConnecting ? 2 / 60 : 1)
+      .addHours(minutes / 60)
       .normalize()
       .toString()
     await save()
@@ -854,7 +881,7 @@ export async function scanInitiative(host: InitiativeHost, now: string): Promise
       false,
     )
   } catch (error) {
-    if (error instanceof OutboxError && error.status === 409) return quiet('A Heartbeat check is already running.')
+    if (error instanceof OutboxError && error.status === 409) return deferred('A Heartbeat check is already running.')
     throw error
   } finally {
     if (wake) await wakeProjects(host)

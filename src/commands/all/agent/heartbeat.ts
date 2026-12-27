@@ -21,12 +21,13 @@ export default class AgentHeartbeat extends Command {
     try {
       const now = context.systemNow.toUTC().normalize().plainDateTime.toString()
       const { maintainGuest } = await import('#lib/agents/maintenance/runtime.ts')
-      const result =
-        (await maintainGuest(context.automation?.name)) ??
-        (await runHeartbeat(context.config, now, context.automation, undefined, {
-          wakeProjects: () =>
-            managedGuest() ? projectWake(context.config).start(now) : wakeAgentProjects(context.config, now),
-        }))
+      const maintenance = await maintainGuest(context.automation?.name)
+      const result: HeartbeatResult = maintenance
+        ? { ...maintenance, deferred: true }
+        : await runHeartbeat(context.config, now, context.automation, undefined, {
+            wakeProjects: () =>
+              managedGuest() ? projectWake(context.config).start(now) : wakeAgentProjects(context.config, now),
+          })
       context.output.log(result.message)
       return CommandResult.success(result, result.message)
     } catch (error) {

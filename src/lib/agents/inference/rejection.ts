@@ -82,6 +82,12 @@ export const modelFailure = z.strictObject({
 })
 export type ModelFailure = z.infer<typeof modelFailure>
 
+// An agent can correct a malformed request locally. A refusal cannot authorize changes to
+// provider access, credentials or shared limits.
+export function repairableRequest(problem: ModelFailure) {
+  return ['options', 'payload', 'depth'].includes(problem.rule)
+}
+
 export function failure(rule: Rule, field = 'request', status = 403): ModelFailure {
   return {
     code: 'MODEL_REQUEST_REJECTED',
