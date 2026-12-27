@@ -89,10 +89,19 @@ const Details = Summary.extend({
   verificationReasons: z.array(z.string().max(1000)).max(20).optional(),
 })
 export type AssignmentDetails = z.infer<typeof Details>
+export const RequestRecord = z.strictObject({
+  work: Id,
+  title: z.string().max(240),
+  outcome: z.enum(['resolved', 'withdrawn', 'revised', 'consolidated']),
+  reason: z.string().max(400),
+  at: z.number().int().min(0).max(8640000000000000),
+})
+export type RequestRecord = z.infer<typeof RequestRecord>
 export const AssignmentReport = z.strictObject({
   protocol: z.literal(1),
   agent: z.string().max(40),
   items: z.array(Summary).max(100),
+  requestHistory: z.array(RequestRecord).max(50).optional(),
   selected: Details.optional(),
   initiative: z.string().max(800).optional(),
   heartbeat: z

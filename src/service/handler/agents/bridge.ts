@@ -135,6 +135,12 @@ export async function agentRequest(
   )
 }
 
+// Read only the bounded decision summaries. An older guest returns its normal list without this field.
+export async function agentHistory(host: AgentsHost, key: string) {
+  const report = await exchange(host, key, 'assignments', AssignmentReport, undefined, '?history=1')
+  return report.requestHistory
+}
+
 export async function chatRequest(host: AgentsHost, key: string, input?: AgentMessage, before?: string) {
   // Older hosts validate a strict report. Only request the extra image reference on the live page.
   const query = before ? '?before=' + encodeURIComponent(before) : '?latestImage=1'

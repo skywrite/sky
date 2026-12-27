@@ -487,6 +487,10 @@ export function createAgentRoutes(
     const agent = identity.folder ?? agentKey(identity.name)
     if (!command && c.req.query('check') === '1') return c.json({ protocol: 1, agent, items: [] })
     const guest = guestAssignments(projects)
+    if (!command && c.req.query('history') === '1')
+      return c.json(
+        AssignmentReport.parse({ protocol: 1, agent, items: [], requestHistory: await guest.requestHistory() }),
+      )
     const report = command
       ? await guest.submit(agent, command)
       : await guest.report(agent, selected.data, false, sample.data)

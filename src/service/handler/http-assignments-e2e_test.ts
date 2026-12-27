@@ -32,6 +32,7 @@ import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { maintenanceRequest } from './agents/bridge.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot, PNG_1X1_BASE64 } from './httpWysiwygE2eTestHelpers.ts'
+import type { AgentRequestHistory } from './needsYou/types.ts'
 
 const today = '2026-01-12'
 const now = today + ' 09:00'
@@ -156,8 +157,8 @@ async function fixture(activity = false, maintenance?: Pick<AgentsHost, 'mainten
       return agent.port
     },
   }
+  host.withAgent = async (_, run) => run(agent)
   if (activity) {
-    host.withAgent = async (_, run) => run(agent)
     const manager = createBrokerManager(
       host,
       {
@@ -704,6 +705,29 @@ test('an owner can hand off a brief once, answer a question, and approve exactly
     const approve = { action: 'approve', id, revision: ready.revision }
     const accepted = await send(approve)
     const done = await get(id)
+    const historyPath = 'http://localhost/needs-you/_api/agent-history?key=atlas&registration='
+    const history: AgentRequestHistory = await (await owner.request(historyPath + 'sample')).json()
+    assert({
+      given: 'an answer and a guarded approval saved by a guest, plus a stale registration',
+      should: 'show the outcomes on demand only to the current owner without exporting the draft or feedback',
+      actual: [
+        (await owner.request(historyPath + 'previous')).status,
+        (await guest.request(historyPath + 'sample')).status,
+        receipt.requestHistory,
+        history.items.map((r) => [r.title, r.reason, r.href]),
+        JSON.stringify(history).includes(answer),
+      ],
+      expected: [
+        404,
+        404,
+        undefined,
+        [
+          [input.title, 'You approved the draft.', '/agents/atlas/work/' + id],
+          [question, 'You answered this question.', '/agents/atlas/work/' + id],
+        ],
+        false,
+      ],
+    })
     const saved = (await store.get(id))!
     const artifact = path.join(store.contentRoot, saved.artifacts[0].path)
     await writeFile(artifact, (await readFile(artifact, 'utf8')) + '\n\nA new claim.')

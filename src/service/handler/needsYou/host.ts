@@ -8,6 +8,7 @@ import { weekdayName } from '#universal/dates/whenLabel/mod.ts'
 import type { ServiceNeedsResponseHost } from '../day/needsResponse.ts'
 import type { FutureRoutesOptions } from '../future/mod.ts'
 import type { OutboxRoutesOptions } from '../outbox/mod.ts'
+import { requestHistory } from './agentHistory.ts'
 import { type AgentAsk, createAgentWork } from './agents.ts'
 import { createAside } from './aside.ts'
 import { decisionRows } from './decisions.ts'
@@ -229,6 +230,17 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
     async report({ look = false } = {}) {
       if (look && clock().begun) options.messages?.refreshIfStale()
       return (await current()).report
+    },
+    async agentHistory(key: string, registration: string) {
+      const host = options.agents
+      if (!host || host.identity()) throw new NeedsYouError('Agent history is unavailable.', 404)
+      const agent = (await host.list()).agents.find((a) => a.key === key && a.registration === registration)
+      if (!agent) throw new NeedsYouError('This agent is no longer available.', 404)
+      const history = await requestHistory(host, agent, options.money)
+      // A replacement with the same name must never inherit the previous registration's decisions.
+      if (!(await host.withAgent(key, async (current) => current.registration === registration)))
+        throw new NeedsYouError('The agent changed. Refresh Needs You.')
+      return history
     },
     /** Look at every conversation again now. */
     async check() {

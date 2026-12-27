@@ -167,6 +167,8 @@ export const HistorySchema = z
     kind: z.string(),
     summary: z.string(),
     inReplyTo: z.string().optional(),
+    // A short label for the request this owner action settled. A reply can also contain the entire report.
+    requestTitle: z.string().max(240).optional(),
     keepQuestion: z.boolean().optional(),
     heldCategory: z.enum(questionCategories).optional(),
     requestChange: z

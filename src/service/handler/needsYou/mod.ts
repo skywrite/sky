@@ -49,6 +49,9 @@ export function createNeedsYouRoutes(
     ),
   )
   app.get('/report', async (c) => c.json(await host.report({ look: c.req.query('look') === '1' })))
+  app.get('/agent-history', async (c) =>
+    c.json(await host.agentHistory(Id.parse(c.req.query('key')), Id.parse(c.req.query('registration')))),
+  )
   app.post('/check', async (c) => c.json(await host.check()))
   app.post('/aside', async (c) => {
     const { id, seen, how } = Aside.parse(await c.req.json())

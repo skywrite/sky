@@ -88,6 +88,78 @@ async function saveDraft(store: WorkstreamStore, id: string, title: string, body
   return latest
 }
 
+test('Assignment request history includes reasons and only counts completed feedback', async () => {
+  await withGuest(async ({ assign, store, guest, wakes }) => {
+    const id = await assign('Atlas sample')
+    const work = (await store.get(id))!
+    const owner = { actor: 'human' as const, at: now, summary: 'Private answer' }
+    const change = {
+      actor: 'sky' as const,
+      at: now,
+      kind: 'request',
+      inReplyTo: 'Can you find the catalog?',
+      summary: 'The catalog was restored.',
+    }
+    work.history.push(
+      { ...change, id: 'tag', requestChange: { id: 'request', category: 'problem', action: 'classify' } },
+      { ...change, id: 'withdraw', requestChange: { id: 'request', category: 'problem', action: 'withdraw' } },
+      {
+        ...change,
+        id: 'resolve',
+        inReplyTo: 'Which size?',
+        summary: 'Already specified in the brief.',
+        requestChange: { id: 'choice', category: 'decision', action: 'resolve' },
+      },
+      {
+        ...owner,
+        id: 'first',
+        kind: 'choose',
+        invitation: 'batch',
+        selection: { index: 0, choice: 'pass' },
+        resolved: false,
+      },
+      { ...owner, id: 'edit', kind: 'revise', inReplyTo: 'Proposal', proposalOnly: true },
+      { ...owner, id: 'other', kind: 'steer' },
+    )
+    await store.put(work, work.revision)
+    wakes.length = 0
+    const before = await guest.requestHistory()
+    const latest = (await store.get(id))!
+    latest.history.push({
+      ...owner,
+      id: 'last',
+      kind: 'choose',
+      invitation: 'batch',
+      selection: { index: 1, choice: 'research' },
+      resolved: true,
+    })
+    await store.put(latest, latest.revision)
+    const after = await guest.requestHistory()
+    assert({
+      given: 'a withdrawn problem, a resolved question, a proposal still on hold and two choices in a batch',
+      should:
+        'show original questions and reasons, omit private notes and record the whole batch once without waking it',
+      actual: [
+        before.map((item) => [item.title, item.outcome, item.reason]),
+        after.length,
+        after[0].reason,
+        JSON.stringify(after).includes(owner.summary),
+        wakes.length,
+      ],
+      expected: [
+        [
+          ['Which size?', 'resolved', 'Already specified in the brief.'],
+          ['Can you find the catalog?', 'withdrawn', 'The catalog was restored.'],
+        ],
+        3,
+        'You reviewed every item in this batch.',
+        false,
+        0,
+      ],
+    })
+  })
+})
+
 test('Changed preferences keep existing work and explicit start decisions separate', async () => {
   await withGuest(async ({ root, store, assign, guest }) => {
     store.agentConfigFile = path.join(root, 'config.jsonc')

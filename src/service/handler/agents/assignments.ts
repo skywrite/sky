@@ -6,6 +6,7 @@ import type {
   AssignmentDetails,
   AssignmentReport,
   AssignmentSummary,
+  RequestRecord,
 } from '#lib/agents/assignments.ts'
 import { AgentError } from '#lib/agents/host.ts'
 import { describeFailure } from '#lib/agents/inference/rejection.ts'
@@ -25,6 +26,7 @@ import { plannedTodos, readyTodos, resumeHold } from '#lib/workstreams/assignmen
 import { acceptAssignment, agentProfile, proposedApproach } from '#lib/workstreams/handoff.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
+import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 
 type Projects = Pick<
@@ -42,6 +44,69 @@ function clampDraft(text: string): string {
   const code = text.charCodeAt(cut - 1)
   if (code >= 0xd800 && code <= 0xdbff) cut--
   return text.slice(0, cut) + truncationNotice
+}
+
+/** Only completed requests leave a receipt. A classification or one choice in an open batch does not. */
+export function assignmentHistory(work: Pick<WorkstreamRecord, 'id' | 'title' | 'history'>): RequestRecord[] {
+  const records: RequestRecord[] = []
+  for (const entry of work.history) {
+    const change = entry.requestChange
+    let outcome: RequestRecord['outcome'] = 'resolved'
+    let reason: string
+    let title = entry.requestTitle || work.title
+    if (change) {
+      if (change.action === 'classify') continue
+      if (change.action === 'withdraw') outcome = 'withdrawn'
+      if (change.action === 'revise') outcome = 'revised'
+      if (change.action === 'consolidate') outcome = 'consolidated'
+      title = entry.inReplyTo || title
+      reason = entry.summary
+    } else {
+      if (entry.actor !== 'human') continue
+      switch (entry.kind) {
+        case 'approve':
+          reason = 'You approved the draft.'
+          break
+        case 'approveApproach':
+          reason = 'You approved the approach.'
+          break
+        case 'dismiss':
+          if (!entry.invitation) continue
+          reason = 'You dismissed the request for feedback.'
+          break
+        case 'choose':
+          if (!entry.resolved || !entry.invitation) continue
+          reason = 'You reviewed every item in this batch.'
+          break
+        case 'steer':
+          if (!entry.invitation) continue
+          reason = 'You gave feedback on the update.'
+          break
+        case 'revise':
+          if (entry.proposalOnly || (!entry.inReplyTo && !entry.requestTitle)) continue
+          title = entry.inReplyTo || title
+          reason = entry.inReplyTo ? 'You answered this question.' : 'You requested changes.'
+          break
+        case 'retry':
+          reason = 'You requested another attempt.'
+          break
+        case 'cancel':
+          if (!entry.requestTitle) continue
+          outcome = 'withdrawn'
+          reason = 'You canceled the assignment.'
+          break
+        default:
+          continue
+      }
+    }
+    try {
+      const at = new ZonedDateTime(entry.at, 'UTC').epochMilliseconds
+      records.push({ work: work.id, at, title: title.slice(0, 240), reason: reason.slice(0, 400), outcome })
+    } catch {
+      // An unreadable timestamp cannot date a decision. Keep the rest of the history.
+    }
+  }
+  return records.reverse()
 }
 
 /** Runs only inside the receiving Sky. Personal Sky never reads this notebook or its project records. */
@@ -439,12 +504,21 @@ export function guestAssignments(projects: Projects) {
       if (task.notes.length > 24000)
         throw new AgentError('Start a fresh brief. This assignment has reached its feedback limit.')
     }
+    const requestTitle = invitation
+      ? current.preview?.question
+      : current.status === 'waiting' && !current.awaitingGoAhead
+        ? current.summary
+        : ['review', 'waiting', 'failed'].includes(current.status) ||
+            (input.action === 'cancel' && current.hasOpenInvitation)
+          ? current.openQuestion || current.title
+          : undefined
     work.history.push({
       id: turnId ?? randomUUID(),
       actor: 'human',
       kind: input.action,
       at,
       summary,
+      ...(requestTitle && { requestTitle: requestTitle.slice(0, 240) }),
       ...(input.action === 'revise' && current.status === 'waiting' && { inReplyTo: current.summary }),
       ...(assignment.awaitingGoAhead && input.action === 'revise' && { proposalOnly: true }),
       ...(invitation && { invitation: input.revision, selection, resolved }),
@@ -477,6 +551,13 @@ export function guestAssignments(projects: Projects) {
 
   return {
     profile: () => agentProfile(store),
+    async requestHistory() {
+      return (await store.list())
+        .filter(isAssignment)
+        .flatMap(assignmentHistory)
+        .sort((a, b) => b.at - a.at)
+        .slice(0, 50)
+    },
     report,
     async autonomousWork() {
       const recent = (await store.report()).items

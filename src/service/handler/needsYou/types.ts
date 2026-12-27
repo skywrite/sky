@@ -1,3 +1,4 @@
+import type { RequestRecord } from '#lib/agents/assignments.ts'
 import type { FolderChange } from '#lib/agents/folders/protocol.ts'
 import type { ReviewStage } from '#lib/involvement/discussion.ts'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
@@ -157,9 +158,22 @@ export type AsideReason = (typeof ASIDE_REASONS)[number]
 
 /** Something that is not on the page, with the reason and a way back. */
 export interface OffPage {
+  agent?: string
+  registration?: string
   id: string
   line: NeedSentence
   why: string
+}
+
+export type RequestReceipt = Omit<RequestRecord, 'work'> & {
+  source: 'Work' | 'Improvements' | 'Money' | 'Software' | 'Activity'
+  href?: string
+}
+
+export interface AgentRequestHistory {
+  items: RequestReceipt[]
+  unavailable: string[]
+  needsUpdate?: boolean
 }
 
 export interface NeedsYouReport {

@@ -72,6 +72,7 @@ interface Peer {
 export interface Involvement {
   sync: (agent: Registration & { port: number }) => Promise<void>
   pending: (agent: Registration) => Promise<PendingRequest[]>
+  resolved: (agent: Registration) => Promise<{ title: string; action: Decision['action']; at: number }[]>
   incomplete: (agent: Registration) => boolean
   details: (agent: Registration, key: string, desktop: boolean) => Promise<ReviewDetails>
   progress: (agent: Registration, key: string) => Promise<Pick<ReviewDetails, 'seen' | 'discussion'>>
@@ -191,6 +192,11 @@ export function createInvolvement(options: {
         if (complete) failed.delete(agent.key)
         else failed.set(agent.key, agent.registration)
       }
+    },
+    async resolved(agent) {
+      return (await store(agent).entries()).flatMap(({ title, decision, decidedAt }) =>
+        decision && decidedAt !== undefined ? [{ title, action: decision.action, at: decidedAt }] : [],
+      )
     },
     async pending(agent) {
       const all = await store(agent).entries()
