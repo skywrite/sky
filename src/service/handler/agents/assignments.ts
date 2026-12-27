@@ -211,6 +211,18 @@ export function guestAssignments(projects: Projects) {
       awaitingGoAhead: work.assignment?.awaitingGoAhead ? true : undefined,
       // Reports stay in Work. Only an unanswered question belongs in Needs You.
       hasOpenInvitation: question ? true : undefined,
+      requestCategory:
+        status === 'review' || work.assignment?.awaitingGoAhead
+          ? 'approval'
+          : status === 'failed'
+            ? 'problem'
+            : status === 'waiting'
+              ? isHealthInvestigation(work) || work.assignment?.resourceWait
+                ? 'problem'
+                : (work.assignment?.requestCategory ?? 'question')
+              : question
+                ? (question.preview.category ?? (question.products?.length ? 'decision' : 'question'))
+                : undefined,
       openQuestion: question?.preview.question?.trim().slice(0, 1000),
       waitingForAction: waitingForAction || undefined,
       invitations: invitations.length

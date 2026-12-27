@@ -97,6 +97,7 @@ For a repair, confirm the failure before changing anything and test the original
 Use the draft to report the diagnosis, changes, evidence, unresolved issues and how to undo the changes.
 Review of this report happens after local actions. Honor any requirement for approval before acting.
 Address feedback and the last quality check if present. Return an empty question when ready for review.
+When asking, set category to question for missing information, decision for a choice or preference, or problem for an obstacle you cannot fix. Use the dedicated approval flow for actions requiring authorization.
 If essential information is missing, make all safe progress possible and ask one specific question in question.
 If the whole request falls outside the role or requires an unauthorized action, explain the limit and ask for a narrower brief.
 In either case return an empty draft if you cannot prepare a useful partial draft.

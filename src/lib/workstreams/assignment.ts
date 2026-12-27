@@ -117,12 +117,39 @@ export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
     (h) => h.actor === 'human' && !h.invitation && ['revise', 'steer'].includes(h.kind),
   )
   const owners = new Set(work.history.slice(lastReset ? work.history.indexOf(lastReset) : 0).map((h) => h.id))
+  // Classifying an existing sample must not change the revision the owner is answering.
+  // A rewritten question does get a new revision, with the original report still attached.
+  const changes = work.history.filter(
+    (entry) => entry.actor === 'sky' && entry.kind === 'request' && entry.requestChange,
+  )
+  const sampleId = ({ summary, question, report }: AssignmentPreview, products?: ReturnType<typeof productReview>) =>
+    hash(JSON.stringify([work.id, work.assignment?.requestHash, { summary, question, report }, products]))
+  const invitation = (revision: string, original: AssignmentPreview, origin: string) => {
+    let preview = original
+    for (const entry of changes) {
+      const change = entry.requestChange!
+      if (change.id !== revision) continue
+      if (change.action === 'classify') preview = { ...preview, category: change.category }
+      if (!entry.invitation && (change.action === 'withdraw' || change.action === 'resolve'))
+        preview = { ...preview, question: undefined, category: undefined }
+      if (change.action === 'revise' && change.question) {
+        preview = { ...preview, question: change.question, category: change.category }
+        revision = hash(JSON.stringify([revision, entry.id]))
+        origin = entry.id
+      }
+    }
+    return { revision, preview, origin }
+  }
   const held = work.history
     .flatMap((entry) => {
       if (!owners.has(entry.id) || entry.actor !== 'sky' || !entry.keepQuestion || !entry.inReplyTo) return []
-      const preview = { summary: 'Question still open', question: entry.inReplyTo.slice(0, 1000) }
-      const revision = hash(JSON.stringify([work.id, work.assignment?.requestHash, preview, undefined]))
-      return [{ revision, preview, products: undefined }]
+      const preview = {
+        summary: 'Question still open',
+        question: entry.inReplyTo.slice(0, 1000),
+        category: entry.heldCategory,
+      }
+      const revision = sampleId(preview)
+      return [{ ...invitation(revision, preview, entry.id), products: undefined }]
     })
     .reverse()
   return latestFirst(runs)
@@ -131,14 +158,14 @@ export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
       return (run.samples ?? (run.preview ? [snapshotPreview(run.preview)] : []))
         .map(({ preview, products }) => {
           // An identical update after a restart still owns the original decisions.
-          const revision = hash(JSON.stringify([work.id, work.assignment?.requestHash, preview, products]))
-          return { revision, preview, products }
+          const revision = sampleId(preview, products)
+          return { ...invitation(revision, preview, run.id), products }
         })
         .reverse()
     })
     .concat(held)
     .filter(({ revision, preview }) => {
-      const digest = hash(JSON.stringify(preview))
+      const digest = hash(JSON.stringify([preview.summary, preview.question, preview.report]))
       if (unique.has(digest)) return false
       unique.add(digest)
       return !resolved.has(revision)
@@ -262,7 +289,8 @@ export async function assignmentReview(
   checks?: AssignmentChecks,
   lessons = '',
 ): Promise<
-  WorkstreamReview & Pick<AssignmentAnswer, 'progress' | 'todos' | 'resource'> & { preview?: AssignmentPreview }
+  WorkstreamReview &
+    Pick<AssignmentAnswer, 'progress' | 'todos' | 'resource' | 'category'> & { preview?: AssignmentPreview }
 > {
   const activity = work.activities.find((a) => a.id === draftActivity)!
   const last = work.history.at(-1)
@@ -317,7 +345,12 @@ export async function assignmentReview(
   // approval path, and its question cannot set waitingFor or prevent a scheduled run.
   const preview =
     result.progress && (result.draft || result.question)
-      ? AssignmentPreview.parse({ summary, question: result.question || undefined, report: result.draft || undefined })
+      ? AssignmentPreview.parse({
+          summary,
+          category: result.question ? result.category : undefined,
+          question: result.question || undefined,
+          report: result.draft || undefined,
+        })
       : undefined
   const draft = preview ? '' : result.draft
   const question = preview ? '' : result.question
@@ -332,6 +365,7 @@ export async function assignmentReview(
     summary,
     understanding: summary,
     waitingFor: question,
+    category: question ? result.category : undefined,
     resource: question ? result.resource : undefined,
     unknowns: question ? [question.slice(0, 800)] : [],
     artifact: draft ? { title: work.title, body: draft, activityId: draftActivity } : null,

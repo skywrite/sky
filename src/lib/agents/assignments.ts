@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { AssignmentPreview, Id, WorkstreamSchema } from '#lib/workstreams/types.ts'
+import { questionCategories } from '#universal/agentRequests.ts'
 import { agentDocument, documentName } from './document.ts'
 import { ProductList } from './productReview.ts'
 import { WorkPolicy } from './workPolicy.ts'
@@ -64,6 +65,7 @@ const Summary = z.strictObject({
     .optional(),
   awaitingGoAhead: z.boolean().optional(),
   hasOpenInvitation: z.boolean().optional(),
+  requestCategory: z.enum([...questionCategories, 'approval', 'improvement']).optional(),
   openQuestion: z.string().max(1000).optional(),
   waitingForAction: z.boolean().optional(),
 })

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { agentDocument } from '#lib/agents/document.ts'
 import { modelFailure } from '#lib/agents/inference/rejection.ts'
 import { ProductList } from '#lib/agents/productReview.ts'
+import { questionCategories } from '#universal/agentRequests.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { ActionPolicySchema, ActionVerificationSchema, RequiredEffect } from './actionOutcome.ts'
 import type { WorkstreamColor } from './colors.ts'
@@ -167,6 +168,18 @@ export const HistorySchema = z
     summary: z.string(),
     inReplyTo: z.string().optional(),
     keepQuestion: z.boolean().optional(),
+    heldCategory: z.enum(questionCategories).optional(),
+    requestChange: z
+      .object({
+        id: z.string(),
+        category: z.enum(questionCategories),
+        action: z.enum(['classify', 'revise', 'resolve', 'withdraw', 'consolidate']),
+        question: z.string().optional(),
+        into: z.string().optional(),
+        source: z.string().optional(),
+        quote: z.string().optional(),
+      })
+      .optional(),
     invitation: z.string().optional(),
     resolved: z.boolean().optional(),
     proposalOnly: z.boolean().optional(),
@@ -258,6 +271,7 @@ export const WorkstreamSchema = z
           .regex(/^[a-f0-9]{64}$/)
           .optional(),
         heartbeat: z.string().max(8000).optional(),
+        requestCategory: z.enum(questionCategories).optional(),
         awaitingGoAhead: z.boolean().optional(),
         completedDigest: z.string().optional(),
         approvedDigest: z.string().optional(),
@@ -333,6 +347,7 @@ export const WorkstreamSchema = z
 
 // A sample is visible during a run. It never becomes a draft, a decision or evidence of completion.
 export const AssignmentPreview = z.strictObject({
+  category: z.enum(questionCategories).optional(),
   summary: z.string().trim().min(1).max(1200),
   question: z.string().trim().min(1).max(1000).optional(),
   report: z

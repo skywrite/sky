@@ -31,6 +31,7 @@ const todos = checklist
   )
 const finish = z.strictObject({ draft, summary, todos })
 const ask = z.strictObject({
+  category: AssignmentPreview.shape.category.unwrap(),
   summary,
   draft: z.string().trim().max(24000),
   question: z.string().trim().min(1).max(1000),
@@ -55,6 +56,7 @@ const ask = z.strictObject({
 
 const guidance = `Decide the next useful action against the original brief and success criteria. Use the tools individually.
 Use save_progress for continuing work, finish_assignment for a complete result or ask_owner for a necessary decision.
+Classify each ask_owner or share_progress question. Use question for a missing fact, decision for a preference or choice, problem for an obstacle you cannot resolve. Request authorization through the action's own approval tool.
 Plain text cannot finish. A question about one item leaves the assignment active. Never pause a batch for feedback.
 For long or repeated work use share_progress as soon as you have a representative result, before scaling up.
 Invite one useful correction and continue independent work. A feedback invitation never grants permission.
@@ -230,6 +232,8 @@ export async function superviseAssignment(
         inputSchema: AssignmentPreview,
         execute: (preview) =>
           once(async () => {
+            if (preview.question && !preview.category)
+              return { error: 'Choose question, decision or problem for this request.' }
             const key = JSON.stringify(preview)
             if (shared.has(key))
               return { error: 'This update is already visible. Continue working or save your progress.' }
@@ -405,6 +409,7 @@ export async function superviseAssignment(
     return {
       draft: lastDraft,
       summary: 'The assignment paused before verification finished.',
+      category: 'problem',
       question: ('Review the progress and revise the brief to continue. ' + feedback).slice(0, 1000),
     }
   } catch (error) {

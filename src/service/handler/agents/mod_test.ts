@@ -12,6 +12,34 @@ const rev = 'a'.repeat(64)
 const steerRev = 'b'.repeat(64)
 const sampleRev = 'c'.repeat(64)
 
+test('Only a host requesting categories receives them on the list, details and saved sample', () => {
+  const categories = (flag?: string) => {
+    const raw = fullReport()
+    raw.items[0].requestCategory = 'decision'
+    raw.selected!.requestCategory = 'decision'
+    raw.selected!.preview!.category = 'decision'
+    compatibleProgress(raw, {
+      progress: '1',
+      completion: '1',
+      visibility: '1',
+      decisions: '1',
+      reports: '1',
+      ...(flag && { categories: flag }),
+    })
+    const parsed = AssignmentReport.parse(raw)
+    return [parsed.items[0].requestCategory, parsed.selected?.requestCategory, parsed.selected?.preview?.category]
+  }
+  assert({
+    given: 'a current guest and hosts on both sides of the update',
+    should: 'preserve strict assignment protocols without changing saved samples',
+    actual: [categories(), categories('1')],
+    expected: [
+      [undefined, undefined, undefined],
+      ['decision', 'decision', 'decision'],
+    ],
+  })
+})
+
 function fullReport(): AssignmentReport {
   const policy = {
     version: 2 as const,

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { hash } from '#lib/outbox/files.ts'
+import type { QuestionCategory } from '#universal/agentRequests.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { RequiredEffect } from './actionOutcome.ts'
 import { ActivitySchema, type AssignmentResource, type Workstream } from './types.ts'
@@ -51,6 +52,7 @@ export type AssignmentAnswer = {
   summary: string
   draft: string
   question: string
+  category?: QuestionCategory
   resource?: AssignmentResource
   progress?: z.infer<typeof progress>
   todos?: z.infer<typeof checklist>

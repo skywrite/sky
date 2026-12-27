@@ -26,6 +26,7 @@ import { cachedInstructions, cacheTailStep, withOpenAIBreakpoints } from '#share
 import { readSkyConfigFile } from '#shared/config/loader.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile } from '#shared/prompts/mod.ts'
+import { questionCategories } from '#universal/agentRequests.ts'
 import { assignmentFor, MODEL_TASKS, taskEffort } from '#universal/ai/tasks.ts'
 import { ActionAssessmentSchema, executionProofs, type ActionAssessment } from './actionOutcome.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
@@ -165,6 +166,7 @@ const AssignmentResult = z.object({
   summary: z.string().trim().min(1).max(1200),
   draft: z.string().trim().max(24000),
   question: z.string().trim().max(1000),
+  category: z.enum(questionCategories).optional(),
   resource: AssignmentResource.optional(),
   progress: progress.optional(),
   todos: checklist.optional(),

@@ -1110,6 +1110,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           )
           next = applyReview(workstream, proposal, grant.mode === 'off' ? 'assist' : grant.mode)
           if (assignment && next.assignment) {
+            next.assignment.requestCategory = assignment.category
             next.assignment.observedSources = sharedVersions
             const previousWait = workstream.assignment?.resourceWait
             if (!assignment.resource) delete next.assignment.resourceWait

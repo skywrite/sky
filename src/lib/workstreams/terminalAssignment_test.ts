@@ -40,7 +40,7 @@ const done = {
   outstanding: [],
 }
 const followUp = { objective: 'Run the candidate reader on a copy.' }
-const blocked = { scope: 'assignment', reason: 'All remaining steps require the missing input.' }
+const blocked = { category: 'question', scope: 'assignment', reason: 'All remaining steps require the missing input.' }
 const decision = { ...blocked, summary: 'Inspected.', draft: report, question: 'Which reader is required?' }
 
 // A preset pinned to an agent task on this machine would bypass the aiModel mocks and reach a real model.
@@ -221,6 +221,7 @@ test('An item question keeps the project ready for the next scheduled attempt wi
           objective: 'Check the public listing at example.org read-only.',
         }),
         step('one', 'ask_owner', {
+          category: 'decision',
           scope: 'item',
           reason,
           summary,
@@ -263,7 +264,16 @@ test('An item question keeps the project ready for the next scheduled attempt wi
           project.activities[1].title,
           calls.mock.calls.length,
         ],
-        expected: ['completed', { summary, question, report: draft }, 'ready', '', reason, 0, 'Check the next desk', 1],
+        expected: [
+          'completed',
+          { category: 'decision', summary, question, report: draft },
+          'ready',
+          '',
+          reason,
+          0,
+          'Check the next desk',
+          1,
+        ],
       })
       const next = await run('2025-06-01 12:05')
       const prompt = JSON.stringify(model.doStreamCalls[2].prompt)
@@ -310,7 +320,11 @@ test('An item question keeps the project ready for the next scheduled attempt wi
 test('The supervisor can save work, let a tested local change reload, and verify it on a later turn', async () => {
   await fixture(async (store, work) => {
     const summary = 'Prepared a faster index.'
-    const preview = { summary: 'One chapter loads twice as fast.', question: 'Is search latency important too?' }
+    const preview = {
+      category: 'decision',
+      summary: 'One chapter loads twice as fast.',
+      question: 'Is search latency important too?',
+    }
     const notes = 'After reload, compare the running reader against the saved timings.'
     const title = 'Measure the updated reader'
     const model = new MockLanguageModelV4({
