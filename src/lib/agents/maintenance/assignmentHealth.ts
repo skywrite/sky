@@ -16,6 +16,7 @@ import {
 } from '#lib/workstreams/assignment.ts'
 import { assignmentActions } from '#lib/workstreams/assignmentActions.ts'
 import { readyTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
+import { strandedByRestart } from '#lib/workstreams/modelCheck.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { assignmentTerminal } from '#lib/workstreams/terminalAssignment.ts'
 import type { SkyGrant, WorkstreamRecord, WorkstreamRun } from '#lib/workstreams/types.ts'
@@ -146,7 +147,7 @@ async function queue(
     recoveryKey: key,
     retryOf: runs[0].id,
   })
-  await store.put(work, work.revision)
+  await store.commitRunEffect(work, work.revision, grant.revision)
   return 'Queued “' + work.title.slice(0, 120) + '”. ' + reason
 }
 
@@ -181,6 +182,7 @@ export async function checkAssignments(
       sample.run = hash(last.id)
       if (
         last.status === 'running' ||
+        (last.modelAway && cutOff(last)) ||
         work.history.some((entry) => entry.actor === 'sky' && entry.retryOf === last.id)
       ) {
         sample.pending = true
@@ -239,18 +241,28 @@ export async function checkAssignments(
       const issue = last.modelFailure?.rule
       const quota = issue === 'daily_requests' || issue === 'daily_images'
       const inline = last.status === 'failed' && (await blockedInlineRead(store, item))
-      if (last.status === 'failed' && (quota || inline)) {
-        const reason = quota
-          ? 'The shared model budget is available again.'
-          : 'The shared model now accepts local browser history.'
+      const restart = strandedByRestart(last, runs[1])
+      if (last.status === 'failed' && (quota || inline || restart)) {
+        const reason = restart
+          ? 'The shared model connection is back. Continuing from the saved work.'
+          : quota
+            ? 'The shared model budget is available again.'
+            : 'The shared model now accepts local browser history.'
         if (await ready(issue === 'daily_images')) {
-          const key = hash(JSON.stringify(inline ? ['inline', last.ownerAction, grant.revision] : [issue, last.id]))
+          const key = hash(
+            JSON.stringify(
+              inline ? ['inline', last.ownerAction, grant.revision] : [restart ? 'relay' : issue, last.id],
+            ),
+          )
           const result = await queue(store, item, active, now, key, reason)
           if (result) queued.push(result)
           sample.pending = true
           continue
         }
-        if (quota) continue
+        if (quota || restart) {
+          sample.pending = true
+          continue
+        }
       }
       diagnose(item, inline)
       if (sample.issue && (last.status === 'failed' || (sample.issue.kind === 'stalled' && cutOff(last))))

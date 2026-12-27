@@ -1,8 +1,53 @@
 import { generateText } from 'ai'
+import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
+import { MISSING_CEREBRAS_KEY } from '#shared/ai/llm/cerebrasProvider.ts'
+import { MISSING_GEMINI_KEY } from '#shared/ai/llm/geminiProvider.ts'
+import { MISSING_OPENAI_KEY } from '#shared/ai/llm/openaiProvider.ts'
+import { MISSING_OPENROUTER_KEY } from '#shared/ai/llm/openrouterProvider.ts'
+import { MISSING_SUBQ_KEY } from '#shared/ai/llm/subqProvider.ts'
 import { aiModel, getProfile, roleProfile, type ResolvedModel } from '#shared/ai/models.ts'
+import { MISSING_TYPESAFE_KEY } from '#shared/ai/typesafe/client.ts'
 import { readSkyConfigFile } from '#shared/config/loader.ts'
 import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { effortLevels } from '#universal/ai/effort.ts'
+import type { WorkstreamRun } from './types.ts'
+
+// If the relay disappears between attempts the SDK looks for a guest key before it can send a request.
+// Only recognize Sky's own missing-key errors. A provider rejection has its own retry policy.
+const missingKeys = new Set([
+  MISSING_ANTHROPIC_KEY,
+  MISSING_CEREBRAS_KEY,
+  MISSING_GEMINI_KEY,
+  MISSING_OPENAI_KEY,
+  MISSING_OPENROUTER_KEY,
+  MISSING_SUBQ_KEY,
+  MISSING_TYPESAFE_KEY,
+])
+
+export function lostSharedConnection(previous: WorkstreamRun | undefined, message: string) {
+  return (
+    (previous?.status === 'completed' || previous?.status === 'interrupted') &&
+    !previous.error &&
+    previous.sharedModels === true &&
+    missingKeys.has(message)
+  )
+}
+
+/** Old guests recorded a hard failure when the very first request fell back to a missing local key. */
+export function strandedByRestart(last: WorkstreamRun, previous?: WorkstreamRun) {
+  return (
+    last.status === 'failed' &&
+    last.sharedModels === false &&
+    !last.modelFailure &&
+    !last.terminalFailed &&
+    !last.phase &&
+    !last.artifactIds.length &&
+    previous?.status === 'completed' &&
+    last.ownerAction === previous.ownerAction &&
+    last.grantRevision === previous.grantRevision &&
+    lostSharedConnection(previous, last.error ?? '')
+  )
+}
 
 /** Resolve the Reasoning role with minimal output and reasoning effort for a cheap liveness check. */
 export function probeModel(): ResolvedModel {

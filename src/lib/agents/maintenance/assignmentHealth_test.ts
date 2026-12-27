@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { hash } from '#lib/outbox/files.ts'
 import { continueLimit, lastOwnerAction } from '#lib/workstreams/assignment.ts'
+import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
 import * as shared from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
 import { now, withAssignment } from '../../../test/assignmentTrial.ts'
@@ -192,6 +193,69 @@ test('A positive host probe cannot release a start hold, pending action, disable
         should: 'never retry the action or clear a hold',
         actual: [hold, pending, disabled, stale, unknown, (await store.get(id))?.revision === saved.revision],
         expected: [0, 0, 0, 0, 0, true],
+      })
+    } finally {
+      ready.mockRestore()
+    }
+  })
+})
+
+test('A guest key error requires evidence of a lost shared connection before any automatic retry', async () => {
+  await withAssignment('Review the catalog.', async (store, id) => {
+    const monitor = operationalMonitor(store.stateDir)
+    const work = (await store.get(id))!
+    const grant = await store.getGrant(id)
+    work.sky.error = MISSING_ANTHROPIC_KEY
+    const saved = await store.put(work, work.revision)
+    const last = {
+      id: 'second',
+      workstreamId: id,
+      status: 'failed' as const,
+      trigger: 'scheduled' as const,
+      summary: 'The attempt stopped.',
+      error: MISSING_ANTHROPIC_KEY,
+      started: now,
+      finished: now,
+      sequence: 2,
+      sharedModels: false,
+      ownerAction: lastOwnerAction(saved),
+      grantRevision: grant.revision,
+      artifactIds: [],
+    }
+    const first = { ...last, id: 'first', status: 'completed' as const, error: undefined, sequence: 1 }
+    const ready = spyOn(shared, 'sharedModelReady').mockResolvedValue(true)
+    try {
+      const check = async (active = true) =>
+        (await checkAssignments(store, await store.list(), monitor, now, async () => active)).queued.length
+      await store.putRun(last)
+      const fresh = await check()
+      await store.putRun(first)
+      const local = await check()
+      await store.putRun({ ...first, sharedModels: true })
+      await store.putRun({ ...last, modelFailure: failure('disabled') })
+      const refused = await check()
+      await store.putRun({ ...last, error: 'Invalid document.' })
+      const unrelated = await check()
+      await store.putRun({ ...last, grantRevision: 'old' })
+      const stale = await check()
+      const probes = ready.mock.calls.length
+      await store.putRun(last)
+      const paused = await check(false)
+      const file = join(store.stateDir, id + '.actions.json')
+      const action = { key: 'placed', op: 'send', target: 'example', requiresExecution: true }
+      const receipt = (state: string) =>
+        writeFile(file, JSON.stringify({ brief: saved.assignment!.requestHash, entries: [{ ...action, state }] }))
+      await receipt('unconfirmed')
+      const uncertain = await check()
+      const unchanged = (await store.get(id))!.revision === saved.revision
+      await receipt('completed')
+      const confirmed = await check()
+      const repeat = await check()
+      assert({
+        given: 'a local key failure, a refusal, a changed grant and an action with no confirmed outcome',
+        should: 'only queue the original job once after the host and all earlier effects are confirmed',
+        actual: [fresh, local, refused, unrelated, stale, probes, paused, uncertain, unchanged, confirmed, repeat],
+        expected: [0, 0, 0, 0, 0, 0, 0, 0, true, 1, 0],
       })
     } finally {
       ready.mockRestore()

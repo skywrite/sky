@@ -12,6 +12,7 @@ import * as terminal from '#lib/agents/terminal/mod.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { guestAssignments } from '#service/handler/agents/assignments.ts'
+import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
 import * as models from '#shared/ai/models.ts'
 import * as shared from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
@@ -566,16 +567,43 @@ test('An unattended run continues a mission that was cut off, but not one that f
 
 test('A model out of reach cuts an attempt off, and anything else that goes wrong is a failure', async () => {
   const call = { url: 'https://api.anthropic.com/v1/messages', requestBodyValues: {} }
-  const noKey = new Error('No Anthropic API key.')
+  const noKey = new Error(MISSING_ANTHROPIC_KEY)
   const overloaded = new APICallError({ ...call, message: 'Overloaded', statusCode: 529, isRetryable: true })
   const refused = new APICallError({ ...call, message: 'Forbidden', statusCode: 403, isRetryable: false })
   const brokenOff = new APICallError({ ...call, message: 'Broken off', statusCode: 200, isRetryable: true })
   const before = { status: 'interrupted', sharedModels: true } as const
+  const checkpoint = { status: 'completed', sharedModels: true } as const
   const cases = {
     'the shared connection went away': { sharing: true, connected: false, error: noKey },
+    'restart between successful attempts': { sharing: false, connected: false, error: noKey, before: checkpoint },
+    'reconnected before handling the missing key': {
+      sharing: false,
+      connected: true,
+      error: noKey,
+      before: checkpoint,
+    },
+    'unrelated error during restart': {
+      sharing: false,
+      connected: false,
+      error: new Error('Incomplete draft.'),
+      before: checkpoint,
+    },
+    'local-only checkpoint': {
+      sharing: false,
+      connected: false,
+      error: noKey,
+      before: { ...checkpoint, sharedModels: false },
+    },
+    'completed with an error': {
+      sharing: false,
+      connected: false,
+      error: noKey,
+      before: { ...checkpoint, error: 'Failed.' },
+    },
     'the answer broke off': { sharing: true, connected: true, error: brokenOff, streaming: true },
     'the provider had no room': { sharing: true, connected: true, error: overloaded },
     'still away at the next check': { sharing: false, connected: false, error: noKey, before },
+    'reconnected while retrying an interruption': { sharing: false, connected: true, error: noKey, before },
     'the provider refused': { sharing: true, connected: true, error: refused },
     'the agent has no model at all': { sharing: false, connected: false, error: noKey },
     'away, after a failure': {
@@ -640,9 +668,15 @@ test('A model out of reach cuts an attempt off, and anything else that goes wron
     actual: outcomes,
     expected: {
       'the shared connection went away': continues,
+      'restart between successful attempts': continues,
+      'reconnected before handling the missing key': continues,
+      'unrelated error during restart': asks,
+      'local-only checkpoint': asks,
+      'completed with an error': asks,
       'the answer broke off': continues,
       'the provider had no room': continues,
       'still away at the next check': continues,
+      'reconnected while retrying an interruption': continues,
       'the provider refused': asks,
       'the agent has no model at all': asks,
       'away, after a failure': asks,

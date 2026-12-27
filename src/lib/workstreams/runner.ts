@@ -58,7 +58,7 @@ import {
 } from './assignmentProgress.ts'
 import { applyDecisionEvaluation, evaluateDecision } from './decisionPolicy.ts'
 import type { createReportDelivery, ReportDeliveryGrant } from './delivery.ts'
-import { modelAnswers } from './modelCheck.ts'
+import { lostSharedConnection, modelAnswers, strandedByRestart } from './modelCheck.ts'
 import { relationshipProposal } from './relationships.ts'
 import type { WorkstreamStore } from './store.ts'
 import { assignmentTerminal } from './terminalAssignment.ts'
@@ -647,7 +647,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       }
       const recovered = await reconcile(store, workstream, runs, now)
       if (recovered) runs = await store.runs(id)
-      const previous = assigned ? latestFirst(runs).at(0) : undefined
+      const [previous, prior] = assigned ? latestFirst(runs) : []
       const latest = [...runs].sort(
         (a, b) => stamp(b.started).localeCompare(stamp(a.started)) || Number(b.sequence ?? 0) - Number(a.sequence ?? 0),
       )[0]
@@ -1607,12 +1607,25 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           await store.putRun(run)
           return run
         }
-        // Neither says that something is wrong with the work. A later scan continues an assignment.
+        // The socket can disappear after a successful checkpoint and return before this catch runs.
+        // Keep the dependency on the interrupted run so later scans wait without consuming attempts.
+        // A retry of an old guest's failure still depends on the checkpoint before that failure.
+        const sharedCheckpoint =
+          previous &&
+          strandedByRestart(previous, prior) &&
+          previous.ownerAction === run.ownerAction &&
+          (previous.grantRevision === grant.revision || previous.grantRevision === grant.migratedFrom) &&
+          workstream.history.some((entry) => entry.actor === 'sky' && entry.retryOf === previous.id)
+            ? prior
+            : previous
+        const missedRelay = assigned && !applied && !refusal && lostSharedConnection(sharedCheckpoint, message)
         const modelAway =
           assigned &&
           !applied &&
           !signal.aborted &&
-          (refusal ? refusal.retryable : temporary(error) || (run.sharedModels === true && !(await modelsConnected())))
+          (refusal
+            ? refusal.retryable
+            : missedRelay || temporary(error) || (run.sharedModels === true && !(await modelsConnected())))
         const stale = assigned && !applied && error instanceof WorkstreamError && error.status === 409
         const cut = modelAway
           ? 'The model was temporarily unavailable during this attempt.'
@@ -1623,6 +1636,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               : undefined
         run = {
           ...run,
+          ...(missedRelay && { sharedModels: true }),
           ...(!applied && refusal && { modelFailure: refusal }),
           ...(modelAway && { modelAway }),
           ...(stale && { artifactIds: [] }),
