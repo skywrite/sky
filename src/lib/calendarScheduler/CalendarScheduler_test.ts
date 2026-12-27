@@ -82,12 +82,14 @@ test('a prepared calendar invitation survives restart and sends the reviewed fie
     }
     let holds = 0
     let releases = 0
+    const released = Promise.withResolvers<void>()
     const restarted = new CalendarScheduler(host, {
       now: () => NOW,
       hold: () => {
         holds++
         return () => {
           releases++
+          released.resolve()
         }
       },
     })
@@ -96,6 +98,8 @@ test('a prepared calendar invitation survives restart and sends the reviewed fie
     const result = await finished(restarted, id)
     const later = new CalendarScheduler(host, { now: () => '2031-05-01T12:00:00Z' })
     const retried = await later.send(id)
+    // The receipt is readable before the background job finishes cleanup and releases its hold.
+    await released.promise
     assert({
       given: 'concurrent sends, a modified returned object, and a retry after the event has passed',
       should: 'send the saved invitation once and retain its receipt without parsing again',
