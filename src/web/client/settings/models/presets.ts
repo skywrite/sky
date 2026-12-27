@@ -30,6 +30,7 @@ export const taskIcon: Record<TaskId, ModelIconName> = {
   'agent-updates': 'laptop',
   'agent-heartbeat': 'clock',
   'agent-chat': 'chat',
+  'agent-chat-verification': 'laptop',
   'agent-supervise': 'tasks',
   'agent-verify': 'decision',
   'agent-request-review': 'decision',

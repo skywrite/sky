@@ -17,7 +17,7 @@ import { legacyPublicRead, openJob } from './jobs.ts'
 import { createTerminalTools, delegateToTerminalAgent, terminalGuest, terminalMission } from './mod.ts'
 import * as terminal from './mod.ts'
 import { incomplete, observedOutcome } from './outcome.ts'
-import { piSession, runPi, runPiReview } from './pi.ts'
+import { piSession, runPi, runPiReview, verifyChatClaim } from './pi.ts'
 import * as browser from './publicPage.ts'
 
 test('The terminal tool is absent outside a provisioned VM, including direct execution', async () => {
@@ -418,6 +418,92 @@ test('Pi asks again after a lost connection, but not after a refusal', async () 
     })
   } finally {
     quick.mockRestore()
+  }
+})
+
+test('Chat verification uses Pi with evidence reads alone and requires a real observation and citation', async () => {
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const settings = spyOn(config, 'readSkyConfigFile')
+  const assign = (pin: boolean) =>
+    settings.mockReturnValue({
+      text: '{}',
+      parsed: {
+        ai: {
+          models: { strong: 'default-opus-5.6', fast: 'default-haiku-5.5', transcription: 'default-whisper' },
+          taskAssignments: pin ? { 'agent-chat-verification': { kind: 'preset', value: 'default-haiku-5.5' } } : {},
+        },
+      },
+    })
+  const sharing = spyOn(shared, 'sharingModels').mockReturnValue(true)
+  const seen: { model: string; tools: string[] }[] = []
+  let quote = 'Filed three samples'
+  const relay = spyOn(shared, 'modelTransport').mockReturnValue((async (url: RequestInfo | URL, init?: RequestInit) => {
+    const input = (await new Request(url, init).json()) as { model: string; tools: { name: string }[] }
+    seen.push({
+      model: input.model,
+      tools: input.tools
+        .map((t) => t.name)
+        .filter((name) => name !== '__pi_deferred_placeholder__')
+        .sort(),
+    })
+    return seen.length % 2
+      ? call('toolu_1', 'inspect_state', { source: 'work' }, input.model)
+      : call(
+          'toolu_2',
+          'report_finding',
+          { conclusion: 'contradicted', explanation: 'The checkpoint shows progress.', observation: 1, quote },
+          input.model,
+        )
+  }) as typeof fetch)
+  const run = () =>
+    verifyChatClaim(
+      'Check the last report.',
+      async (query) => ({ source: query.source, summary: 'Filed three samples.' }),
+      AbortSignal.timeout(10000),
+    )
+  try {
+    assign(true)
+    const finding = await run()
+    assign(false)
+    quote = 'Filed twenty samples'
+    const invented = await run().then(
+      () => false,
+      () => true,
+    )
+    guest.mockReturnValue(false)
+    const outside = await run().then(
+      () => false,
+      () => true,
+    )
+    assert({
+      given: 'a task pin, a reset with a fabricated citation and a call outside a guest',
+      should: 'use the selected models, expose only bounded reads and reject unverifiable answers',
+      actual: [
+        finding.source,
+        finding.quote,
+        invented,
+        outside,
+        seen.length,
+        seen[0]?.model,
+        seen[2]?.model,
+        seen[0]?.tools,
+      ],
+      expected: [
+        'work',
+        'Filed three samples',
+        true,
+        true,
+        4,
+        'claude-haiku-5-5',
+        models.getProfile(models.roleProfile('reasoning')).model,
+        ['inspect_state', 'report_finding'],
+      ],
+    })
+  } finally {
+    relay.mockRestore()
+    sharing.mockRestore()
+    settings.mockRestore()
+    guest.mockRestore()
   }
 })
 

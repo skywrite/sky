@@ -1,4 +1,4 @@
-import { link, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSchema } from 'ai'
@@ -13,6 +13,24 @@ async function fixture(run: (files: AssignmentWorkspace, local: string) => Promi
     await rm(local, { recursive: true, force: true })
   }
 }
+
+test('Inspecting a private workspace for Chat is read-only even on the first visit', async () => {
+  await fixture(async (files, local) => {
+    const missing = await files.inspect()
+    const before = await readdir(local)
+    await files.saveNote('Reviewed the Atlas samples.')
+    const listing = await files.inspect()
+    const names = 'entries' in listing ? listing.entries : []
+    const page = await files.inspect(names[0])
+    const rejected = await files.inspect('../other.md')
+    assert({
+      given: 'an absent folder, then a saved note and an attempted parent read',
+      should: 'create nothing on inspection and read only the workspace',
+      actual: ['error' in missing, before, 'content' in page && page.content, 'error' in rejected],
+      expected: [true, [], 'Reviewed the Atlas samples.\n', true],
+    })
+  })
+})
 
 test('Private workspace changes survive new attempts and refuse stale or ambiguous operations', async () => {
   await fixture(async ({ request, directory }, local) => {

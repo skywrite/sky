@@ -217,6 +217,14 @@ export const TASK_GROUPS = [
         role: 'reasoning',
       },
       {
+        id: 'agent-chat-verification',
+        label: 'Agent chat verification',
+        description: 'Double-check disputed progress and uncertain answers in agent Chat',
+        instructions:
+          'Use Pi to inspect current records and authorized folder counts with read-only tools. Choose a supported Anthropic, OpenAI, Gemini or OpenRouter preset.',
+        role: 'reasoning',
+      },
+      {
         id: 'agent-code-review',
         label: 'Agent review replies',
         description: 'Discuss and revise an agent’s proposed Sky change with the owner’s coding harness',

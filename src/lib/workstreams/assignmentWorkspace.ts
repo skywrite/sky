@@ -174,64 +174,71 @@ export type AssignmentWorkspace = ReturnType<typeof assignmentWorkspace>
 /** Reuse the terminal journal identity across attempts and owner feedback, never across distinct briefs. */
 export function assignmentWorkspace(local: string, id: string, requestHash: string) {
   const key = hash(JSON.stringify([id, requestHash]))
-  async function request(input: Request) {
+  async function request(input: Request, initialize = true) {
     if (!workspaceInput.safeParse({ request: input }).success)
       return { error: 'Check the operation and use relative paths without hidden names or traversal.' }
     const parts = input.path?.split('/') ?? []
     try {
-      if (input.op === 'list') return await inDirectory(local, key, parts, (dir) => list(dir, input.offset ?? 0, 40))
+      if (input.op === 'list')
+        return await inDirectory(local, key, parts, (dir) => list(dir, input.offset ?? 0, 40), initialize)
       const name = parts.pop()!
-      return await inDirectory(local, key, parts, async (dir) => {
-        const path = join(dir.path, name)
-        if (input.op === 'mkdir') {
-          await mkdir(path, { mode: 0o700 })
-          return { created: true }
-        }
-        if (input.op === 'write' && !input.version) return save(dir, name, input.content)
-        const file = await readText(path).catch((error: unknown) => {
-          if (missing(error)) return undefined
-          throw error
-        })
-        if (!file) {
-          if (input.op === 'append' && !input.version) return save(dir, name, input.content)
-          throw new WorkspaceError(absent)
-        }
-        if (input.version && file.version !== input.version) throw new WorkspaceError(changed)
-        const { text, checkCurrent } = file
-        switch (input.op) {
-          case 'read': {
-            const start = input.offset ?? 0
-            let end = start + 12_000
-            if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--
-            return {
-              content: text.slice(start, end),
-              version: file.version,
-              next: end < text.length ? end : undefined,
+      return await inDirectory(
+        local,
+        key,
+        parts,
+        async (dir) => {
+          const path = join(dir.path, name)
+          if (input.op === 'mkdir') {
+            await mkdir(path, { mode: 0o700 })
+            return { created: true }
+          }
+          if (input.op === 'write' && !input.version) return save(dir, name, input.content)
+          const file = await readText(path).catch((error: unknown) => {
+            if (missing(error)) return undefined
+            throw error
+          })
+          if (!file) {
+            if (input.op === 'append' && !input.version) return save(dir, name, input.content)
+            throw new WorkspaceError(absent)
+          }
+          if (input.version && file.version !== input.version) throw new WorkspaceError(changed)
+          const { text, checkCurrent } = file
+          switch (input.op) {
+            case 'read': {
+              const start = input.offset ?? 0
+              let end = start + 12_000
+              if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--
+              return {
+                content: text.slice(start, end),
+                version: file.version,
+                next: end < text.length ? end : undefined,
+              }
             }
+            case 'move': {
+              const target = input.destination.split('/')
+              const leaf = target.pop()!
+              await inDirectory(local, key, target, (to) => move(dir, name, to, leaf, checkCurrent))
+              return { moved: true, version: file.version }
+            }
+            case 'edit': {
+              const at = text.indexOf(input.find)
+              if (at < 0 || text.indexOf(input.find, at + 1) >= 0)
+                throw new WorkspaceError('Use an exact passage that appears once. Read the file to check it.')
+              return save(
+                dir,
+                name,
+                text.slice(0, at) + input.replacement + text.slice(at + input.find.length),
+                checkCurrent,
+              )
+            }
+            case 'write':
+              return save(dir, name, input.content, checkCurrent)
+            case 'append':
+              return save(dir, name, text + input.content, checkCurrent)
           }
-          case 'move': {
-            const target = input.destination.split('/')
-            const leaf = target.pop()!
-            await inDirectory(local, key, target, (to) => move(dir, name, to, leaf, checkCurrent))
-            return { moved: true, version: file.version }
-          }
-          case 'edit': {
-            const at = text.indexOf(input.find)
-            if (at < 0 || text.indexOf(input.find, at + 1) >= 0)
-              throw new WorkspaceError('Use an exact passage that appears once. Read the file to check it.')
-            return save(
-              dir,
-              name,
-              text.slice(0, at) + input.replacement + text.slice(at + input.find.length),
-              checkCurrent,
-            )
-          }
-          case 'write':
-            return save(dir, name, input.content, checkCurrent)
-          case 'append':
-            return save(dir, name, text + input.content, checkCurrent)
-        }
-      })
+        },
+        initialize,
+      )
     } catch (error) {
       return problem(error)
     }
@@ -239,7 +246,13 @@ export function assignmentWorkspace(local: string, id: string, requestHash: stri
 
   return {
     directory: join(local, 'workspaces', key),
-    request,
+    request: (input: Request) => request(input),
+    // A status check must not create a workspace, even when there are no notes yet.
+    inspect: (path?: string, offset = 0) =>
+      request(
+        path && !path.endsWith('/') ? { op: 'read', path, offset } : { op: 'list', path: path?.slice(0, -1), offset },
+        false,
+      ),
     saveNote: (note: string) => request({ op: 'append', path: notes, content: note + '\n' }),
     async recall() {
       try {
