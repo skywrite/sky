@@ -558,3 +558,38 @@ test(
     })
   },
 )
+
+test(
+  { name: 'day files - a deleted photo takes its earlier versions with it, and undo brings both back' },
+  async () => {
+    const w = await world()
+    await mkdir(w.dayDir, { recursive: true })
+    await fileOn(w.dayDir, 'Kite.jpg', 'the photo as it is now')
+    const history = path.join(w.userData, 'state', 'photo-history', 'attachments', '2026', '03', '05', 'Kite.jpg')
+    const original = path.join(history, '2026-03-05_101500_Original.jpg')
+    await mkdir(history, { recursive: true })
+    await writeFile(original, 'the photo before it was cropped')
+
+    const removed = await w.app.request(`/${YMD}/files/remove`, json({ name: 'Kite.jpg' }))
+    const { moveId } = (await removed.json()) as { moveId: string }
+    const afterRemove = [await exists(path.join(w.dayDir, 'Kite.jpg')), await exists(history)]
+    const undone = await w.app.request(`/${YMD}/files/undo`, json({ moveId }))
+
+    assert({
+      given: 'remove for a photo Sky has edited, then undo',
+      should: 'send the photo and its earlier versions to the Trash together, and bring both back',
+      actual: {
+        afterRemove,
+        undone: undone.status,
+        photoBack: await exists(path.join(w.dayDir, 'Kite.jpg')),
+        originalBack: (await exists(original)) ? await readFile(original, 'utf8') : null,
+      },
+      expected: {
+        afterRemove: [false, false],
+        undone: 200,
+        photoBack: true,
+        originalBack: 'the photo before it was cropped',
+      },
+    })
+  },
+)

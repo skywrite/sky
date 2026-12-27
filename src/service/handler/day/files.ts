@@ -15,6 +15,7 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { Hono } from 'hono'
 import { copyFileDedup } from '#lib/notebook/attachments.ts'
+import { photoHistoryDir } from '#lib/photos/history.ts'
 import { runCommand } from '#lib/sys/mod.ts'
 import { readTextFile, walk } from '#shared/fs/mod.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
@@ -182,6 +183,9 @@ async function listedByName(options: DayFilesOptions, day: PlainDate): Promise<M
 export function createDayFilesRoutes(options: DayFilesOptions): Hono {
   const trashDir = options.trashDir ?? defaultTrashDir(options.userDataDir)
   const keeper = createKeeper({ searchDirs: options.searchDirs, spotlight: options.spotlight })
+  // A deleted photo's earlier versions leave with it. Each such delete remembers the second move, so Undo brings both back.
+  const photoHomes = { userDataDir: options.userDataDir, notebookDir: options.markdownBaseDir ?? options.userDataDir }
+  const historyMoves = new Map<string, string>()
   const reveal = options.reveal ?? openInFinder
   const app = new Hono()
 
@@ -285,6 +289,11 @@ export function createDayFilesRoutes(options: DayFilesOptions): Hono {
     const undone = await keeper.undo(moveId)
     if (undone === 'nothing') return c.json({ message: 'nothing to undo' }, 404)
     if (undone === 'moved-on') return c.json({ message: 'the file has moved on' }, 409)
+    const historyMove = historyMoves.get(moveId)
+    if (historyMove) {
+      historyMoves.delete(moveId)
+      await keeper.undo(historyMove)
+    }
     return c.json({ ok: true })
   })
 
@@ -300,8 +309,14 @@ export function createDayFilesRoutes(options: DayFilesOptions): Hono {
     if (!info) return c.json({ message: 'no such file' }, 404)
     const folder = info.isDirectory()
     const files = folder ? (await measureFolder(source)).files : 1
+    const history = await photoHistoryDir(source, photoHomes)
     const target = await trashFile(source, trashDir)
-    return c.json({ ok: true, moveId: keeper.remember(source, target), folder, files })
+    const moveId = keeper.remember(source, target)
+    if (history && existsSync(history)) {
+      const trashedHistory = await trashFile(history, trashDir).catch(() => null)
+      if (trashedHistory) historyMoves.set(moveId, keeper.remember(history, trashedHistory))
+    }
+    return c.json({ ok: true, moveId, folder, files })
   })
 
   // The Finder, on the day's folder or one inside it — a file is shown selected. The day's folder is made if it is not there yet.

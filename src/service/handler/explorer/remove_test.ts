@@ -207,3 +207,45 @@ test({ name: 'explorer - what cannot be deleted or undone is refused with the st
     expected: [403, 404, 400, 400, 400, 409, 404],
   })
 })
+
+test(
+  { name: 'explorer - deleting a Moment takes its photos’ earlier versions too, and Undo brings them back' },
+  async () => {
+    const n = await notebook()
+    const moment = `${DAY_DIR}/actions/moments/Kite-Afternoon.md`
+    const data = path.join(n.base, '.user-data')
+    const photos = path.join(data, 'attachments/2026/01/28/moments/Kite-Afternoon')
+    const history = path.join(data, 'state/photo-history/attachments/2026/01/28/moments/Kite-Afternoon')
+    const original = path.join(history, 'Launch.jpg', '2026-01-28_101500_Original.jpg')
+    await mkdir(path.dirname(path.join(n.base, moment)), { recursive: true })
+    await writeFile(
+      path.join(n.base, moment),
+      '---\nsummary: Kite Afternoon\nattachments:\n  - file: moments/Kite-Afternoon/Launch.jpg\n---\n',
+    )
+    await mkdir(photos, { recursive: true })
+    await writeFile(path.join(photos, 'Launch.jpg'), 'the photo as it is now')
+    await mkdir(path.dirname(original), { recursive: true })
+    await writeFile(original, 'the photo before it was cropped')
+
+    const removed = await n.remove(moment)
+    const afterRemove = [n.has(moment), existsSync(photos), existsSync(history)]
+    const undone = await n.undo(removed.moveId)
+
+    assert({
+      given: 'a Moment whose photo Sky has edited, deleted and then undone',
+      should: 'send the note, its photos and their earlier versions to the Trash together, and bring all three back',
+      actual: {
+        afterRemove,
+        undone: undone.status,
+        back: [n.has(moment), existsSync(path.join(photos, 'Launch.jpg'))],
+        originalBack: existsSync(original) ? await readFile(original, 'utf8') : null,
+      },
+      expected: {
+        afterRemove: [false, false, false],
+        undone: 200,
+        back: [true, true],
+        originalBack: 'the photo before it was cropped',
+      },
+    })
+  },
+)

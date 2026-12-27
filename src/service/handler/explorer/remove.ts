@@ -14,6 +14,7 @@ import * as path from 'node:path'
 import { Hono } from 'hono'
 import { blockRaw, insertBlock, ItemEditError, planSections, removeBlock } from '#lib/nbfs/listBlocks.ts'
 import { withLock } from '#lib/outbox/files.ts'
+import { photoHistoryDir } from '#lib/photos/history.ts'
 import { exists, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import type { Link } from '#shared/models/Markdown/Link/mod.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
@@ -56,6 +57,8 @@ interface Removal {
   trashed: string
   /** Moment-owned attachment folder moved to Trash together with the Moment document so Undo restores both. */
   attachmentDir?: { from: string; trashed: string }
+  /** The earlier versions of that folder's edited photos, which leave and return with it. */
+  photoHistory?: { from: string; trashed: string }
   day: { file: string; ymd: string; lines: RemovedLine[] } | null
   expires: number
 }
@@ -183,14 +186,20 @@ export function createRemoveRoutes(options: ExplorerRoutesOptions, remove: Explo
     const day = remove.timeDir ? dayOf(relativePath, base, remove.timeDir) : null
     const trashed = await trashFile(filePath, trashDir)
     let trashedAttachmentDir: { from: string; trashed: string } | undefined
+    let trashedHistory: { from: string; trashed: string } | undefined
     if (isActionPath('moment', relativePath)) {
       const dest = attachmentDestination(relativePath, remove.userDataDir)
       if (dest.prefix && (await stat(dest.dir).catch(() => null))?.isDirectory()) {
+        const history = await photoHistoryDir(dest.dir, { userDataDir: remove.userDataDir, notebookDir: base })
         try {
           trashedAttachmentDir = { from: dest.dir, trashed: await trashFile(dest.dir, trashDir) }
         } catch (err) {
           await moveFile(trashed, filePath).catch(() => {})
           return c.json({ message: err instanceof Error ? err.message : String(err) }, 500)
+        }
+        if (history && existsSync(history)) {
+          const inTrash = await trashFile(history, trashDir).catch(() => null)
+          if (inTrash) trashedHistory = { from: history, trashed: inTrash }
         }
       }
     }
@@ -203,6 +212,7 @@ export function createRemoveRoutes(options: ExplorerRoutesOptions, remove: Explo
         await moveFile(trashed, filePath).catch(() => {})
         if (trashedAttachmentDir)
           await moveFile(trashedAttachmentDir.trashed, trashedAttachmentDir.from).catch(() => {})
+        if (trashedHistory) await moveFile(trashedHistory.trashed, trashedHistory.from).catch(() => {})
         return c.json({ message: err instanceof Error ? err.message : String(err) }, 500)
       }
     }
@@ -213,6 +223,7 @@ export function createRemoveRoutes(options: ExplorerRoutesOptions, remove: Explo
       file: filePath,
       trashed,
       ...(trashedAttachmentDir ? { attachmentDir: trashedAttachmentDir } : {}),
+      ...(trashedHistory ? { photoHistory: trashedHistory } : {}),
       day: gone,
       expires: Date.now() + TTL_MS,
     })
@@ -235,6 +246,9 @@ export function createRemoveRoutes(options: ExplorerRoutesOptions, remove: Explo
     await moveFile(move.trashed, move.file)
     if (move.attachmentDir && existsSync(move.attachmentDir.trashed) && !existsSync(move.attachmentDir.from)) {
       await moveFile(move.attachmentDir.trashed, move.attachmentDir.from).catch(() => {})
+    }
+    if (move.photoHistory && existsSync(move.photoHistory.trashed) && !existsSync(move.photoHistory.from)) {
+      await moveFile(move.photoHistory.trashed, move.photoHistory.from).catch(() => {})
     }
     moves.delete(moveId)
     const { day } = move
