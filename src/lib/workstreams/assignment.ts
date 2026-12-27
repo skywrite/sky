@@ -355,7 +355,7 @@ export async function assignmentReview(
           category: result.question ? result.category : undefined,
           question: result.question || undefined,
           report: result.draft || undefined,
-          view: result.view || undefined,
+          ...(result.view ? { view: result.view } : {}),
         })
       : undefined
   const draft = preview ? '' : result.draft
