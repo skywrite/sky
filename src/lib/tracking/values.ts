@@ -116,26 +116,51 @@ export function trackingSeries(
   return points
 }
 
+export interface TrackingExtreme {
+  value: string
+  date: string
+}
+
 export function trackingSummary(
   points: TrackingPoint[],
   column: TrackingColumn,
-): { value: string | null; label: string; days: number; average: string | null } {
+): {
+  value: string | null
+  label: string
+  days: number
+  average: string | null
+  min: TrackingExtreme | null
+  max: TrackingExtreme | null
+} {
   const recorded = points.filter((p) => p.count > 0)
-  const numbers = points.flatMap((p) => (p.value === null ? [] : [p.value]))
+  const numericPoints = points.filter((p): p is TrackingPoint & { value: number } => p.value !== null)
+  const isNumericColumn = ['number', 'duration'].includes(column.type)
   const average =
-    numbers.length && ['number', 'duration'].includes(column.type)
-      ? String(numbers.reduce((a, b) => a + b, 0) / numbers.length)
+    numericPoints.length && isNumericColumn
+      ? String(numericPoints.reduce((a, p) => a + p.value, 0) / numericPoints.length)
       : null
+  let min: TrackingExtreme | null = null
+  let max: TrackingExtreme | null = null
+  if (numericPoints.length >= 2 && isNumericColumn) {
+    let minPoint = numericPoints[0]!
+    let maxPoint = numericPoints[0]!
+    for (const point of numericPoints) {
+      if (point.value <= minPoint.value) minPoint = point
+      if (point.value >= maxPoint.value) maxPoint = point
+    }
+    min = { value: minPoint.text ?? String(minPoint.value), date: minPoint.date }
+    max = { value: maxPoint.text ?? String(maxPoint.value), date: maxPoint.date }
+  }
   let value = recorded.at(-1)?.text ?? null
   let label = 'Latest entry'
   if (column.aggregate === 'sum') {
-    value = numbers.length ? String(numbers.reduce((a, b) => a + b, 0)) : null
+    value = numericPoints.length ? String(numericPoints.reduce((a, p) => a + p.value, 0)) : null
     label = 'Total in this range'
   } else if (column.aggregate === 'mean' || (column.type === 'duration' && column.aggregate !== 'collect')) {
     value = average
     label = 'Daily average'
   }
-  return { value, label, days: recorded.length, average }
+  return { value, label, days: recorded.length, average, min, max }
 }
 
 export function isTrackingDay(tracker: Tracker, date: string): boolean {

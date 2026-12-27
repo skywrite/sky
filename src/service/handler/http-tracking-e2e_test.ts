@@ -183,6 +183,30 @@ test(
       await dialog.waitFor({ state: 'hidden' })
       await page.getByText('Read before bed', { exact: true }).waitFor()
       await shot('history-desktop')
+      const trendToggle = page.getByRole('button', { name: '7-day average', exact: true })
+      const trendBefore = await trendToggle.getAttribute('aria-pressed')
+      await trendToggle.click()
+      const trendAfter = await trendToggle.getAttribute('aria-pressed')
+      await trendToggle.click()
+      const extremaToggle = page.getByRole('button', { name: 'Min / Max', exact: true })
+      const calloutsBefore = await page.locator('[data-slot="callout"]').count()
+      await extremaToggle.click()
+      const calloutsHidden = await page.locator('[data-slot="callout"]').count()
+      await extremaToggle.click()
+      assert({
+        given: 'a multi-day tracker chart backed by @bklit/ui',
+        should: 'render plot paths and Min/Max callouts immediately and toggle both overlays cleanly',
+        actual: [
+          (await page.locator('.sky-chart-ts-stage svg path').count()) > 0,
+          trendBefore,
+          trendAfter,
+          await trendToggle.getAttribute('aria-pressed'),
+          calloutsBefore,
+          calloutsHidden,
+          await page.locator('[data-slot="callout"]').count(),
+        ],
+        expected: [true, 'true', 'false', 'true', 2, 0, 2],
+      })
       const note = page.getByText('Read before bed', { exact: true })
       await note.evaluate((element) => {
         const range = document.createRange()
@@ -405,6 +429,9 @@ test(
       await page.goto(`${origin}/tracking/running`)
       await page.locator('.sky-tracking-stats').getByText('Daily average', { exact: true }).waitFor()
       await shot('distance-total-and-average')
+      await page.goto(`${origin}/tracking/weight`)
+      await page.locator('.sky-tracking-stats').getByText('Min 76.8 kg · Max 77.4 kg', { exact: true }).waitFor()
+      await shot('weight-desktop')
       await page.goto(`${origin}/tracking`)
       await page.getByRole('heading', { name: 'Sleep', exact: true }).waitFor()
       await page.evaluate(() => document.documentElement.setAttribute('data-mantine-color-scheme', 'dark'))

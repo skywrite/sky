@@ -145,6 +145,7 @@ export function TrackingMain({ path, navigate }: { path: string; navigate: (path
   const [view, setView] = useState('trends')
   const [status, setStatus] = useState('active')
   const [columnName, setColumnName] = useState('')
+  const [zoomRange, setZoomRange] = useState<{ start: string; end: string } | null>(null)
   const [target, setTarget] = useState<TrackingLogTarget | null>(null)
   const query = new URLSearchParams({
     days: period === 'custom' ? '30' : period,
@@ -170,12 +171,21 @@ export function TrackingMain({ path, navigate }: { path: string; navigate: (path
     () => (selected && column && report ? trackingSeries(selected.entries, column, report.start, report.end) : []),
     [selected, column, report],
   )
+  const visiblePoints = useMemo(
+    () => (zoomRange ? points.filter((point) => point.date >= zoomRange.start && point.date <= zoomRange.end) : points),
+    [points, zoomRange],
+  )
   const summary = column ? trackingSummary(points, column) : null
+  const visibleSummary = column ? trackingSummary(visiblePoints, column) : null
   const latest = selected?.entries.at(-1)
   useEffect(() => {
     setTarget(null)
+    setZoomRange(null)
     actions.setError('')
   }, [path])
+  useEffect(() => {
+    setZoomRange(null)
+  }, [period, applied.start, applied.end, columnName])
   const onLog = (next: TrackingLogTarget) => {
     actions.setError('')
     setTarget(next)
@@ -351,6 +361,17 @@ export function TrackingMain({ path, navigate }: { path: string; navigate: (path
                     <div>
                       <span>{summary?.label}</span>
                       <strong className="sky-tracking-stat-hero">{formatTrackingValue(column, summary?.value)}</strong>
+                      {visibleSummary?.min &&
+                        visibleSummary?.max &&
+                        visibleSummary.min.value !== visibleSummary.max.value && (
+                          <p
+                            className="sky-tracking-hint"
+                            title={`Min on ${visibleSummary.min.date} · Max on ${visibleSummary.max.date}`}
+                          >
+                            Min {formatTrackingValue(column, visibleSummary.min.value)} · Max{' '}
+                            {formatTrackingValue(column, visibleSummary.max.value)}
+                          </p>
+                        )}
                     </div>
                     <div>
                       {summary?.average !== null &&
@@ -409,7 +430,7 @@ export function TrackingMain({ path, navigate }: { path: string; navigate: (path
                       {rangeControl}
                     </div>
                     {customControl}
-                    <TrackingChart points={points} column={column} />
+                    <TrackingChart points={points} column={column} onVisibleRangeChange={setZoomRange} />
                     <p className="sky-tracking-chart-note">
                       {column.aggregate === 'sum'
                         ? 'Multiple entries on a day are added together.'

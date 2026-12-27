@@ -51,9 +51,14 @@ test('tracking aggregates observations without inventing zeroes for missing or u
   })
   assert({
     given: 'a summary over a sparse range',
-    should: 'retain the cumulative total and average recorded days, including explicit zeroes',
-    actual: [trackingSummary(series, column).value, trackingSummary(series, column).average],
-    expected: ['5', '2.5'],
+    should: 'retain the cumulative total, average, and min/max across recorded days including explicit zeroes',
+    actual: [
+      trackingSummary(series, column).value,
+      trackingSummary(series, column).average,
+      trackingSummary(series, column).min,
+      trackingSummary(series, column).max,
+    ],
+    expected: ['5', '2.5', { value: '0', date: '2030-06-19' }, { value: '5', date: '2030-06-17' }],
   })
   assert({
     given: 'other aggregation choices',
