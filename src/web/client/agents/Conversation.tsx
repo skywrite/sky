@@ -1,6 +1,7 @@
 import { ActionIcon, Button, Loader, Modal } from '@mantine/core'
 import { Fragment, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import type { AgentChat, AgentMessage } from '#lib/agents/assignments.ts'
+import type { ChatObserver, ChatProgress } from '#lib/agents/chatStream.ts'
 import { documentExtensions } from '#lib/agents/document.ts'
 import { Paperclip } from '../chat/chatFiles.tsx'
 import { ComposerEditor, type ComposerEditorHandle } from '../chat/composerEditor.tsx'
@@ -15,6 +16,21 @@ import { chatPicture } from './pictures.ts'
 import { useDocument } from './useDocument.ts'
 import './Conversation.css'
 
+type Activity = Extract<ChatProgress, { type: 'activity' }>['activity']
+const status: Record<Activity, string> = {
+  reading: 'Reading current work…',
+  work: 'Checking project records…',
+  folders: 'Checking linked folders…',
+  history: 'Checking earlier messages…',
+  workspace: 'Checking saved files…',
+  day: 'Checking notebook plans…',
+  document: 'Reading the shared document…',
+  checking: 'Double-checking with the coding harness…',
+  preparing: 'Preparing the request…',
+  replying: 'Replying…',
+  retrying: 'Reconnecting…',
+}
+
 interface Props {
   name: string
   role: string
@@ -23,7 +39,7 @@ interface Props {
   chat: AgentChat
   visible: boolean
   disabled: boolean
-  send: (message: AgentMessage) => Promise<boolean>
+  send: (message: AgentMessage, observe: ChatObserver) => Promise<boolean>
   earlier: (before: string) => Promise<void>
   workHref: (id: string) => string
   open: (id: string) => void
@@ -108,6 +124,8 @@ export function Conversation({
   const input = useRef<ComposerEditorHandle>(null)
   const attempt = useRef<AgentMessage | null>(null)
   const [draft, setDraft] = useState('')
+  const [partial, setPartial] = useState('')
+  const [activity, setActivity] = useState<Activity>('replying')
   const [sending, setSending] = useState(false)
   const [loading, setLoading] = useState(false)
   const file = useDocument(!!chat.acceptsDocuments)
@@ -155,6 +173,10 @@ export function Conversation({
   }, [last, visible, sending])
   useLayoutEffect(() => {
     const el = list.current
+    if (visible && sending && el && nearEnd.current) el.scrollTop = el.scrollHeight
+  }, [visible, sending, partial, activity])
+  useLayoutEffect(() => {
+    const el = list.current
     if (visible && el && nearEnd.current) {
       const card = el.querySelector<HTMLElement>('.sky-assignment-review')
       // Start a long draft at its heading, even when the previous progress note was one line.
@@ -165,7 +187,6 @@ export function Conversation({
 
   function change(text: string) {
     suggested.current = false
-    if (!feedback && (!draft.trim() || !text.trim())) setTarget(text.trim() ? active : undefined)
     setDraft(text)
   }
 
@@ -189,7 +210,15 @@ export function Conversation({
         asFeedback: feedback || undefined,
       }
     setSending(true)
-    const sent = await send(attempt.current!)
+    setPartial('')
+    setActivity('replying')
+    const sent = await send(attempt.current!, (event) => {
+      if (event.type === 'activity') setActivity(event.activity)
+      else {
+        setActivity('replying')
+        setPartial((current) => (event.type === 'text-reset' ? event.text : current + event.text))
+      }
+    })
     if (sent) {
       file.clear()
       setDraft('')
@@ -287,8 +316,9 @@ export function Conversation({
           {sending && (
             <>
               <Question text={attempt.current!.text} file={attempt.current?.document?.name} />
+              {partial && <AgentMarkdown className="sky-turn sky-body" text={partial} />}
               <p role="status">
-                <Loader size={14} /> {name} is replying…
+                <Loader size={14} /> {activity === 'replying' ? name + ' is replying…' : status[activity]}
               </p>
             </>
           )}
@@ -300,7 +330,7 @@ export function Conversation({
             The work changed while you were writing. Check it before sending.{' '}
             <Button
               onClick={() => {
-                setFeedback(false)
+                setFeedback(feedback && !!selected?.steeringRevision)
                 setTarget(active)
               }}
             >
@@ -309,30 +339,22 @@ export function Conversation({
           </div>
         ) : (
           active &&
-          (!draft.trim() || target) && (
+          !sending && (
             <div className="sky-chat-draft-status">
-              {selected?.steeringRevision
-                ? feedback
-                  ? 'Feedback for '
-                  : 'Working on '
-                : selected?.status === 'review'
-                  ? 'Discuss or request changes to '
-                  : 'Reply about '}
+              {feedback ? 'Feedback for ' : target ? 'Reply about ' : 'Latest work · '}
               {selected?.title}
-              {selected?.steeringRevision && (
-                <Button
-                  variant="subtle"
-                  size="compact-sm"
-                  disabled={blockSend || (!!file.attached && !feedback)}
-                  onClick={() => {
-                    setFeedback(!feedback)
-                    setTarget(!feedback || draft.trim() ? active : undefined)
-                    input.current?.focusEnd()
-                  }}
-                >
-                  {feedback ? 'Back to chat' : 'Give feedback'}
-                </Button>
-              )}
+              <Button
+                variant="subtle"
+                size="compact-sm"
+                disabled={blockSend || (!!file.attached && !!selected?.steeringRevision && !target)}
+                onClick={() => {
+                  setFeedback(!target && !!selected?.steeringRevision)
+                  setTarget(target ? undefined : active)
+                  input.current?.focusEnd()
+                }}
+              >
+                {target ? 'Back to chat' : selected?.steeringRevision ? 'Give feedback' : 'Reply about this'}
+              </Button>
             </div>
           )
         )}

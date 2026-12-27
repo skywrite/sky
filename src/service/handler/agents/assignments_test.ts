@@ -3,17 +3,25 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { MockLanguageModelV4 } from 'ai/test'
 import { AssignmentReport } from '#lib/agents/assignments.ts'
+import { chatEvidence } from '#lib/agents/chatEvidence.ts'
+import type { ChatProgress } from '#lib/agents/chatStream.ts'
 import { addAgentLesson, readAgentLessons, readAgentLessonsDocument, saveAgentLessons } from '#lib/agents/lessons.ts'
 import { migrateAgentState } from '#lib/agents/migrations.ts'
+import * as terminal from '#lib/agents/terminal/mod.ts'
+import * as harness from '#lib/agents/terminal/pi.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import * as ai from '#lib/workstreams/ai.ts'
-import { assignmentLessons, assignmentReview, draftActivity } from '#lib/workstreams/assignment.ts'
+import { assignmentLessons, assignmentReview, draftActivity, dailyEffortLimit } from '#lib/workstreams/assignment.ts'
 import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
+import { assignmentWorkspace } from '#lib/workstreams/assignmentWorkspace.ts'
 import { proposedApproach } from '#lib/workstreams/handoff.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
+import * as models from '#shared/ai/models.ts'
 import { assert, test } from '#test'
+import { chatStep } from '#test/agentChatModel.ts'
 import { guestAssignments } from './assignments.ts'
 import { guestChat } from './chat.ts'
 
@@ -87,6 +95,184 @@ async function saveDraft(store: WorkstreamStore, id: string, title: string, body
   latest.activities.find((a) => a.id === draftActivity)!.artifactIds = [artifactId]
   return latest
 }
+
+test('Chat evidence joins the guest notebook, earlier turns and the correct assignment workspace', async () => {
+  await withGuest(async ({ store, guest, assign, root }) => {
+    const id = await assign('Atlas index')
+    const other = await assign('Another index')
+    const work = (await store.get(id))!
+    store.agentConfigFile = path.join(root, 'config.jsonc')
+    await mkdir(path.join(root, 'time'), { recursive: true })
+    await writeFile(path.join(root, 'time', 'commitments.md'), '- Check the Atlas references.\n')
+    await assignmentWorkspace(root, id, work.assignment!.requestHash).saveNote('All sample references checked.')
+    const inspect = chatEvidence(store, guest, [
+      { requestId: randomUUID(), at: now, text: 'Check the old citation.', reply: 'I will look.' },
+    ])
+    const signal = AbortSignal.timeout(5000)
+    const managed = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    try {
+      const day = await inspect({ source: 'day' }, signal)
+      const earlier = await inspect({ source: 'history', search: 'citation' }, signal)
+      const listing = (await inspect({ source: 'workspace', id }, signal)) as { entries: string[] }
+      const read = (key: string) => inspect({ source: 'workspace', id: key, path: listing.entries[0] }, signal)
+      const note = await read(id)
+      const separate = await read(other).then(
+        () => false,
+        () => true,
+      )
+      managed.mockReturnValue(false)
+      const unauthorized = await read(id).then(
+        () => false,
+        () => true,
+      )
+      assert({
+        given: 'a commitment, a past request and two briefs in one guest',
+        should: 'read evidence for the requested brief and keep workspace reads guest-only',
+        actual: [
+          JSON.stringify(day).includes('Check the Atlas references'),
+          JSON.stringify(earlier).includes('Check the old citation'),
+          JSON.stringify(note).includes('All sample references checked'),
+          separate,
+          unauthorized,
+        ],
+        expected: [true, true, true, true, true],
+      })
+    } finally {
+      managed.mockRestore()
+    }
+  })
+})
+
+test('A correction in Chat verifies newer work before answering, without targeting the first project', async () => {
+  await withGuest(async ({ store, assign, guest, wakes }) => {
+    const first = await assign('First sample')
+    const later = await assign('Remaining samples')
+    const current = (await store.get(later))!
+    current.assignment!.initiativeSource = 'profile'
+    current.assignment!.progress = {
+      summary: 'Filed three samples.',
+      notes: 'Checked the archive index.',
+      resumeAt: now,
+    }
+    current.sky.error = dailyEffortLimit
+    current.sky.lastSummary = dailyEffortLimit
+    await store.put(current, current.revision)
+    const before = (await store.get(later))!
+    const earlier = {
+      requestId: randomUUID(),
+      at: now,
+      text: 'Where are we?',
+      reply: 'Only the trial is filed.',
+      workId: first,
+    }
+    await writeFile(
+      path.join(store.stateDir, 'agent-chat.json'),
+      JSON.stringify([{ digest: 'example', turn: earlier }]),
+    )
+    const chat = guestChat({
+      store,
+      now: () => now,
+      automation: async () => ({ status: 'active', name: 'workstreams' }),
+      setup: async () => {},
+      run: async () => {
+        throw new Error('unexpected assignment')
+      },
+      planDay: async (id) => (await store.get(id))!,
+      draft: async () => {
+        throw new Error('unexpected draft')
+      },
+    })
+    const model = new MockLanguageModelV4({
+      doStream: [
+        chatStep('The checkpoint shows three filed.'),
+        chatStep({ name: 'inspect_state', input: { source: 'assignment', id: later } }),
+        chatStep({ name: 'verify_claim', input: { claim: 'Was the index checked?' } }),
+        chatStep('The archive index was checked.'),
+      ],
+    })
+    const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    const managed = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    const check = spyOn(harness, 'verifyChatClaim').mockImplementation(async (brief, inspect, signal) => {
+      const work = await inspect({ source: 'assignment', id: later }, signal)
+      if (!JSON.stringify(work).includes('archive index') || !brief.includes('Filed three samples'))
+        throw new Error('Missing evidence')
+      return {
+        source: 'assignment',
+        quote: 'Checked the archive index.',
+        explanation: 'Independent check succeeded.',
+        conclusion: 'contradicted',
+      }
+    })
+    const events: ChatProgress[] = []
+    try {
+      const input = { requestId: randomUUID(), text: 'Are you sure? I see more filed.' }
+      const initial = await chat.report('atlas')
+      const result = await chat.send('atlas', input, (e) => events.push(e))
+      await chat.send('atlas', input)
+      const latest = await guest.details(later)
+      const uncertain = await chat.send('atlas', { requestId: randomUUID(), text: 'Was the index checked?' })
+      check.mockRejectedValueOnce(new Error('private diagnostic'))
+      const failed = await chat.send('atlas', { requestId: randomUUID(), text: 'Double-check that.' })
+      const request = model.doStreamCalls[0]!
+      const evidence = JSON.stringify(request.prompt)
+      const eventNames = events.map((e) => (e.type === 'activity' ? e.activity : e.type))
+      assert({
+        given: 'an older chat handoff, a newer independent checkpoint at the effort limit, a retry and a failed check',
+        should:
+          'check disputes before streaming, let the model check uncertainty, never act or bluff, and keep the checkpoint visible',
+        actual: [
+          initial.selected?.id,
+          result.selected,
+          latest?.summary,
+          latest?.scheduleNote,
+          check.mock.calls.length,
+          model.doStreamCalls.length,
+          JSON.stringify(model.doStreamCalls[2]?.prompt).includes('Checked the archive index.'),
+          request.tools?.some((t) => t.name === 'prepare_action'),
+          request.prompt.some((part) => part.role === 'assistant' && JSON.stringify(part).includes(earlier.reply)),
+          evidence.includes('Independent check succeeded'),
+          evidence.includes('Remaining samples'),
+          eventNames.indexOf('checking') >= 0 && eventNames.indexOf('checking') < eventNames.indexOf('text-delta'),
+          events
+            .filter((e) => e.type === 'text-delta')
+            .map((e) => e.text)
+            .join(''),
+          JSON.stringify(events).includes('archive index'),
+          uncertain.turns.at(-1)?.reply,
+          failed.turns.at(-1)?.reply.includes('unconfirmed'),
+          JSON.stringify(failed).includes('private diagnostic'),
+          (await store.get(later))!.revision === before.revision,
+          wakes.length,
+        ],
+        expected: [
+          first,
+          undefined,
+          'Filed three samples.',
+          dailyEffortLimit,
+          3,
+          4,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          'The checkpoint shows three filed.',
+          false,
+          'The archive index was checked.',
+          true,
+          false,
+          true,
+          2,
+        ],
+      })
+    } finally {
+      check.mockRestore()
+      managed.mockRestore()
+      select.mockRestore()
+    }
+  })
+})
 
 test('An individual approval need not stop independent work in the same assignment', async () => {
   await withGuest(async ({ assign, store, guest }) => {

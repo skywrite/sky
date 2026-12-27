@@ -8,6 +8,7 @@ import { activityQuery } from '#lib/agents/broker/activity.ts'
 import { ownerCommand } from '#lib/agents/broker/protocol.ts'
 import { sessionRef } from '#lib/agents/builderSession.ts'
 import { characterRequest } from '#lib/agents/character.ts'
+import { chatStreamType, type ChatObserver } from '#lib/agents/chatStream.ts'
 import { documentBytes } from '#lib/agents/document.ts'
 import { folderCommand, selections } from '#lib/agents/folders/protocol.ts'
 import {
@@ -40,6 +41,7 @@ import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
 import { agentRequest, chatRequest, chatImage, updateRequest } from './bridge.ts'
 import { guestChat } from './chat.ts'
+import { streamReply } from './chatStream.ts'
 import { previewDocument } from './document.ts'
 import { heartbeatRoutes } from './heartbeat.ts'
 import { trashAgent } from './remove.ts'
@@ -381,6 +383,8 @@ export function createAgentRoutes(
     const identity = host.identity()
     if (key !== selfKey) {
       if (identity) return c.json({ message: 'Agents cannot message another notebook.' }, 403)
+      if (input && c.req.header('accept') === chatStreamType)
+        return streamReply(key, input.requestId, (observe) => chatRequest(host, key, input, cursor.data, observe))
       return c.json(await chatRequest(host, key, input, cursor.data))
     }
     if (!identity || !projects) return c.notFound()
@@ -389,14 +393,18 @@ export function createAgentRoutes(
     if (!input && c.req.query('check') === '1')
       return c.json({ protocol: 1, agent, items: [], turns: [], ...(documents && { acceptsDocuments: true }) })
     const chat = guestChat(projects)
-    const report = input
-      ? await chat.send(agent, input)
-      : await chat.report(agent, cursor.data, c.req.query('latestImage') === '1')
-    // Older owners parse a strict turn schema.
-    if (documents) report.acceptsDocuments = true
-    else for (const turn of report.turns) delete turn.documentName
-    compatibleProgress(report, c.req.query())
-    return c.json(AgentChat.parse(report))
+    const respond = async (observe?: ChatObserver) => {
+      const report = input
+        ? await chat.send(agent, input, observe)
+        : await chat.report(agent, cursor.data, c.req.query('latestImage') === '1')
+      // Older owners parse a strict turn schema.
+      if (documents) report.acceptsDocuments = true
+      else for (const turn of report.turns) delete turn.documentName
+      compatibleProgress(report, c.req.query())
+      return AgentChat.parse(report)
+    }
+    if (input && c.req.header('accept') === chatStreamType) return streamReply(agent, input.requestId, respond)
+    return c.json(await respond())
   })
   app.get('/:key/chat/:id/image', async (c) => {
     const { key, id } = c.req.param()

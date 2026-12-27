@@ -10,6 +10,7 @@ import { AgentChat, AssignmentReport } from '#lib/agents/assignments.ts'
 import { scanInitiative } from '#lib/agents/autonomy.ts'
 import type { ActivityPage } from '#lib/agents/broker/activity.ts'
 import { createBrokerManager } from '#lib/agents/broker/manager.ts'
+import { readChatStream, chatStreamType, type ChatProgress } from '#lib/agents/chatStream.ts'
 import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import * as assets from '#lib/agents/image.ts'
 import * as software from '#lib/agents/software/activity.ts'
@@ -28,6 +29,7 @@ import * as models from '#shared/ai/models.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
+import { chatStep } from '#test/agentChatModel.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { maintenanceRequest } from './agents/bridge.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
@@ -784,8 +786,9 @@ test(
   },
   async () => {
     const { owner, close, calls } = await fixture()
+    const released = Promise.withResolvers<void>()
     const { select } = simulatedModel(
-      { ...conversation[0], reply: advice + ' ![image](https://example.org/image.png)' },
+      { ...conversation[0], pause: released.promise, reply: advice + ' ![image](https://example.org/image.png)' },
       conversation[1],
       conversation[2],
     )
@@ -813,6 +816,9 @@ test(
       await editor.waitFor()
       const initial = await page.title()
       await ask('How would you position a library opening?')
+      // The model cannot finish until the browser actually shows its first delta.
+      await agentChat.getByText(advice.slice(0, 8).trim(), { exact: true }).waitFor()
+      released.resolve()
       await agentChat.getByText(advice, { exact: false }).waitFor()
       assert({
         given: 'an ordinary question in the main composer and a reply with a remote image',
@@ -847,6 +853,7 @@ test(
       const profile = await page.title()
       await tabs.getByRole('link', { name: 'Chat' }).click()
       await agentChat.getByText(question, { exact: true }).waitFor()
+      await agentChat.getByRole('button', { name: 'Reply about this' }).click()
       await ask(answer)
       const approve = agentChat.getByRole('button', { name: 'Approve draft' })
       await approve.waitFor()
@@ -892,6 +899,7 @@ test(
         ],
       })
     } finally {
+      released.resolve()
       select.mockRestore()
       await browser?.close()
       if ('closeAllConnections' in server) server.closeAllConnections()
@@ -1151,7 +1159,7 @@ test('a sample appears in Chat mid-run and guidance supersedes the old result wi
         receipt.selected?.preview,
         retry.status,
         stale.status,
-        model.doGenerateCalls.length,
+        model.turns.length,
         (await store.list()).length,
         after.artifacts.length,
         after.sky.error,
@@ -1254,7 +1262,7 @@ test('feedback on a sample wakes a scheduled continuation and keeps the private 
         accepted.status,
         calls[1]?.feedback,
         calls[1]?.progress,
-        model.doGenerateCalls.length,
+        model.turns.length,
         review.status,
         invalid.status,
       ],
@@ -1558,19 +1566,36 @@ test('a missing recipient or a mismatched VM cannot receive the assignment', asy
 })
 
 function simulatedModel(...results: unknown[]) {
+  const turns: MockLanguageModelV4['doGenerateCalls'] = []
+  let acknowledgment: string | undefined
   const model = new MockLanguageModelV4({
-    doGenerate: async () => ({
-      content: [{ type: 'text' as const, text: JSON.stringify(results.shift()) }],
-      finishReason: { unified: 'stop' as const, raw: 'stop' },
-      usage: {
-        inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-        outputTokens: { total: 1, text: 1, reasoning: 0 },
-      },
-      warnings: [],
-    }),
+    doStream: async (options) => {
+      if (acknowledgment !== undefined) {
+        const reply = acknowledgment
+        acknowledgment = undefined
+        return chatStep(reply)
+      }
+      turns.push(options)
+      const { reply, pause, ...command } = results.shift() as { reply: string; intent: string; pause?: Promise<void> }
+      if (command.intent === 'reply') return chatStep(reply, pause)
+      acknowledgment = reply
+      return chatStep({ name: 'prepare_action', input: command })
+    },
+    doGenerate: async (options) => {
+      turns.push(options)
+      return {
+        content: [{ type: 'text' as const, text: JSON.stringify(results.shift()) }],
+        finishReason: { unified: 'stop' as const, raw: 'stop' },
+        usage: {
+          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 1, text: 1, reasoning: 0 },
+        },
+        warnings: [],
+      }
+    },
   })
   const select = spyOn(models, 'aiModel').mockReturnValue({ model })
-  return { model, select }
+  return { model: Object.assign(model, { turns }), select }
 }
 
 test(
@@ -1664,7 +1689,7 @@ test(
           link === '/agents/atlas/heartbeat',
           switches,
           result.reviewed,
-          model.doGenerateCalls.length,
+          model.turns.length,
           select.mock.calls.map(([role]) => role),
           cited.includes(instruction),
           direct,
@@ -1716,7 +1741,7 @@ test('drafting and verification use the guest Reasoning role and only this assig
       await (await send({ ...handoff(), brief: brief + ' ' + answer })).json(),
     ).selected!
     const item = await get(submitted.id)
-    const prompts = model.doGenerateCalls.map((call) => JSON.stringify(call.prompt))
+    const prompts = model.turns.map((call) => JSON.stringify(call.prompt))
     assert({
       given: 'the actual generation pipeline with a simulated model at the provider boundary',
       should: 'draft, verify the supplied evidence and keep unrelated context out of both prompts',
@@ -1735,6 +1760,57 @@ test('drafting and verification use the guest Reasoning role and only this assig
       ],
     })
   } finally {
+    select.mockRestore()
+    await close()
+  }
+})
+
+test('Live Chat streams a partial answer across both hops before it has a receipt', async () => {
+  const { owner, history, close } = await fixture()
+  const released = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const input = message('Which draft is current?')
+  const model = new MockLanguageModelV4({
+    doStream: async () => chatStep('Current draft checked.', released.promise),
+  })
+  const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+  const send = async () => {
+    const response = await owner.request('http://localhost' + chat, {
+      method: 'POST',
+      headers: { origin: 'http://localhost', 'content-type': 'application/json', accept: chatStreamType },
+      body: JSON.stringify(input),
+    })
+    return readChatStream(response, 'atlas', input.requestId, observe, (value) => AgentChat.parse(value))
+  }
+  const events: ChatProgress[] = []
+  function observe(e: ChatProgress) {
+    events.push(e)
+    if (e.type === 'text-delta') started.resolve()
+  }
+  try {
+    const done = send()
+    const timeout = AbortSignal.timeout(4000)
+    await Promise.race([
+      started.promise,
+      done,
+      new Promise<void>((resolve) => timeout.addEventListener('abort', () => resolve(), { once: true })),
+    ])
+    const preview = events
+      .filter((e) => e.type === 'text-delta')
+      .map((e) => e.text)
+      .join('')
+    const saved = await history()
+    released.resolve()
+    const receipt = await done
+    const replay = await send()
+    assert({
+      given: 'a paused model stream and a retry using the same message ID',
+      should: 'show only the partial reply while pending and persist the complete response once',
+      actual: [preview, saved.turns.length, receipt.turns[0]?.reply, replay.turns.length, model.doStreamCalls.length],
+      expected: ['Current ', 0, 'Current draft checked.', 1, 1],
+    })
+  } finally {
+    released.resolve()
     select.mockRestore()
     await close()
   }
@@ -1763,7 +1839,7 @@ test('a direct conversation delegates only actual work and treats the project as
         adviceOnly.items.length,
         replay.status,
         changed.status,
-        model.doGenerateCalls.length,
+        model.turns.length,
         calls.length,
         (await store.list()).length,
       ],
@@ -1784,7 +1860,7 @@ test('a direct conversation delegates only actual work and treats the project as
     const confirmed = await history()
     const approval = await send({ action: 'approve', id, revision: review.revision })
     const done = await history()
-    const prompts = model.doGenerateCalls.map((call) => JSON.stringify(call.prompt))
+    const prompts = model.turns.map((call) => JSON.stringify(call.prompt))
     assert({
       given: 'a request referring to prior owner text, a question, feedback, stale input and conversational approval',
       should: 'keep one project, use original sources, and wait for explicit versioned approval',
@@ -1944,7 +2020,7 @@ test('the chat bridge rejects extra authority, reverse requests, a different rec
     const reverse = await guest.request('http://localhost' + chat)
     const self = await owner.request('http://localhost/agents/_api/_self/chat')
     const invalid = await say(input)
-    const prior = model.doGenerateCalls.length
+    const prior = model.turns.length
     await writeFile(
       path.join(root, 'config.jsonc'),
       JSON.stringify({ agent: { name: 'Studio', role: pressRelations.role } }),
@@ -1961,7 +2037,7 @@ test('the chat bridge rejects extra authority, reverse requests, a different rec
         invalid.status,
         mismatch.status,
         prior > 0,
-        model.doGenerateCalls.length === prior,
+        model.turns.length === prior,
         (await store.list()).length,
       ],
       expected: [403, 400, 403, 404, 409, 409, true, true, 0],
@@ -2000,7 +2076,7 @@ test('an interrupted chat receipt recovers the exact handoff without reinterpret
         recovered.turns.map((item) => item.workId),
         recovered.items.length,
         recovered.selected?.feedback,
-        model.doGenerateCalls.length,
+        model.turns.length,
         calls.length,
       ],
       expected: [409, 409, 200, [id, id], 1, answer, 2, 2],
@@ -2019,7 +2095,7 @@ test('the agent conversation pages through old messages while the model only rec
     for (let i = 0; i < 21; i++) await say(message('Idea number ' + i + '?'))
     const latest = await history()
     const earlier = await history('?before=' + latest.before)
-    const lastPrompt = JSON.stringify(model.doGenerateCalls.at(-1)?.prompt)
+    const lastPrompt = JSON.stringify(model.turns.at(-1)?.prompt)
     assert({
       given: 'a conversation longer than the latest page',
       should: 'keep earlier messages available without prompting with the entire history or creating projects',
@@ -2072,7 +2148,7 @@ test('agent chat, private drafting and the independent check can cite a shared t
     assert({
       given: 'a shared document matching the owner’s brief',
       should: 'use the same cited excerpt for the conversation, draft and evidence check',
-      actual: [item.status, model.doGenerateCalls.map((c) => JSON.stringify(c.prompt).includes(excerpt.content))],
+      actual: [item.status, model.turns.map((c) => JSON.stringify(c.prompt).includes(excerpt.content))],
       expected: ['review', [true, true, true]],
     })
   } finally {

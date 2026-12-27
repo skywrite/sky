@@ -567,26 +567,9 @@ export function guestAssignments(projects: Projects) {
         .slice(0, 50)
     },
     report,
-    async autonomousWork() {
-      const recent = (await store.report()).items
-        .filter(
-          (work) =>
-            isAssignment(work) &&
-            work.assignment?.initiativeSource &&
-            (work.state === 'active' || work.assignment.completedDigest),
-        )
-        .sort(
-          (a, b) => Number(b.state === 'active') - Number(a.state === 'active') || b.updated.localeCompare(a.updated),
-        )
-        .slice(0, 5)
-      if (!recent.length) return
-      const running = (await projects.automation())?.status === 'active'
-      return Promise.all(
-        recent.map(async (work) => {
-          const { title, status, summary } = await describe(work, running)
-          return { title, status, summary }
-        }),
-      )
+    async summaries(records: WorkstreamRecord[]) {
+      const running = records.length > 0 && (await projects.automation())?.status === 'active'
+      return Promise.all(records.map((work) => describe(work, running, undefined, false)))
     },
     async details(id: string, sample?: string) {
       const item = await store.get(id)

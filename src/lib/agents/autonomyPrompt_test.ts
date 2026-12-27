@@ -23,6 +23,7 @@ import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
 import * as memory from '#shared/models/Memory/mod.ts'
 import * as prompts from '#shared/prompts/load.ts'
 import { assert, test } from '#test'
+import { chatStep } from '#test/agentChatModel.ts'
 import { MODEL_TASKS } from '#universal/ai/tasks.ts'
 import { withAgentAutonomy } from './autonomyPrompt.ts'
 import * as broker from './broker/client.ts'
@@ -32,28 +33,11 @@ import * as terminal from './terminal/mod.ts'
 const agent = { name: 'Atlas', role: 'Writer' }
 
 test('managed agent Chat can check folder access without reading a file or starting an assignment', async () => {
-  const usage = {
-    inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-    outputTokens: { total: 1, text: 1, reasoning: 0 },
-  }
-  const lookup = {
-    content: [{ type: 'tool-call' as const, toolName: 'list_linked_folders', toolCallId: 'lookup', input: '{}' }],
-    finishReason: { unified: 'tool-calls' as const, raw: 'tool_calls' },
-    usage,
-    warnings: [],
-  }
-  const reply = {
-    content: [
-      {
-        type: 'text' as const,
-        text: JSON.stringify({ intent: 'reply', reply: 'Checked.', title: '', due: '', sources: [] }),
-      },
-    ],
-    finishReason: { unified: 'stop' as const, raw: 'stop' },
-    usage,
-    warnings: [],
-  }
-  const model = new MockLanguageModelV4({ doGenerate: [lookup, reply, lookup, reply, lookup, reply, reply] })
+  const lookup = () => chatStep({ name: 'list_linked_folders', input: {} })
+  const reply = () => chatStep('Checked.')
+  const model = new MockLanguageModelV4({
+    doStream: [lookup(), reply(), lookup(), reply(), lookup(), reply(), reply()],
+  })
   const select = spyOn(models, 'aiModel').mockReturnValue({ model })
   const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
   const request = spyOn(broker, 'requestBroker')
@@ -66,7 +50,7 @@ test('managed agent Chat can check folder access without reading a file or start
     .mockResolvedValue({ ok: false, message: 'Broker unavailable.' })
   const check = () => replyToOwner({ message: 'Is my folder linked?' }, AbortSignal.timeout(5000))
   const result = (step: number) =>
-    JSON.stringify(model.doGenerateCalls[step]?.prompt.find((part) => part.role === 'tool'))
+    JSON.stringify(model.doStreamCalls[step]?.prompt.find((part) => part.role === 'tool'))
   try {
     const linked = await check()
     await check()
@@ -85,7 +69,7 @@ test('managed agent Chat can check folder access without reading a file or start
         result(3).includes('folders'),
         result(3).includes('Samples'),
         result(5).includes('Could not verify'),
-        model.doGenerateCalls[6]?.tools?.some((tool) => tool.name === 'list_linked_folders') ?? false,
+        model.doStreamCalls[6]?.tools?.some((tool) => tool.name === 'list_linked_folders') ?? false,
       ],
       expected: [
         'reply',
@@ -215,7 +199,8 @@ test('Agent Chat, Heartbeat and assignments receive autonomy as system instructi
     { summary: 'Ready.', draft: 'A private draft.', question: '' },
   ]
   const model = new MockLanguageModelV4({
-    doGenerate: responses.map((value) => ({
+    doStream: [chatStep('Ready.')],
+    doGenerate: responses.slice(1).map((value) => ({
       content: [{ type: 'text', text: JSON.stringify(value) }],
       finishReason: { unified: 'stop', raw: 'stop' },
       usage: {
@@ -236,15 +221,17 @@ test('Agent Chat, Heartbeat and assignments receive autonomy as system instructi
     assert({
       given: 'three different agent tasks',
       should: 'include the same guidance once before each task while leaving the input alone',
-      actual: model.doGenerateCalls.map(({ prompt }) => {
+      actual: [...model.doStreamCalls, ...model.doGenerateCalls].map(({ prompt }) => {
         const system = prompt.find((part) => part.role === 'system')?.content ?? ''
         return [
           system.startsWith(guidance),
           system.indexOf(guidance) === system.lastIndexOf(guidance),
-          prompt.find((part) => part.role === 'user')?.content,
+          prompt
+            .findLast((part) => part.role === 'user')
+            ?.content.some((part) => part.type === 'text' && part.text.endsWith('{}')),
         ]
       }),
-      expected: responses.map(() => [true, true, [{ type: 'text' as const, text: '{}' }]]),
+      expected: responses.map(() => [true, true, true]),
     })
   } finally {
     select.mockRestore()
@@ -376,24 +363,8 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
     })
     const cacheModel = new MockLanguageModelV4({
       provider: 'openai.responses',
+      doStream: [chatStep({ name: 'list_linked_folders', input: {} }), chatStep('Done.')],
       doGenerate: [
-        {
-          content: [{ type: 'tool-call', toolName: 'list_linked_folders', toolCallId: 'f1', input: '{}' }],
-          finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
-          usage,
-          warnings: [],
-        },
-        {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({ intent: 'reply', reply: 'Done.', title: '', due: '', sources: [] }),
-            },
-          ],
-          finishReason: { unified: 'stop', raw: 'stop' },
-          usage,
-          warnings: [],
-        },
         {
           content: [
             {
@@ -454,12 +425,12 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
       assert({
         given: 'the configured agent request task',
         should: 'parse structured feedback without giving the reviewer any tools',
-        actual: [review.reviews[0].category, cacheModel.doGenerateCalls[3].tools?.length ?? 0],
+        actual: [review.reviews[0].category, cacheModel.doGenerateCalls[1].tools?.length ?? 0],
         expected: ['question', 0],
       })
-      const step0 = cacheModel.doGenerateCalls[0]!.prompt
-      const step1 = cacheModel.doGenerateCalls[1]!.prompt
-      const verifyCall = cacheModel.doGenerateCalls[2]!.prompt
+      const step0 = cacheModel.doStreamCalls[0]!.prompt
+      const step1 = cacheModel.doStreamCalls[1]!.prompt
+      const verifyCall = cacheModel.doGenerateCalls[0]!.prompt
       const step0Sys = step0.find((m) => m.role === 'system')
       const step1Last = step1.at(-1)
       const verifySys = verifyCall.find((m) => m.role === 'system')

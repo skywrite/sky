@@ -1,6 +1,8 @@
 import * as path from 'node:path'
 import { z } from 'zod'
 import { AgentTurn, ChatHandoff, type AgentChat, type AgentMessage } from '#lib/agents/assignments.ts'
+import { chatEvidence } from '#lib/agents/chatEvidence.ts'
+import type { ChatObserver } from '#lib/agents/chatStream.ts'
 import { agentDocument } from '#lib/agents/document.ts'
 import { AgentError } from '#lib/agents/host.ts'
 import { imageJob, imageId, imageStatus, readImage, reserveImage } from '#lib/agents/image.ts'
@@ -11,6 +13,7 @@ import { OutboxError } from '#lib/outbox/types.ts'
 import { replyToOwner } from '#lib/workstreams/ai.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
+import { Id } from '#lib/workstreams/types.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
 
@@ -19,6 +22,8 @@ const Entry = z.strictObject({
   turn: AgentTurn,
   document: agentDocument.optional(),
   pending: ChatHandoff.optional(),
+  // An explicitly discussed project can stay on screen without logging a new handoff.
+  discussed: Id.optional(),
   broker: z.literal(true).optional(),
   image: z
     .strictObject({
@@ -41,7 +46,7 @@ function page(turns: AgentTurn[], before?: string) {
   return { turns: slice, before: end > slice.length ? slice[0].requestId : undefined }
 }
 
-/** One direct conversation in the guest. The owner's general chat engine and tools never participate. */
+/** One direct conversation in the guest. The guest owns both the session and its action receipts. */
 export function guestChat(projects: WorkstreamsRoutesOptions) {
   const { store, now = workstreamNow } = projects
   const work = guestAssignments(projects)
@@ -56,7 +61,8 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
   async function report(agent: string, before?: string, includeLatestImage = false): Promise<AgentChat> {
     const entries = await load()
     const turns = completed(entries)
-    const latest = turns.findLast((turn) => turn.workId)?.workId
+    const last = entries.findLast((entry) => !entry.pending)
+    const latest = last?.turn.workId ?? last?.discussed
     const current = page(turns, before)
     // A picture can be older than the newest 20 turns. Check at most one additional file,
     // without bringing its conversation or private render prompt into the report.
@@ -83,7 +89,12 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
     }
   }
 
-  async function prepare(input: AgentMessage, entries: Entry[], digest: string): Promise<Entry> {
+  async function prepare(
+    input: AgentMessage,
+    entries: Entry[],
+    digest: string,
+    observe?: ChatObserver,
+  ): Promise<Entry> {
     const { requestId, text, replyTo } = input
     const turns = completed(entries)
     const recent = turns.slice(-8)
@@ -96,8 +107,8 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
       previous?.image && (await imageStatus(store.contentRoot, previous.image.id, previous.turn.requestId)) === 'ready'
         ? previous.image
         : undefined
-    const latest = replyTo?.id ?? turns.findLast((turn) => turn.workId)?.workId
-    const selected = latest ? await work.details(latest, replyTo?.revision) : undefined
+    // History can explain a reference. Only an explicit, versioned target can receive a command.
+    const selected = replyTo ? await work.details(replyTo.id, replyTo.revision) : undefined
     if (replyTo && selected?.revision !== replyTo.revision && selected?.steeringRevision !== replyTo.revision)
       throw new AgentError('The work changed. Check the latest version before replying again.')
     const canSteer = !!replyTo && replyTo.revision === selected?.steeringRevision
@@ -124,6 +135,9 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
         throw new AgentError('Review the latest feedback request in Work.')
       return steer('I’ve saved your feedback with this result.')
     }
+    observe?.({ type: 'activity', activity: 'reading' })
+    const signal = AbortSignal.timeout(165_000)
+    const inspect = chatEvidence(store, work, turns)
     const profile = await work.profile()
     const sharedDocuments = await store.sharedSources(text)
     const lessons = formatLessonsPrompt(await readAgentLessons(store.notebookRoot).catch(() => []))
@@ -131,16 +145,16 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
       {
         profile,
         today: store.today(),
-        autonomousWork: await work.autonomousWork(),
+        currentWork: await inspect({ source: 'work' }, signal),
         previousImage: reference ? { title: previous?.turn.image?.title, prompt: reference.prompt } : undefined,
         attachedDocument: input.document,
-        conversation: recent.map(({ text, reply, question, requestId }, i) => ({
+        conversation: recent.map(({ text, question, requestId }, i) => ({
           ...(previousFile?.turn.requestId === requestId && {
             attachedDocument: previousFile.document,
           }),
           number: i + 1,
-          owner: text,
-          agent: reply,
+          // The actual turns are restored in the session. This is only an index for selecting verbatim sources.
+          ownerExcerpt: text.slice(0, 600),
           question,
         })),
         work: selected && {
@@ -158,13 +172,14 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
         ...(lessons ? { lessons } : {}),
         message: text,
       },
-      AbortSignal.timeout(60_000),
+      signal,
       sharedDocuments.length && store.readShared
         ? async (id, version, offset) =>
             sharedDocuments.some((d) => d.id === id && d.version === version)
               ? store.readShared?.(id, version, offset)
               : undefined
         : undefined,
+      { store, turns, inspect, observe, now: now() },
     ).catch(() => {
       throw new AgentError(
         'The agent could not reply. Check shared model access and limits in Profile, or connect its Reasoning model in the agent’s notebook. Then resend.',
@@ -186,7 +201,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
         broker: true,
       }
     }
-    if (result.intent === 'reply') return { digest, turn }
+    if (result.intent === 'reply') return { digest, turn, discussed: replyTo?.id }
     if (result.intent === 'image' || result.intent === 'edit-image') {
       if (input.document)
         throw new AgentError('Send your image request separately from the document. No image was generated.')
@@ -248,7 +263,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
     return { digest, turn, pending: command.data }
   }
 
-  async function send(agent: string, input: AgentMessage) {
+  async function send(agent: string, input: AgentMessage, observe?: ChatObserver) {
     return withLock(file + '.lock', async () => {
       const entries = await load()
       const digest = hash(JSON.stringify(input))
@@ -256,7 +271,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
       if (entry && entry.digest !== digest)
         throw new AgentError('That message was already used. Refresh the conversation and resend your new text.')
       if (!entry) {
-        entry = await prepare(input, entries, digest)
+        entry = await prepare(input, entries, digest, observe)
         if (input.document) {
           entry.document = input.document
           entry.turn.documentName = input.document.name

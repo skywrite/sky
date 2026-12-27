@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import { AgentChat, AssignmentReport, type AgentMessage, type AssignmentCommand } from '#lib/agents/assignments.ts'
+import { chatStreamType, ChatStreamError, readChatStream, type ChatObserver } from '#lib/agents/chatStream.ts'
 import { AgentError, type AgentsHost } from '#lib/agents/host.ts'
 import { isChatPng, maxImageBytes } from '#lib/agents/image.ts'
 import { maintenanceReport } from '#lib/agents/maintenance/report.ts'
@@ -145,10 +146,16 @@ export async function agentHistory(host: AgentsHost, key: string) {
   return report.requestHistory
 }
 
-export async function chatRequest(host: AgentsHost, key: string, input?: AgentMessage, before?: string) {
+export async function chatRequest(
+  host: AgentsHost,
+  key: string,
+  input?: AgentMessage,
+  before?: string,
+  observe?: ChatObserver,
+) {
   // Older hosts validate a strict report. Only request the extra image reference on the live page.
   const query = before ? '?before=' + encodeURIComponent(before) : '?latestImage=1'
-  return exchange(host, key, 'chat', AgentChat, input, query + '&documents=1&progress=1&reports=1')
+  return exchange(host, key, 'chat', AgentChat, input, query + '&documents=1&progress=1&reports=1', observe)
 }
 
 /** Only the owner initiates requests. Neither caller can provide a URL, headers or a callback. */
@@ -159,8 +166,10 @@ async function exchange<T extends AssignmentReport>(
   schema: z.ZodType<T>,
   input: AssignmentCommand | AgentMessage | undefined,
   query: string,
+  observe?: ChatObserver,
 ) {
   const port = await host.assignmentPort(key)
+  const streaming = channel === 'chat' && observe && input && !('action' in input)
   if (input) void host.software?.prepare(key)
   if (input) void host.broker?.prepare(key)
   if (channel === 'chat') await host.inference?.prepareChat(key, !!input)
@@ -189,19 +198,23 @@ async function exchange<T extends AssignmentReport>(
         'progress=1&reports=1&completion=1&decisions=1&visibility=1&categories=1&schedule=1',
       {
         ...options,
-        signal: channel === 'chat' ? AbortSignal.timeout(130_000) : options.signal,
+        signal: channel === 'chat' ? AbortSignal.timeout(190_000) : options.signal,
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(streaming && { Accept: chatStreamType }) },
         body: JSON.stringify(input),
       },
     )
-    const report = await readReport(response, key, schema)
+    const report =
+      streaming && response.headers.get('content-type')?.startsWith(chatStreamType)
+        ? schema.parse(await readChatStream(response, key, input.requestId, observe, (value) => AgentChat.parse(value)))
+        : await readReport(response, key, schema)
     const selected = workReference(report, input)
     // A logging failure after dispatch must not invite a duplicate submission.
     await finish?.(true, selected).catch(() => {})
     return report
   } catch (error) {
     await finish?.(false).catch(() => {})
+    if (error instanceof ChatStreamError) throw new AgentError(error.message)
     if (error instanceof AgentError) throw error
     throw new AgentError('The agent did not confirm the request. Refresh to check its progress before retrying.')
   }

@@ -913,7 +913,9 @@ Both installations need agent chat support.
 Chat uses the agent’s **Reasoning** model. If you opted out of sharing, connect its provider in the agent’s notebook.
 Open the agent on the owner’s **Agents** page.
 **Chat** opens a direct conversation with that agent.
-Only work attached to the conversation can take over its reply target.
+Messages start in general Chat.
+Use **Reply about this** or **Give feedback** to target the displayed version of a project.
+A past handoff remains a link in the transcript without binding future questions to that project.
 Independent requests go to the agent’s [Needs You](../../../service/handler/needsYou/docs/README.md) tab.
 Ask for advice, a private draft or an investigation in the agent’s VM.
 Include the relevant facts, sources and any deadline in the message.
@@ -922,11 +924,13 @@ Include the relevant facts, sources and any deadline in the message.
 The owner initiates each exchange between installations.
 The host checks the saved VM mappings and the recipient's identity before forwarding a message on its loopback port.
 The shared chat editor sends the message, an optional document, and the version of any work under discussion.
-The owner’s chat session and tools stay out of the exchange.
+The guest runs its own ChatSession with Sky's chat engine and its own notebook and tools.
+Both hops check the agent and request ID before showing streamed text, retry resets or activity.
+Only the final saved turn confirms the message. A retry has the same request ID, including after a disconnect.
 The paperclip previews a single PDF, DOCX, Markdown or text file in the owner's Sky.
 Only Send shares the display name and extracted text, after checking that this guest supports attachments.
 The original stays untouched. Inspect the preview for missing formatting or scanned text.
-The guest saves that snapshot with the turn and can use the most recent attachment in its eight-turn context.
+The guest saves that snapshot with the turn and can use the most recent attachment from the last eight turns.
 A private assignment keeps the source separate from the owner's instructions so drafting and verification
 can use the same text. A new attachment on a revision replaces the working copy for that assignment.
 Approval applies to the displayed draft, including any proposed redlines.
@@ -954,10 +958,14 @@ The owner gets a title and status. The host fetches the bounded PNG separately b
 agent’s registered port, so the guest cannot supply a URL or a path on the owner’s computer.
 
 The guest keeps one conversation in `agent-chat.json` beside its project state.
-Its model sees the role, recent messages and the work being discussed.
+Each turn reads current assignments across Chat and Heartbeat, keeping checkpoints separate from execution limits.
+The agent can inspect earlier messages, project evidence, notebook plans, workspace files and linked folder counts.
+On a dispute or uncertainty it can ask Pi for an independent check under **Agent chat verification**.
+Pi receives the same bounded reads and must cite a real observation. This check has no shell or action tools.
+Current locations alone cannot establish who moved a file or whether the work on it was verified.
+
 Ordinary replies stay in the conversation.
-For an active project, the owner can give direction conversationally or use **Give feedback** in Chat or Work
-to pass the exact text directly to the next step.
+For an active project, **Give feedback** in Chat or Work passes the exact text directly to the next step.
 The project records this as feedback, preserving its checkpoint, terminal history and permissions.
 An intervening checkpoint can advance the same work while the owner types.
 General guidance follows the current owner instructions. Feedback on a sample stays bound to that sample.

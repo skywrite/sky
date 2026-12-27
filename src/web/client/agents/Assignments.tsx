@@ -8,6 +8,7 @@ import type {
   AssignmentReport,
   AssignmentSummary,
 } from '#lib/agents/assignments.ts'
+import type { ChatObserver } from '#lib/agents/chatStream.ts'
 import { asksForProductChoices, asksForWebAccess, productReport, productReview } from '#lib/agents/productReview.ts'
 import { policySummary, selfKey, type AgentSummary } from '#lib/agents/types.ts'
 import { epochMillisecondsNow, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -21,7 +22,7 @@ import { Conversation } from './Conversation.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { chatPicture } from './pictures.ts'
 import { ProductReview } from './ProductReview.tsx'
-import { request } from './request.ts'
+import { request, requestChat } from './request.ts'
 import { agentHref, agentSettingsHref, agentTabs, agentWorkHref, type AgentTab, type AgentView } from './routes.ts'
 import './Assignments.css'
 
@@ -499,14 +500,16 @@ export function Assignments({
       window.clearTimeout(timer)
     }
   }, [path, ready, busy, view, selected, refresh, sample, showsAssignments])
-  async function submit(command: AssignmentCommand | AgentMessage) {
+  async function submit(command: AssignmentCommand | AgentMessage, observe?: ChatObserver) {
     if (busy || !ready) return false
     setBusy(true)
     setError('')
     try {
       const options = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command) }
       if ('text' in command) {
-        const page = await request<AgentChat>(path + '/chat', options)
+        const page = observe
+          ? await requestChat(agent.key, command.requestId, options, observe)
+          : await request<AgentChat>(path + '/chat', options)
         if (!page.turns.some((turn) => turn.requestId === command.requestId))
           throw new Error('No reply was confirmed. Check the conversation before retrying.')
         setChat((current) => latest(current, page))
