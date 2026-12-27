@@ -124,7 +124,11 @@ export async function agentRequest(
   sample?: string,
 ) {
   // Ask for the extra status only on list reads. Older hosts expect a strict assignment report.
-  const query = id ? '?id=' + encodeURIComponent(id) + '&progress=1&reports=1' : input ? '' : '?initiative=1&progress=1'
+  const query = id
+    ? '?id=' + encodeURIComponent(id) + '&progress=1&reports=1'
+    : input
+      ? ''
+      : '?initiative=1&progress=1&actions=1'
   return exchange(
     host,
     key,

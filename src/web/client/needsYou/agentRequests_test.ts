@@ -16,22 +16,23 @@ test('Agent requests share one place with their deadline or hold and belong to t
   }
   const page = { ...base, type: 'page', href: '/agents/atlas/settings/software' } as const
   const items: Need[] = [
-    { ...page, id: 'question', action: 'Answer' },
+    { ...page, id: 'question', action: 'Answer', requestState: 'continuing' },
     { ...base, id: 'proposal', type: 'code-review', projectName: 'Sky', reviewing: false, proposal: 'one' },
     {
       ...base,
       id: 'ask',
       type: 'assignment',
       status: 'waiting',
+      requestState: 'blocked',
       work: 'plan',
       urgent: true,
       href: '/agents/atlas/work/plan',
     },
-    { ...page, id: 'maintenance', blocked: true },
+    { ...page, id: 'maintenance', requestState: 'blocked' },
     { ...page, id: 'previous', registration: 'retired' },
     { ...page, id: 'other', agent: 'raven' },
     { ...page, id: 'purchase', registration: undefined, via: 'Money', href: '/money/purchases/sample' },
-    { ...page, id: 'urgent', urgent: true },
+    { ...page, id: 'urgent', urgent: true, requestState: 'continuing' },
     { ...page, id: 'regular', agent: undefined, via: 'decisions' },
     {
       ...base,
@@ -41,6 +42,7 @@ test('Agent requests share one place with their deadline or hold and belong to t
       reviewing: true,
       proposal: 'two',
       stage: 'approval',
+      requestState: 'blocked',
     },
   ]
   assert({

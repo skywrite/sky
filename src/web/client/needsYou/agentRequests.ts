@@ -6,11 +6,7 @@ export function isAgentRequest(need: Need) {
 }
 
 export function waitingOnOwner(need: Need) {
-  return (
-    (need.type === 'assignment' && need.status === 'waiting') ||
-    (need.type === 'page' && need.blocked) ||
-    (need.type === 'code-review' && need.stage === 'approval')
-  )
+  return need.requestState === 'blocked'
 }
 
 /** A request can need an answer without stopping the agent or having a deadline. */
@@ -22,10 +18,9 @@ export function groupOf(need: Need) {
 }
 
 function priority(need: Need) {
-  if (waitingOnOwner(need)) return 0
-  if (need.urgent) return 1
-  if (need.type === 'page' && need.action === 'Answer') return 3
-  return 2
+  if (waitingOnOwner(need)) return need.urgent ? 0 : 1
+  if (need.urgent) return 2
+  return need.requestState === 'continuing' ? 4 : 3
 }
 
 export const byPriority = (a: Need, b: Need) => priority(a) - priority(b)

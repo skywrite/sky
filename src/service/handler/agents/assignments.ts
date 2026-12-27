@@ -246,14 +246,17 @@ export function guestAssignments(projects: Projects) {
         : undefined)
     if (active && preview && (activeRun ? activeRun.preview : !progress && work.history.at(-1)?.kind !== 'recheck'))
       summary = preview.summary
+    const todos = detailed || active ? plannedTodos(work).slice(0, 32) : []
+    const continuingActions =
+      active && todos.some((todo) => !todo.done && !todo.blockedBy)
+        ? todos.flatMap(({ done, blockedBy }) => (!done && blockedBy && blockedBy !== 'owner' ? [blockedBy] : []))
+        : []
     const todoList = detailed
-      ? plannedTodos(work)
-          .slice(0, 32)
-          .map(({ title, done, blockedBy }) => ({
-            title: title.slice(0, 240),
-            done,
-            ...(blockedBy && { blockedBy: blockedBy.slice(0, 160) }),
-          }))
+      ? todos.map(({ title, done, blockedBy }) => ({
+          title: title.slice(0, 240),
+          done,
+          ...(blockedBy && { blockedBy: blockedBy.slice(0, 160) }),
+        }))
       : []
     const attemptedCount = detailed ? runs.filter((run) => run.status !== 'nothing').length : 0
     const verificationReasons =
@@ -290,6 +293,7 @@ export function guestAssignments(projects: Projects) {
                 : undefined,
       openQuestion: question?.preview.question?.trim().slice(0, 1000),
       waitingForAction: waitingForAction || undefined,
+      continuingActions: continuingActions.length ? continuingActions : undefined,
       invitations: invitations.length
         ? invitations.map((i) => ({ revision: i.revision, summary: i.preview.summary.slice(0, 160) }))
         : undefined,

@@ -48,6 +48,10 @@ import { builderSessions } from './sessions.ts'
 
 // Older owner installations validate a strict protocol. Only include live feedback controls when requested.
 export function compatibleProgress(report: AssignmentReport, query: Record<string, string>) {
+  if (query.actions !== '1') {
+    for (const item of report.items) delete item.continuingActions
+    if (report.selected) delete report.selected.continuingActions
+  }
   if (query.categories !== '1') {
     for (const item of report.items) delete item.requestCategory
     if (report.selected) {

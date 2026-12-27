@@ -38,6 +38,7 @@ export async function moneyRows(store: MoneyStore): Promise<Need[]> {
       ...(order.source.kind === 'agent' &&
         !order.source.retired && {
           agent: order.source.agentKey,
+          requestState: 'blocked',
           requestCategory: isUncertain || manual ? 'problem' : isPriceChange ? 'decision' : 'approval',
         }),
       urgent: isUncertain || isPriceChange,

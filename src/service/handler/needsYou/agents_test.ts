@@ -77,6 +77,50 @@ test('Agent categories and maintenance refer to the decision the owner can actua
   })
 })
 
+test('The state of each request follows the work, independent of its deadline or category', () => {
+  const item = { title: 'Atlas', summary: 'Update', revision: rev }
+  const due = NOW.plainDateTime.plainDate.ymd
+  const assignments: AssignmentReport = {
+    protocol: 1,
+    agent: 'atlas',
+    items: [
+      { ...item, id: 'stopped', status: 'failed' },
+      { ...item, id: 'wait', status: 'waiting', requestCategory: 'decision' },
+      { ...item, id: 'working', status: 'working', requestCategory: 'decision', hasOpenInvitation: true, due },
+      { ...item, id: 'done', status: 'completed', hasOpenInvitation: true },
+      { ...item, id: 'draft', status: 'review', due },
+    ],
+  }
+  const review = {
+    version: 'sample',
+    projectName: 'Sky',
+    project: 'sky' as const,
+    kind: 'code-review' as const,
+    title: 'Handle a slow startup',
+    reviewing: true,
+  }
+  const rows = agentRows(sampleAgent(), { assignments, pending: [] }, NOW, [
+    { ...review, stage: 'waiting' },
+    { ...review, version: 'second', stage: 'approval' },
+    { ...review, version: 'third', stage: 'verified' },
+  ])
+  assert({
+    given: 'Codex waiting for the agent or the owner, failures, decisions, optional input and a finished draft',
+    should: 'only flag holds on the owner, even when continuing or finished work is due today',
+    actual: rows.map((r) => [r.requestCategory, r.requestState, r.urgent]),
+    expected: [
+      ['improvement', 'continuing', false],
+      ['improvement', 'blocked', false],
+      ['improvement', 'finished', false],
+      ['problem', 'blocked', false],
+      ['decision', 'blocked', false],
+      ['decision', 'continuing', true],
+      ['question', 'finished', false],
+      ['approval', 'finished', true],
+    ],
+  })
+})
+
 test('agentRows() surfaces awaitingGoAhead, share_progress invitations, blocked maintenance, and software reviews', () => {
   const agent = sampleAgent({
     maintenance: [

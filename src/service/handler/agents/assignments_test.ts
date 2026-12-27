@@ -88,6 +88,30 @@ async function saveDraft(store: WorkstreamStore, id: string, title: string, body
   return latest
 }
 
+test('An individual approval need not stop independent work in the same assignment', async () => {
+  await withGuest(async ({ assign, store, guest }) => {
+    const id = await assign()
+    const work = (await store.get(id))!
+    updateProjectTodos(work, [
+      { title: 'Review the order', done: false, blockedBy: 'order-one' },
+      { title: 'Check inventory', done: false },
+      { title: 'Ask about color', done: false, blockedBy: 'owner' },
+    ])
+    await store.put(work, work.revision)
+    const report = () => guest.report('atlas').then((r) => AssignmentReport.parse(r).items[0])
+    const active = await report()
+    const done = (await store.get(id))!
+    updateProjectTodos(done, [{ title: 'Check inventory', done: true }])
+    await store.put(done, done.revision)
+    assert({
+      given: 'one independent step beside an order and an owner question',
+      should: 'link only the order and stop calling it continuing when that step is done',
+      actual: [active.continuingActions, (await report()).continuingActions],
+      expected: [['order-one'], undefined],
+    })
+  })
+})
+
 test('Assignment request history includes reasons and only counts completed feedback', async () => {
   await withGuest(async ({ assign, store, guest, wakes }) => {
     const id = await assign('Atlas sample')

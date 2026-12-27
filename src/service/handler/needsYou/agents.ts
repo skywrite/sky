@@ -15,6 +15,7 @@ import type { Need, NeedsYouReport } from './types.ts'
 export interface AgentWork {
   assignments: AssignmentReport | null
   pending: Report['pending']
+  incomplete?: boolean
 }
 
 /** An agent runs in its own machine and can be slow to answer. The page never waits longer than this for one. */
@@ -27,6 +28,25 @@ const reviewLabel: Record<ReviewStage, string> = {
   waiting: 'Codex is waiting for a reply',
   discussing: 'In review with Codex',
   paused: 'Codex discussion paused',
+}
+
+// Codex can be waiting for the agent's reply while the review continues without the owner.
+function reviewState({ stage, reviewing }: PendingRequest): Need['requestState'] {
+  switch (stage) {
+    case 'approval':
+    case 'blocked':
+    case 'failed':
+    case 'paused':
+      return 'blocked'
+    case 'waiting':
+    case 'discussing':
+    case 'applied':
+      return 'continuing'
+    case undefined:
+      return reviewing ? 'continuing' : 'finished'
+    default:
+      return 'finished'
+  }
 }
 
 // A guest may still be running a build that only publishes the question in Work.
@@ -76,6 +96,7 @@ export function createAgentAsk(host: AgentsHost) {
       const work = {
         assignments: assignments ?? previous?.assignments ?? null,
         pending: broker?.pending ?? previous?.pending ?? [],
+        incomplete: !assignments || (!!host.broker && !broker),
       }
       // Even a slow detail request must leave the list and broker approvals available.
       last.set(identity, work)
@@ -95,14 +116,20 @@ export function createAgentAsk(host: AgentsHost) {
       ask(agent.key, identity),
       new Promise<null>((resolve) => setTimeout(resolve, PATIENCE_MS, null)),
     ])
-    return work ?? last.get(identity) ?? null
+    if (work) return work
+    const cached = last.get(identity)
+    return cached ? { ...cached, incomplete: true } : null
   }
 }
 export type AgentAsk = ReturnType<typeof createAgentAsk>
 
 /** What every agent needs the owner for. */
 export function createAgentWork(host: AgentsHost, ask: AgentAsk = createAgentAsk(host)) {
-  return async (now: ZonedDateTime, failed: NeedsYouReport['failed']): Promise<Need[]> => {
+  return async (
+    now: ZonedDateTime,
+    failed: NeedsYouReport['failed'],
+    continuing?: Map<string, Set<string>>,
+  ): Promise<Need[]> => {
     const { agents } = await host.list()
     const rows = await Promise.all(
       agents.map(async (agent) => {
@@ -112,12 +139,6 @@ export function createAgentWork(host: AgentsHost, ask: AgentAsk = createAgentAsk
           incomplete = true
           return []
         })
-        if (incomplete)
-          failed.push({
-            source: agent.name,
-            says: `Sky couldn’t check all requests from ${agent.name}. It will retry when connected.`,
-            href: `/agents/${agent.key}`,
-          })
         const [work, software] = await Promise.all([
           ask(agent),
           host.software
@@ -127,8 +148,17 @@ export function createAgentWork(host: AgentsHost, ask: AgentAsk = createAgentAsk
               ])
             : null,
         ])
+        const running = agent.status === 'running' || agent.status === 'degraded'
+        if (incomplete || (running && (!work || work.incomplete || (host.software && !software))))
+          failed.push({
+            source: agent.name,
+            says: `Sky couldn’t check all requests from ${agent.name}. It will retry when connected.`,
+            href: `/agents/${agent.key}`,
+          })
         const softwareReviews = software ? pendingReviews(software.history) : []
-        return agentRows(agent, work, now, requests, softwareReviews)
+        const actions = continuingActions(work)
+        continuing?.set(agent.key, actions)
+        return agentRows(agent, work, now, requests, softwareReviews, actions)
       }),
     )
     return rows.flat()
@@ -150,12 +180,23 @@ function excerpt(value: string) {
   return start.replace(/\s+\S{0,30}$/, '') + '…'
 }
 
+function continuingActions(work: AgentWork | null) {
+  return new Set(
+    work?.assignments?.items.flatMap((item) =>
+      (item.status === 'working' || item.status === 'queued') && !item.waitingForAction
+        ? (item.continuingActions ?? [])
+        : [],
+    ),
+  )
+}
+
 export function agentRows(
   agent: AgentSummary,
   work: AgentWork | null,
   now: ZonedDateTime,
   requests: PendingRequest[] = [],
   softwareReviews: SoftwareEntry[] = [],
+  continuing = continuingActions(work),
 ): Need[] {
   const { key, name, registration } = agent
   const line = (template: string) =>
@@ -180,6 +221,7 @@ export function agentRows(
       kind: 'review',
       type: request.kind,
       requestCategory: 'improvement',
+      requestState: reviewState(request),
       projectName: request.projectName,
       prompt: { context: label, text: request.title },
       stage: request.stage,
@@ -198,6 +240,7 @@ export function agentRows(
     const shared = {
       ...own,
       requestCategory: 'approval' as const,
+      requestState: continuing.has(id) ? ('continuing' as const) : ('blocked' as const),
       id: `send:${key}:${id}`,
       version: id,
       kind: 'review' as const,
@@ -259,6 +302,7 @@ export function agentRows(
       rows.push({
         ...own,
         id: `assignment:${key}:${id}`,
+        requestState: status === 'review' ? 'finished' : 'blocked',
         requestCategory:
           waitingApproach || status === 'review'
             ? 'approval'
@@ -290,8 +334,10 @@ export function agentRows(
         kind: 'direction',
         ...ask(title, item.openQuestion),
         requestCategory: item.requestCategory ?? 'question',
+        requestState: status === 'completed' ? 'finished' : 'continuing',
         action: 'Answer',
-        urgent: false,
+        ...dueFields(due, now),
+        urgent: pressing(due, now),
         type: 'page',
         href,
       })
@@ -311,6 +357,7 @@ export function agentRows(
       id: `software:${key}:${item.id}`,
       version: item.id,
       requestCategory: 'approval',
+      requestState: 'blocked',
       kind: 'review',
       action: 'Review',
       line: line(`{agent} needs your approval to ${what}.`),
@@ -334,7 +381,7 @@ export function agentRows(
       id: `update:${key}:${update.id}`,
       version: update.state === 'decision' ? update.id : `${update.id}:blocked`,
       kind: 'direction',
-      blocked: true,
+      requestState: 'blocked',
       requestCategory: 'problem',
       ...(update.message && { prompt: { context: 'Maintenance', text: excerpt(update.message) } }),
       action: update.state === 'decision' ? 'Answer' : 'Review',

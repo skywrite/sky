@@ -131,13 +131,13 @@ export type NeedWork =
       href: string
       agent?: string
       registration?: string
-      /** An explicit hold that needs the owner, independent of any deadline. */
-      blocked?: boolean
       action?: 'Answer' | 'Review'
     }
 
 export type Need = {
   requestCategory?: RequestCategory
+  /** Progress of this piece of work, independent of deadlines and other assignments. */
+  requestState?: 'blocked' | 'continuing' | 'finished'
   id: string
   /** Changes when the thing itself does. What was set aside comes back early with it. */
   version: string

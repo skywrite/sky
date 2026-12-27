@@ -119,6 +119,7 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
     }
     const linkOf = (await options.links?.().catch(() => null)) ?? (() => null)
     const names = { now, linkOf }
+    const continuing = new Map<string, Set<string>>()
     const [messages, projects, wanted, decisions, agents, drafts, owed, money] = await Promise.all([
       from(
         'Messages',
@@ -134,7 +135,7 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
         async () => (options.decisions ? decisionRows(options.decisions, names) : []),
         [],
       ),
-      from('Agents', 'Sky couldn’t reach your agents.', async () => agentWork?.(now, failed), []),
+      from('Agents', 'Sky couldn’t reach your agents.', async () => agentWork?.(now, failed, continuing), []),
       from(
         'Outbox',
         'Sky couldn’t read the replies it prepared.',
@@ -178,6 +179,11 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
       place(id, projectRow(question, ready.get(id), names), question.project.title)
     }
 
+    // A single order may be held for approval while the rest of a batch is still underway.
+    for (const row of money ?? []) {
+      if (row.type === 'page' && row.agent && continuing.get(row.agent)?.has(row.id.slice('money:order:'.length)))
+        row.requestState = 'continuing'
+    }
     const targets = requests.map(({ target }) => target)
     const all = [
       ...asked,

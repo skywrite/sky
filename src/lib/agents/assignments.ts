@@ -68,6 +68,8 @@ const Summary = z.strictObject({
   requestCategory: z.enum([...questionCategories, 'approval', 'improvement']).optional(),
   openQuestion: z.string().max(1000).optional(),
   waitingForAction: z.boolean().optional(),
+  // Approval references on individual to-dos while independent work remains.
+  continuingActions: z.array(z.string().max(160)).max(32).optional(),
 })
 export type AssignmentSummary = z.infer<typeof Summary>
 const Details = Summary.extend({
