@@ -3,6 +3,7 @@
  * - `/agents` — directory
  * - `/agents/new` and `/agents/new/<session>` — agent builder
  * - `/agents/<key>` — Chat (default)
+ * - `/agents/<key>/needs-you` — Needs You
  * - `/agents/<key>/work` and `/agents/<key>/work/<assignment>` — Work list and detail
  * - `/agents/<key>/heartbeat` — Heartbeat
  * - `/agents/<key>/activity` — Activity
@@ -10,7 +11,17 @@
  */
 
 export const AGENTS_HREF = '/agents'
-export type AgentTab = 'chat' | 'work' | 'heartbeat' | 'activity' | 'money' | 'settings'
+export const agentTabs = {
+  chat: 'Chat',
+  'needs-you': 'Needs You',
+  work: 'Work',
+  heartbeat: 'Heartbeat',
+  activity: 'Activity',
+  money: 'Money',
+  settings: 'Settings',
+} as const
+export type AgentTab = keyof typeof agentTabs
+export type AgentView = (typeof agentTabs)[AgentTab]
 export type AgentSettingsSection =
   | 'identity'
   | 'accounts'
@@ -85,7 +96,7 @@ export function agentRouteOf(pathname: string): AgentRoute | null {
   if (second === 'work') {
     return { kind: 'agent', key: first, tab: 'work', assignment: decode(segments[2]), section: null }
   }
-  if (second === 'activity' || second === 'heartbeat') {
+  if (second === 'needs-you' || second === 'activity' || second === 'heartbeat') {
     return { kind: 'agent', key: first, tab: second, assignment: null, section: null }
   }
   if (second === 'money') {
@@ -145,6 +156,11 @@ export function legacyAgentPath(pathname: string, search: string, hash = ''): st
     return `${base}${params.size ? `?${params}` : ''}${hash}`
   }
 
+  // Reviews used to open over whichever agent tab the owner was on.
+  const request = params.get('request')
+  if (route.tab !== 'needs-you' && request?.startsWith('request:')) {
+    return agentHref(route.key, 'needs-you') + '?request=' + encodeURIComponent(request) + hash
+  }
   const assignment = params.get('assignment')
   if (assignment) {
     params.delete('assignment')

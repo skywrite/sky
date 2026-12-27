@@ -22,7 +22,7 @@ import { ImagePreview } from './ImagePreview.tsx'
 import { chatPicture } from './pictures.ts'
 import { ProductReview } from './ProductReview.tsx'
 import { request } from './request.ts'
-import { agentHref, agentSettingsHref, agentWorkHref, type AgentTab } from './routes.ts'
+import { agentHref, agentSettingsHref, agentTabs, agentWorkHref, type AgentTab, type AgentView } from './routes.ts'
 import './Assignments.css'
 
 // A redline needs the exact surrounding wording. Ordinary reports can use inert Markdown.
@@ -397,7 +397,7 @@ interface Props {
   ready: boolean
   navigate: (path: string) => void
   notebook?: string
-  view: 'Chat' | 'Work' | 'Heartbeat' | 'Activity' | 'Money' | 'Settings'
+  view: AgentView
   selected: string | null
 }
 
@@ -426,6 +426,7 @@ export function Assignments({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [refresh, refreshNow] = useState(0)
+  const showsAssignments = view === 'Chat' || view === 'Work' || view === 'Heartbeat'
   const path = '/' + agent.key
   const active = report?.selected?.id === selected ? report.selected : undefined
   const [sample, selectSample] = useState('')
@@ -455,7 +456,7 @@ export function Assignments({
     selectSample('')
   }, [view, selected])
   useEffect(() => {
-    if (!ready || busy || view === 'Settings' || view === 'Activity' || view === 'Money') return
+    if (!ready || busy || !showsAssignments) return
     const controller = new AbortController()
     let timer: number
     async function load() {
@@ -496,7 +497,7 @@ export function Assignments({
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [path, ready, busy, view, selected, refresh, sample])
+  }, [path, ready, busy, view, selected, refresh, sample, showsAssignments])
   async function submit(command: AssignmentCommand | AgentMessage) {
     if (busy || !ready) return false
     setBusy(true)
@@ -566,10 +567,6 @@ export function Assignments({
       compact={compact}
     />
   )
-  const attention =
-    requestCount ??
-    (view === 'Chat' ? chat : report)?.items.filter((item) => ['review', 'waiting', 'failed'].includes(item.status))
-      .length
   const lastPicture = chat?.turns.findLast((turn) => turn.image?.status === 'ready')
   const image = lastPicture?.image
     ? { requestId: lastPicture.requestId, title: lastPicture.image.title }
@@ -579,7 +576,7 @@ export function Assignments({
       className="sky-assignments"
       aria-label={view + ' with ' + agent.name}
       data-view={view}
-      hidden={view === 'Settings' || view === 'Activity' || view === 'Money' || !ready}
+      hidden={!showsAssignments || !ready}
     >
       {loadError && (
         <div role="alert">
@@ -757,29 +754,26 @@ export function Assignments({
   return (
     <>
       <nav className="sky-agent-tabs" aria-label={agent.name}>
-        {(
-          [
-            ['Chat', 'chat'],
-            ['Work', 'work'],
-            ['Heartbeat', 'heartbeat'],
-            ['Activity', 'activity'],
-            ['Money', 'money'],
-            ['Settings', 'settings'],
-          ] as const satisfies readonly [Props['view'], AgentTab][]
-        ).map(([tab, slug]) => {
+        {(Object.keys(agentTabs) as AgentTab[]).map((slug) => {
+          const tab = agentTabs[slug]
           const href = agentHref(agent.key, slug)
           return (
             <a
               key={tab}
               href={href}
               aria-label={tab}
+              aria-description={
+                tab === 'Needs You' && requestCount
+                  ? requestCount + (requestCount === 1 ? ' pending request' : ' pending requests')
+                  : undefined
+              }
               aria-current={tab === view ? 'page' : undefined}
               onClick={(event) => inPlace(event, () => navigate(href))}
             >
               {tab}
-              {tab === 'Work' && attention ? (
+              {tab === 'Needs You' && requestCount ? (
                 <span className="sky-agent-request-count" title="Requests for you">
-                  {attention}
+                  {requestCount}
                 </span>
               ) : null}
             </a>

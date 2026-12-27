@@ -26,6 +26,7 @@ import {
   AGENTS_HREF,
   agentHref,
   agentSettingsHref,
+  agentTabs,
   newAgentHref,
   type AgentRoute,
   type AgentSettingsSection,
@@ -56,15 +57,6 @@ function State({ agent }: { agent: AgentSummary }) {
       {labels[status]}
     </span>
   )
-}
-
-const viewOf: Record<AgentTab, 'Chat' | 'Work' | 'Heartbeat' | 'Activity' | 'Money' | 'Settings'> = {
-  chat: 'Chat',
-  work: 'Work',
-  heartbeat: 'Heartbeat',
-  activity: 'Activity',
-  money: 'Money',
-  settings: 'Settings',
 }
 
 function AgentPage({
@@ -105,7 +97,8 @@ function AgentPage({
   const restartBlocked = restartBlock(a)
   const changed = restart && confirm.revision !== a.revision
   const url = 'http://127.0.0.1:' + a.port + '/'
-  const view = viewOf[tab]
+  const view = agentTabs[tab]
+  const showOffline = !ready && view !== 'Settings' && view !== 'Money' && view !== 'Needs You'
   const requests = requestsFor(a, needsYou.report?.items ?? [])
   const [hideAmounts] = useHideAmounts()
   useEffect(() => {
@@ -191,19 +184,14 @@ function AgentPage({
         requestCount={needsYou.report ? requests.length : undefined}
         onRequestsChanged={needsYou.reload}
       >
-        <AgentRequests
-          agent={a}
-          needsYou={needsYou}
-          requests={requests}
-          search={search}
-          workList={view === 'Work' && !selected}
-          navigate={navigate}
-        />
+        {view === 'Needs You' && (
+          <AgentRequests agent={a} needsYou={needsYou} requests={requests} search={search} navigate={navigate} />
+        )}
       </Assignments>
-      {view !== 'Settings' && view !== 'Money' && !ready && a.maintenance?.length ? (
+      {showOffline && a.maintenance?.length ? (
         <Maintenance agent={a} ready={ready} navigate={navigate} notebook={hostBrowser && ready ? url : undefined} />
       ) : null}
-      {view !== 'Settings' && view !== 'Money' && !ready && (
+      {showOffline && (
         <section className="sky-agent-info" aria-live="polite">
           <h2>{a.message}</h2>
           {pending(a) ? (
@@ -299,7 +287,8 @@ export function AgentsMain({
   const creating = route.kind === 'new'
   const page = route.kind === 'agent' ? route.key : ''
   const agent = page ? report?.agents.find((a) => a.key === page) : undefined
-  const title = creating ? (report ? '' : 'New Agent') : agent ? '' : 'Agents'
+  const fallback = route.kind === 'agent' && route.tab === 'needs-you' ? 'Needs You · Agents' : 'Agents'
+  const title = creating ? (report ? '' : 'New Agent') : agent ? '' : fallback
   useEffect(() => {
     setActionError('')
   }, [route.kind, page])

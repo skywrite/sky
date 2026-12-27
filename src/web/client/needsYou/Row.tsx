@@ -9,6 +9,12 @@ import { QuietLink } from './QuietLink.tsx'
 import { SettledRow } from './SettledRow.tsx'
 import { ViaMark } from './ViaMark.tsx'
 
+const progress = {
+  blocked: 'Blocked',
+  continuing: 'Continuing',
+  finished: 'Finished',
+} as const
+
 /** The row's button. A decision's buttons are its answers, so it has no word of its own here. */
 const VERB: Record<NeedKind, string | null> = {
   response: 'Reply',
@@ -52,7 +58,8 @@ export function Row({
   navigate: (path: string) => void
 }) {
   if (settled) return <SettledRow settled={settled} navigate={navigate} />
-  const category = need.requestCategory && requestLabels[need.requestCategory]
+  const category = !inAgent && need.requestCategory && requestLabels[need.requestCategory]
+  const state = need.requestState
   const page = need.type === 'page' ? need.href : null
   const answers = answersOf(need)
   const source = need.line.names[0]
@@ -70,29 +77,28 @@ export function Row({
   return (
     <article className="sky-ny-item" data-code-review={need.type === 'code-review' || undefined}>
       <div className="sky-ny-row" data-end={answers.length ? 'answers' : verb ? 'button' : 'arrow'} onClick={go}>
-        <span className="sky-ny-row-via">
-          <ViaMark via={need.via} />
-        </span>
+        {!inAgent && (
+          <span className="sky-ny-row-via">
+            <ViaMark via={need.via} />
+          </span>
+        )}
         <span className="sky-ny-row-line">
-          {category && !need.prompt && <span className="sky-ny-context">{category}</span>}
-          {need.prompt ? (
-            <>
-              <span className="sky-ny-context">
-                {!inAgent && source && (
-                  <>
-                    <Names line={{ text: source.name, names: [source] }} navigate={navigate} /> ·{' '}
-                  </>
-                )}
-                {category && category + ' · '}
-                {need.prompt.context}
-              </span>
-              {need.prompt.text}
-            </>
-          ) : inAgent ? (
-            need.line.text
-          ) : (
-            <Names line={need.line} navigate={navigate} />
+          {(category || state || need.prompt) && (
+            <span className="sky-ny-context">
+              {need.prompt && !inAgent && source && (
+                <>
+                  <Names line={{ text: source.name, names: [source] }} navigate={navigate} /> ·{' '}
+                </>
+              )}
+              {category && <span>{category}</span>}
+              {category && state && ' · '}
+              {state && <span data-progress={state}>{progress[state]}</span>}
+              {state && need.urgent && !need.due && <span className="sky-ny-urgent"> · Urgent</span>}
+              {(category || state) && need.prompt && ' · '}
+              {need.prompt?.context}
+            </span>
           )}
+          {need.prompt ? need.prompt.text : inAgent ? need.line.text : <Names line={need.line} navigate={navigate} />}
         </span>
         <Due due={need.due} first={first} />
         {answers.length > 0 ? (

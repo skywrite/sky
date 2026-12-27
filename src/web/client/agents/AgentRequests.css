@@ -1,23 +1,37 @@
 .sky-agent-requests {
-  margin-top: 18px;
-  padding: 16px 22px 6px;
+  margin-top: 22px;
+}
+.sky-agent-requests .sky-ny-group {
+  margin-inline: 0;
 }
 .sky-agent-requests .sky-ny-ghead {
-  flex-wrap: wrap;
-  font-size: 17px;
+  font-size: 18px;
 }
-.sky-agent-requests .sky-ny-ghead button {
-  margin-left: auto;
-  border: 0;
-  background: transparent;
-  padding: 2px;
-  color: var(--sky-accent);
-  font: inherit;
-  font-weight: 500;
+.sky-agent-requests > details {
+  margin-top: 24px;
+  border-top: 1px solid var(--sky-border-soft);
+}
+.sky-agent-requests summary {
+  padding: 16px 0;
   cursor: pointer;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--sky-text-2);
 }
-.sky-agent-requests .sky-ny-ghead button:hover {
-  text-decoration: underline;
+.sky-request-receipt {
+  padding: 12px 0;
+  line-height: 1.5;
+}
+.sky-request-receipt + .sky-request-receipt {
+  border-top: 1px solid var(--sky-border-soft);
+}
+.sky-request-receipt > div {
+  color: var(--sky-dim);
+  font-size: 15px;
+}
+.sky-request-receipt a {
+  color: var(--sky-accent);
+  font-weight: 600;
 }
 .sky-agent-request-count {
   display: inline-block;

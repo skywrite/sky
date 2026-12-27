@@ -212,6 +212,7 @@ test(
           title: 'Lamp finishes',
           status: 'working',
           summary: 'Checking the rest of the catalog.',
+          continuingActions: [folderReqId],
           brief: 'Compare the samples.',
           feedback: '',
           draft: '',
@@ -261,12 +262,51 @@ test(
         },
       ],
     ])
+    assignments.set('options', {
+      id: 'options',
+      revision: rev2,
+      title: 'Fixture colors',
+      status: 'working',
+      summary: 'Comparing shades.',
+      brief: 'Compare color options.',
+      feedback: '',
+      draft: '',
+      hasOpenInvitation: true,
+      requestCategory: 'decision',
+      openQuestion: 'Which shade should I shortlist?',
+    })
+    assignments.set('access', {
+      id: 'access',
+      revision: rev3,
+      title: 'Supplier catalog',
+      status: 'failed',
+      summary: 'The catalog link expired.',
+      brief: 'Check the catalog.',
+      feedback: '',
+      draft: '',
+    })
     const assignmentCommands: AssignmentCommand[] = []
     const guestServer = serve({
       hostname: '127.0.0.1',
       port: 0,
       fetch: async (req) => {
         const url = new URL(req.url)
+        if (url.searchParams.get('history') === '1') {
+          return Response.json({
+            protocol: 1,
+            agent: 'atlas',
+            items: [],
+            requestHistory: [
+              {
+                work: 'options',
+                at: 1700000000000,
+                title: 'Do you have the finish chart?',
+                outcome: 'withdrawn',
+                reason: 'The catalog now includes a finish chart.',
+              },
+            ],
+          })
+        }
         if (url.searchParams.get('check') === '1') {
           return Response.json({ protocol: 1, agent: 'atlas', items: [] })
         }
@@ -385,6 +425,7 @@ test(
       identity: () => undefined,
       requireOwner: () => {},
       list: async () => ({ agents: [agent], available: true, timezone: 'UTC' }),
+      withAgent: async (_key: string, callback: (current: AgentSummary) => Promise<boolean>) => callback(agent),
       assignmentPort: async (key: string) => {
         if (key !== 'atlas') throw new Error('Unknown agent')
         return guestAddress.port
@@ -458,11 +499,65 @@ test(
       await dialog.waitFor({ state: 'hidden' })
       const approvedLaunchSettled = await page.locator('.sky-ny-done').filter({ hasText: 'Launch plan' }).innerText()
 
-      // 2. awaitingGoAhead: Direct Approve approach sends approveApproach.
+      // The same requests, grouped by what the owner can do, on the agent's tab.
+      await page.goto(origin + '/agents/atlas/needs-you')
+      const requests = page.getByRole('region', { name: 'Needs You', exact: true })
+      const badge = page.locator('.sky-agent-tabs .sky-agent-request-count')
+      await requests.getByRole('heading', { name: /Decisions/ }).waitFor()
+      const progress = (text: string) => row(text).locator('[data-progress]').innerText()
+      assert({
+        given: 'a decision made globally and a mix of holds, optional input and finished work',
+        should: 'show only outstanding requests and distinguish a single held action from a stalled assignment',
+        actual: [
+          await badge.innerText(),
+          await requests.locator('h2').evaluateAll((rows) => rows.map((h) => h.innerText.split(/\s/)[0]).sort()),
+          await row('Launch plan').count(),
+          await progress('Press list'),
+          await progress('“Catalog”'),
+          await progress('jane@example.com'),
+          await progress('Lamp options'),
+          await progress('Which shade'),
+          await progress('link expired'),
+        ],
+        expected: [
+          '7',
+          ['Approvals', 'Decisions', 'Problems', 'Questions'],
+          0,
+          'Blocked',
+          'Continuing',
+          'Blocked',
+          'Finished',
+          'Continuing',
+          'Blocked',
+        ],
+      })
+      await maybeScreenshot(page, 'agent-requests-mixed.png', { animations: 'disabled', fullPage: true })
+      await requests.getByText('Request History').click()
+      await requests.getByText('The catalog now includes a finish chart.').waitFor()
+      await requests.getByText(/Withdrawn · Work/).waitFor()
+      await requests.getByText('Request History').click()
+      // Tomorrow is reversible and never answers the question.
+      await row('Press list').getByRole('button', { name: 'Review' }).click()
+      await dialog.getByRole('button', { name: 'Tomorrow' }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      await requests.getByText(/Set Aside/).click()
+      await badge.filter({ hasText: /^6$/ }).waitFor()
+      await requests.getByRole('button', { name: 'Bring back' }).click()
+      await badge.filter({ hasText: /^7$/ }).waitFor()
+
+      // 2. Approving a held approach here uses the same guarded action as the global list.
       await row('Press list').getByRole('button', { name: 'Review' }).click()
       await dialog.getByRole('button', { name: 'Approve approach', exact: true }).click()
       await dialog.waitFor({ state: 'hidden' })
-      await page.locator('.sky-ny-done').filter({ hasText: 'Press list' }).waitFor()
+      await badge.filter({ hasText: /^6$/ }).waitFor()
+      await page.goto(origin + '/needs-you')
+      await row('Lamp options').waitFor()
+      assert({
+        given: 'an approach approved on the agent tab',
+        should: 'also clear it from global Needs You',
+        actual: await row('Press list').count(),
+        expected: 0,
+      })
 
       // 3. review-state product photo table directs cleanly to Work's ProductReview.
       await row('Lamp options').getByRole('button', { name: 'Review' }).click()
@@ -473,11 +568,11 @@ test(
       await dialog.waitFor({ state: 'hidden' })
 
       // 4. FolderDialog: approves pending folder modification via broker.
-      await row('Catalog').getByRole('button', { name: 'Review' }).click()
+      await row('“Catalog”').getByRole('button', { name: 'Review' }).click()
       await dialog.getByText('Updated synthetic notes.').waitFor()
       await dialog.getByRole('button', { name: 'Approve once', exact: true }).click()
       await dialog.waitFor({ state: 'hidden' })
-      await page.locator('.sky-ny-done').filter({ hasText: 'Catalog' }).waitFor()
+      await page.locator('.sky-ny-done').filter({ hasText: '“Catalog”' }).waitFor()
 
       // 5. SendDialog: approves pending outbound send via broker.
       await row('jane@example.com').getByRole('button', { name: 'Review' }).click()

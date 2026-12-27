@@ -1,90 +1,103 @@
-import { useState } from 'react'
 import type { AgentSummary } from '#lib/agents/types.ts'
+import { requestLabels } from '#universal/agentRequests.ts'
 import type { Need } from '../../../service/handler/needsYou/types.ts'
-import { waitingOnOwner } from '../needsYou/agentRequests.ts'
-import { CodeReviewDialog } from '../needsYou/CodeReviewDialog.tsx'
+import { NeedDialog } from '../needsYou/NeedDialog.tsx'
+import { OffPageRows } from '../needsYou/OffPageRows.tsx'
+import { Quiet } from '../needsYou/Quiet.tsx'
 import { Row } from '../needsYou/Row.tsx'
 import type { NeedsYou } from '../needsYou/useNeedsYou.ts'
 import { useOpenRow } from '../needsYou/useOpenRow.ts'
-import { agentWorkHref } from './routes.ts'
+import { RequestHistory } from './RequestHistory.tsx'
+import { agentHref } from './routes.ts'
 import './AgentRequests.css'
 
-/** Work has the full list. Keep the first request in sight on the agent’s other tabs. */
+/** Both views share the same outstanding revisions, actions and count. Only the grouping differs. */
 export function AgentRequests({
   agent,
   requests,
   needsYou,
-  workList,
   search,
   navigate,
 }: {
   agent: AgentSummary
   requests: Need[]
   needsYou: NeedsYou
-  workList: boolean
   search: string
   navigate: (path: string, replace?: boolean) => void
 }) {
-  const [expanded, setExpanded] = useState(false)
-  const params = new URLSearchParams(search)
-  const open = params.get('request')
-  params.delete('request')
-  const list = location.pathname + (params.size ? '?' + params : '')
+  const { report, reload, unread } = needsYou
+  const open = new URLSearchParams(search).get('request')
+  const list = agentHref(agent.key, 'needs-you')
   const { shown, openRow, closeRow, isOpen } = useOpenRow({
     open,
-    live: requests.filter((item) => item.type === 'code-review'),
+    live: requests.filter((item) => item.type !== 'page'),
     list,
-    hrefOf: (id) => list + (params.size ? '&' : '?') + 'request=' + encodeURIComponent(id),
+    hrefOf: (id) => list + '?request=' + encodeURIComponent(id),
     keep: () => true,
     navigate,
   })
-  const review = (item: Need) => {
-    if (item.type === 'code-review') openRow(item.id)
-    else if (item.type === 'assignment') navigate(item.href)
-    else navigate(agentWorkHref(agent.key))
-  }
-  // Work already displays the exact broker actions. An open assignment or settings
-  // page already has the controls for that request.
-  const items = requests.filter((item) => {
-    if (item.type === 'folder' || item.type === 'send') return !workList
-    return !('href' in item && item.href === location.pathname)
-  })
-  const more = !workList && items.length > 1
-  const waiting = items.filter(waitingOnOwner).length
+  const online = agent.status === 'running' || agent.status === 'degraded'
+  const problem = report?.failed.find((entry) => entry.href === agentHref(agent.key) || entry.source === 'Agents')
+  const aside = report?.aside.filter((row) => row.agent === agent.key && row.registration === agent.registration) ?? []
+  // requestsFor orders explicit holds first. Keep that order across groups as well as within each.
+  const groups = Map.groupBy(requests, (item) => item.requestCategory ?? 'question')
   return (
-    <>
-      {items.length > 0 && (
-        <section
-          className="sky-ny-group sky-agent-requests"
-          aria-label="Needs You"
-          data-requests={waiting ? 'waiting' : 'agents'}
-        >
+    <section className="sky-agent-requests" aria-label="Needs You">
+      {(unread || problem) && (
+        <p role="alert">
+          {problem?.says ?? 'Sky couldn’t load requests for ' + agent.name + '.'}{' '}
+          <Quiet small onClick={reload}>
+            Try again
+          </Quiet>
+        </p>
+      )}
+      {!report && !unread && <p role="status">Checking requests…</p>}
+      {!online && <p role="status">{agent.name} is offline. Start the agent to see requests and history from Work.</p>}
+      {report && !problem && open && !shown && (
+        <p role="status">
+          This request isn’t on the current list.{' '}
+          <Quiet small onClick={closeRow}>
+            Close
+          </Quiet>
+        </p>
+      )}
+      {report && online && !problem && !requests.length && (
+        <p role="status">{agent.name} has no open requests for you.</p>
+      )}
+      {[...groups].map(([category, items]) => (
+        <section key={category} className="sky-ny-group">
           <h2 className="sky-ny-ghead">
-            Needs You
-            <span>{items.length}</span>
-            {waiting > 0 && <span>{waiting} waiting on you</span>}
-            {more && (
-              <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-                {expanded ? 'Show fewer' : `Show ${items.length - 1} more`}
-              </button>
-            )}
+            {requestLabels[category]}s <span>{items.length}</span>
           </h2>
-          {(more && !expanded ? items.slice(0, 1) : items).map((item) => (
-            <Row key={item.id} need={item} open={review} navigate={navigate} inAgent />
+          {items.map((item) => (
+            <Row key={item.id} need={item} open={(row) => openRow(row.id)} navigate={navigate} inAgent />
           ))}
         </section>
+      ))}
+      {aside.length > 0 && (
+        <details>
+          <summary>Set Aside ({aside.length})</summary>
+          <OffPageRows rows={aside} back="Bring back" bringBack={needsYou.bringBack} navigate={navigate} />
+        </details>
       )}
+      <RequestHistory
+        agent={agent}
+        navigate={navigate}
+        refresh={JSON.stringify(requests.map(({ id, version }) => [id, version]))}
+      />
       {shown && (
-        <CodeReviewDialog
+        <NeedDialog
           key={shown.id}
           need={shown}
-          today={needsYou.report?.today ?? ''}
+          today={report?.today ?? ''}
+          waiting={[]}
+          select={() => {}}
           picked={null}
           navigate={navigate}
           close={closeRow}
           settled={() => {
             if (isOpen(shown.id)) closeRow()
-            void needsYou.reload()
+            void reload()
           }}
           setAside={async (how) => {
             await needsYou.setAside(shown, how)
@@ -92,6 +105,6 @@ export function AgentRequests({
           }}
         />
       )}
-    </>
+    </section>
   )
 }

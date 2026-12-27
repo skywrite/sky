@@ -705,7 +705,7 @@ test(
           const page = await browser.newPage({ viewport: { width: 1280, height: 960 } })
           page.setDefaultTimeout(12000)
           const button = (name: string) => page.getByRole('button', { name, exact: true })
-          await page.goto(origin + '/agents/atlas/work')
+          await page.goto(origin + '/agents/atlas/needs-you')
           await page.locator('.sky-agent-requests').getByRole('button', { name: 'Continue' }).click()
           await button('Start discussion in Codex').waitFor()
           const before = commands.length
@@ -732,7 +732,7 @@ test(
           await page.locator('.sky-review-patch summary').click()
           await maybeScreenshot(page, 'review-final.png', { animations: 'disabled' })
           assert({
-            given: 'a prior static review and two rounds in one new tab while Work remains open',
+            given: 'a prior static review and two rounds in one new tab while Needs You remains open',
             should:
               'keep the first tab, display each new message, the recommendation and latest diff without a refresh',
             actual: [
@@ -971,7 +971,7 @@ test('A guest proposes a change, an offline review opens only on the owner’s a
 
 test(
   {
-    name: 'Agent requests stay above the fold and an offline agent’s Work opens the same private diff',
+    name: 'Agent requests stay above the fold and an offline agent’s Needs You tab opens the same private diff',
     timeout: 60000,
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
   },
@@ -1057,11 +1057,28 @@ test(
           await page.goto(origin + '/agents')
           await page.getByRole('link', { name: /Atlas.*1 request/ }).click()
           const requests = page.getByRole('region', { name: 'Needs You', exact: true })
-          await requests.getByText(brief.title, { exact: false }).waitFor()
-          await page.getByRole('link', { name: 'Work', exact: true }).click()
+          const tabs = page.locator('.sky-agent-tabs')
+          const inbox = tabs.getByRole('link', { name: 'Needs You', exact: true })
+          await inbox.getByText('1').waitFor()
+          const chatClear = (await requests.count()) === 0
+          await tabs.getByRole('link', { name: 'Work', exact: true }).click()
           await page.waitForFunction(() => document.title === 'sky · Work · Atlas · Agents')
-          await requests.locator('.sky-ny-context').filter({ hasText: 'Improvement' }).waitFor()
-          await maybeScreenshot(page, 'agent-requests-work.png', { animations: 'disabled' })
+          assert({
+            given: 'a request that used to appear above both the conversation and the list of assignments',
+            should: 'keep both pages clear and count it once in the agent’s Needs You tab',
+            actual: [
+              chatClear,
+              await requests.count(),
+              await inbox.getAttribute('aria-description'),
+              await tabs.locator('.sky-agent-request-count').count(),
+            ],
+            expected: [true, 0, '1 pending request', 1],
+          })
+          await inbox.click()
+          await page.waitForFunction(() => document.title === 'sky · Needs You · Atlas · Agents')
+          await requests.getByRole('heading', { name: /Improvements/ }).waitFor()
+          await requests.getByText('Finished', { exact: true }).waitFor()
+          await maybeScreenshot(page, 'agent-requests-tab.png', { animations: 'disabled' })
           const review = requests.getByRole('button', { name: 'Review', exact: true })
           await review.click()
           await page.getByText(brief.problem).waitFor()
@@ -1070,15 +1087,16 @@ test(
           const title = await page.title()
           const path = new URL(page.url()).pathname
           await page.goBack()
-          await page.waitForFunction(() => document.title === 'sky · Work · Atlas · Agents')
+          await page.waitForFunction(() => document.title === 'sky · Needs You · Atlas · Agents')
           await page.goForward()
           await page.getByText(brief.problem).waitFor()
           await page.reload()
           await page.getByText(brief.problem).waitFor()
           await page.keyboard.press('Escape')
-          await page.waitForFunction(() => document.title === 'sky · Work · Atlas · Agents')
+          await page.waitForFunction(() => document.title === 'sky · Needs You · Atlas · Agents')
           await page.setViewportSize({ width: 390, height: 844 })
           await review.waitFor()
+          await page.getByRole('dialog').waitFor({ state: 'detached' })
           await maybeScreenshot(page, 'agent-requests-phone.png', { animations: 'disabled' })
           assert({
             given: 'the proposal opened on an offline agent, including history, direct load and closing on a phone',
@@ -1091,16 +1109,19 @@ test(
               (await owner.pending(agent)).length,
               commands.length,
             ],
-            expected: ['/agents/atlas/work', true, true, 1, 0],
+            expected: ['/agents/atlas/needs-you', true, true, 1, 0],
           })
           await review.click()
           await page.getByRole('button', { name: 'Keep local', exact: true }).click()
-          await requests.waitFor({ state: 'hidden' })
-          await page.waitForFunction(() => document.title === 'sky · Work · Atlas · Agents')
+          await review.waitFor({ state: 'hidden' })
+          await requests.getByText('Request History').click()
+          await requests.getByText('You chose to keep this change with the agent.').waitFor()
+          await requests.getByText(/Resolved · Improvements/).waitFor()
+          await page.waitForFunction(() => document.title === 'sky · Needs You · Atlas · Agents')
           const updated: NeedsYouReport = await (await app.request(origin + '/needs-you/_api/report')).json()
           assert({
-            given: 'a decision made directly on the agent’s Work tab',
-            should: 'clear the request from Work and Needs You together without launching a harness',
+            given: 'a decision made directly on the agent’s Needs You tab',
+            should: 'clear the request from both views together and retain its reason without launching a harness',
             actual: [
               await page.locator('.sky-agent-tabs .sky-agent-request-count').count(),
               updated.items.some((row) => row.type === 'code-review'),

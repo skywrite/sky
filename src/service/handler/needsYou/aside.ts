@@ -72,7 +72,7 @@ export function createAside({ file, timeDir, today }: { file: string; timeDir: s
     async split(needs: Need[]): Promise<{ needs: Need[]; aside: OffPage[] }> {
       const { aside } = await seen()
       const off = await Promise.all(needs.map((need) => isOff(aside[need.id], need)))
-      const hidden = new Set(needs.filter((_, at) => off[at]).map(({ id }) => id))
+      const hidden = new Map(needs.filter((_, at) => off[at]).map((need) => [need.id, need]))
       const listed = new Set(needs.map(({ id }) => id))
       const recent = today().addDays(-7).ymd
       return {
@@ -80,7 +80,13 @@ export function createAside({ file, timeDir, today }: { file: string; timeDir: s
         aside: Object.entries(aside).flatMap(([id, { how, line, since }]): OffPage[] => {
           // A message cleared from the page has also left the waiting list, so its own row is gone.
           const gone = how === 'not-mine' && since >= recent && !listed.has(id)
-          return how !== 'done' && (hidden.has(id) || gone) ? [{ id, line, why: WHY[how] }] : []
+          const need = hidden.get(id)
+          if (how === 'done' || (!need && !gone)) return []
+          const scope =
+            need && 'agent' in need && need.agent && need.registration
+              ? { agent: need.agent, registration: need.registration }
+              : {}
+          return [{ id, line, why: WHY[how], ...scope }]
         }),
       }
     },

@@ -19,7 +19,16 @@ Approvals come from the system that controls the action. Improvements are propos
 These labels never select an action or confer authority.
 When maintenance and Work refer to the same open question, Work provides its wording and the only row.
 An unavailable assignment leaves the host's maintenance alert visible.
-An agent's **Work** tab uses the same report, scoped to that agent, so a decision made in either place settles the same request.
+The agent’s **Needs You** tab groups the same rows by category for the current registration.
+Both views open the same controls and use the same revision to settle each request.
+
+**Blocked**, **Continuing** and **Finished** describe the work behind a request, independently of its deadline.
+An approval holds the specific action. If a to-do names that approval and another step is ready, the batch can continue.
+A finished draft still needs review. None of these states grants approval or describes the agent’s other assignments.
+
+**Request History** reads recent decisions on demand from Work, the owner’s code reviews, Activity, Software and Money.
+The guest sends bounded summaries of recorded changes and answers without including the full conversation or draft.
+A missing row or unavailable guest cannot settle a request. **Set Aside** keeps deferred requests separate and reversible.
 
 ## Nothing is kept twice
 

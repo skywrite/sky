@@ -13,6 +13,7 @@ test('agentRouteOf: directory, builder sessions, agent tabs, settings sub-pages,
       '/agents/new/session-123',
       '/agents/atlas',
       '/agents/atlas/',
+      '/agents/atlas/needs-you',
       '/agents/atlas/work',
       agentWorkHref('atlas', '2026-12-23_120000_Launch-Plan'),
       agentWorkHref('atlas', 'id with space'),
@@ -38,6 +39,7 @@ test('agentRouteOf: directory, builder sessions, agent tabs, settings sub-pages,
       { kind: 'new', session: 'session-123' },
       { kind: 'agent', key: 'atlas', tab: 'chat', assignment: null, section: null },
       { kind: 'agent', key: 'atlas', tab: 'chat', assignment: null, section: null },
+      { kind: 'agent', key: 'atlas', tab: 'needs-you', assignment: null, section: null },
       { kind: 'agent', key: 'atlas', tab: 'work', assignment: null, section: null },
       { kind: 'agent', key: 'atlas', tab: 'work', assignment: '2026-12-23_120000_Launch-Plan', section: null },
       { kind: 'agent', key: 'atlas', tab: 'work', assignment: 'id with space', section: null },
@@ -59,12 +61,23 @@ test('agentRouteOf: directory, builder sessions, agent tabs, settings sub-pages,
   })
 })
 
+test('A saved review link follows the request to its own tab', () => {
+  const query = '?request=request%3Aatlas%3Aone%3Apatch'
+  assert({
+    given: 'a review opened from Work and its new canonical link',
+    should: 'redirect just the old link with the same request selected',
+    actual: [legacyAgentPath('/agents/atlas/work', query), legacyAgentPath('/agents/atlas/needs-you', query)],
+    expected: ['/agents/atlas/needs-you' + query, null],
+  })
+})
+
 test('agent URL builders produce canonical path-based addresses', () => {
   assert({
     given: 'agent tabs, settings sections, assignment ids, and builder session options',
     should: 'build clean path URLs without query-based views or resource ids',
     actual: [
       agentHref('atlas'),
+      agentHref('atlas', 'needs-you'),
       agentHref('atlas', 'work'),
       agentHref('atlas', 'heartbeat'),
       agentHref('atlas', 'activity'),
@@ -80,6 +93,7 @@ test('agent URL builders produce canonical path-based addresses', () => {
     ],
     expected: [
       '/agents/atlas',
+      '/agents/atlas/needs-you',
       '/agents/atlas/work',
       '/agents/atlas/heartbeat',
       '/agents/atlas/activity',

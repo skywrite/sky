@@ -292,8 +292,22 @@
   .sky-agent-tabs > a {
     text-align: center;
   }
+  nav.sky-agent-tabs {
+    display: flex;
+    justify-content: space-between;
+    column-gap: 10px;
+  }
+  nav.sky-agent-tabs > a {
+    font-size: 16px;
+    white-space: nowrap;
+    flex: 1 0 auto;
+  }
+  nav.sky-agent-tabs > a:nth-child(-n + 3) {
+    flex-basis: 25%;
+  }
   .sky-agent-tabs .sky-agent-latest-image {
     grid-column: 1 / -1;
+    flex-basis: 100%;
   }
   .sky-agents {
     padding-inline: 18px;

@@ -561,7 +561,7 @@ Create and modify accept UTF-8 text. Moves stay inside one link and require an u
 Trash uses an exclusive move into the Mac's Trash and fails closed across volumes.
 Each operation counts toward the broker's hourly limit, including each read and move.
 
-**Ask** queues one exact change in **Needs You** and **Work**.
+**Ask** queues one exact change in **Needs You**, also available in **Work**.
 A separate `folder.request` can ask the owner for read access or switch a disabled write permission to **Ask**.
 The registration lock covers validation and execution. Changing a grant cancels its pending actions.
 A missing or replaced directory requires the owner to restore the original or link the new folder explicitly.
@@ -715,7 +715,7 @@ Repeated polling cannot reopen a settled request or move a decision to a new age
 The owner sends decisions back on the next successful exchange.
 After **Ask for changes** closes a request, a later submission gets a fresh review.
 
-**Needs You → From Agents** and the agent's **Work** tab open the same request even while the agent is offline.
+Global **Needs You** and the agent’s **Needs You → Improvements** open the same request even while the agent is offline.
 Opening it reconstructs the text diff in a temporary bare repository and checks the current commit.
 The agent reports its own tests. Sky never runs the submitted code during this check.
 **Keep local** and **Mark incorporated** record the owner’s decision. Neither applies a patch or publishes anything.
@@ -748,7 +748,7 @@ The running repair and the owner’s checkout stay separate from the proposed ch
 
 A revision during discussion is a new evidence snapshot on the same request.
 Codex must read the new diff before recommending it.
-The recommendation and local check results return to **Needs You** and **Work**, even if the request was set aside.
+The recommendation and local check results return to both **Needs You** views, even if the request was set aside.
 An owner decision identifies the conversation and diff the person saw, so newer evidence requires another look.
 
 The Codex session stays read-only. Calling `request_approval` only opens a native confirmation.

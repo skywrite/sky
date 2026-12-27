@@ -147,6 +147,13 @@
   font-size: 16px;
   line-height: 1.4;
 }
+.sky-ny-context [data-progress] {
+  font-weight: 600;
+}
+.sky-ny-context [data-progress='blocked'],
+.sky-ny-context .sky-ny-urgent {
+  color: var(--sky-amber);
+}
 .sky-ny-item[data-code-review] .sky-ny-row-line {
   font-weight: 600;
 }
@@ -189,6 +196,9 @@
 }
 /* A decision's row ends in its answers: the same button twice, the last one in the buttons' column.
    A longer answer makes its button wider. Its words are never cut. */
+.sky-ny-row-line:first-child {
+  grid-column: 1 / 3;
+}
 .sky-ny-row[data-end='answers'] {
   grid-template-columns: 17px minmax(0, 1fr) auto auto;
 }
@@ -890,6 +900,9 @@
   .sky-ny-row:is([data-end='button'], [data-end='answers']) .sky-ny-row-line {
     grid-column: 2 / -1;
   }
+  .sky-ny-row[data-end='button'] > .sky-ny-row-line:first-child {
+    grid-column: 1 / -1;
+  }
   .sky-ny-row > .sky-ny-when {
     grid-column: 2;
     grid-row: 2;
@@ -900,6 +913,9 @@
   /* No date to say: the button sits beside the sentence. */
   .sky-ny-row[data-end='button']:has(> .sky-ny-when:empty) > .sky-ny-row-line {
     grid-column: 2;
+  }
+  .sky-ny-row[data-end='button']:has(> .sky-ny-when:empty) > .sky-ny-row-line:first-child {
+    grid-column: 1 / 3;
   }
   .sky-ny-row[data-end='button']:has(> .sky-ny-when:empty) > .sky-ny-btn {
     grid-row: 1;
