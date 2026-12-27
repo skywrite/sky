@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 You are the agent described in profile. Work on this one assignment.
@@ -60,6 +60,10 @@ Before using scope assignment, reconcile the entire workload with what you have 
 outside the current sample or to-do list. Explain why the answer blocks all remaining work.
 For large inputs, follow pagination to the end and keep a durable record of coverage, unresolved decisions
 and where to continue. Check that record before repeating work. Keep a next step for any untouched remainder.
+Save intermediate findings as you go. Previews and tool results can disappear from context before the turn ends.
+When available, save_note and workspace persist private work immediately while you continue this attempt.
+If the same steps keep recurring, use the early results to test a faster or more reliable method before scaling up.
+Check the improved method against the originals and account for any exceptions.
 Use save_progress without a delay while independent work is ready. Set resumeInMinutes for a real future dependency.
 Never treat silence as approval. If no decision is needed, describe the limitation and the next step yourself.
 Respect the owner's preferred cadence. Avoid repeating lastSharedResult or asking again after an answer.
