@@ -1,10 +1,12 @@
 import { Button, Drawer, TextInput } from '@mantine/core'
 import { useMemo, useState } from 'react'
 import type { AutomationProposal, AutomationSources } from '#lib/automations/setupTypes.ts'
+import type { AutomationTrialResult } from '#lib/automations/trial.ts'
 import type { AutomationDraft } from '../../../service/handler/automations/drafts.ts'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { RailToggle } from '../shell/railToggle.tsx'
+import { AutomationTrialPanel } from './AutomationTrialPanel.tsx'
 
 function renderMarkdown(raw: string): string | null {
   try {
@@ -147,12 +149,17 @@ export function AutomationDraftRail({
   revision,
   compact,
   busy,
+  trying,
   saving,
   error,
+  trialResult,
+  trialError,
   scheduleLabel,
   titleOf,
   onClose,
   onCustomize,
+  onTry,
+  onClearTrial,
   onApprove,
   onRestore,
   onSourcesChange,
@@ -161,12 +168,17 @@ export function AutomationDraftRail({
   revision: number
   compact: boolean
   busy: boolean
+  trying: boolean
   saving: boolean
   error: string | null
+  trialResult: AutomationTrialResult | null
+  trialError: string | null
   scheduleLabel: (trigger: string, frame: string) => string
   titleOf: (name: string) => string
   onClose: () => void
   onCustomize: () => void
+  onTry: () => void
+  onClearTrial: () => void
   onApprove: () => void
   onRestore: (proposal: AutomationProposal) => void
   onSourcesChange: (sources: AutomationSources) => void
@@ -229,6 +241,12 @@ export function AutomationDraftRail({
             </button>
             {fileOpen && <pre className="sky-auto-file">{proposal.contents.trimEnd()}</pre>}
           </div>
+
+          {(trialResult || trialError) && (
+            <div className="sky-auto-rail-item">
+              <AutomationTrialPanel compact result={trialResult} error={trialError} onDismiss={onClearTrial} />
+            </div>
+          )}
         </>
       ) : (
         <div className="sky-auto-rail-item">
@@ -281,6 +299,11 @@ export function AutomationDraftRail({
         <Button size="sm" onClick={onCustomize} disabled={busy}>
           Customize
         </Button>
+        {proposal && (
+          <Button size="sm" onClick={onTry} disabled={busy} loading={trying}>
+            {trying ? 'Trying…' : 'Try it'}
+          </Button>
+        )}
         <Button variant="primary" size="sm" onClick={onApprove} disabled={busy || !proposal} loading={saving}>
           {saving ? 'Saving…' : draft.revise ? 'Apply' : 'Turn it on'}
         </Button>

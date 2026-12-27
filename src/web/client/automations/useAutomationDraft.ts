@@ -6,6 +6,7 @@ import type {
   AutomationSetupResponse,
   AutomationSources,
 } from '#lib/automations/setupTypes.ts'
+import type { AutomationTrialResult } from '#lib/automations/trial.ts'
 import type {
   ApproveDraftResult,
   AutomationDraft,
@@ -207,9 +208,12 @@ export function useAutomationDraft({
   const [revision, setRevision] = useState(0)
   const [loading, setLoading] = useState(Boolean(draftId))
   const [thinking, setThinking] = useState(false)
+  const [trying, setTrying] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [approveError, setApproveError] = useState<string | null>(null)
+  const [trialResult, setTrialResult] = useState<AutomationTrialResult | null>(null)
+  const [trialError, setTrialError] = useState<string | null>(null)
   const [saveWarning, setSaveWarning] = useState<string | null>(null)
   const [draftsSupported, setDraftsSupported] = useState(true)
 
@@ -228,7 +232,7 @@ export function useAutomationDraft({
   const loadedOrSavedIdRef = useRef<string | null>(null)
 
   const content = hasDraftContent(data)
-  const busy = loading || thinking || saving
+  const busy = loading || thinking || trying || saving
 
   const checkpoint = useCallback(async (draft: AutomationDraft, keepalive = false): Promise<number> => {
     if (!draftsSupportedRef.current || discardedRef.current || lockedRef.current) return revisionRef.current
@@ -283,8 +287,11 @@ export function useAutomationDraft({
     setRevision(0)
     setError(null)
     setApproveError(null)
+    setTrialResult(null)
+    setTrialError(null)
     setSaveWarning(null)
     setThinking(false)
+    setTrying(false)
     setData(fresh)
   }, [initialRequest, revise])
 
@@ -382,9 +389,13 @@ export function useAutomationDraft({
 
   const update = useCallback(
     (changes: Partial<AutomationDraft>, editedKeys: string[] = []) => {
-      if (loading || thinking || saving || lockedRef.current) return
+      if (loading || thinking || trying || saving || lockedRef.current) return
       setError(null)
       setApproveError(null)
+      if ('proposal' in changes || 'setup' in changes || 'sources' in changes) {
+        setTrialResult(null)
+        setTrialError(null)
+      }
       approvalAttemptRef.current = null
       setData((prev) => ({
         ...prev,
@@ -392,7 +403,7 @@ export function useAutomationDraft({
         edited: editedKeys.length ? [...new Set([...prev.edited, ...editedKeys])] : prev.edited,
       }))
     },
-    [loading, thinking, saving],
+    [loading, thinking, trying, saving],
   )
 
   const updateSources = useCallback(
@@ -452,6 +463,8 @@ export function useAutomationDraft({
 
       setError(null)
       setApproveError(null)
+      setTrialResult(null)
+      setTrialError(null)
       approvalAttemptRef.current = null
       setData(draftBeforeCall)
       setThinking(true)
@@ -557,9 +570,11 @@ export function useAutomationDraft({
 
   const previewSetup = useCallback(
     async (setup: AutomationSetup, editedFields: string[] = ['commands', 'schedule', 'brief', 'name']) => {
-      if (pendingActionRef.current || loading || thinking || saving) return
+      if (pendingActionRef.current || loading || thinking || trying || saving) return
       setError(null)
       setApproveError(null)
+      setTrialResult(null)
+      setTrialError(null)
       approvalAttemptRef.current = null
       setThinking(true)
       try {
@@ -603,9 +618,11 @@ export function useAutomationDraft({
 
   const restoreProposal = useCallback(
     async (proposal: AutomationProposal) => {
-      if (pendingActionRef.current || loading || thinking || saving) return
+      if (pendingActionRef.current || loading || thinking || trying || saving) return
       setError(null)
       setApproveError(null)
+      setTrialResult(null)
+      setTrialError(null)
       approvalAttemptRef.current = null
       let nextDraft: AutomationDraft = appendProposalLocal(
         {
@@ -630,6 +647,34 @@ export function useAutomationDraft({
     },
     [data, loading, thinking, saving, checkpoint],
   )
+
+  const runTrial = useCallback(async () => {
+    if (!data.proposal || pendingActionRef.current || loading || thinking || trying || saving) return
+    setTrying(true)
+    setTrialError(null)
+    try {
+      const result = await apiRequest<AutomationTrialResult>('trial', {
+        method: 'POST',
+        body: {
+          name: data.proposal.name,
+          contents: data.proposal.contents,
+          revising: Boolean(data.revise),
+          ...(data.sources.setupOnly.length ? { setupOnlySources: data.sources.setupOnly } : {}),
+        },
+      })
+      setTrialResult(result)
+    } catch (err) {
+      setTrialResult(null)
+      setTrialError(err instanceof Error ? err.message : 'Could not run a safe trial for this automation.')
+    } finally {
+      setTrying(false)
+    }
+  }, [data.proposal, data.revise, data.sources.setupOnly, loading, thinking, trying, saving])
+
+  const clearTrial = useCallback(() => {
+    setTrialResult(null)
+    setTrialError(null)
+  }, [])
 
   const approve = useCallback(async () => {
     if (!data.proposal || pendingActionRef.current || loading || thinking || saving) return
@@ -742,11 +787,14 @@ export function useAutomationDraft({
     revision,
     loading,
     thinking,
+    trying,
     saving,
     busy,
     content,
     error,
     approveError,
+    trialResult,
+    trialError,
     saveWarning,
     draftsSupported,
     update,
@@ -754,6 +802,8 @@ export function useAutomationDraft({
     submitTurn,
     previewSetup,
     restoreProposal,
+    runTrial,
+    clearTrial,
     approve,
     discard,
     cancel,

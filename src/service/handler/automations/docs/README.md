@@ -1,6 +1,6 @@
 ---
 created: 2026-08-31
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # Automations — the machine's own jobs, on a page
@@ -69,9 +69,13 @@ file. See [describe, then customize](2026-09-07-describe-then-customize.md).
   `POST …/setup` runs the client-independent conversational setup turn (`lib/automations/setup.ts`), inspecting
   installed commands, required arguments, available connections and existing routines; it reports unmet requirements
   explicitly rather than substituting a closest command.
-  `GET/POST …/drafts`, `GET …/drafts/:id`, `POST …/drafts/:id/discard` and `POST …/drafts/:id/approve` persist durable
-  draft revisions (`drafts.ts`), rejecting stale writes and stale approvals with 409, moving discarded drafts to Trash
-  with tombstones that block delayed saves, and making approval retries idempotent after a lost response.
+  `GET/POST …/drafts`, `GET …/drafts/:id`, `POST …/drafts/:id/discard`, `POST …/drafts/:id/trial` and
+  `POST …/drafts/:id/approve` persist durable draft revisions (`drafts.ts`), rejecting stale writes and stale approvals
+  with 409, moving discarded drafts to Trash with tombstones that block delayed saves, and making approval retries
+  idempotent after a lost response.
+  `POST …/trial` and `POST …/automation/:name/trial` run safe trial simulations (`lib/automations/trial.ts`) that
+  isolate outputs and suppress external writes, private disk writes, delivery ledger updates and schedule stamps, while
+  explicitly naming any step that cannot be safely simulated.
   The writes are as narrow as they sound: `POST …/automation/:name/status {status}` flips the charter's `status:` line
   (a textual edit via `setAutomationStatus`, written through a temp file); `POST …/automation/:name/run` is
   `automations:run` without a stamp; `POST …/draft {request, revise?}` is `automations:draft`; `POST …/create` writes a
@@ -100,11 +104,20 @@ file. See [describe, then customize](2026-09-07-describe-then-customize.md).
   The command context identifies the firing charter and whether the user chose **Run now**.
   [Agent Heartbeat](../../../../lib/agents/docs/README.md#heartbeat) uses this to read the exact saved instructions.
 - `lib/automations/execute.ts` — both scheduled and manual runs execute the
-  command list sequentially. A failed command is reported and remaining commands
-  continue. Any failure makes the group failed; otherwise any work makes it acted,
-  and all commands having nothing to do makes it nothing. A scheduled group leaves
-  one history record containing each command's result. Each command keeps its own
-  timeout; a hung command is reported as failed and remaining commands continue.
+  command list sequentially.
+  By default (`onFailure: continue`) a failed command is reported and remaining commands continue.
+  When a charter declares `onFailure: stop`, dependent steps stop immediately after the first failure so upstream errors
+  cannot trigger downstream drafting or publishing.
+  Any failure makes the group failed; otherwise any work makes it acted, and all commands having nothing to do makes it
+  nothing.
+  A scheduled group leaves one history record containing each command's result.
+  Each command keeps its own timeout; a hung command is reported as failed and remaining commands continue.
+- `lib/automations/aiTask.ts`, `lib/automations/sources.ts`, `lib/automations/deliveryLedger.ts` and
+  `commands/all/automations/ai-task.ts` — bounded scheduled AI judgment tasks (`automations:ai-task`), resolved through
+  the independent `automation-run` task in **Settings → AI → Models → By Task**.
+  Each run enforces explicit permitted sources and exclusions (keeping `setupOnly` context separate), private tool and
+  destination boundaries, duration and cost limits, pre-flight and pre-commit authority rechecks, and a durable
+  per-automation delivery ledger outside the notebook that trials read without mutating.
 - `web/client/automations/automations.tsx` — the pages. They speak person:
   triggers arrive as written (`EVERY-WEEKDAY 07:15`, `every 5m`) and
   render as words ("Weekdays at 7:15", "every 5 minutes"); outcomes

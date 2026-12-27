@@ -790,3 +790,118 @@ a.sky-auto-row-link:hover .sky-auto-name {
     display: none;
   }
 }
+
+/* ============ safe trial panel ============ */
+.sky-auto-trial {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-surface);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+.sky-auto-trial[data-compact='true'] {
+  padding: 12px;
+  font-size: 14px;
+}
+
+.sky-auto-trial[data-tone='failed'] {
+  border-color: color-mix(in srgb, var(--sky-bad) 45%, var(--sky-border-soft));
+}
+
+.sky-auto-trial-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sky-auto-trial-head .sky-mini {
+  margin-right: auto;
+}
+
+.sky-auto-trial-badge {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sky-text);
+}
+
+.sky-auto-trial[data-tone='acted'] .sky-auto-trial-badge {
+  color: var(--sky-good, var(--sky-accent));
+}
+
+.sky-auto-trial[data-tone='failed'] .sky-auto-trial-badge {
+  color: var(--sky-bad);
+}
+
+.sky-auto-trial-summary {
+  margin: 0;
+  color: var(--sky-text-2);
+}
+
+.sky-auto-trial-meta {
+  font-size: 13.5px;
+  color: var(--sky-dim);
+}
+
+.sky-auto-trial-block {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--sky-bg);
+  border: 1px solid var(--sky-border-soft);
+  font-size: 13.5px;
+}
+
+.sky-auto-trial-block[data-tone='failed'] {
+  border-color: color-mix(in srgb, var(--sky-bad) 45%, var(--sky-border-soft));
+}
+
+.sky-auto-trial-samples {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sky-auto-trial-sample {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--sky-bg);
+  border: 1px solid var(--sky-border-soft);
+}
+
+.sky-auto-trial-sample-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sky-auto-trial-sample-summary {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--sky-dim);
+}
+
+.sky-auto-trial-draft {
+  font-size: 14.5px;
+}
+
+.sky-auto-trial-sources {
+  font-size: 13px;
+  color: var(--sky-dim);
+}
+
+.sky-auto-trial-foot {
+  font-size: 12.5px;
+  color: var(--sky-dim);
+  padding-top: 6px;
+  border-top: 1px solid var(--sky-border-soft);
+}

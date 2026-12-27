@@ -5,6 +5,12 @@ import {
   type AutomationSetupRequest,
   type AutomationSetupResponse,
 } from '#lib/automations/setupTypes.ts'
+import {
+  AutomationTrialRequestSchema,
+  SampleSourceEntrySchema,
+  type AutomationTrialRequest,
+  type AutomationTrialResult,
+} from '#lib/automations/trial.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
 import type { AutomationCommandStep } from '#shared/models/Automation/mod.ts'
 import { createDictationRoutes } from '../day/dictation.ts'
@@ -122,6 +128,8 @@ export interface AutomationsRoutesOptions {
   draft: (request: string, revise?: string) => Promise<DraftReport>
   /** Client-independent conversational setup turn backed by ChatEngine. */
   setup?: (input: AutomationSetupRequest, signal?: AbortSignal) => Promise<AutomationSetupResponse>
+  /** Safe trial runner: isolates outputs, suppresses writes/ledger/schedule mutations, reports untested steps. */
+  trial?: (input: AutomationTrialRequest, signal?: AbortSignal) => Promise<AutomationTrialResult>
   /** Durable draft storage, revision checks, discard tombstones, and revision-bound approval. */
   drafts?: AutomationDraftStore
   /** Write a drafted charter as a new file; never overwrites */
@@ -188,6 +196,49 @@ export function createAutomationRoutes(options: AutomationsRoutesOptions, dictat
     }
   })
 
+  app.post('/trial', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    if (!options.trial) return c.json({ message: 'Safe trial runs are unavailable on this host.' }, 501)
+    const parsed = AutomationTrialRequestSchema.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ message: parsed.error.issues.map((issue) => issue.message).join('; ') }, 400)
+    try {
+      return c.json(await options.trial(parsed.data, c.req.raw.signal))
+    } catch (err) {
+      return c.json({ message: err instanceof Error ? err.message : String(err) }, 502)
+    }
+  })
+
+  app.post('/automation/:name/trial', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    if (!options.trial) return c.json({ message: 'Safe trial runs are unavailable on this host.' }, 501)
+    const name = c.req.param('name')
+    const body = (await c.req.json().catch(() => ({}))) as { sampleSources?: unknown }
+    const sampleParsed =
+      body?.sampleSources !== undefined
+        ? z.array(SampleSourceEntrySchema).max(30).safeParse(body.sampleSources)
+        : { success: true as const, data: undefined }
+    if (!sampleParsed.success) {
+      return c.json({ message: sampleParsed.error.issues.map((issue) => issue.message).join('; ') }, 400)
+    }
+    try {
+      const contents = await options.readCharter?.(name)
+      if (!contents) return c.json({ message: `No automation named "${name}".` }, 404)
+      return c.json(
+        await options.trial(
+          {
+            name,
+            contents,
+            revising: true,
+            ...(sampleParsed.data ? { sampleSources: sampleParsed.data } : {}),
+          },
+          c.req.raw.signal,
+        ),
+      )
+    } catch (err) {
+      return c.json({ message: err instanceof Error ? err.message : String(err) }, 502)
+    }
+  })
+
   app.get('/drafts', async (c) => {
     c.header('Cache-Control', 'no-store')
     if (!options.drafts) return c.json([])
@@ -234,6 +285,46 @@ export function createAutomationRoutes(options: AutomationsRoutesOptions, dictat
     if (!parsed.success) return c.json({ message: parsed.error.issues.map((issue) => issue.message).join('; ') }, 400)
     try {
       return c.json(await options.drafts.discard(c.req.param('id'), parsed.data.revision))
+    } catch (err) {
+      const failure = handleDraftError(err)
+      return c.json({ message: failure.message }, failure.status)
+    }
+  })
+
+  app.post('/drafts/:id/trial', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    if (!options.drafts || !options.trial) {
+      return c.json({ message: 'Safe draft trials are unavailable on this host.' }, 501)
+    }
+    const id = c.req.param('id')
+    const body = (await c.req.json().catch(() => ({}))) as { sampleSources?: unknown }
+    const sampleParsed =
+      body?.sampleSources !== undefined
+        ? z.array(SampleSourceEntrySchema).max(30).safeParse(body.sampleSources)
+        : { success: true as const, data: undefined }
+    if (!sampleParsed.success) {
+      return c.json({ message: sampleParsed.error.issues.map((issue) => issue.message).join('; ') }, 400)
+    }
+    try {
+      const opening = await options.drafts.get(id)
+      if ('empty' in opening) return c.json({ message: 'This draft has no saved proposal to try yet.' }, 404)
+      if ('automationName' in opening) {
+        return c.json({ message: 'This draft was already approved. Try the saved automation instead.' }, 409)
+      }
+      const proposal = opening.data.proposal
+      if (!proposal) return c.json({ message: 'This draft does not have a valid proposal to try yet.' }, 400)
+      return c.json(
+        await options.trial(
+          {
+            name: proposal.name,
+            contents: proposal.contents,
+            revising: Boolean(opening.data.revise),
+            ...(opening.data.sources.setupOnly.length ? { setupOnlySources: opening.data.sources.setupOnly } : {}),
+            ...(sampleParsed.data ? { sampleSources: sampleParsed.data } : {}),
+          },
+          c.req.raw.signal,
+        ),
+      )
     } catch (err) {
       const failure = handleDraftError(err)
       return c.json({ message: failure.message }, failure.status)

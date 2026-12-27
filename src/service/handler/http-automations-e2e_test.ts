@@ -3,18 +3,24 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
+import { MockLanguageModelV3, simulateReadableStream } from 'ai/test'
 import * as manifest from '#commands/all/cli/_commandsManifest.ts'
 import * as config from '#config'
 import { agentHeartbeatSetup, readHeartbeat } from '#lib/agents/heartbeat.ts'
+import { runAutomationAiTask } from '#lib/automations/aiTask.ts'
+import { createAutomationDeliveryLedger } from '#lib/automations/deliveryLedger.ts'
 import { executeAutomationCommands } from '#lib/automations/execute.ts'
+import { AI_TASK_COMMAND, createNotebookSourceReader } from '#lib/automations/sources.ts'
+import { runAutomationTrial } from '#lib/automations/trial.ts'
 import * as ai from '#lib/workstreams/ai.ts'
+import type { ResolvedModel } from '#shared/ai/models.ts'
 import Automation from '#shared/models/Automation/mod.ts'
 import { setAutomationStatus } from '#shared/models/Automation/setStatus.ts'
 import { describeTrigger, frameOf } from '#shared/models/Automation/trigger.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import {
   configureAutomation,
   proposalFromDraft,
@@ -920,6 +926,341 @@ test(
           'sky · Weekday recaps',
           [],
         ],
+      })
+    } finally {
+      await browser?.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
+    name: 'Phase 2 proof: safe trial in browser isolates output, preserves first live run, handles quiet runs and lost access, and names untested commands',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 90000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-automations-phase2-browser-'))
+    const notebookRoot = path.join(root, 'notebook')
+    const dir = path.join(notebookRoot, 'automations')
+    const stateDir = path.join(root, 'state')
+    await mkdir(dir, { recursive: true })
+    await mkdir(path.join(notebookRoot, 'newsletters'), { recursive: true })
+    await mkdir(path.join(notebookRoot, 'journal'), { recursive: true })
+    await mkdir(stateDir, { recursive: true })
+
+    await writeFile(
+      path.join(notebookRoot, 'newsletters/alpha.md'),
+      '# Alpha Digest\nNew benchmarks show local-first apps cut interaction latency by 60%.',
+    )
+    await writeFile(
+      path.join(notebookRoot, 'newsletters/beta.md'),
+      '# Beta Dispatch\nBuilders replicated the 60% local-first latency improvement.',
+    )
+    await writeFile(
+      path.join(notebookRoot, 'journal/today.md'),
+      '# Journal\nPrivate personal reflection that must never appear in any draft.',
+    )
+
+    const catalog: AutomationCommand[] = [
+      {
+        name: AI_TASK_COMMAND,
+        description: 'Run a bounded scheduled AI task over permitted sources to filter ideas and draft privately.',
+        source: 'core',
+        flags: [
+          { name: 'sources', kind: 'flag', type: 'stringArray', description: 'Permitted sources' },
+          { name: 'exclude', kind: 'flag', type: 'stringArray', description: 'Excluded sources', optional: true },
+          { name: 'tools', kind: 'flag', type: 'stringArray', description: 'Permitted tools', optional: true },
+          {
+            name: 'destination',
+            kind: 'flag',
+            type: 'string',
+            description: 'Private output directory',
+            optional: true,
+          },
+          { name: 'max-duration-sec', kind: 'flag', type: 'number', description: 'Duration limit', optional: true },
+          { name: 'max-cost-usd', kind: 'flag', type: 'number', description: 'Cost limit', optional: true },
+        ],
+      },
+      {
+        name: 'recap:journal',
+        description: 'Recap saved journal entries.',
+        source: 'local',
+        flags: [{ name: 'day', kind: 'arg', type: 'plainDate', description: 'Day to recap' }],
+      },
+    ]
+
+    const makeToolStep = (toolName: string, input: Record<string, unknown>, id: string) => ({
+      // biome-ignore lint/suspicious/noExplicitAny: AI SDK test stream chunk shape
+      stream: simulateReadableStream<any>({
+        chunks: [
+          { type: 'stream-start', warnings: [] },
+          { type: 'tool-call', toolCallId: id, toolName, input: JSON.stringify(input) },
+          {
+            type: 'finish',
+            finishReason: { unified: 'tool-calls', raw: undefined },
+            usage: {
+              inputTokens: { total: 300, noCache: 300, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 90, text: 90, reasoning: 0 },
+            },
+          },
+        ],
+      }),
+    })
+
+    const makeIdeaModel = (): ResolvedModel => ({
+      model: new MockLanguageModelV3({
+        provider: 'anthropic',
+        modelId: 'claude-sonnet-5-6',
+        doStream: [
+          makeToolStep('read_permitted_source', { source: 'newsletters/alpha.md' }, 'c1'),
+          makeToolStep('read_permitted_source', { source: 'newsletters/beta.md' }, 'c2'),
+          makeToolStep('read_permitted_source', { source: 'journal/today.md' }, 'c3'),
+          makeToolStep('list_previously_delivered', {}, 'c4'),
+          makeToolStep(
+            'finish_task',
+            {
+              decision: 'deliver',
+              reason: 'Two permitted newsletters verified the local-first latency benchmark.',
+              items: [
+                {
+                  key: 'local-first-latency-benchmark',
+                  title: 'Why local-first apps feel instant',
+                  summary: 'Verified 60% interaction latency drop across two newsletters.',
+                  draft: 'Local-first apps cut interaction latency by 60%.\n\nPrivate draft — review before posting.',
+                  sourceRefs: ['newsletters/alpha.md', 'newsletters/beta.md'],
+                },
+              ],
+            },
+            'c5',
+          ),
+        ],
+      }) as unknown as ResolvedModel['model'],
+      providerOptions: {},
+    })
+
+    const files = new Map<string, string>()
+    const drafts = createAutomationDraftStore(stateDir, path.join(root, 'trash'))
+    const deliveryLedger = createAutomationDeliveryLedger(stateDir)
+    const sourceReader = createNotebookSourceReader(notebookRoot)
+    const now = PlainDateTime.fromString('2025-03-17 08:00')
+
+    // Pre-seed one non-simulatable automation to verify explicit "What Was Not Tested" reporting.
+    const recapDraft = configureAutomation(
+      {
+        name: 'daily-journal-recap',
+        commands: [{ run: 'recap:journal', args: { day: 'yesterday' } }],
+        at: ['EVERY-DAY 07:00'],
+        brief: 'Recap yesterday’s journal.',
+      },
+      { commands: catalog, existingNames: new Set(), today: new PlainDate('2025-03-17') },
+    )
+    await writeFile(path.join(dir, 'daily-journal-recap.md'), recapDraft.contents)
+    files.set('daily-journal-recap', recapDraft.contents)
+
+    const xIdeaProposal = proposalFromDraft(
+      configureAutomation(
+        {
+          name: 'x-ideas',
+          commands: [
+            {
+              run: AI_TASK_COMMAND,
+              args: {
+                sources: ['newsletters/alpha.md', 'newsletters/beta.md'],
+                exclude: ['journal'],
+                tools: ['read-sources', 'write-private-draft'],
+                destination: 'notes/automation-drafts/x-ideas',
+                maxDurationSec: 120,
+                maxCostUsd: 0.5,
+              },
+            },
+          ],
+          at: ['EVERY-WEEKDAY 08:00'],
+          brief:
+            'Find one strong X post idea each morning from chosen newsletters. Leave out journal. Draft privately.',
+        },
+        { commands: catalog, existingNames: new Set(files.keys()), today: new PlainDate('2025-03-17') },
+      ),
+    )
+
+    const host: AutomationsRoutesOptions = {
+      commands: async () => catalog,
+      configuration: async (name) => (files.has(name) ? setupFromCharter(name, files.get(name)!) : null),
+      readCharter: async (name) => files.get(name) ?? null,
+      preview: async (setup) =>
+        configureAutomation(setup, {
+          commands: catalog,
+          existingNames: new Set(files.keys()),
+          today: new PlainDate('2025-03-17'),
+        }),
+      drafts,
+      setup: async () => ({
+        destination: 'automation',
+        understanding: 'Check the two chosen newsletters each weekday at 8:00, exclude journal, and draft privately.',
+        reply: 'Prepared a bounded private drafting task. Try it safely before turning it on.',
+        proposal: xIdeaProposal,
+        gaps: [],
+        related: [],
+        question: null,
+        ready: true,
+      }),
+      trial: async (input, signal) =>
+        runAutomationTrial(
+          input,
+          {
+            notebookRoot,
+            now,
+            commands: async () => catalog,
+            existingNames: async () => new Set(files.keys()),
+            sourceReader,
+            deliveryLedger,
+            model: makeIdeaModel(),
+          },
+          signal,
+        ),
+      status: async () => ({
+        dir,
+        charterErrors: [],
+        rows: [...files].map(([name, contents]) => {
+          const automation = Automation.fromMarkdown(contents, name)
+          return {
+            name,
+            kind: automation.kind,
+            run: automation.run,
+            commands: automation.commands,
+            trigger: describeTrigger(automation.trigger),
+            frame: frameOf(automation.trigger),
+            state: automation.status,
+            due: false,
+            brief: automation.brief,
+            unknownKeys: [],
+            file: `${name}.md`,
+            runs: [],
+          }
+        }),
+      }),
+      setStatus: async (name, status) => {
+        if (!files.has(name)) return false
+        const updated = setAutomationStatus(files.get(name)!, status)
+        await writeFile(path.join(dir, `${name}.md`), updated)
+        files.set(name, updated)
+        return true
+      },
+      runNow: async (name) => {
+        const contents = files.get(name)
+        if (!contents) return null
+        const automation = Automation.fromMarkdown(contents, name)
+        const result = await runAutomationAiTask({
+          automationName: name,
+          brief: automation.brief,
+          args: automation.commands[0]!.args,
+          mode: 'live',
+          notebookRoot,
+          now,
+          sourceReader,
+          deliveryLedger,
+          model: makeIdeaModel(),
+        })
+        return { outcome: result.outcome, message: result.message }
+      },
+      draft: async () => xIdeaProposal,
+      create: async (name, contents) => {
+        if (files.has(name)) return { kind: 'exists' }
+        await writeFile(path.join(dir, `${name}.md`), contents)
+        files.set(name, contents)
+        return { kind: 'created' }
+      },
+      save: async (name, contents) => {
+        if (!files.has(name)) return { kind: 'missing' }
+        await writeFile(path.join(dir, `${name}.md`), contents)
+        files.set(name, contents)
+        return { kind: 'saved' }
+      },
+    }
+
+    const app = createTestHttpApp([dir], {
+      automations: host,
+      chat: {
+        createSession: async () => {
+          throw new Error('No chat fixture')
+        },
+        timeDir: path.join(root, 'time'),
+      },
+    })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Missing test address')
+    let browser
+    try {
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
+      page.setDefaultTimeout(10000)
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      const base = `http://127.0.0.1:${address.port}`
+
+      // 1. Describe the X idea routine and try it safely TWICE before approval.
+      await page.goto(`${base}/automations/new`)
+      const prompt = page.getByRole('textbox', { name: 'Describe your automation', exact: true })
+      await prompt.fill('Find one strong X post idea each morning from my chosen newsletters. Leave out my journal.')
+      await prompt.press('Enter')
+      await page.getByRole('button', { name: 'Try it', exact: true }).waitFor()
+
+      await page.getByRole('button', { name: 'Try it', exact: true }).click()
+      await page.getByText('Why local-first apps feel instant', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Try it', exact: true }).click()
+      await page.getByText('Sample ready', { exact: true }).waitFor()
+
+      const draftsOutDir = path.join(notebookRoot, 'notes/automation-drafts/x-ideas')
+      const filesAfterTrials = await readdir(draftsOutDir).catch(() => [])
+      const ledgerAfterTrials = await deliveryLedger.list('x-ideas')
+      const trialText = await page.getByLabel('Trial Result').innerText()
+
+      // 2. Approve the routine and run it for real once → story is still eligible and drafted privately once.
+      await page.getByRole('button', { name: 'Turn it on', exact: true }).click()
+      await page.waitForURL('**/automations/x-ideas')
+      await page.getByRole('button', { name: 'Run now', exact: true }).click()
+      await page.getByText(/ran — Drafted 1 private item/).waitFor()
+
+      const filesAfterRun1 = await readdir(draftsOutDir)
+      const draftBody = await readFile(path.join(draftsOutDir, filesAfterRun1[0]!), 'utf8')
+
+      // 3. Second real run with unchanged sources → quiet run, still only 1 draft.
+      await page.getByRole('button', { name: 'Run now', exact: true }).click()
+      await page.getByText('ran — nothing to do', { exact: true }).waitFor()
+
+      // 4. Lose access to one permitted newsletter → Try it shows an actionable failure naming the missing source.
+      await rm(path.join(notebookRoot, 'newsletters/beta.md'))
+      await page.getByRole('button', { name: 'Try it', exact: true }).click()
+      await page.getByText('Trial stopped', { exact: true }).waitFor()
+      const lostAccessText = await page.getByLabel('Trial Result').innerText()
+
+      // 5. Try a non-simulatable command → explicitly shows What Was Not Tested.
+      await page.goto(`${base}/automations/daily-journal-recap`)
+      await page.getByRole('button', { name: 'Try it', exact: true }).click()
+      await page.getByText('What Was Not Tested', { exact: true }).waitFor()
+      const untestedText = await page.getByLabel('Trial Result').innerText()
+
+      assert({
+        given:
+          'trying the X routine safely, approving, running live twice, losing source access, and trying an untested command',
+        should:
+          'isolate trials, preserve first live delivery, stay quiet on repeats, surface lost access, and report untested steps',
+        actual: [
+          filesAfterTrials,
+          ledgerAfterTrials.length,
+          trialText.includes('Protected during trial'),
+          trialText.includes('Private personal reflection'),
+          filesAfterRun1.length,
+          draftBody.includes('published: false'),
+          (await readdir(draftsOutDir)).length,
+          lostAccessText.includes('newsletters/beta.md'),
+          untestedText.includes('recap:journal'),
+          errors,
+        ],
+        expected: [[], 0, true, false, 1, true, 1, true, true, []],
       })
     } finally {
       await browser?.close()

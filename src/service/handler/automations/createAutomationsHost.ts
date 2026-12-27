@@ -3,13 +3,18 @@ import { getManifest } from '#commands/all/cli/_commandsManifest.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import { commandOutcome } from '#lib/automations/commandOutcome.ts'
+import { createAutomationDeliveryLedger } from '#lib/automations/deliveryLedger.ts'
 import { invokeAutomation } from '#lib/automations/invoke.ts'
 import { runAutomationSetup } from '#lib/automations/setup.ts'
 import type { AvailableConnection, ExistingAutomationSummary } from '#lib/automations/setupTypes.ts'
+import { createNotebookSourceReader, type AutomationSourceReader } from '#lib/automations/sources.ts'
+import { runAutomationTrial } from '#lib/automations/trial.ts'
 import { validateAutomationCharter, type CommandParamSpec } from '#lib/automations/validate.ts'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
+import type { ResolvedModel } from '#shared/ai/models.ts'
+import type { AIUsageRecord } from '#shared/ai/usageLog.ts'
 import type * as ConfigModule from '#shared/config.ts'
 import { exists, outputFile, readTextFile, rename } from '#shared/fs/mod.ts'
 import { loadAutomationDir } from '#shared/models/Automation/loadAutomationDir.ts'
@@ -32,6 +37,12 @@ import type {
 export interface AutomationsHostOptions {
   connections?: () => Promise<AvailableConnection[]>
   trashDir?: string
+  /** Optional seam for injecting custom/sample source readers in tests. */
+  sourceReader?: AutomationSourceReader
+  /** Optional model override for safe trial execution in tests. */
+  trialModel?: ResolvedModel
+  /** Optional cost estimator override for safe trial execution in tests. */
+  estimateCostUsd?: (records: readonly AIUsageRecord[]) => number
 }
 
 interface OperationReceipt {
@@ -58,6 +69,8 @@ export function createAutomationsHost(
   // Migration and charter edits must agree on the current file before a rename can publish a late notebook copy.
   const write = <T>(action: () => Promise<T>) => withLock(path.join(stateDir, 'storage.lock'), action)
   const drafts = createAutomationDraftStore(stateDir, hostOptions?.trashDir ?? defaultTrashDir(stateDir))
+  const deliveryLedger = createAutomationDeliveryLedger(stateDir)
+  const sourceReader = hostOptions?.sourceReader ?? createNotebookSourceReader(config.DIR_BASE)
 
   const opFile = (operationId: string) => path.join(stateDir, 'automation-ops', `${hash(operationId)}.json`)
   const readOp = async (operationId: string): Promise<OperationReceipt | null> => {
@@ -159,6 +172,25 @@ export function createAutomationsHost(
     },
 
     drafts,
+
+    trial: async (input, signal) => {
+      const ctx = CommandContext.server(config, env)
+      return runAutomationTrial(
+        input,
+        {
+          notebookRoot: config.DIR_BASE,
+          now: ctx.systemNow.normalize().plainDateTime,
+          commands: async () => automationCommands(await getManifest()),
+          existingNames: async () => new Set((await load()).byName.keys()),
+          getCommandParams,
+          sourceReader,
+          deliveryLedger,
+          model: hostOptions?.trialModel,
+          estimateCostUsd: hostOptions?.estimateCostUsd,
+        },
+        signal,
+      )
+    },
 
     status: async (): Promise<AutomationsReport> => {
       const result = await service().run('automations:status', { verbose: false })

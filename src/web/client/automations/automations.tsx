@@ -1,6 +1,7 @@
 import { ActionIcon, Button, Modal, SegmentedControl, Switch, Textarea } from '@mantine/core'
 import { Fragment, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import type { AutomationSetup } from '#lib/automations/setupTypes.ts'
+import type { AutomationTrialResult } from '#lib/automations/trial.ts'
 import type { AutomationCommandStep } from '#shared/models/Automation/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import type { AutomationDraftSummary } from '../../../service/handler/automations/drafts.ts'
@@ -10,6 +11,7 @@ import { fileHref } from '../explorer/explorer.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { inPlace } from '../shell/inPlace.ts'
 import { AutomationBuilder, automationRequest } from './automationBuilder.tsx'
+import { AutomationTrialPanel } from './AutomationTrialPanel.tsx'
 import { NewAutomationFlow } from './NewAutomationFlow.tsx'
 import { automationDetailHref, automationsHref, newAutomationHref } from './routes.ts'
 import {
@@ -615,8 +617,13 @@ function ProposalCard({
   draft,
   accept,
   busy,
+  trying,
   error,
+  trialResult,
+  trialError,
   onAccept,
+  onTry,
+  onClearTrial,
   onDiscard,
   onCustomize,
 }: {
@@ -624,8 +631,13 @@ function ProposalCard({
   draft: DraftWire
   accept: string
   busy: boolean
+  trying?: boolean
   error: string | null
+  trialResult?: AutomationTrialResult | null
+  trialError?: string | null
   onAccept: () => void
+  onTry?: () => void
+  onClearTrial?: () => void
   onDiscard?: () => void
   onCustomize?: () => void
 }) {
@@ -700,10 +712,20 @@ function ProposalCard({
               {error}
             </div>
           )}
+          {(trialResult || trialError) && (
+            <div style={{ marginTop: 12 }}>
+              <AutomationTrialPanel result={trialResult ?? null} error={trialError ?? null} onDismiss={onClearTrial} />
+            </div>
+          )}
           <div className="sky-auto-actions">
             <Button variant="primary" onClick={onAccept} disabled={busy}>
-              {busy ? 'Writing…' : accept}
+              {busy && !trying ? 'Writing…' : accept}
             </Button>
+            {onTry && (
+              <Button onClick={onTry} disabled={busy} loading={trying}>
+                {trying ? 'Trying…' : 'Try it'}
+              </Button>
+            )}
             {onCustomize && (
               <Button onClick={onCustomize} disabled={busy}>
                 Customize
@@ -750,7 +772,7 @@ function ChangeIt({
     },
   })
   resetRef.current = flow.reset
-  const { data, revision, loading, thinking, saving, busy, error, approveError } = flow
+  const { data, revision, loading, thinking, trying, busy, error, approveError, trialResult, trialError } = flow
 
   useEffect(() => {
     if (wasLoadingRef.current && !loading && data.setup) {
@@ -843,8 +865,13 @@ function ChangeIt({
               draft={proposal}
               accept="Apply"
               busy={busy}
+              trying={trying}
               error={approveError ?? error}
+              trialResult={trialResult}
+              trialError={trialError}
               onAccept={() => void flow.approve()}
+              onTry={() => void flow.runTrial()}
+              onClearTrial={flow.clearTrial}
               onDiscard={() => void flow.discard()}
               onCustomize={
                 mode === 'describe'
@@ -884,11 +911,16 @@ export function AutomationDetail({ name, back }: { name: string; back: { label: 
   const existingEditDraft = drafts.find((candidate) => candidate.revise === name) ?? null
   const [allRuns, setAllRuns] = useState(false)
   const [running, setRunning] = useState(false)
+  const [trying, setTrying] = useState(false)
+  const [trialResult, setTrialResult] = useState<AutomationTrialResult | null>(null)
+  const [trialError, setTrialError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const briefHtml = useMemo(() => (row?.brief ? renderMarkdown(row.brief) : null), [row?.brief])
 
   useEffect(() => {
     document.title = `sky · ${titleOf(name)}`
+    setTrialResult(null)
+    setTrialError(null)
   }, [name])
 
   // The outcome note stands long enough to read, then steps aside.
@@ -910,6 +942,18 @@ export function AutomationDetail({ name, back }: { name: string; back: { label: 
         refresh()
       })
       .finally(() => setRunning(false))
+  }
+
+  const runTrial = () => {
+    setTrying(true)
+    setTrialError(null)
+    void automationRequest<AutomationTrialResult>(`automation/${encodeURIComponent(name)}/trial`, {})
+      .then((result) => setTrialResult(result))
+      .catch((err: unknown) => {
+        setTrialResult(null)
+        setTrialError(err instanceof Error ? err.message : 'Could not run a safe trial for this automation.')
+      })
+      .finally(() => setTrying(false))
   }
 
   const runs = row?.runs ?? []
@@ -942,7 +986,10 @@ export function AutomationDetail({ name, back }: { name: string; back: { label: 
             >
               Edit automation
             </Button>
-            <Button size="sm" onClick={runNow} disabled={running}>
+            <Button size="sm" onClick={runTrial} disabled={trying || running} loading={trying}>
+              {trying ? 'Trying…' : 'Try it'}
+            </Button>
+            <Button size="sm" onClick={runNow} disabled={running || trying}>
               {running ? 'Running…' : 'Run now'}
             </Button>
             <StatusSwitch row={row} refresh={refresh} />
@@ -964,6 +1011,16 @@ export function AutomationDetail({ name, back }: { name: string; back: { label: 
                 <div className="sky-auto-run-note" role="status">
                   {note}
                 </div>
+              )}
+              {(trialResult || trialError) && (
+                <AutomationTrialPanel
+                  result={trialResult}
+                  error={trialError}
+                  onDismiss={() => {
+                    setTrialResult(null)
+                    setTrialError(null)
+                  }}
+                />
               )}
               <section className="sky-block">
                 <div className="sky-block-head">

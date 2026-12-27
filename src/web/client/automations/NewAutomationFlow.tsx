@@ -12,6 +12,7 @@ import { inPlace } from '../shell/inPlace.ts'
 import { useKeyboardFrame } from '../shell/useKeyboardFrame.ts'
 import { AutomationBuilder } from './automationBuilder.tsx'
 import { AutomationDraftRail } from './AutomationDraftRail.tsx'
+import { AutomationTrialPanel } from './AutomationTrialPanel.tsx'
 import { automationDetailHref, automationsHref, newAutomationHref } from './routes.ts'
 import { combinedReply, useAutomationDraft } from './useAutomationDraft.ts'
 import '../agents/NewAgent.css'
@@ -118,7 +119,21 @@ export function NewAutomationFlow({
     onApproved: (name) => navigate(automationDetailHref(name)),
     onDiscarded: () => navigate(automationsHref()),
   })
-  const { data, revision, loading, thinking, saving, busy, content, error, approveError, saveWarning } = flow
+  const {
+    data,
+    revision,
+    loading,
+    thinking,
+    trying,
+    saving,
+    busy,
+    content,
+    error,
+    approveError,
+    trialResult,
+    trialError,
+    saveWarning,
+  } = flow
   const dictation = useEntryDictation({ endpoint: '/automations/_api/dictation' }, !thinking && !saving)
   useKeyboardFrame()
 
@@ -394,9 +409,18 @@ export function NewAutomationFlow({
                     </div>
                   )}
 
+                  {(trialResult || trialError) && (
+                    <div style={{ marginTop: 14 }}>
+                      <AutomationTrialPanel result={trialResult} error={trialError} onDismiss={flow.clearTrial} />
+                    </div>
+                  )}
+
                   <div className="sky-auto-actions sky-auto-wizard-actions">
                     <Button onClick={flow.openManual} disabled={busy}>
                       Back
+                    </Button>
+                    <Button onClick={() => void flow.runTrial()} disabled={busy} loading={trying}>
+                      {trying ? 'Trying…' : 'Try it'}
                     </Button>
                     <Button variant="primary" onClick={() => void flow.approve()} disabled={busy} loading={saving}>
                       {saving ? 'Writing…' : data.revise ? 'Apply' : 'Turn it on'}
@@ -580,12 +604,17 @@ export function NewAutomationFlow({
               revision={revision}
               compact={compact}
               busy={busy}
+              trying={trying}
               saving={saving}
               error={approveError}
+              trialResult={trialResult}
+              trialError={trialError}
               scheduleLabel={scheduleLabel}
               titleOf={titleOf}
               onClose={() => (compact ? setDrawerOpen(false) : setRailFolded(true))}
               onCustomize={flow.openManual}
+              onTry={() => void flow.runTrial()}
+              onClearTrial={flow.clearTrial}
               onApprove={() => void flow.approve()}
               onRestore={(proposal) => void flow.restoreProposal(proposal)}
               onSourcesChange={flow.updateSources}
