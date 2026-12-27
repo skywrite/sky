@@ -1,0 +1,62 @@
+/* A photo's versions in the viewer's Details: one row each, newest first. */
+
+.sky-ph-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sky-ph-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* The whole picture, not a square cut from it: how a version is framed is what tells versions apart. */
+.sky-ph-thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 8px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-side);
+  overflow: hidden;
+  transition: border-color 120ms ease;
+}
+
+.sky-ph-thumb:hover,
+.sky-ph-thumb:focus-visible {
+  border-color: var(--sky-accent);
+}
+
+.sky-ph-thumb img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.sky-ph-what {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sky-ph-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sky-text);
+}
+
+.sky-ph-made {
+  font-size: 12.5px;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+}

@@ -21,6 +21,9 @@ import {
   attachmentDescribeHref,
   attachmentDisplayHref,
   attachmentEditHref,
+  attachmentHistoryHref,
+  attachmentHistoryRevealHref,
+  attachmentRestoreHref,
   attachmentFaceAnalyzeHref,
   attachmentFileHref,
   attachmentLocationHref,
@@ -36,6 +39,7 @@ import {
   suggestPersonFilename,
 } from './mediaTypes.ts'
 import { PhotoEditor } from './PhotoEditor.tsx'
+import { PhotoHistory, type PhotoVersion } from './PhotoHistory.tsx'
 import { useMediaRevisions } from './useMediaRevisions.ts'
 
 interface MediaMetaPayload {
@@ -114,7 +118,7 @@ interface FaceStatusPayload {
  * Full-screen / modal in-page media viewer for document photos and videos.
  * - Updates browser tab title to `sky · <filename> · <document title>` while open.
  * - Provides Show in Finder / Explorer / Files (OS-specific, local host only) and Open original.
- * - Crops and rotates photos in place (`PhotoEditor`), with Undo while the saved edit is remembered.
+ * - Crops and rotates photos in place (`PhotoEditor`) and lists every version to put back (`PhotoHistory`).
  * - Supports captions (with Suggest caption), `rel` person tagging on photos & videos,
  *   and host-local ONNX face recognition with numbered face overlays.
  */
@@ -183,8 +187,10 @@ export function MediaViewer({
   const [editing, setEditing] = useState(false)
   const [savingEdit, setSavingEdit] = useState(false)
   const [editProblem, setEditProblem] = useState('')
-  const [undoEdit, setUndoEdit] = useState<{ file: string; token: string; notice: string } | null>(null)
-  const [undoingEdit, setUndoingEdit] = useState(false)
+  const [undoEdit, setUndoEdit] = useState<{ file: string; version: string; notice: string } | null>(null)
+  // The photo's versions, newest first; none until Sky has edited it. `restoring` is the one being put back.
+  const [versions, setVersions] = useState<PhotoVersion[]>([])
+  const [restoring, setRestoring] = useState<string | null>(null)
   // An edited photo keeps its name; its revision makes the addresses below new so the picture reloads.
   useMediaRevisions()
 
@@ -286,6 +292,8 @@ export function MediaViewer({
     setEditing(false)
     setEditProblem('')
     setUndoEdit(null)
+    setVersions([])
+    setRestoring(null)
     setRenaming(false)
     setRenameDraft(item?.file ? baseNameOf(item.file) : '')
     setSuggestedCaption(null)
@@ -383,6 +391,24 @@ export function MediaViewer({
       alive = false
     }
   }, [activeDocPath, item?.file, isPhoto, isVideo, meta?.exifLocation?.latitude, meta?.exifLocation?.longitude])
+
+  const loadVersions = useCallback(async (targetDoc: string, targetFile: string) => {
+    try {
+      const res = await fetch(attachmentHistoryHref(targetDoc, targetFile))
+      const data = res.ok ? ((await res.json()) as { versions?: PhotoVersion[] }) : null
+      if (activeTargetRef.current.docPath === targetDoc && activeTargetRef.current.file === targetFile) {
+        setVersions(data?.versions ?? [])
+      }
+    } catch {
+      // The list is an extra: the photo still shows without it.
+    }
+  }, [])
+
+  useEffect(() => {
+    const fileName = item?.file
+    if (!fileName || !isPhoto || isMessageMedia) return
+    void loadVersions(activeDocPath, fileName)
+  }, [activeDocPath, item?.file, isPhoto, isMessageMedia, loadVersions])
 
   const performRename = useCallback(
     async (
@@ -1097,7 +1123,7 @@ export function MediaViewer({
       const data = (await res.json().catch(() => ({}))) as {
         width?: number
         height?: number
-        undo?: string
+        previous?: string
         message?: string
       }
       if (!res.ok) {
@@ -1106,14 +1132,15 @@ export function MediaViewer({
       }
       bumpMediaRevision(targetDoc, targetFile)
       if (!isStillHere()) return
-      const saved = 'Saved. The earlier version is in the Trash.'
+      const saved = 'Saved.'
       setEditing(false)
       setProblem('')
       setUndoRename(null)
-      setUndoEdit(data.undo ? { file: targetFile, token: data.undo, notice: saved } : null)
+      setUndoEdit(data.previous ? { file: targetFile, version: data.previous, notice: saved } : null)
       setNotice(saved)
       setDetailsOpen(true)
       afterPictureChanged(targetFile, data)
+      void loadVersions(targetDoc, targetFile)
     } catch {
       if (isStillHere()) setEditProblem('Could not reach Sky to save your changes. The photo is unchanged.')
     } finally {
@@ -1121,38 +1148,66 @@ export function MediaViewer({
     }
   }
 
-  const undoSavedEdit = async () => {
-    if (!undoEdit) return
+  /** Put a version back in the photo's place: from the History list, or as the Undo of what was just done. */
+  const restoreVersion = async (version: string, undoing: boolean) => {
+    if (!item) return
     const targetDoc = activeDocPath
-    const targetFile = undoEdit.file
+    const targetFile = item.file
     const isStillHere = () =>
       activeTargetRef.current.docPath === targetDoc && activeTargetRef.current.file === targetFile
-    setUndoingEdit(true)
+    setRestoring(version)
     setProblem('')
     try {
-      const res = await fetch('/docs/_api/media/edit-undo', {
+      const res = await fetch(attachmentRestoreHref(targetDoc, targetFile), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ undo: undoEdit.token }),
+        body: JSON.stringify({ version }),
       })
-      const data = (await res.json().catch(() => ({}))) as { width?: number; height?: number; message?: string }
+      const data = (await res.json().catch(() => ({}))) as {
+        width?: number
+        height?: number
+        previous?: string
+        message?: string
+      }
       if (!res.ok) {
         if (isStillHere()) {
           setUndoEdit(null)
           setNotice('')
-          setProblem(data.message ?? 'That edit could not be undone. The earlier version is still in the Trash.')
+          setProblem(data.message ?? 'That version could not be put back. The photo is unchanged.')
         }
         return
       }
       bumpMediaRevision(targetDoc, targetFile)
       if (!isStillHere()) return
-      setUndoEdit(null)
-      setNotice('The earlier version is back.')
+      const done = undoing ? 'Undone.' : 'Restored.'
+      setUndoRename(null)
+      // A restore can be undone by going back to what the photo was; an undo is already that.
+      setUndoEdit(
+        !undoing && data.previous && data.previous !== version
+          ? { file: targetFile, version: data.previous, notice: done }
+          : null,
+      )
+      setNotice(done)
       afterPictureChanged(targetFile, data)
+      void loadVersions(targetDoc, targetFile)
     } catch {
-      if (isStillHere()) setProblem('Could not reach Sky to undo that edit.')
+      if (isStillHere()) setProblem('Could not reach Sky to put that version back.')
     } finally {
-      setUndoingEdit(false)
+      setRestoring(null)
+    }
+  }
+
+  const revealHistory = async () => {
+    if (!item) return
+    setProblem('')
+    try {
+      const res = await fetch(attachmentHistoryRevealHref(activeDocPath, item.file), { method: 'POST' })
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { message?: string }
+        setProblem(data.message ?? 'Could not show the earlier versions.')
+      }
+    } catch {
+      setProblem('Could not reach Sky to show the earlier versions.')
     }
   }
 
@@ -1428,8 +1483,8 @@ export function MediaViewer({
                       <Button
                         size="compact-xs"
                         variant="primary-quiet"
-                        loading={undoingEdit}
-                        onClick={() => void undoSavedEdit()}
+                        loading={restoring === undoEdit.version}
+                        onClick={() => void restoreVersion(undoEdit.version, true)}
                       >
                         Undo
                       </Button>
@@ -1610,6 +1665,18 @@ export function MediaViewer({
                     </Button>
                   </div>
                 </section>
+
+                {versions.length > 0 && !isMessageMedia ? (
+                  <PhotoHistory
+                    docPath={activeDocPath}
+                    file={item.file}
+                    versions={versions}
+                    restoring={restoring}
+                    revealLabel={revealLabel}
+                    onRestore={(version) => void restoreVersion(version.id, false)}
+                    onReveal={meta?.canReveal ? () => void revealHistory() : undefined}
+                  />
+                ) : null}
 
                 {!isMessageMedia ? (
                   <>

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -20,6 +21,16 @@ const sizeOf = async (file: string): Promise<string> => {
   return `${meta.width}x${meta.height}`
 }
 
+interface Version {
+  id: string
+  label: string
+  made: string
+  current: boolean
+}
+
+/** What the viewer's History list would read: each label newest first, with a star on the current one. */
+const shown = (versions: Version[]): string => versions.map((v) => `${v.label}${v.current ? '*' : ''}`).join(', ')
+
 const NOTE = `---
 title: Park Day
 attachments:
@@ -35,11 +46,14 @@ attachments:
 ![Kite](kite.jpg)
 `
 
-test('a photo edit takes the photo’s place, keeps the earlier version in the Trash, and can be undone', async () => {
+test('a photo edit takes the photo’s place, keeps every version in its history, and any version can be put back', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'sky-photo-edit-routes-'))
   try {
     const notesDir = path.join(root, 'notes')
+    const userDataDir = path.join(root, 'data')
     const trashDir = path.join(root, 'trash')
+    // A photo beside a note in the notebook keeps its history under `in-notebook/`.
+    const historyDir = path.join(userDataDir, 'state/photo-history/in-notebook/notes/kite.jpg')
     await mkdir(notesDir, { recursive: true })
     const notePath = path.join(notesDir, 'park.md')
     const kitePath = path.join(notesDir, 'kite.jpg')
@@ -56,7 +70,9 @@ test('a photo edit takes the photo’s place, keeps the earlier version in the T
       modelId: 'buffalo_l',
       detectAndEmbed: async () => [{ box: faceBox, score: 0.98, landmarks: [], embedding: [1, 0, 0, 0] }],
     }
+    const revealed: string[] = []
     const app = createTestHttpApp([notesDir], {
+      userDataDir,
       trashDir,
       media: {
         skyLocalDir: path.join(root, '.sky-local'),
@@ -68,6 +84,10 @@ test('a photo edit takes the photo’s place, keeps the earlier version in the T
           firstNamesInFilenames: false,
         }),
         faceEngine: () => fakeEngine,
+        reveal: async (target) => {
+          revealed.push(target)
+          return { ok: true, label: 'Show in Finder' }
+        },
       },
     })
     const post = (route: string, body: unknown, headers: Record<string, string> = {}) =>
@@ -76,15 +96,18 @@ test('a photo edit takes the photo’s place, keeps the earlier version in the T
         headers: { 'content-type': 'application/json', ...headers },
         body: JSON.stringify(body),
       })
+    const get = (route: string) => app.request(`http://localhost/docs/_api/media/${route}`)
     const kite = 'notes/kite.jpg?document=notes/park.md'
     const metaOf = async (file: string) =>
-      (await (await app.request(`http://localhost/docs/_api/media/meta/${file}`)).json()) as {
+      (await (await get(`meta/${file}`)).json()) as {
         width?: number
         height?: number
         canEdit: boolean
         editBlocked?: string
         exifDatePrefix?: string
       }
+    const versionsOf = async (file = kite) =>
+      ((await (await get(`history/${file}`)).json()) as { versions: Version[] }).versions
     const checkFaces = async () =>
       (
         (await (await post(`faces/analyze/${kite}`, { recordAutoTags: false })).json()) as {
@@ -95,6 +118,7 @@ test('a photo edit takes the photo’s place, keeps the earlier version in the T
     // What the viewer learns before offering Edit.
     const kiteMeta = await metaOf(kite)
     const heicMeta = await metaOf('notes/beach.heic?document=notes/park.md')
+    const historyBeforeAnyEdit = await versionsOf()
 
     // Jane is confirmed on the photo before it is edited.
     const faceBefore = await checkFaces()
@@ -114,112 +138,158 @@ test('a photo edit takes the photo’s place, keeps the earlier version in the T
     }
     const refusedStatuses = Object.fromEntries(Object.entries(refused).map(([name, res]) => [name, res.status]))
     const heicMessage = ((await refused.heic.json()) as { message: string }).message
-    const untouchedAfterRefusals = (await readFile(kitePath)).equals(original)
+
+    assert({
+      given: 'a JPEG with a confirmed face, a HEIC photo, a symlinked photo, and requests that carry no real change',
+      should: 'offer editing only where Sky can save the result, refuse the rest, and start no history for them',
+      actual: {
+        kite: [kiteMeta.canEdit, kiteMeta.editBlocked, `${kiteMeta.width}x${kiteMeta.height}`],
+        heic: [heicMeta.canEdit, heicMeta.editBlocked?.includes('HEIC'), heicMessage.includes('HEIC')],
+        historyBeforeAnyEdit,
+        refusedStatuses,
+        untouchedAfterRefusals: (await readFile(kitePath)).equals(original),
+        historyStarted: existsSync(path.join(userDataDir, 'state/photo-history')),
+      },
+      expected: {
+        kite: [true, undefined, '120x90'],
+        heic: [false, true, true],
+        historyBeforeAnyEdit: [],
+        refusedStatuses: { nothingToSave: 400, unreadable: 400, heic: 400, symlink: 409, otherSite: 403 },
+        untouchedAfterRefusals: true,
+        historyStarted: false,
+      },
+    })
 
     // One clockwise turn.
     const edit = { turns: 1 as const }
     faceBox = rectAfterEdit(faceBox, edit)!
     const editRes = await post(`edit/${kite}`, edit)
-    const edited = (await editRes.json()) as { ok: boolean; width: number; height: number; undo: string }
+    const edited = (await editRes.json()) as { ok: boolean; width: number; height: number; previous: string }
     const editedBytes = await readFile(kitePath)
-    const trashAfterEdit = await readdir(trashDir)
+    const afterEdit = await versionsOf()
+    const rotatedId = afterEdit[0]!.id
     const faceAfterEdit = await checkFaces()
     const lateConfirm = await post('faces/confirm', { regionId: faceBefore.regionId, personName: 'Jane Doe' })
-
-    assert({
-      given: 'a JPEG with a confirmed face, a HEIC photo, a symlinked photo, and requests that carry no real change',
-      should: 'offer editing only where Sky can save the result, and refuse the rest without touching the photo',
-      actual: {
-        kite: [kiteMeta.canEdit, kiteMeta.editBlocked, `${kiteMeta.width}x${kiteMeta.height}`],
-        heic: [heicMeta.canEdit, heicMeta.editBlocked?.includes('HEIC'), heicMessage.includes('HEIC')],
-        refusedStatuses,
-        untouchedAfterRefusals,
-      },
-      expected: {
-        kite: [true, undefined, '120x90'],
-        heic: [false, true, true],
-        refusedStatuses: { nothingToSave: 400, unreadable: 400, heic: 400, symlink: 409, otherSite: 403 },
-        untouchedAfterRefusals: true,
-      },
-    })
+    const thumb = await get(`history-file/${kite}&version=${encodeURIComponent(edited.previous)}&w=160`)
+    const whole = await get(`history-file/${kite}&version=${encodeURIComponent(edited.previous)}`)
+    const noSuchVersion = await get(`history-file/${kite}&version=2020-01-01_000000_Cropped.jpg`)
+    const notAVersion = await get(`history-file/${kite}&version=${encodeURIComponent('../kite.jpg')}`)
+    const reveal = await post(`history-reveal/${kite}`, {})
 
     assert({
       given: 'one clockwise turn saved from the viewer',
       should:
-        'put the turned picture under the same name, keep the capture time, leave the note alone, move the earlier version to the Trash, and keep the confirmed face without asking again',
+        'put the turned picture under the same name, keep its capture time, leave the note alone, keep both pictures as versions in state, send nothing to the Trash, and keep the confirmed face',
       actual: {
-        response: [editRes.status, edited.ok, `${edited.width}x${edited.height}`, typeof edited.undo],
+        response: [editRes.status, edited.ok, `${edited.width}x${edited.height}`],
         onDisk: await sizeOf(kitePath),
         captureTime: (await metaOf(kite)).exifDatePrefix,
         noteUnchanged: (await readFile(notePath, 'utf8')) === NOTE,
-        trash: trashAfterEdit,
-        earlierVersionIntact: (await readFile(path.join(trashDir, 'kite.jpg'))).equals(original),
+        history: shown(afterEdit),
+        undoNamesTheOriginal: edited.previous === afterEdit[1]!.id,
+        versionNames: afterEdit.map((v) => /^\d{4}-\d{2}-\d{2}_\d{6}_(Rotated|Original)\.jpg$/.test(v.id)),
+        originalKept: (await readFile(path.join(historyDir, edited.previous))).equals(original),
+        editedKept: (await readFile(path.join(historyDir, rotatedId))).equals(editedBytes),
+        nothingInTheTrash: existsSync(trashDir),
         noStagingFileLeft: (await readdir(notesDir)).filter((name) => name.startsWith('.sky-edit-')),
         face: [faceAfterEdit.decision.kind, faceAfterEdit.pendingAutoTag],
         answerToTheOldFaceCheck: lateConfirm.status,
+        versionPictures: [
+          [thumb.status, thumb.headers.get('content-type')],
+          [whole.status, Buffer.from(await whole.arrayBuffer()).equals(original)],
+          noSuchVersion.status,
+          notAVersion.status,
+        ],
+        reveal: [reveal.status, revealed.map((target) => path.relative(historyDir, target) === rotatedId)],
       },
       expected: {
-        response: [200, true, '90x120', 'string'],
+        response: [200, true, '90x120'],
         onDisk: '90x120',
         captureTime: '2026-06-14_16-45',
         noteUnchanged: true,
-        trash: ['kite.jpg'],
-        earlierVersionIntact: true,
+        history: 'Rotated*, Original',
+        undoNamesTheOriginal: true,
+        versionNames: [true, true],
+        originalKept: true,
+        editedKept: true,
+        nothingInTheTrash: false,
         noStagingFileLeft: [],
         face: ['auto', false],
         answerToTheOldFaceCheck: 409,
+        versionPictures: [[200, 'image/jpeg'], [200, true], 404, 404],
+        reveal: [200, [true]],
       },
     })
 
-    // Undo: the earlier version comes back and the edited one takes its turn in the Trash.
+    // Undo is putting the previous version back. The edited picture stays in the history.
     faceBox = { x: 0.25, y: 0.2, w: 0.25, h: 0.3 }
-    const undoRes = await post('edit-undo', { undo: edited.undo })
-    const undone = (await undoRes.json()) as { ok: boolean; width: number; height: number }
-    const trashAfterUndo = await readdir(trashDir)
-    const editedInTrash = await readFile(path.join(trashDir, trashAfterUndo[0]!))
+    const undoRes = await post(`history-restore/${kite}`, { version: edited.previous })
+    const undone = (await undoRes.json()) as { ok: boolean; width: number; height: number; previous: string }
     const faceAfterUndo = await checkFaces()
-    const undoTwice = await post('edit-undo', { undo: edited.undo })
+    const unknown = await post(`history-restore/${kite}`, { version: '2020-01-01_000000_Cropped.jpg' })
 
     assert({
-      given: 'Undo on the saved edit, then the same Undo again',
+      given: 'the original put back right after the edit, then a version that does not exist',
       should:
-        'bring the earlier version back byte for byte, keep the edited one in the Trash, restore the confirmed face, and explain the second attempt',
+        'restore the original byte for byte, add no version, say which version to go back to, restore the confirmed face exactly, and refuse the unknown one',
       actual: {
-        response: [undoRes.status, undone.ok, `${undone.width}x${undone.height}`],
+        response: [undoRes.status, undone.ok, `${undone.width}x${undone.height}`, undone.previous === rotatedId],
         backToOriginal: (await readFile(kitePath)).equals(original),
-        trash: [trashAfterUndo.length, editedInTrash.equals(editedBytes)],
+        history: shown(await versionsOf()),
         face: [faceAfterUndo.decision.kind, faceAfterUndo.pendingAutoTag],
-        undoTwice: [undoTwice.status, ((await undoTwice.json()) as { message: string }).message],
+        unknown: [unknown.status, ((await unknown.json()) as { message: string }).message],
       },
       expected: {
-        response: [200, true, '120x90'],
+        response: [200, true, '120x90', true],
         backToOriginal: true,
-        trash: [1, true],
+        history: 'Rotated, Original*',
         face: ['auto', false],
-        undoTwice: [410, 'Sky no longer remembers that edit. The earlier version is still in the Trash.'],
+        unknown: [404, 'That version is no longer in this photo’s history.'],
       },
     })
 
-    // A crop, then the photo changes again before Undo is pressed.
+    // A crop, then another program changes the photo, then the original is put back.
     const cropRes = await post(`edit/${kite}`, { turns: 0, crop: { x: 0.25, y: 0, w: 0.5, h: 1 } })
-    const cropped = (await cropRes.json()) as { width: number; height: number; undo: string }
+    const cropped = (await cropRes.json()) as { width: number; height: number }
     const croppedSize = await sizeOf(kitePath)
-    const replacedSince = await samplePhoto(10, 200, 10)
-    await writeFile(kitePath, replacedSince)
-    const staleUndo = await post('edit-undo', { undo: cropped.undo })
+    const elsewhere = await samplePhoto(10, 200, 10)
+    await writeFile(kitePath, elsewhere)
+    const whileChanged = shown(await versionsOf())
+    const rescueRes = await post(`history-restore/${kite}`, { version: edited.previous })
+    const rescue = (await rescueRes.json()) as { previous: string }
+    const afterRescue = {
+      history: shown(await versionsOf()),
+      outsidePictureKept: (await readFile(path.join(historyDir, rescue.previous))).equals(elsewhere),
+      photoIsOriginalAgain: (await readFile(kitePath)).equals(original),
+    }
+
+    // Renaming the photo takes its history along.
+    const renameRes = await post(`rename/${kite}`, { newName: 'red-kite.jpg' })
+    const renamedHistory = path.join(userDataDir, 'state/photo-history/in-notebook/notes/red-kite.jpg')
 
     assert({
-      given: 'a crop to the middle half, then Undo after the photo was changed again',
-      should: 'save the crop at its own size, and refuse the Undo without touching what is there now',
+      given: 'a crop, a change made outside Sky, the original put back, and then a rename',
+      should:
+        'save the crop as a version, keep the outside picture before replacing it, and move the whole history to the new name',
       actual: {
         cropped: [cropRes.status, `${cropped.width}x${cropped.height}`, croppedSize],
-        staleUndo: [staleUndo.status, ((await staleUndo.json()) as { message: string }).message],
-        photoLeftAlone: (await readFile(kitePath)).equals(replacedSince),
+        whileChanged,
+        afterRescue,
+        rename: renameRes.status,
+        historyUnderTheNewName: shown(await versionsOf('notes/red-kite.jpg?document=notes/park.md')),
+        folders: [existsSync(historyDir), (await readdir(renamedHistory)).length],
       },
       expected: {
         cropped: [200, '60x90', '60x90'],
-        staleUndo: [409, 'This photo has changed since that edit. The earlier version is still in the Trash.'],
-        photoLeftAlone: true,
+        whileChanged: 'Cropped, Rotated, Original',
+        afterRescue: {
+          history: 'Edited elsewhere, Cropped, Rotated, Original*',
+          outsidePictureKept: true,
+          photoIsOriginalAgain: true,
+        },
+        rename: 200,
+        historyUnderTheNewName: 'Edited elsewhere, Cropped, Rotated, Original*',
+        folders: [false, 4],
       },
     })
   } finally {
@@ -227,7 +297,52 @@ test('a photo edit takes the photo’s place, keeps the earlier version in the T
   }
 })
 
-test('a photo pulled in from a message cannot be edited', async () => {
+test('a photo in a day’s files keeps its history under the same path in state', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sky-photo-edit-day-'))
+  try {
+    const momentRel = 'time/2026/W24/06-14/actions/moments/Kite-Afternoon.md'
+    const userDataDir = path.join(root, '.user-data')
+    const photosDir = path.join(userDataDir, 'attachments/2026/06/14/moments/Kite-Afternoon')
+    await mkdir(path.dirname(path.join(root, momentRel)), { recursive: true })
+    await mkdir(photosDir, { recursive: true })
+    await writeFile(
+      path.join(root, momentRel),
+      '---\nsummary: Kite Afternoon\nattachments:\n  - file: moments/Kite-Afternoon/Launch.jpg\n---\n',
+    )
+    await writeFile(path.join(photosDir, 'Launch.jpg'), await samplePhoto(180, 70, 60))
+
+    const app = createTestHttpApp([path.join(root, 'time')], {
+      userDataDir,
+      media: { skyLocalDir: path.join(root, '.sky-local'), cacheDir: path.join(root, 'cache') },
+    })
+    const address = `time/2026/W24/06-14/actions/moments/moments/Kite-Afternoon/Launch.jpg?document=${encodeURIComponent(momentRel)}`
+    const res = await app.request(`http://localhost/docs/_api/media/edit/${address}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ turns: 1 }),
+    })
+    const historyDir = path.join(
+      userDataDir,
+      'state/photo-history/attachments/2026/06/14/moments/Kite-Afternoon/Launch.jpg',
+    )
+
+    assert({
+      given: 'a photo in a Moment’s folder, turned once',
+      should:
+        'keep its two versions in state, under the path the photo has in the data folder, and add nothing beside the photo',
+      actual: {
+        status: res.status,
+        versions: (await readdir(historyDir)).map((name) => name.replace(/^\d{4}-\d{2}-\d{2}_\d{6}_/, '')).toSorted(),
+        besideThePhoto: await readdir(photosDir),
+      },
+      expected: { status: 200, versions: ['Original.jpg', 'Rotated.jpg'], besideThePhoto: ['Launch.jpg'] },
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a photo pulled in from a message cannot be edited or restored', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'sky-photo-edit-message-'))
   try {
     const msgRel = 'time/2026/W24/06-14/actions/messages/12-01_slack_Alex-to-eng_Workspace-Updates.md'
@@ -244,32 +359,38 @@ test('a photo pulled in from a message cannot be edited', async () => {
 
     const app = createTestHttpApp([path.join(root, 'time')], {
       userDataDir,
-      trashDir: path.join(root, 'trash'),
       media: { skyLocalDir: path.join(root, '.sky-local'), cacheDir: path.join(root, 'cache') },
     })
     const address = `time/2026/W24/06-14/actions/messages/workspace-updates/screenshot.jpg?document=${encodeURIComponent(msgRel)}`
+    const post = (route: string, body: unknown) =>
+      app.request(`http://localhost/docs/_api/media/${route}/${address}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
     const meta = (await (await app.request(`http://localhost/docs/_api/media/meta/${address}`)).json()) as {
       canEdit: boolean
       editBlocked?: string
     }
-    const res = await app.request(`http://localhost/docs/_api/media/edit/${address}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ turns: 1 }),
-    })
+    const edit = await post('edit', { turns: 1 })
+    const restore = await post('history-restore', { version: '2026-06-14_101500_Original.jpg' })
 
     assert({
       given: 'a screenshot that arrived with a Slack message',
-      should: 'not offer editing, and refuse an edit while leaving the file as it arrived',
+      should: 'not offer editing, and refuse an edit or a restore while leaving the file as it arrived',
       actual: {
         meta: [meta.canEdit, meta.editBlocked],
-        edit: [res.status, ((await res.json()) as { message: string }).message],
+        edit: [edit.status, ((await edit.json()) as { message: string }).message],
+        restore: restore.status,
         untouched: (await readFile(path.join(filesDir, 'screenshot.jpg'))).equals(screenshot),
+        historyStarted: existsSync(path.join(userDataDir, 'state/photo-history')),
       },
       expected: {
         meta: [false, undefined],
         edit: [409, 'Photos pulled in from messages stay as they arrived, so this one can’t be edited here.'],
+        restore: 409,
         untouched: true,
+        historyStarted: false,
       },
     })
   } finally {

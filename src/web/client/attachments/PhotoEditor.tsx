@@ -60,8 +60,8 @@ const BIG_NUDGE = 0.05
  *     smaller before keeping it.
  *   - Keeping the result: the same door as a crop, `POST /docs/_api/media/edit/*`. The result
  *     takes the photo's place, the capture date and place are copied from the photo it replaces
- *     (a generated file has none), faces are checked again, and the version before it is kept:
- *     see the history note in `service/handler/attachments/photoEdit.ts`.
+ *     (a generated file has none), faces are checked again, and the result joins the photo's
+ *     versions like any other edit (`#lib/photos/history.ts`), with what was asked kept beside it.
  *   - A generated change is never saved before the person has seen it.
  */
 export function PhotoEditor({

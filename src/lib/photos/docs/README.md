@@ -97,11 +97,25 @@ Sky distinguishes media by how it entered a document (`origin: 'attached' | 'inl
 The edited picture takes the photo's place under the same name, so `attachments:`, the caption, `rel:` and every
 Markdown link keep working without a rewrite.
 
-- **Nothing is destroyed.**
-  The version an edit replaces moves to the Trash, and **Undo** swaps the two back while the service still remembers
-  the edit (ten minutes, or until it restarts).
-  Keeping every version in a history beside the photo is planned; the note at the top of
-  `service/handler/attachments/photoEdit.ts` says where it plugs in.
+- **Every version is kept.**
+  The first edit records the photo as it was (`Original`), and each save adds the picture it made.
+  **History** in the viewer's Details lists them newest first, and **Restore** puts any of them back.
+  Restoring copies a version over the photo and adds nothing.
+  The photo is therefore always one of its versions, and **Undo** is "restore what it was before".
+- **Versions live in Sky's state, under the photo's own path.**
+  A photo at `<data>/attachments/2026/06/14/Kite.jpg` keeps its versions in
+  `<data>/state/photo-history/attachments/2026/06/14/Kite.jpg/`, each named `YYYY-MM-DD_HHMMSS_<What>.<ext>`.
+  The folder is the whole record: there is no index file and nothing in frontmatter.
+  A photo kept inside the notebook uses `photo-history/in-notebook/<its notebook path>/`.
+  State was chosen over a folder beside the photo so that a day's files stay the person's own.
+  The Day files page and the Add files picker both list that folder.
+- **History follows the photo.**
+  A rename moves the folder.
+  Deleting the photo, or the Moment that owns its folder, sends the history to the Trash with it, and Undo brings
+  both back.
+  A photo renamed or moved by hand leaves its history under the old path.
+- **A change made elsewhere is not lost.**
+  Before an edit or a restore replaces the picture, a picture Sky did not make is recorded as `Edited elsewhere`.
 - **One edit, one save.**
   Everything done in one visit to the editor travels as a single `PhotoEdit`: clockwise quarter turns, then the
   part to keep as fractions of the turned picture.
@@ -116,6 +130,8 @@ Markdown link keep working without a rewrite.
   Confirmed examples move to the new digest with their boxes turned and cropped the same way, so the same face is
   never counted as a second photo of that person.
   Ignored and rejected regions record only a coarse box key and stay with the earlier version.
+  Undoing the latest edit puts the moved examples back exactly.
+  Restoring any other version leaves face records alone, and the viewer checks the restored picture again.
 - **Addresses stay the same.**
   The browser would keep showing the old picture, so each edit bumps a per-photo revision
   (`web/client/attachments/mediaRevision.ts`) that the address builders add as `v=`.

@@ -3,7 +3,8 @@
  * - Thumbnails & video poster frames (`GET /docs/_api/media/thumb/*`)
  * - Dimensions, duration, and OS reveal capability (`GET /docs/_api/media/meta/*`)
  * - Local OS file manager reveal (`POST /docs/_api/media/reveal/*` — Show in Finder/Explorer/Files)
- * - Crop and rotate in place, with undo (`POST /docs/_api/media/edit/*`, `POST /docs/_api/media/edit-undo`)
+ * - Crop and rotate in place (`POST /docs/_api/media/edit/*`)
+ * - A photo's earlier versions: list, show, put back, reveal (`/docs/_api/media/history*`)
  * - Scene description & caption suggestion (`POST /docs/_api/media/describe/*`)
  * - Local ONNX face recognition (`GET/POST /docs/_api/media/faces/*`)
  */
@@ -23,6 +24,15 @@ import { downloadFaceModelPack, FACE_MODEL_PACKS, getFaceModelStatus } from '#li
 import { createOnnxFaceEngine, type FaceDetectionEngine, releaseOnnxSessions } from '#lib/photos/faces/onnxEngine.ts'
 import type { NormalizedFaceBox } from '#lib/photos/faces/scrfd.ts'
 import { type FaceMatchDecision, LocalFaceStore } from '#lib/photos/faces/store.ts'
+import {
+  listPhotoVersions,
+  movePhotoHistory,
+  photoHistoryDir,
+  type PhotoHomes,
+  PhotoVersionMissing,
+  photoVersionPath,
+  restorePhotoVersion,
+} from '#lib/photos/history.ts'
 import { type PhotoPlacesAdapter, resolvePhotoCityLocation, type ReverseGeocodeFn } from '#lib/photos/location.ts'
 import {
   applyPhotoDatePrefix,
@@ -61,9 +71,8 @@ import {
   resolveMarkdownPreviewRequest,
 } from '../markdown-preview/mod.ts'
 import type { MapsHost } from '../places/types.ts'
-import { defaultTrashDir } from './keep.ts'
 import { attachmentCandidates, attachmentDestination } from './mod.ts'
-import { createEditUndoBook, replacePhoto, undoPhotoEdit } from './photoEdit.ts'
+import { createFaceMoves, replacePhoto } from './photoEdit.ts'
 
 export interface MediaRoutesOptions {
   markdownBaseDir: string
@@ -81,8 +90,6 @@ export interface MediaRoutesOptions {
   skyLocalDir?: string
   /** Override disposable preview cache directory in tests. */
   cacheDir?: string
-  /** Where the version an edit replaces goes: the Mac's Trash by default; a test points this at its own folder. */
-  trashDir?: string
   /** Override live photos config reader in tests. */
   readPhotosConfig?: () => PhotosConfig
   /** Override OS file reveal executor in tests. */
@@ -370,8 +377,53 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
   const faceStore = new LocalFaceStore(options.markdownBaseDir, skyLocalDir)
   const readConfig = options.readPhotosConfig ?? (() => photosConfig(loadSkyConfig()))
   const platform = options.platform ?? process.platform
-  const trashDir = options.trashDir ?? defaultTrashDir(options.userDataDir)
-  const editUndos = createEditUndoBook()
+  const photoHomes: PhotoHomes = { userDataDir: options.userDataDir, notebookDir: options.markdownBaseDir }
+  const faceMoves = createFaceMoves()
+
+  /** A photo the viewer may change: one of the person's own, not pulled in from a message and not a symlink. */
+  const editablePhoto = async (
+    fileParam: string | undefined,
+    documentParam: string | undefined,
+  ): Promise<
+    | { ok: true; filePath: string; faceDoc: string; relFile: string; historyDir: string }
+    | { ok: false; status: 400 | 403 | 404 | 409; message: string }
+  > => {
+    if (!fileParam) return { ok: false, status: 400, message: 'Invalid file path.' }
+    const resolved = await resolveSafeMediaFile(fileParam, documentParam, options)
+    if (!resolved.ok) return resolved
+    const support = photoEditSupport(resolved.value.filePath)
+    if (!support.ok) return { ok: false, status: 400, message: support.reason }
+    const docPath = resolved.value.documentPath
+    const relFile = attachmentRelPath(resolved.value.relativeFilePath, docPath)
+    const origin = await attachmentOriginFor(docPath, relFile, options, resolved.value.relativeFilePath)
+    if (origin === 'message') {
+      return {
+        ok: false,
+        status: 409,
+        message: 'Photos pulled in from messages stay as they arrived, so this one can’t be edited here.',
+      }
+    }
+    const logicalStat = await lstat(resolved.value.logicalPath).catch(() => null)
+    if (logicalStat?.isSymbolicLink()) {
+      return { ok: false, status: 409, message: 'Symlinked attachments cannot be edited in place.' }
+    }
+    const historyDir = await photoHistoryDir(resolved.value.filePath, photoHomes)
+    if (!historyDir) {
+      return {
+        ok: false,
+        status: 409,
+        message: 'Sky has nowhere to keep this photo’s earlier versions, so it was left alone.',
+      }
+    }
+    return {
+      ok: true,
+      filePath: resolved.value.filePath,
+      // The face store knows a photo by the document and file name the face check used.
+      faceDoc: docPath ?? resolved.value.relativeFilePath,
+      relFile,
+      historyDir,
+    }
+  }
   const getEngine =
     options.faceEngine ?? ((modelId: FaceRecognitionModelId) => createOnnxFaceEngine(modelId, { skyLocalDir }))
 
@@ -809,6 +861,15 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
           console.warn('[photos] faceStore rename sync warning:', err instanceof Error ? err.message : String(err))
         })
       }
+      const [historyBefore, historyAfter] = await Promise.all([
+        photoHistoryDir(resolved.value.filePath, photoHomes),
+        photoHistoryDir(renamed.newAbsPath, photoHomes),
+      ])
+      if (historyBefore && historyAfter) {
+        await movePhotoHistory(historyBefore, historyAfter).catch((err) => {
+          console.warn('[photos] history rename warning:', err instanceof Error ? err.message : String(err))
+        })
+      }
 
       return c.json({
         ok: true,
@@ -823,97 +884,139 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     })
   })
 
-  // Crop or rotate a photo in place: the edited picture takes the photo's name, and the version it
-  // replaces goes to the Trash. Frontmatter and links are untouched because the name does not change.
+  // Crop or rotate a photo in place: the edited picture takes the photo's name, and both it and the
+  // picture it replaces are kept as versions. Frontmatter and links are untouched because the name
+  // does not change.
   app.post('/docs/_api/media/edit/*', localRequestsOnly(), async (c) => {
-    const fileParam = decodeRoutePath(c.req.url, '/docs/_api/media/edit/')
-    if (!fileParam) return c.json({ message: 'Invalid file path.' }, 400)
-    const resolved = await resolveSafeMediaFile(fileParam, c.req.query('document'), options)
-    if (!resolved.ok) return c.json({ message: resolved.message }, resolved.status)
-
     const edit = photoEditOf(await c.req.json().catch(() => null))
     if (!edit) return c.json({ message: 'That edit could not be read. The photo is unchanged.' }, 400)
     if (!changesPicture(edit)) {
       return c.json({ message: 'Turn or crop the photo first; there is nothing to save yet.' }, 400)
     }
-    const support = photoEditSupport(resolved.value.filePath)
-    if (!support.ok) return c.json({ message: support.reason }, 400)
-
-    const docPath = resolved.value.documentPath
-    const relFile = attachmentRelPath(resolved.value.relativeFilePath, docPath)
-    const origin = await attachmentOriginFor(docPath, relFile, options, resolved.value.relativeFilePath)
-    if (origin === 'message') {
-      return c.json(
-        { message: 'Photos pulled in from messages stay as they arrived, so this one can’t be edited here.' },
-        409,
-      )
-    }
-    const logicalStat = await lstat(resolved.value.logicalPath).catch(() => null)
-    if (logicalStat?.isSymbolicLink()) {
-      return c.json({ message: 'Symlinked attachments cannot be edited in place.' }, 409)
-    }
+    const photo = await editablePhoto(decodeRoutePath(c.req.url, '/docs/_api/media/edit/'), c.req.query('document'))
+    if (!photo.ok) return c.json({ message: photo.message }, photo.status)
 
     // The rename lock: a rename and an edit of the same folder never interleave.
-    const lockFile = path.join(path.dirname(resolved.value.filePath), '.sky-media-rename.lock')
+    const lockFile = path.join(path.dirname(photo.filePath), '.sky-media-rename.lock')
     return await withLock(lockFile, async () => {
-      let replaced: Awaited<ReturnType<typeof replacePhoto>>
+      let saved: Awaited<ReturnType<typeof replacePhoto>>
       try {
-        replaced = await replacePhoto(resolved.value.filePath, edit, trashDir)
+        saved = await replacePhoto(photo.filePath, edit, photo.historyDir)
       } catch (err) {
         if (err instanceof PhotoEditRefused) return c.json({ message: err.message }, 400)
         console.warn('[photos] edit failed:', err instanceof Error ? err.message : String(err))
         return c.json(
-          { message: `${path.posix.basename(relFile)} could not be saved with your changes. The photo is unchanged.` },
+          {
+            message: `${path.posix.basename(photo.relFile)} could not be saved with your changes. The photo is unchanged.`,
+          },
           500,
         )
       }
 
-      // The face store knows a photo by the document and file name the face check used.
       const faces = await faceStore
         .replaceAttachmentImage({
-          docPath: docPath ?? resolved.value.relativeFilePath,
-          file: relFile,
-          previousDigest: replaced.previousDigest,
-          digest: replaced.digest,
+          docPath: photo.faceDoc,
+          file: photo.relFile,
+          previousDigest: saved.previousDigest,
+          digest: saved.digest,
           mapBox: (box) => rectAfterEdit(box, edit),
         })
         .catch((err) => {
           console.warn('[photos] faceStore edit sync warning:', err instanceof Error ? err.message : String(err))
           return null
         })
+      if (faces) faceMoves.remember(photo.filePath, { previous: saved.previous, digest: saved.digest, faces })
 
-      const undo = editUndos.remember({
-        filePath: resolved.value.filePath,
-        trashedPath: replaced.trashedPath,
-        digest: replaced.digest,
-        faces,
-      })
-      return c.json({ ok: true, width: replaced.width, height: replaced.height, undo })
+      return c.json({ ok: true, width: saved.width, height: saved.height, previous: saved.previous })
     })
   })
 
-  // Take an edit back while it is remembered: the earlier version returns from the Trash and the
-  // edited one goes there in its turn.
-  app.post('/docs/_api/media/edit-undo', localRequestsOnly(), async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { undo?: unknown } | null
-    const token = typeof body?.undo === 'string' ? body.undo : ''
-    const remembered = token ? editUndos.find(token) : null
-    if (!remembered) {
-      return c.json({ message: 'Sky no longer remembers that edit. The earlier version is still in the Trash.' }, 410)
+  // A photo's versions, newest first, with the one it is now marked. Empty until Sky has edited it.
+  app.get('/docs/_api/media/history/*', async (c) => {
+    const fileParam = decodeRoutePath(c.req.url, '/docs/_api/media/history/')
+    if (!fileParam) return c.json({ message: 'Invalid file path.' }, 400)
+    const resolved = await resolveSafeMediaFile(fileParam, c.req.query('document'), options)
+    if (!resolved.ok) return c.json({ message: resolved.message }, resolved.status)
+    const historyDir = await photoHistoryDir(resolved.value.filePath, photoHomes)
+    return c.json({ versions: historyDir ? await listPhotoVersions(historyDir, resolved.value.filePath) : [] })
+  })
+
+  // One version's picture: a thumbnail with `?w=`, the stored file itself without.
+  app.get('/docs/_api/media/history-file/*', async (c) => {
+    const fileParam = decodeRoutePath(c.req.url, '/docs/_api/media/history-file/')
+    if (!fileParam) return c.json({ message: 'Invalid file path.' }, 400)
+    const resolved = await resolveSafeMediaFile(fileParam, c.req.query('document'), options)
+    if (!resolved.ok) return c.json({ message: resolved.message }, resolved.status)
+    const historyDir = await photoHistoryDir(resolved.value.filePath, photoHomes)
+    const versionFile = historyDir ? photoVersionPath(historyDir, c.req.query('version') ?? '') : null
+    const support = versionFile ? photoEditSupport(versionFile) : null
+    if (!versionFile || !support?.ok || !existsSync(versionFile)) {
+      return c.json({ message: 'That version is no longer in this photo’s history.' }, 404)
     }
-    const lockFile = path.join(path.dirname(remembered.filePath), '.sky-media-rename.lock')
+    const rawWidth = c.req.query('w')
+    const headers = { 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=31536000, immutable' }
+    if (rawWidth !== undefined && Number.isFinite(Number(rawWidth))) {
+      try {
+        const jpeg = await getMediaPreviewJpeg(versionFile, { cacheDir: options.cacheDir, width: Number(rawWidth) })
+        return c.body(jpeg as Uint8Array<ArrayBuffer>, 200, { ...headers, 'content-type': 'image/jpeg' })
+      } catch {
+        return c.json({ message: 'Preview could not be generated for this version.' }, 404)
+      }
+    }
+    const data = await readFile(versionFile)
+    return c.body(data as Uint8Array<ArrayBuffer>, 200, { ...headers, 'content-type': `image/${support.format}` })
+  })
+
+  // Put an earlier version back in the photo's place. The picture it replaces is a version too, so
+  // nothing is lost and the answer's `previous` undoes it.
+  app.post('/docs/_api/media/history-restore/*', localRequestsOnly(), async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { version?: unknown } | null
+    const version = typeof body?.version === 'string' ? body.version : ''
+    const photo = await editablePhoto(
+      decodeRoutePath(c.req.url, '/docs/_api/media/history-restore/'),
+      c.req.query('document'),
+    )
+    if (!photo.ok) return c.json({ message: photo.message }, photo.status)
+
+    const lockFile = path.join(path.dirname(photo.filePath), '.sky-media-rename.lock')
     return await withLock(lockFile, async () => {
-      const undone = await undoPhotoEdit(remembered, trashDir)
-      if (!undone.ok) return c.json({ message: undone.message }, 409)
-      editUndos.forget(token)
-      if (remembered.faces) {
-        await faceStore.restoreAttachmentImage(remembered.faces).catch((err) => {
-          console.warn('[photos] faceStore undo sync warning:', err instanceof Error ? err.message : String(err))
+      const digestBefore = await sha256File(photo.filePath)
+      let restored: Awaited<ReturnType<typeof restorePhotoVersion>>
+      try {
+        restored = await restorePhotoVersion(photo.historyDir, photo.filePath, version)
+      } catch (err) {
+        if (err instanceof PhotoVersionMissing) return c.json({ message: err.message }, 404)
+        console.warn('[photos] restore failed:', err instanceof Error ? err.message : String(err))
+        return c.json({ message: 'That version could not be put back. The photo is unchanged.' }, 500)
+      }
+      // Undoing the latest edit puts confirmed faces back exactly; any other restore leaves them be.
+      const faces = faceMoves.take(photo.filePath, version, digestBefore)
+      if (faces && restored.changed) {
+        await faceStore.restoreAttachmentImage(faces).catch((err) => {
+          console.warn('[photos] faceStore restore sync warning:', err instanceof Error ? err.message : String(err))
         })
       }
-      const meta = await readVisualMediaMetadata(remembered.filePath)
-      return c.json({ ok: true, width: meta.width, height: meta.height })
+      const meta = await readVisualMediaMetadata(photo.filePath)
+      return c.json({ ok: true, width: meta.width, height: meta.height, previous: restored.previous })
     })
+  })
+
+  // Show the photo's earlier versions in the file manager, newest selected. Local host only.
+  app.post('/docs/_api/media/history-reveal/*', localRequestsOnly(), async (c) => {
+    if (!isLoopbackUrl(c.req.url)) {
+      return c.json({ message: 'Show in file manager is only available directly on this computer.' }, 403)
+    }
+    const fileParam = decodeRoutePath(c.req.url, '/docs/_api/media/history-reveal/')
+    if (!fileParam) return c.json({ message: 'Invalid file path.' }, 400)
+    const resolved = await resolveSafeMediaFile(fileParam, c.req.query('document'), options)
+    if (!resolved.ok) return c.json({ message: resolved.message }, resolved.status)
+    const historyDir = await photoHistoryDir(resolved.value.filePath, photoHomes)
+    const newest = historyDir ? (await listPhotoVersions(historyDir, resolved.value.filePath))[0] : undefined
+    if (!historyDir || !newest) return c.json({ message: 'This photo has no earlier versions yet.' }, 404)
+    const target = path.join(historyDir, newest.id)
+    const result = options.reveal ? await options.reveal(target) : await showInFileManager(target, { platform })
+    if (!result.ok) return c.json({ message: result.message }, 500)
+    return c.json({ ok: true, label: result.label })
   })
 
   // Reveal the attachment in the host OS file manager (Finder / Explorer / Files) — local host only.

@@ -129,6 +129,30 @@ export function attachmentEditHref(docPath: string, attachmentName: string): str
   return encodedMediaRoute('/docs/_api/media/edit', docPath, attachmentName)
 }
 
+/** The list of a photo's versions. */
+export function attachmentHistoryHref(docPath: string, attachmentName: string): string {
+  return encodedMediaRoute('/docs/_api/media/history', docPath, attachmentName)
+}
+
+/** One stored version of a photo: a thumbnail at `width`, or the stored file itself without one. */
+export function attachmentVersionHref(
+  docPath: string,
+  attachmentName: string,
+  version: string,
+  width?: number,
+): string {
+  const query = `version=${encodeURIComponent(version)}${width ? `&w=${width}` : ''}`
+  return encodedMediaRoute('/docs/_api/media/history-file', docPath, attachmentName, query)
+}
+
+export function attachmentRestoreHref(docPath: string, attachmentName: string): string {
+  return encodedMediaRoute('/docs/_api/media/history-restore', docPath, attachmentName)
+}
+
+export function attachmentHistoryRevealHref(docPath: string, attachmentName: string): string {
+  return encodedMediaRoute('/docs/_api/media/history-reveal', docPath, attachmentName)
+}
+
 const CLIENT_NAME_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v', 'phd', 'md', 'esq'])
 
 function parseClientPerson(name: string): { key: string; first: string; surname: string } | null {

@@ -1,7 +1,8 @@
 // Crop and rotate in the MediaViewer: the editor takes over the stage, a turn and a dragged corner
 // are saved as one edit, the viewer and the thumbnail behind it show the new picture without a
-// reload, and Undo brings the earlier version back.
+// reload, every version is listed under History, and any of them can be put back.
 
+import { existsSync } from 'node:fs'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import sharp from 'sharp'
@@ -51,7 +52,10 @@ We carried the red kite up to the ridge.
 `
 
 test(
-  { name: 'photo editor — rotate, crop by dragging a corner, save in place, and undo', timeout: 45000 },
+  {
+    name: 'photo editor — rotate, crop by dragging a corner, save in place, undo, and restore from History',
+    timeout: 45000,
+  },
   async (t) => {
     await runWysiwygE2e(
       t,
@@ -70,8 +74,9 @@ test(
           }),
         }),
       },
-      async ({ page, origin, file, trash, errors }) => {
+      async ({ page, origin, file, trash, userDataDir, errors }) => {
         const photo = path.join(path.dirname(file), 'kite.jpg')
+        const historyDir = path.join(userDataDir, 'state/photo-history/in-notebook/notes/kite.jpg')
         const original = await quartersJpeg()
         await writeFile(photo, original)
 
@@ -82,6 +87,22 @@ test(
         const thumbBefore = await thumb.getAttribute('src')
         await page.click('.sky-files-media-card[data-file="kite.jpg"] .sky-files-media-name')
         await page.waitForSelector('.sky-mv-head')
+
+        /** The History list as a person reads it: each row's label and what its right side offers. */
+        const history = () =>
+          page
+            .locator('.sky-ph-row')
+            .evaluateAll((rows) =>
+              rows.map(
+                (row) =>
+                  `${row.querySelector('.sky-ph-label')?.textContent} | ${row.querySelector('.sky-mv-face-badge, button')?.textContent}`,
+              ),
+            )
+        const shownWidth = (width: number) =>
+          page.waitForFunction((expected) => {
+            const img = document.querySelector<HTMLImageElement>('.sky-mv-media-wrap img')
+            return img?.complete === true && img.naturalWidth === expected
+          }, width)
 
         // 1. Cancel and Escape leave the editor without touching the photo, and the viewer stays open.
         const edit = page.locator('.sky-mv-head').getByRole('button', { name: 'Edit photo' })
@@ -103,6 +124,7 @@ test(
         const afterLeaving = {
           viewerStillOpen: (await page.locator('.sky-mv-head').count()) === 1,
           photoUntouched: (await readFile(photo)).equals(original),
+          noHistoryYet: [await page.locator('.sky-ph-row').count(), existsSync(historyDir)],
         }
 
         // 2. One turn to the right, then the top-left corner dragged to the middle: the bottom-right
@@ -128,12 +150,10 @@ test(
         await page.keyboard.press('ArrowRight')
 
         await page.getByRole('button', { name: 'Save', exact: true }).click()
-        await page.locator('.sky-mv-status', { hasText: 'Saved. The earlier version is in the Trash.' }).waitFor()
+        await page.locator('.sky-mv-status', { hasText: 'Saved.' }).waitFor()
         const shown = page.locator('.sky-mv-media-wrap img')
-        await page.waitForFunction(() => {
-          const img = document.querySelector<HTMLImageElement>('.sky-mv-media-wrap img')
-          return img?.complete === true && img.naturalWidth === 150
-        })
+        await shownWidth(150)
+        await page.locator('.sky-ph-row').nth(1).waitFor()
         const afterSave = {
           onDisk: await onDisk(photo),
           viewerShowsNewPicture: [
@@ -145,27 +165,37 @@ test(
           pictureInTheNoteRefreshed: await page
             .locator('.sky-doc-body img')
             .evaluate((img: HTMLImageElement) => [img.src.includes('v=1'), img.naturalWidth]),
-          earlierVersionInTrash: (await readFile(path.join(trash, 'kite.jpg'))).equals(original),
+          history: await history(),
+          versionsKept: (await readdir(historyDir)).length,
           noteUntouched: (await readFile(file, 'utf8')) === DOC,
         }
 
-        // 4. Undo sits beside the edit's own notice and brings the earlier version back.
+        // 4. Undo sits beside the edit's own notice and puts the original back. The edit stays in History.
         await page.locator('.sky-mv-status').getByRole('button', { name: 'Undo' }).click()
-        await page.locator('.sky-mv-status', { hasText: 'The earlier version is back.' }).waitFor()
-        await page.waitForFunction(() => {
-          const img = document.querySelector<HTMLImageElement>('.sky-mv-media-wrap img')
-          return img?.complete === true && img.naturalWidth === 400
-        })
+        await page.locator('.sky-mv-status', { hasText: 'Undone.' }).waitFor()
+        await shownWidth(400)
+        await page.locator('.sky-ph-row[data-current="true"] .sky-ph-label', { hasText: 'Original' }).waitFor()
         const afterUndo = {
           backToOriginal: (await readFile(photo)).equals(original),
           undoGone: await page.locator('.sky-mv-status').getByRole('button', { name: 'Undo' }).count(),
-          editedVersionKeptInTrash: (await readdir(trash)).length,
+          history: await history(),
         }
 
+        // 5. Any version goes back from the History list, and that can be undone as well.
+        await page.locator('.sky-ph-row', { hasText: 'Cropped and rotated' }).getByRole('button').click()
+        await page.locator('.sky-mv-status', { hasText: 'Restored.' }).waitFor()
+        await shownWidth(150)
+        await page.locator('.sky-ph-row[data-current="true"] .sky-ph-label', { hasText: 'Cropped' }).waitFor()
+        const afterRestore = { onDisk: await onDisk(photo), history: await history() }
+        await page.locator('.sky-mv-status').getByRole('button', { name: 'Undo' }).click()
+        await page.locator('.sky-mv-status', { hasText: 'Undone.' }).waitFor()
+        await shownWidth(400)
+
         assert({
-          given: 'the photo viewer, Edit, a turn to the right, a corner dragged to the middle, Save, then Undo',
+          given:
+            'the photo viewer, Edit, a turn to the right, a corner dragged to the middle, Save, Undo, then Restore from History',
           should:
-            'edit in place of the stage, save one edit under the same name, refresh the viewer and the thumbnail, keep the earlier version, and undo cleanly',
+            'edit in place of the stage, save one edit under the same name, refresh every copy on the page, list both versions, and put either back without adding or losing one',
           actual: {
             whileEditing,
             afterLeaving,
@@ -174,6 +204,12 @@ test(
             sizeAfterArrowKey,
             afterSave,
             afterUndo,
+            afterRestore,
+            atTheEnd: {
+              backToOriginal: (await readFile(photo)).equals(original),
+              versionsKept: (await readdir(historyDir)).length,
+              nothingInTheTrash: existsSync(trash),
+            },
             errors,
           },
           expected: {
@@ -183,7 +219,7 @@ test(
               saveWaitsForAChange: true,
               hint: 'Drag a corner to crop.',
             },
-            afterLeaving: { viewerStillOpen: true, photoUntouched: true },
+            afterLeaving: { viewerStillOpen: true, photoUntouched: true, noHistoryYet: [0, false] },
             turnedFrame: true,
             sizeWhileCropping: '150 × 200',
             sizeAfterArrowKey: '147 × 200',
@@ -193,10 +229,20 @@ test(
               sizeInDetails: '150 × 200',
               thumbnailBehindRefreshed: true,
               pictureInTheNoteRefreshed: [true, 150],
-              earlierVersionInTrash: true,
+              history: ['Cropped and rotated | Current', 'Original | Restore'],
+              versionsKept: 2,
               noteUntouched: true,
             },
-            afterUndo: { backToOriginal: true, undoGone: 0, editedVersionKeptInTrash: 1 },
+            afterUndo: {
+              backToOriginal: true,
+              undoGone: 0,
+              history: ['Cropped and rotated | Restore', 'Original | Current'],
+            },
+            afterRestore: {
+              onDisk: '150x200 green',
+              history: ['Cropped and rotated | Current', 'Original | Restore'],
+            },
+            atTheEnd: { backToOriginal: true, versionsKept: 2, nothingInTheTrash: false },
             errors: [],
           },
         })
