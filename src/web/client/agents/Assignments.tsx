@@ -11,10 +11,12 @@ import type {
 import type { ChatObserver } from '#lib/agents/chatStream.ts'
 import { asksForProductChoices, asksForWebAccess, productReport, productReview } from '#lib/agents/productReview.ts'
 import { policySummary, selfKey, type AgentSummary } from '#lib/agents/types.ts'
+import type { ViewDraftAnswer } from '#lib/views/schema.ts'
 import { epochMillisecondsNow, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { sharing } from '../collections/api.ts'
 import { lexInline, plainText } from '../editor/wysiwyg/lexer.ts'
 import { inPlace } from '../shell/inPlace.ts'
+import { ViewFrame } from '../views/ViewFrame.tsx'
 import { AgentHeartbeat } from './AgentHeartbeat.tsx'
 import { AgentMarkdown } from './AgentMarkdown.tsx'
 import { BrokerPanel } from './BrokerPanel.tsx'
@@ -433,7 +435,19 @@ export function Assignments({
   const active = report?.selected?.id === selected ? report.selected : undefined
   const [sample, selectSample] = useState('')
   const [productTitle, setProductTitle] = useState('')
+  const [viewAnswer, setViewAnswer] = useState<ViewDraftAnswer | null>(null)
+  const [viewFailed, setViewFailed] = useState(false)
+  const activeView =
+    view === 'Work' && agent.key !== selfKey && active
+      ? active.preview?.view && active.steeringRevision && sample !== 'final'
+        ? { revision: active.steeringRevision, preview: true, view: active.preview.view }
+        : active.view
+          ? { revision: active.revision, preview: false, view: active.view }
+          : undefined
+      : undefined
+  const showInteractiveView = Boolean(activeView && !viewFailed)
   const photoReport =
+    !showInteractiveView &&
     view === 'Work' &&
     agent.key !== selfKey &&
     active &&
@@ -456,6 +470,8 @@ export function Assignments({
     setLoadError('')
     setError('')
     selectSample('')
+    setViewAnswer(null)
+    setViewFailed(false)
   }, [view, selected])
   useEffect(() => {
     if (!ready || busy || !showsAssignments) return
@@ -674,7 +690,53 @@ export function Assignments({
                 )}
               </div>
             )}
-            {active && products ? (
+            {active && showInteractiveView && activeView ? (
+              <>
+                <Status item={active} />
+                <ViewFrame
+                  key={`${active.id}:${activeView.revision}`}
+                  endpoint={`/agents/_api/${encodeURIComponent(agent.key)}/assignments/view?id=${encodeURIComponent(active.id)}&revision=${encodeURIComponent(activeView.revision)}`}
+                  title={activeView.view.title ?? active.title}
+                  onAnswerChange={setViewAnswer}
+                  onUnavailable={() => setViewFailed(true)}
+                />
+                {viewAnswer && (
+                  <div className="sky-agent-buttons" style={{ marginTop: 12 }}>
+                    <Button
+                      variant="primary"
+                      disabled={disabled || viewAnswer.ready === false}
+                      onClick={() => {
+                        if (activeView.preview) {
+                          void submit({
+                            requestId: crypto.randomUUID(),
+                            text: viewAnswer.text,
+                            replyTo: { id: active.id, revision: activeView.revision },
+                            asFeedback: true,
+                          }).then((ok) => {
+                            if (ok) setViewAnswer(null)
+                          })
+                        } else {
+                          void submit({
+                            action: 'revise',
+                            id: active.id,
+                            revision: active.revision,
+                            feedback: viewAnswer.text,
+                          }).then((ok) => {
+                            if (ok) setViewAnswer(null)
+                          })
+                        }
+                      }}
+                    >
+                      {viewAnswer.label ?? 'Send choices'}
+                    </Button>
+                  </div>
+                )}
+                <details className="sky-product-report">
+                  <summary>Full report and assignment details</summary>
+                  {review}
+                </details>
+              </>
+            ) : active && products ? (
               <>
                 <Status item={active} />
                 {photoReport?.preview && choosing && (

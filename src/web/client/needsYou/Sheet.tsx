@@ -11,6 +11,7 @@ export function Sheet({
   need,
   line = need.line,
   why,
+  wide = false,
   close,
   navigate,
   children,
@@ -20,6 +21,8 @@ export function Sheet({
   line?: NeedSentence
   /** Where it belongs, such as its project, beside when it is needed by */
   why?: ReactNode
+  /** Widen the desktop dialog when an interactive agent view is shown. */
+  wide?: boolean
   close: () => void
   navigate: (path: string) => void
   children: ReactNode
@@ -29,9 +32,12 @@ export function Sheet({
   return (
     <Modal
       opened
-      onClose={close}
+      onClose={() => {
+        if (document.querySelector('[data-sky-view-inspector="open"]')) return
+        close()
+      }}
       title={<Names line={line} navigate={navigate} />}
-      size={720}
+      size={wide ? 920 : 720}
       fullScreen={narrow}
       centered
     >

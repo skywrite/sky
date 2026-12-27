@@ -686,6 +686,18 @@
   background: color-mix(in srgb, var(--sky-green) 16%, var(--sky-side));
   text-decoration: none;
 }
+.sky-ny-view-details {
+  margin-top: 14px;
+  font-size: 14.5px;
+  color: var(--sky-dim);
+}
+.sky-ny-view-details summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.sky-ny-view-details[open] .sky-ny-paper {
+  margin-top: 10px;
+}
 
 /* What to do stays in sight, however long the conversation above it gets. A phone has no room for
    that: there it would cover the answer itself, so the buttons follow it as usual. */
