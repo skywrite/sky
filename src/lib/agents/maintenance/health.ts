@@ -318,7 +318,9 @@ export function operationalMonitor(local: string, now = epochMillisecondsNow) {
           // A quiet minute proves nothing about a job that wasn't due. Retire paused or removed jobs.
           const active = new Set([...pass.notDue, ...pass.ran.map((r) => r.name)].map(hash))
           s.failures = s.failures.filter((f) => !f.source || active.has(f.source))
-          for (const { name, run, outcome } of pass.ran) {
+          for (const { name, run, outcome, deferred } of pass.ran) {
+            // A retry delay or a handoff to a repair job is not evidence of recovery.
+            if (deferred && outcome !== 'failed') continue
             const component =
               run === 'agent:heartbeat' ? 'heartbeat' : run === 'workstreams:scan' ? 'projects' : 'automation'
             const source = hash(name)

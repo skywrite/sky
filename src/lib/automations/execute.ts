@@ -1,7 +1,5 @@
 import type { AutomationCommandStep } from '#shared/models/Automation/mod.ts'
-import type { RunOutcome } from '#shared/models/Automation/state.ts'
-
-type Outcome = { outcome: RunOutcome; message?: string }
+import type { AutomationOutcome as Outcome } from './commandOutcome.ts'
 
 /** One automation, one outcome. Independent commands continue after a failure. */
 export async function executeAutomationCommands(
@@ -23,6 +21,7 @@ export async function executeAutomationCommands(
     return result
   }
   return {
+    ...(results.some((result) => result.deferred) && { deferred: true }),
     outcome: results.some((result) => result.outcome === 'failed')
       ? 'failed'
       : results.some((result) => result.outcome === 'acted')

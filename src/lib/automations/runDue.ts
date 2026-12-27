@@ -1,7 +1,8 @@
 import { loadAutomationDir } from '#shared/models/Automation/loadAutomationDir.ts'
-import AutomationStateStore, { type RunOutcome } from '#shared/models/Automation/state.ts'
+import AutomationStateStore from '#shared/models/Automation/state.ts'
 import { dueFiring, resolveNow } from '#shared/models/Automation/trigger.ts'
 import type { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import type { AutomationOutcome } from './commandOutcome.ts'
 import { executeAutomationCommands } from './execute.ts'
 
 /*
@@ -60,7 +61,7 @@ export type TriggerContext = {
   lateMinutes: number
 }
 
-export type InvokeResult = { outcome: RunOutcome; message?: string }
+export type InvokeResult = AutomationOutcome
 
 export type Invoke = (job: {
   name: string
@@ -69,7 +70,7 @@ export type Invoke = (job: {
   context: TriggerContext
 }) => Promise<InvokeResult>
 
-export type RanEntry = { name: string; run: string; outcome: RunOutcome; lateMinutes: number; message?: string }
+export type RanEntry = InvokeResult & { name: string; run: string; lateMinutes: number }
 export type StoodDownEntry = { name: string; reason: 'paused' | 'expired' }
 
 export type PassSummary = {
@@ -185,6 +186,7 @@ export default async function runDueAutomations(options: RunDueOptions): Promise
       lateMinutes: context.lateMinutes,
     }
     if (result.message !== undefined) entry.message = result.message
+    if (result.deferred) entry.deferred = true
     summary.ran.push(entry)
   }
 
