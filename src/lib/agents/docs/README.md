@@ -350,11 +350,17 @@ Repeated tool failures, identical progress and interrupted attempts require thre
 Polling the same run again never contributes another observation.
 The repair has its own terminal sessions. It cannot authorize an external action, edit the original assignment,
 or change the parent installation. A parent fix can be tested separately and submitted for review.
+Heartbeat reserves the repair handoff separately so an earlier assignment waiting to write to Today can resume after recovery.
 After a tested local repair, Heartbeat can queue one verification attempt on the original project.
-Only subsequent work on the affected assignment can verify recovery.
-It reserves that handoff separately so an earlier assignment waiting to write to Today can resume after recovery.
+The retry keeps the original grant, pending approvals, action history and effort limits.
+Every affected assignment must show new work under the same instructions before the monitor records recovery.
+A completed open to-do, newly confirmed action, independently accepted deliverable or verified terminal result can count.
+An interrupted terminal job must succeed in that job, and repeated tool failures require success with that tool.
+Changing notes or saving an unchecked draft proves nothing. Three such checkpoints leave the retry unconfirmed.
 Only the monitor can supply the incident ID. Existing read-only investigations keep their original scope.
 Projects checks the incident before a read-only diagnosis and again before commissioning one reversible repair.
+If either report lacks evidence, Projects can request one read-only check with the specific gaps for that stage.
+The journal identifies these checks separately so a new scan can finish verification without repeating the repair.
 An interrupted repair needs a check for partial changes before any more work.
 
 Projects releases the worker after the repair so an idle reload and the original operation can run.
@@ -365,7 +371,10 @@ A missing alert, changed command or new calendar date cannot establish recovery.
 For day startup, Projects also rereads the saved start time.
 
 The agent leaves a private report with the diagnosis, changes, verification and undo instructions.
-Blocked or incomplete work and three further failed attempts go to the owner for review.
+The reviewer can correct a missing citation once against the same evidence after Sky rechecks the receipt.
+New monitor-created repairs can close automatically when the owner allows automatic completion,
+the service confirms recovery and the independent reviewer explicitly finds no decision for the owner.
+Restrictions, unresolved evidence and unsuccessful retries leave a decision for the owner.
 This workflow grants no additional privileges or update permission.
 
 ### Service recovery

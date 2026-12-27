@@ -360,6 +360,19 @@ export const RunSchema = z
     toolFailures: z.record(z.string().regex(/^[a-z_]{1,64}$/), z.number().int().positive()).optional(),
     terminalFailed: z.boolean().optional(),
     terminalVerified: z.boolean().optional(),
+    interruptedJob: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    verifiedMissions: z
+      .array(
+        z.object({
+          job: z.string().regex(/^[a-f0-9]{64}$/),
+          tools: z.array(z.string().regex(/^[a-z_]{1,64}$/)),
+        }),
+      )
+      .optional(),
+    workProgress: z.enum(['deliverable', 'action', 'todo']).optional(),
     progressDigest: z
       .string()
       .regex(/^[a-f0-9]{64}$/)

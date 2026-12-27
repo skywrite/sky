@@ -185,7 +185,7 @@ test('Pi runs its own terminal loop through the existing Sky inference policy', 
         progress,
         report,
       ],
-      expected: [2, true, true, true, true, true, true, ['Pi · 1 · bash'], result],
+      expected: [2, true, true, true, true, true, true, ['Pi · 1 · bash', 'Pi · bash succeeded'], result],
     })
   } finally {
     settings.mockRestore()

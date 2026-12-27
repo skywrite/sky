@@ -3,6 +3,9 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { hash } from '#lib/outbox/files.ts'
 import { continueLimit, lastOwnerAction } from '#lib/workstreams/assignment.ts'
+import { acceptAssignment } from '#lib/workstreams/handoff.ts'
+import { runWorkstream } from '#lib/workstreams/runner.ts'
+import type { WorkstreamRun } from '#lib/workstreams/types.ts'
 import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
 import * as shared from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
@@ -21,7 +24,7 @@ test('Repeated checkpoints, independent tool errors and a verified recovery are 
       await checkAssignments(store, [work], monitor, now, async () => true)
       return operationalHistory(store.stateDir)
     }
-    const attempt = async (sequence: number, label: string, failures = 0) => {
+    const attempt = async (sequence: number, label: string, result: Partial<WorkstreamRun> = {}) => {
       await store.putRun({
         id: 'attempt-' + sequence,
         workstreamId: id,
@@ -35,7 +38,7 @@ test('Repeated checkpoints, independent tool errors and a verified recovery are 
         grantRevision: grant.revision,
         progressDigest: hash(label),
         artifactIds: [],
-        ...(failures && { toolFailures: { read_public_page: failures } }),
+        ...result,
       })
       return tick()
     }
@@ -44,9 +47,24 @@ test('Repeated checkpoints, independent tool errors and a verified recovery are 
     const quiet = await attempt(2, repeated)
     const stuck = await attempt(3, repeated)
     const still = await tick()
-    const progress = await attempt(4, 'Reached the next milestone.')
-    const tool = await attempt(5, 'Research continuing.', 3)
-    const unrelated = await attempt(6, 'A different item progressed.')
+    const notes = await attempt(4, 'Reworded the notes.', { artifactIds: ['unchecked'] })
+    const progress = await attempt(5, 'Reached the next milestone.', { workProgress: 'todo' })
+    const job = hash('stopped mission')
+    const tool = await attempt(6, 'Research continuing.', {
+      toolFailures: { read_public_page: 3 },
+      interruptedJob: job,
+    })
+    const unrelated = await attempt(7, 'A different item progressed.', {
+      terminalVerified: true,
+      verifiedMissions: [
+        { job, tools: ['read'] },
+        { job: hash('other mission'), tools: ['read_public_page'] },
+      ],
+    })
+    const resolved = await attempt(8, 'Page read.', {
+      terminalVerified: true,
+      verifiedMissions: [{ job, tools: ['read_public_page'] }],
+    })
     const raw = await readFile(join(store.stateDir, 'agent-health.json'), 'utf8')
     assert({
       given: 'real run IDs, a repeated poll and three failures of the same tool',
@@ -56,14 +74,118 @@ test('Repeated checkpoints, independent tool errors and a verified recovery are 
         stuck.active[0]?.attempts,
         still.active[0]?.id === stuck.active[0]?.id,
         still.active[0]?.attempts,
+        notes.active[0]?.id === stuck.active[0]?.id,
+        notes.resolved.length,
         progress.resolved[0]?.id === stuck.active[0]?.id,
         tool.active[0]?.attempts,
         tool.active[0]?.id !== stuck.active[0]?.id,
         unrelated.resolved.some((item) => item.id === tool.active[0]?.id),
+        unrelated.active[0]?.id === tool.active[0]?.id,
+        resolved.resolved.some((item) => item.id === tool.active[0]?.id),
+        raw.includes('read_public_page'),
         raw.includes(repeated),
         raw.includes(id),
       ],
-      expected: [0, 3, true, 3, true, 3, true, false, false, false],
+      expected: [0, 3, true, 3, true, 0, true, 3, true, false, true, true, false, false, false],
+    })
+  })
+})
+
+test('A tested repair rechecks a stalled project once even when it has no error flag', async () => {
+  await withAssignment('Check the sample records.', async (store, id) => {
+    const monitor = operationalMonitor(store.stateDir)
+    const check = async () =>
+      (await checkAssignments(store, await store.list(), monitor, now, async () => true)).queued.length
+    const run = (done: boolean, notes = 'Compare the results.') =>
+      runWorkstream({
+        store,
+        id,
+        trigger: 'scheduled',
+        now,
+        draft: async () => ({
+          draft: '',
+          summary: 'Checking the sample.',
+          question: '',
+          progress: { notes },
+          todos: [{ title: 'Check the first record', done }],
+        }),
+      })
+    await run(false)
+    await run(false)
+    const last = await run(false)
+    const early = await check()
+    const [issue] = (await operationalHistory(store.stateDir)).active
+    const repair = await acceptAssignment(
+      {
+        store,
+        now: () => now,
+        identityTime: () => now,
+        planDay: async () => {
+          throw new Error('No day link')
+        },
+      },
+      { requestId: 'health:' + issue.id, title: 'Restore the worker', brief: issue.message },
+      {
+        profile: 'Check the worker.',
+        heartbeat: 'Check for errors.',
+        sourceId: 'health',
+        reason: issue.message,
+        askFirst: false,
+        repairIncident: issue.id,
+      },
+    )
+    const grant = await store.getGrant(repair.id)
+    await store.putRun({
+      id: 'tested',
+      workstreamId: repair.id,
+      trigger: 'scheduled',
+      status: 'completed',
+      phase: 'awaiting_recovery',
+      repairAttempts: issue.attempts,
+      grantRevision: grant.revision,
+      started: now,
+      finished: now,
+      summary: 'Waiting for a real retry.',
+      artifactIds: [],
+    })
+    const queued = await check()
+    const again = await check()
+    const work = (await store.get(id))!
+    for (const note of ['Still comparing.', 'Looking again.', 'Another checkpoint.']) {
+      await run(false, note)
+      await check()
+    }
+    await check()
+    const unproven = (await operationalHistory(store.stateDir)).active[0]
+    assert({
+      given: 'three reworded checkpoints after the repair and an extra poll',
+      should: 'keep the original incident open with one inconclusive retry and no additional queue entry',
+      actual: [
+        unproven?.id === issue.id,
+        unproven?.attempts,
+        unproven?.message.includes('without evidence'),
+        (await store.get(id))?.assignment?.retries,
+      ],
+      expected: [true, issue.attempts + 1, true, 1],
+    })
+    const retried = await run(true)
+    await check()
+    const status = await operationStatus(store.stateDir, store.notebookRoot, store.today(), issue.id)
+    assert({
+      given: 'a stall, a repair and a successful completion of a previously open project to-do',
+      should: 'queue a single run in the original project and state what actually changed',
+      actual: [
+        early,
+        last.workProgress,
+        queued,
+        again,
+        work.assignment?.retries,
+        work.history.at(-1)?.retryOf === last.id,
+        retried.workProgress,
+        status.state,
+        status.state === 'recovered' && status.evidence.includes('project to-do'),
+      ],
+      expected: [0, undefined, 1, 0, 1, true, 'todo', 'recovered', true],
     })
   })
 })
@@ -118,7 +240,7 @@ test('The same failing operation on multiple projects has a single incident and 
     const read = () => operationStatus(store.stateDir, store.notebookRoot, store.today(), id)
     await monitor.assignments([a, b])
     const before = await read()
-    const good = { subject: a.subject, run: hash('3'), verified: true }
+    const good = { subject: a.subject, run: hash('3'), retryOf: a.run, proof: 'deliverable' as const }
     await monitor.assignments([good, b])
     const afterOne = await read()
     await monitor.assignments([good])

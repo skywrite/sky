@@ -375,11 +375,14 @@ async function runSession<T>(
           const before = failures.get(event.toolName) ?? 0
           const after = lastFailed ? before + 1 : 0
           failures.set(event.toolName, after)
-          if (after >= 3 || before >= 3)
-            terminal?.progress?.('Pi · ' + event.toolName + (after ? ' failed' : ' recovered'), {
-              tool: event.toolName,
-              failures: after,
-            })
+          if (after === 0 || after >= 3)
+            terminal?.progress?.(
+              'Pi · ' + event.toolName + (after ? ' failed' : before >= 3 ? ' recovered' : ' succeeded'),
+              {
+                tool: event.toolName,
+                failures: after,
+              },
+            )
         }
         if (event.type === 'tool_execution_start' && event.toolName !== end?.name)
           terminal?.progress?.('Pi · ' + ++count + ' · ' + event.toolName)

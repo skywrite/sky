@@ -755,6 +755,14 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       const delegated = guest && !!grant.actionPolicies[draftActivity] && canCommissionMission(workstream)
       const actions =
         delegated && grant.mode === 'drive' && preferred !== 'health' ? assignmentActions(store, workstream) : undefined
+      const confirmedEffects = () =>
+        actions
+          ?.receipts()
+          .filter(
+            (receipt) => receipt.requiresExecution && (receipt.state === 'confirmed' || receipt.state === 'completed'),
+          ).length ?? 0
+      await actions?.recover()
+      const priorEffects = confirmedEffects()
       await actions?.reconcile(AbortSignal.timeout(15000))
       const waitingOn = workstream.assignment?.progress?.waitForAction
       if (
@@ -792,6 +800,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       let progressWrite = Promise.resolve()
       let lastProgressAt = -Infinity
       let terminalActive = false
+      const observedTools = new Set<string>()
       const terminal =
         delegated || (guest && grant.actionPolicies[draftActivity] && isHealthInvestigation(workstream))
           ? assignmentTerminal(
@@ -800,6 +809,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               grant.revision,
               async (mission, active, progress, job) => {
                 terminalActive = true
+                observedTools.clear()
                 lastProgressAt = -Infinity
                 await store.putRun({ ...run, phase: 'terminal', summary: 'The terminal agent is working in the VM.' })
                 const request =
@@ -815,9 +825,13 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                 let report
                 try {
                   report = await delegateToTerminalAgent(request, active, progress, job)
-                  if (checked(report)) run.terminalVerified = true
+                  if (checked(report)) {
+                    run.terminalVerified = true
+                    if (job) (run.verifiedMissions ??= []).push({ job: hash(job), tools: [...observedTools] })
+                  }
                   if (report.outcome === 'failed') run.terminalFailed = true
                 } catch (error) {
+                  if (job) run.interruptedJob = hash(job)
                   if (!active.aborted) {
                     run.terminalFailed = true
                     run.modelFailure = rejectionFrom(error)
@@ -840,8 +854,13 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                 if (!terminalActive) return
                 if (observation && /^[a-z_]{1,64}$/.test(observation.tool)) {
                   run.toolFailures ??= {}
-                  if (observation.failures) run.toolFailures[observation.tool] = observation.failures
-                  else delete run.toolFailures[observation.tool]
+                  if (observation.failures) {
+                    run.toolFailures[observation.tool] = observation.failures
+                    observedTools.delete(observation.tool)
+                  } else {
+                    delete run.toolFailures[observation.tool]
+                    observedTools.add(observation.tool)
+                  }
                 }
                 const nowMs = performance.now()
                 if (nowMs - lastProgressAt < 3000) return
@@ -1469,6 +1488,19 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           operationId: run.id,
         })
         // This short CAS is the commit boundary. Model work never holds the document's writer lock.
+        if (assigned && !incident) {
+          // An assignment can save new prose without advancing. Only count completed work
+          // in a successful run. To-dos with external effects require a broker receipt.
+          const open = projectTodos(workstream).filter((todo) => todo.state === 'ready')
+          if (actionVerification?.outcome === 'accepted') run.workProgress = 'deliverable'
+          else if (confirmedEffects() > priorEffects) run.workProgress = 'action'
+          else if (
+            projectTodos(next).some(
+              (todo) => todo.state === 'done' && !todo.assignmentEffect && open.some((before) => before.id === todo.id),
+            )
+          )
+            run.workProgress = 'todo'
+        }
         run = {
           ...run,
           phase: communication ? 'awaiting_outbox' : reportGrant ? 'awaiting_report' : 'committing',

@@ -84,9 +84,59 @@ function diagnose(item: Candidate, inline: boolean) {
   if (recent.every((r) => r.terminalFailed)) record('terminal', 'mission', recent.length)
   else if (
     recent.every((r) => cutOff(r) && !r.modelAway) ||
-    (last.progressDigest && recent.every((r) => r.status === 'completed' && r.progressDigest === last.progressDigest))
+    (last.progressDigest &&
+      recent.every((r) => r.status === 'completed' && !r.workProgress && r.progressDigest === last.progressDigest))
   )
     record('stalled', sample.subject, recent.length)
+}
+
+// Projects may finish several batches between heartbeats. Follow the exact failed run,
+// including any interrupted terminal job, through later clean checkpoints of this assignment.
+function observeRetry(item: Candidate, watched: { run: string; kind?: AssignmentProblem['kind']; incident: string }) {
+  const { sample, runs, work, grant } = item
+  sample.retryOf = watched.run
+  const index = runs.findIndex((run) => hash(run.id) === watched.run)
+  if (index <= 0 || (work.state !== 'active' && work.state !== 'completed') || grant.mode === 'off') return
+  const failed = runs[index]
+  const queued = work.history.find((entry) => entry.actor === 'sky' && entry.recoveryKey === watched.incident)
+  const start = queued?.retryOf ? runs.findIndex((run) => run.id === queued.retryOf) : index
+  if (start <= 0) return
+  const since = runs.slice(0, Math.min(start, index))
+  if (
+    failed.ownerAction !== lastOwnerAction(work) ||
+    !failed.grantRevision ||
+    (failed.grantRevision !== grant.revision && failed.grantRevision !== grant.migratedFrom) ||
+    since.some(
+      (run) =>
+        run.grantRevision !== grant.revision ||
+        run.ownerAction !== failed.ownerAction ||
+        run.status !== 'completed' ||
+        run.terminalFailed ||
+        run.error ||
+        run.modelFailure ||
+        Object.keys(run.toolFailures ?? {}).length,
+    )
+  )
+    return
+  const tool = Object.entries(failed.toolFailures ?? {}).find(([, n]) => n >= failureThreshold)?.[0]
+  const job = failed.interruptedJob
+  const terminal = watched.kind === 'terminal' || watched.kind === 'inline' || !!job
+  for (const run of since) {
+    const matches =
+      (!tool && !job) ||
+      run.verifiedMissions?.some((mission) => (!job || mission.job === job) && (!tool || mission.tools.includes(tool)))
+    if (run.terminalVerified && matches) {
+      sample.proof = 'terminal'
+      return
+    }
+    if (!terminal && run.workProgress) {
+      sample.proof = run.workProgress
+      return
+    }
+  }
+  // A changed note or an unchecked artifact can precede real work. Give the next
+  // batches a chance to prove recovery without counting another poll as an attempt.
+  return queued && since.length >= failureThreshold ? 'unproven' : 'checking'
 }
 
 async function afterRepair(store: WorkstreamStore, repair: WorkstreamRecord) {
@@ -110,10 +160,11 @@ async function queue(
   now: string,
   key: string,
   reason: string,
+  testedRepair = false,
 ) {
   const { work, grant, runs } = item
   if (
-    !work.sky.error ||
+    (!testedRepair && !work.sky.error) ||
     work.history.some((entry) => entry.recoveryKey === key) ||
     effortLimit(grant, runs, store.today()) ||
     resumeHold(work, now)
@@ -188,31 +239,10 @@ export async function checkAssignments(
         continue
       }
       const task = work.activities.find((a) => a.id === draftActivity)
-      // Projects may finish several batches before Heartbeat polls again. A later
-      // checkpoint can reuse the repaired mission's evidence without invoking it again.
-      const retryOf = work.history.findLast((h) => h.actor === 'sky' && h.retryOf)?.retryOf
-      const failed = retryOf ? runs.findIndex((r) => r.id === retryOf) : -1
-      const since = failed > 0 ? runs.slice(0, failed) : []
-      sample.terminalVerified =
-        last.terminalVerified ||
-        (since.some((r) => r.terminalVerified) &&
-          since.every(
-            (r) =>
-              r.grantRevision === last.grantRevision &&
-              r.ownerAction === last.ownerAction &&
-              r.status === 'completed' &&
-              !r.terminalFailed &&
-              !r.error &&
-              !r.modelFailure &&
-              !Object.keys(r.toolFailures ?? {}).length,
-          ))
-      sample.verified =
-        last.status === 'completed' &&
-        !last.error &&
-        !last.terminalFailed &&
-        !last.modelFailure &&
-        !Object.keys(last.toolFailures ?? {}).length &&
-        (last.terminalVerified || !!last.progressDigest || !!last.artifactIds.length)
+      const grant = await store.getGrant(work.id)
+      const item = { work, grant, runs, sample }
+      const watching = watched.get(subject)
+      const checking = watching && observeRetry(item, watching)
       if (
         !task ||
         task.state !== 'ready' ||
@@ -229,14 +259,12 @@ export async function checkAssignments(
         last.ownerAction !== lastOwnerAction(work)
       )
         continue
-      const grant = await store.getGrant(work.id)
       if (
         (grant.revision !== last.grantRevision && (!grant.migratedFrom || grant.migratedFrom !== last.grantRevision)) ||
         assignmentHold(work, task, grant) ||
         !grant.actionPolicies[draftActivity]
       )
         continue
-      const item = { work, grant, runs, sample }
       const issue = last.modelFailure?.rule
       const quota = issue === 'daily_requests' || issue === 'daily_images'
       const inline = last.status === 'failed' && (await blockedInlineRead(store, item))
@@ -264,8 +292,9 @@ export async function checkAssignments(
         }
       }
       diagnose(item, inline)
-      if (sample.issue && (last.status === 'failed' || (sample.issue.kind === 'stalled' && cutOff(last))))
-        candidates.push(item)
+      if (!sample.issue && checking === 'checking') sample.pending = true
+      if (!sample.issue && checking === 'unproven') sample.unproven = true
+      if (sample.issue || checking === 'checking') candidates.push(item)
     } catch {
       sample.pending = true
       blocked.push('Could not check the latest run of “' + work.title.slice(0, 120) + '”. Heartbeat will check again.')
@@ -286,6 +315,7 @@ export async function checkAssignments(
         now,
         incident,
         'A repair was tested. Retrying the affected assignment to verify it.',
+        true,
       )
       if (result) queued.push(result)
     } catch {

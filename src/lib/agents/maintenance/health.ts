@@ -35,14 +35,22 @@ const problem = z.object({
   model: modelFailure.optional(),
 })
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
+const progress = z.enum(['terminal', 'todo', 'action', 'deliverable'])
+const proofText = {
+  terminal: 'a verified terminal result',
+  todo: 'completion of an open project to-do',
+  action: 'a newly confirmed action',
+  deliverable: 'an independently verified deliverable',
+}
 export type AssignmentProblem = z.infer<typeof problem>
 export type AssignmentObservation = {
   subject: string
   run: string
   issue?: AssignmentProblem & { signature: string; attempts: number }
-  verified?: boolean
-  terminalVerified?: boolean
+  retryOf?: string
+  proof?: z.infer<typeof progress>
   pending?: boolean
+  unproven?: boolean
 }
 export const operationalCode = z.enum([
   'EBADF',
@@ -74,6 +82,8 @@ const failure = z.object({
   problem: problem.optional(),
   // Hashed project and run IDs. Several projects can encounter one fault.
   affected: z.record(digest, digest).optional(),
+  proofs: z.array(progress).optional(),
+  unproven: z.literal(true).optional(),
   incomplete: z.literal(true).optional(),
   firstAt: z.number().int().nonnegative(),
   at: z.number().int().nonnegative(),
@@ -106,7 +116,16 @@ function incidentId({ component, source, day, firstAt, command }: Failure) {
 }
 
 function describe(item: Failure) {
-  const { source: _, command: _command, affected: _affected, incomplete: _incomplete, problem, ...record } = item
+  const {
+    source: _,
+    command: _command,
+    affected: _affected,
+    proofs: _proofs,
+    unproven,
+    incomplete: _incomplete,
+    problem,
+    ...record
+  } = item
   const { component, day, firstAt, code, attempts } = record
   const label = labels[component] + (day ? ' for ' + day : '')
   const action = day ? 'Check the day page and its saved start time.' : 'Check run history in Automations.'
@@ -122,9 +141,13 @@ function describe(item: Failure) {
   return {
     ...record,
     id: incidentId(item),
-    message: assignment
-      ? assignment + (problem?.model ? ' ' + describeFailure(problem.model) : '') + ' Check the failed run in Projects.'
-      : label + ' failed ' + attempts + ' times in a row' + (code ? ' (' + code + ')' : '') + '. ' + action,
+    message: unproven
+      ? 'The affected assignment saved three more checkpoints without evidence that the failed work advanced.'
+      : assignment
+        ? assignment +
+          (problem?.model ? ' ' + describeFailure(problem.model) : '') +
+          ' Check the failed run in Projects.'
+        : label + ' failed ' + attempts + ' times in a row' + (code ? ' (' + code + ')' : '') + '. ' + action,
     href: day ? '/' + day : component === 'assignment' ? '/projects' : '/automations',
   }
 }
@@ -149,7 +172,9 @@ export async function operationalHistory(local: string, today = PlainDate.today(
   const saved = await read(local)
   return {
     active: activeIssues(saved, today),
-    resolved: saved.recoveries.map((item) => ({ ...describe(item), recoveredAt: item.recoveredAt })),
+    resolved: saved.recoveries
+      .filter((item) => item.component !== 'assignment' || item.proofs?.length)
+      .map((item) => ({ ...describe(item), recoveredAt: item.recoveredAt })),
   }
 }
 
@@ -186,6 +211,17 @@ export async function operationStatus(
       return {
         state: 'recovered',
         evidence: 'Day startup succeeded on ' + receipt.day + ' and Sky reread the saved start time.',
+      }
+    }
+    if (receipt.component === 'assignment') {
+      if (!receipt.proofs?.length)
+        return { state: 'unknown', reason: 'The retry has no recorded evidence of progress on the affected work.' }
+      return {
+        state: 'recovered',
+        evidence:
+          'Every affected assignment made progress on retry. Sky recorded ' +
+          receipt.proofs.map((p) => proofText[p]).join(' and ') +
+          '.',
       }
     }
     return { state: 'recovered', evidence: labels[receipt.component] + ' succeeded on a subsequent scheduled pass.' }
@@ -246,7 +282,13 @@ export function operationalMonitor(local: string, now = epochMillisecondsNow) {
   }
   return {
     async watching() {
-      return new Set((await read(local)).failures.flatMap((item) => Object.keys(item.affected ?? {})))
+      return new Map(
+        (await read(local)).failures.flatMap((item) =>
+          Object.entries(item.affected ?? {}).map(
+            ([subject, run]) => [subject, { run, kind: item.problem?.kind, incident: incidentId(item) }] as const,
+          ),
+        ),
+      )
     },
     /** Compare actual run IDs, never count polls. Retirement or a deleted project is
      * not proof that a repair worked. Require a successful follow-up on each affected job. */
@@ -259,13 +301,34 @@ export function operationalMonitor(local: string, now = epochMillisecondsNow) {
           for (const [subject, run] of Object.entries(item.affected)) {
             const sample = bySubject.get(subject)
             if (sample?.issue?.signature === item.command || sample?.pending) continue
+            if (sample?.retryOf && sample.retryOf !== run) continue
+            // Count the inconclusive retry once. Keep watching the original failure
+            // so a later real result can still settle this incident.
+            if (sample?.unproven && sample.retryOf === run) {
+              if (!item.unproven) {
+                item.unproven = true
+                item.attempts++
+                item.at = at
+              }
+              continue
+            }
             const terminal = item.problem?.kind === 'inline' || item.problem?.kind === 'terminal'
-            if (!sample?.verified || sample.run === run || sample.issue || (terminal && !sample.terminalVerified))
+            if (
+              !sample?.proof ||
+              sample.retryOf !== run ||
+              sample.run === run ||
+              sample.issue ||
+              (terminal && sample.proof !== 'terminal')
+            )
               item.incomplete = true
+            else item.proofs = [...new Set([...(item.proofs ?? []), sample.proof])]
             delete item.affected[subject]
           }
           if (Object.keys(item.affected).length) return true
-          if (!item.incomplete) s.recoveries = [...s.recoveries, { ...item, recoveredAt: at }].slice(-64)
+          if (!item.incomplete) {
+            delete item.unproven
+            s.recoveries = [...s.recoveries, { ...item, recoveredAt: at }].slice(-64)
+          }
           return false
         })
         for (const { issue, subject, run } of samples) {
