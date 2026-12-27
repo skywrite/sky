@@ -58,10 +58,45 @@ test('the preflight sends the message with the recent turns trimmed, and reads a
     expected: {
       message: 'Make that shorter.',
       who: ['person', 'sky', 'person', 'sky'],
-      trimmed: [34, 400, 23, 17],
+      trimmed: [34, 705, 23, 17],
       question: ['needs_notebook'],
       verdict: { needsNotebook: 0.04, skipped: true, question: 'needs_notebook', model: 'jev-1.13.0', ms: 45 },
       recorded: [['typesafe', 'jev-1.13.0', 80]],
+    },
+  })
+})
+
+test('long recent replies keep both the opening topic and closing proposal without trailing Sources lists', async () => {
+  const check = judge(0.85)
+  const opening = 'Summary of the attached Atlas proposal draft.'
+  const proposal = "Want me to pull yesterday's Atlas meeting notes from your notebook to check the dates?"
+  const sources = Array.from({ length: 12 }, (_, i) => `- https://example.com/reference-${i + 1}`).join('\n')
+  const recent: ConversationMessage[] = [
+    { role: 'user', content: 'Review this draft.' },
+    {
+      role: 'assistant',
+      content: `${opening}\n\n${'Detail sentence about the rollout scope. '.repeat(25)}\n\n${proposal}\n\nSources:\n${sources}`,
+    },
+  ]
+  await check.preflight('Yes, go ahead.', recent, { assembled: false })
+  const state = check.bodies[0]?.state as { recent_turns: { who: string; said: string }[] }
+  const excerpt = state.recent_turns[1]?.said ?? ''
+  assert({
+    given: 'a long assistant reply ending in a proposal followed by a trailing Sources list',
+    should: 'retain both the opening topic and the closing proposal while keeping the excerpt bounded',
+    actual: {
+      hasOpening: excerpt.startsWith(opening),
+      hasProposal: excerpt.endsWith(proposal),
+      hasEllipsis: excerpt.includes('\n...\n'),
+      hasSources: excerpt.includes('https://example.com/reference-'),
+      bounded: excerpt.length <= 705,
+    },
+    expected: {
+      hasOpening: true,
+      hasProposal: true,
+      hasEllipsis: true,
+      hasSources: false,
+      bounded: true,
     },
   })
 })

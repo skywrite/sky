@@ -1,6 +1,7 @@
 import { noul, type DecisionModel } from '#shared/ai/decisions.ts'
 import type { AIUsageRecord } from '#shared/ai/usageLog.ts'
 import type { PreflightVerdict } from '#shared/models/Chat/document/ContextLog/mod.ts'
+import { splitSources } from '#universal/ai/sources.ts'
 import type { ConversationMessage } from '../type.d.ts'
 
 /**
@@ -10,9 +11,18 @@ import type { ConversationMessage } from '../type.d.ts'
  * Skip below 20% before a reading, or 30% once an assembly exists.
  */
 const SKIP_BELOW = { needs_notebook: 0.2, needs_more: 0.3 }
-/** How much of each recent turn the judge sees — enough to tell what the conversation is about. */
-const TURN_CHARS = 400
+/** How much of each recent turn the judge sees — both the opening topic and a closing proposal. */
+const TURN_HEAD_CHARS = 250
+const TURN_TAIL_CHARS = 450
+const TURN_ELLIPSIS = '\n...\n'
 const RECENT_TURNS = 4
+
+function excerptTurn(turn: ConversationMessage): string {
+  const raw = turn.role === 'assistant' ? splitSources(turn.content).body : turn.content
+  const text = (raw.trim() || turn.content).trim()
+  if (text.length <= TURN_HEAD_CHARS + TURN_TAIL_CHARS + TURN_ELLIPSIS.length) return text
+  return `${text.slice(0, TURN_HEAD_CHARS)}${TURN_ELLIPSIS}${text.slice(-TURN_TAIL_CHARS)}`
+}
 
 /** What the judge is told about the thread. */
 export interface PreflightState {
@@ -81,7 +91,7 @@ export function contextPreflight(
       message,
       recent_turns: recent.slice(-RECENT_TURNS).map((turn) => ({
         who: turn.role === 'user' ? 'person' : 'sky',
-        said: turn.content.slice(0, TURN_CHARS),
+        said: excerptTurn(turn),
       })),
       ...(state.task ? { task_context: state.task } : {}),
     }

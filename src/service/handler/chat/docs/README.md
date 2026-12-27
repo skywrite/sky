@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-23
+updated: 2026-12-26
 ---
 
 # Chat over HTTP — a thread, its tuning, and the story of its context
@@ -762,9 +762,10 @@ web chat turn asks TypeSafe's Jev before reading the notebook
 been read, whether the message needs the notebook at all; after a
 reading, whether it needs additional notebook records beyond the information
 already available. Both questions distinguish missing notebook information from
-user-provided facts and work handled by file or connected-service tools. The
-host adds a bounded summary of the current plan, pending actions, and known
-resource locations; recent message excerpts are explicitly incomplete.
+user-provided facts and work handled by file or connected-service tools.
+The host adds a bounded summary of the current plan, pending actions, and known resource locations.
+Recent message excerpts keep both the opening topic and closing tail (stripping trailing `Sources:` lists from Sky
+replies so closing proposals stay visible) while remaining explicitly incomplete.
 A skipped turn reads nothing new: the first turn tells the model
 nothing was read for this message, a later one keeps the last assembly
 and runs no query. The verdict, and which question it answered, is

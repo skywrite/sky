@@ -1,6 +1,6 @@
 ---
 created: 2026-10-01
-updated: 2026-12-23
+updated: 2026-12-26
 ---
 
 # Chat Context
@@ -9,10 +9,6 @@ updated: 2026-12-23
 “Revise the draft using yesterday's Atlas meeting” also needs the meeting if the conversation lacks that evidence.
 With the experimental [preflight check][preflight] enabled, Sky decides whether a message needs a notebook lookup.
 
-- [ ] **Give the check enough context.** Include attachment types, the active document, writing drafts,
-  legal review and source references outside the live plan.
-  Keep the [input](../../../src/_shared-ts/models/Chat/ChatContext/preflight.ts) bounded while retaining the
-  proposal the person is answering, even when it falls beyond the first 400 characters of a reply.
 - [ ] **Defer the first read.** [ChatSession](../../../src/_shared-ts/models/Chat/ChatSession/mod.ts) gathers the
   baseline before preflight, either at startup or when the budget first rises from zero.
   Defer gathering until a turn needs notebook context. Preserve restored sessions and allow later reads.
