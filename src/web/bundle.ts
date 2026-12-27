@@ -88,6 +88,7 @@ export const APP_MANIFEST = {
 export const OFFLINE_WORKER = { asset: 'worker.js', path: '/sw.js' }
 
 let built: { sourcesAt: number; assets: Promise<Map<string, ThemeAsset>> } | null = null
+let builtViewRuntime: { sourcesAt: number; assets: Promise<Map<string, ThemeAsset>> } | null = null
 let extensionBuildError: string | null = null
 
 /** The last extension build failure, in the bundler's words; null when the screens compiled. */
@@ -265,8 +266,60 @@ export function assetBody(
   return { body: asset.content }
 }
 
+async function buildViewRuntimeAssets(): Promise<Map<string, ThemeAsset>> {
+  const once = () =>
+    Bun.build({
+      entrypoints: [path.join(__dirname, 'client/views/viewRuntime.tsx')],
+      target: 'browser',
+      format: 'iife',
+      minify: true,
+      define: { 'process.env.NODE_ENV': '"production"' },
+    })
+  const unresolvedOnly = (messages: ReadonlyArray<BuildMessage | ResolveMessage>) => {
+    const errors = messages.filter((message) => message.level === 'error')
+    return errors.length > 0 && errors.every((message) => message.name === 'ResolveMessage')
+  }
+  let result: Awaited<ReturnType<typeof once>>
+  try {
+    result = await once()
+    if (!result.success && unresolvedOnly(result.logs)) result = await once()
+  } catch (error) {
+    if (error instanceof AggregateError && unresolvedOnly(error.errors)) result = await once()
+    else throw error
+  }
+  if (!result.success) {
+    const detail = result.logs.map((log) => String(log)).join('\n')
+    throw new Error(`view runtime build failed:\n${detail}`)
+  }
+
+  const assets = new Map<string, ThemeAsset>()
+  const outputs = await Promise.all(
+    result.outputs.map(async (output) => ({ name: path.basename(output.path), bytes: await output.arrayBuffer() })),
+  )
+  const hash = createHash('sha256')
+  for (const { name, bytes } of outputs.toSorted((a, b) => a.name.localeCompare(b.name)))
+    hash.update(name).update(new Uint8Array(bytes))
+  const buildId = hash.digest('hex')
+  for (const { name, bytes } of outputs) {
+    const type = name.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8'
+    assets.set(name, { build: buildId, content: bytes, type, compressed: await compress(bytes) })
+  }
+  return assets
+}
+
 export async function getThemeAsset(name: string): Promise<ThemeAsset | undefined> {
   const sourcesAt = await clientSourcesAt()
+  if (name === 'viewRuntime.js' || name === 'viewRuntime.css') {
+    if (!builtViewRuntime || sourcesAt > builtViewRuntime.sourcesAt) {
+      builtViewRuntime = { sourcesAt, assets: buildViewRuntimeAssets() }
+    }
+    try {
+      return (await builtViewRuntime.assets).get(name)
+    } catch (err) {
+      builtViewRuntime = null
+      throw err
+    }
+  }
   if (!built || sourcesAt > built.sourcesAt) built = { sourcesAt, assets: buildAssets() }
   try {
     return (await built.assets).get(name)

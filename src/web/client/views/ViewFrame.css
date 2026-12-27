@@ -1,0 +1,93 @@
+/* Host container for sandboxed interactive agent views and the host Inspector Drawer. */
+
+.sky-view-frame-wrap {
+  width: 100%;
+  min-width: 0;
+  margin-top: 12px;
+}
+
+.sky-view-iframe {
+  width: 100%;
+  border: 0;
+  display: block;
+  background: transparent;
+  overflow: hidden;
+}
+
+.sky-view-loading {
+  padding: 18px 16px;
+  border-radius: 14px;
+  background: var(--sky-side);
+  color: var(--sky-dim);
+  font-size: 14px;
+}
+
+.sky-view-fallback {
+  margin: 10px 0 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--sky-side);
+  color: var(--sky-dim);
+  font-size: 13.5px;
+}
+
+.sky-view-inspector-val {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  margin-top: 4px;
+}
+
+.sky-view-inspector-block {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+}
+
+.sky-view-inspector-diff {
+  background: color-mix(in srgb, var(--sky-amber) 10%, var(--sky-bg));
+  border-color: color-mix(in srgb, var(--sky-amber) 32%, transparent);
+}
+
+.sky-view-inspector-diff-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-wrap: wrap;
+}
+
+.sky-view-diff-before {
+  color: var(--sky-dim);
+  text-decoration: line-through;
+}
+
+.sky-view-diff-after {
+  color: var(--sky-action-danger);
+}
+
+.sky-view-inspector-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sky-border-soft);
+  font-size: 13px;
+}
+
+.sky-view-inspector-meta span {
+  display: block;
+  color: var(--sky-dim);
+  font-size: 12px;
+}
+
+.sky-view-inspector-meta strong {
+  color: var(--sky-text);
+  font-weight: 600;
+}

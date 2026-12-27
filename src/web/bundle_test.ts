@@ -143,6 +143,23 @@ test({ name: 'theme assets - Bun-built bundle serves js and css' }, async () => 
     actual: missing.status,
     expected: 404,
   })
+
+  const viewJs = await app.request('http://localhost/_assets/viewRuntime.js')
+  const viewJsBody = await viewJs.text()
+  const viewCss = await app.request('http://localhost/_assets/viewRuntime.css')
+  const viewCssBody = await viewCss.text()
+  assert({
+    given: 'the sandboxed view runtime assets',
+    should: 'serve the self-contained IIFE script and kit stylesheet with 200',
+    actual: {
+      jsOk:
+        viewJs.status === 200 &&
+        viewJsBody.includes('__SKY_VIEW_MODULES__') &&
+        viewJsBody.includes('__SKY_MOUNT_VIEW__'),
+      cssOk: viewCss.status === 200 && viewCssBody.includes('.sky-vk-deck') && viewCssBody.includes('--mantine-'),
+    },
+    expected: { jsOk: true, cssOk: true },
+  })
 })
 
 test({ name: 'theme assets - a browser that accepts compression gets the same bundle, smaller' }, async () => {

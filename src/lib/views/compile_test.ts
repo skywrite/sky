@@ -1,0 +1,113 @@
+import { assert, test } from '#test'
+import { compileView, escapeInlineScript } from './compile.ts'
+import { AssignmentView } from './schema.ts'
+
+test({ name: 'compileView compiles valid React TSX using react and @sky/view' }, async () => {
+  const code = `
+    import { useState } from 'react'
+    import { Stack, Text, SegmentedControl, useSkyView } from '@sky/view'
+
+    export default function View({ data }: { data: { label: string } }) {
+      const { setAnswer } = useSkyView()
+      const [choice, setChoice] = useState('july')
+      return (
+        <Stack gap="sm">
+          <Text>{data.label}</Text>
+          <SegmentedControl
+            value={choice}
+            onChange={(value) => {
+              setChoice(value)
+              setAnswer({ label: 'Choose ' + value, text: 'Selected ' + value })
+            }}
+            data={[{ label: 'June', value: 'june' }, { label: 'July', value: 'july' }]}
+          />
+        </Stack>
+      )
+    }
+  `
+  const result = await compileView(code)
+  assert({
+    given: 'a valid interactive React view importing only react and @sky/view',
+    should: 'compile cleanly to an IIFE referencing __SKY_VIEW_MODULES__ and __SKY_MOUNT_VIEW__',
+    actual: {
+      ok: result.ok,
+      hasModules: result.ok && result.compiled.includes('__SKY_VIEW_MODULES__'),
+      hasMount: result.ok && result.compiled.includes('__SKY_MOUNT_VIEW__'),
+      hashLength: result.ok ? result.hash.length : 0,
+    },
+    expected: {
+      ok: true,
+      hasModules: true,
+      hasMount: true,
+      hashLength: 64,
+    },
+  })
+})
+
+test({ name: 'compileView rejects disallowed imports and unknown @sky/view exports' }, async () => {
+  const nodeImport = await compileView(`
+    import fs from 'node:fs'
+    export default function View() { return <div>{String(fs)}</div> }
+  `)
+  const relativeImport = await compileView(`
+    import { secret } from './other.ts'
+    export default function View() { return <div>{String(secret)}</div> }
+  `)
+  const badExport = await compileView(`
+    import { NonExistentWidget } from '@sky/view'
+    export default function View() { return <NonExistentWidget /> }
+  `)
+  const missingDefault = await compileView(`
+    export function NamedOnly() { return <div>hi</div> }
+  `)
+
+  assert({
+    given: 'views attempting disallowed imports, unknown exports, or missing default export',
+    should: 'fail compilation with actionable messages',
+    actual: {
+      nodeRejected: !nodeImport.ok && nodeImport.error.includes('Disallowed import "node:fs"'),
+      relativeRejected: !relativeImport.ok && relativeImport.error.includes('Disallowed import "./other.ts"'),
+      badExportRejected: !badExport.ok,
+      missingDefaultRejected: !missingDefault.ok,
+    },
+    expected: {
+      nodeRejected: true,
+      relativeRejected: true,
+      badExportRejected: true,
+      missingDefaultRejected: true,
+    },
+  })
+})
+
+test({ name: 'AssignmentView schema validates JSON data and relative photo paths' }, () => {
+  const valid = AssignmentView.safeParse({
+    title: 'Balcony Comparison',
+    code: 'export default function View() { return null }',
+    data: JSON.stringify({ items: [{ name: 'Solstice Rail Table', price: '$189' }] }),
+    photos: [{ id: 'p1', folder: 'Saved-Photos', path: 'balcony/table.jpg', alt: 'Balcony rail table' }],
+  })
+  const badJson = AssignmentView.safeParse({
+    code: 'export default function View() { return null }',
+    data: '{invalid',
+  })
+  const traversalPhoto = AssignmentView.safeParse({
+    code: 'export default function View() { return null }',
+    photos: [{ id: 'p1', folder: 'Saved-Photos', path: '../secret.jpg' }],
+  })
+
+  assert({
+    given: 'valid and invalid AssignmentView payloads',
+    should: 'accept bounded valid views and reject malformed JSON or path traversal photos',
+    actual: [valid.success, badJson.success, traversalPhoto.success],
+    expected: [true, false, false],
+  })
+})
+
+test({ name: 'escapeInlineScript neutralizes closing script tags and HTML comment openers' }, () => {
+  assert({
+    given: 'compiled JS containing </script> and <!--',
+    should: 'escape them without altering runtime string semantics',
+    actual: escapeInlineScript('const s = "</script><!--";'),
+    expected: 'const s = "<\\/script><\\!--";',
+  })
+})
