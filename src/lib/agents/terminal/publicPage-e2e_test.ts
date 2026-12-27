@@ -142,7 +142,7 @@ test(
       assert({
         given: 'a managed terminal mission with a scripted model and real Chromium',
         should:
-          'offer browser guidance, return the product link and rendered evidence to Pi, and complete in one mission',
+          'offer browser guidance, report both successful reads, and return the link and rendered evidence in one mission',
         actual: [
           submitted[0].includes('real Chromium'),
           submitted[1].includes(listing),
@@ -150,7 +150,18 @@ test(
           progress,
           report,
         ],
-        expected: [true, true, true, ['Pi · 1 · read_public_page', 'Pi · 2 · read_public_page'], outcome],
+        expected: [
+          true,
+          true,
+          true,
+          [
+            'Pi · 1 · read_public_page',
+            'Pi · read_public_page succeeded',
+            'Pi · 2 · read_public_page',
+            'Pi · read_public_page succeeded',
+          ],
+          outcome,
+        ],
       })
     } finally {
       await browser.closePublicBrowser()
