@@ -21,18 +21,25 @@ export async function moneyRows(store: MoneyStore): Promise<Need[]> {
     const total = formatMinor({ currency: order.pricing.currency, minor: order.pricing.totalMinor })
     const isPriceChange = order.decision.kind === 'price_change'
     const isUncertain = order.state === 'unconfirmed'
-    const text = isPriceChange
-      ? `Review a price change on {item} (${total} at ${order.item.seller}).`
-      : isUncertain
-        ? `Check whether {item} (${total}) went through at ${order.item.seller}.`
-        : `${order.source.label} wants your approval to buy {item} for ${total} from ${order.item.seller}.`
+    const manual = order.state === 'needs_input'
+    const text = manual
+      ? `Finish checkout for {item} (${total}) directly at ${order.item.seller}.`
+      : isPriceChange
+        ? `Review a price change on {item} (${total} at ${order.item.seller}).`
+        : isUncertain
+          ? `Check whether {item} (${total}) went through at ${order.item.seller}.`
+          : `${order.source.label} wants your approval to buy {item} for ${total} from ${order.item.seller}.`
     const href = `/money/purchases/${encodeURIComponent(order.id)}`
     rows.push({
       id: `money:order:${order.id}`,
       version: `${order.revision}:${order.state}`,
       kind: isUncertain ? 'direction' : isPriceChange ? 'decision' : 'review',
       via: 'Money',
-      ...(order.source.kind === 'agent' && !order.source.retired && { agent: order.source.agentKey }),
+      ...(order.source.kind === 'agent' &&
+        !order.source.retired && {
+          agent: order.source.agentKey,
+          requestCategory: isUncertain || manual ? 'problem' : isPriceChange ? 'decision' : 'approval',
+        }),
       urgent: isUncertain || isPriceChange,
       line: sentence(text, { fill: { item: order.item.product }, linkOf: () => href }),
       type: 'page',

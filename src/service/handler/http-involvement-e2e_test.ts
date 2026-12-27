@@ -1005,11 +1005,17 @@ test(
             items: [
               ...Array.from({ length: 30 }, (_, i) => item('draft-' + i, 'Check draft ' + i)),
               { ...item('urgent', 'Confirm the delivery date.'), urgent: true },
-              { ...item('blocked', 'Raven needs your approval to continue.'), ...standIn, blocked: true },
+              {
+                ...item('blocked', 'Raven needs your approval to continue.'),
+                ...standIn,
+                requestCategory: 'approval',
+                blocked: true,
+              },
               ...report.items,
               {
                 ...item('question', 'Raven asks about the catalog. Which size should I compare?'),
                 ...standIn,
+                requestCategory: 'decision',
                 action: 'Answer',
               },
             ],
@@ -1018,6 +1024,7 @@ test(
           await page.goto(origin + '/needs-you')
           const proposal = page.locator('.sky-ny-item').filter({ hasText: brief.title })
           await proposal.getByRole('button', { name: 'Review' }).waitFor()
+          await proposal.locator('.sky-ny-context').filter({ hasText: 'Improvement' }).waitFor()
           await maybeScreenshot(page, 'agent-requests-needs-you.png', { animations: 'disabled' })
           assert({
             given: 'one urgent item, a blocked request, an optional question, a code review and many drafts',
@@ -1027,12 +1034,23 @@ test(
                 .locator('.sky-ny-group:visible > .sky-ny-ghead')
                 .evaluateAll((rows) => rows.map((row) => row.firstChild?.textContent)),
               await proposal.count(),
+              await page.getByText('Approval', { exact: true }).isVisible(),
+              await page.getByText('Decision', { exact: true }).isVisible(),
               await page.getByText(/Which size should I compare/).isVisible(),
               await page.getByRole('button', { name: '30 more can wait.' }).getAttribute('aria-expanded'),
               await page.getByRole('button', { name: 'Agents', exact: true }).getAttribute('aria-description'),
               commands.length,
             ],
-            expected: [['Waiting on You', 'Can’t Wait', 'From Agents'], 1, true, 'false', '3 pending requests', 0],
+            expected: [
+              ['Waiting on You', 'Can’t Wait', 'From Agents'],
+              1,
+              true,
+              true,
+              true,
+              'false',
+              '3 pending requests',
+              0,
+            ],
           })
           await page.unroute('**/needs-you/_api/report*')
           await page.goto(origin + '/agents')
@@ -1041,6 +1059,7 @@ test(
           await requests.getByText(brief.title, { exact: false }).waitFor()
           await page.getByRole('link', { name: 'Work', exact: true }).click()
           await page.waitForFunction(() => document.title === 'sky · Work · Atlas · Agents')
+          await requests.locator('.sky-ny-context').filter({ hasText: 'Improvement' }).waitFor()
           await maybeScreenshot(page, 'agent-requests-work.png', { animations: 'disabled' })
           const review = requests.getByRole('button', { name: 'Review', exact: true })
           await review.click()

@@ -1,3 +1,4 @@
+import { requestLabels } from '#universal/agentRequests.ts'
 import type { Need, NeedKind } from '../../../service/handler/needsYou/types.ts'
 import { Chevron } from './Chevron.tsx'
 import type { Settled } from './dialog.ts'
@@ -51,6 +52,7 @@ export function Row({
   navigate: (path: string) => void
 }) {
   if (settled) return <SettledRow settled={settled} navigate={navigate} />
+  const category = need.requestCategory && requestLabels[need.requestCategory]
   const page = need.type === 'page' ? need.href : null
   const answers = answersOf(need)
   const source = need.line.names[0]
@@ -72,6 +74,7 @@ export function Row({
           <ViaMark via={need.via} />
         </span>
         <span className="sky-ny-row-line">
+          {category && !need.prompt && <span className="sky-ny-context">{category}</span>}
           {need.prompt ? (
             <>
               <span className="sky-ny-context">
@@ -80,6 +83,7 @@ export function Row({
                     <Names line={{ text: source.name, names: [source] }} navigate={navigate} /> ·{' '}
                   </>
                 )}
+                {category && category + ' · '}
                 {need.prompt.context}
               </span>
               {need.prompt.text}

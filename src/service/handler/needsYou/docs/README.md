@@ -1,6 +1,6 @@
 ---
 created: 2026-12-24
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # Needs You
@@ -14,7 +14,11 @@ Agent requests stay visible above the folded list.
 **Waiting on You** comes first for work blocked on the owner, including
 [code reviews awaiting approval](../../../../lib/agents/docs/README.md#requesting-an-owner-review), followed by urgent items.
 **From Agents** holds the remaining requests and questions the agent can keep working through.
-Each request appears once.
+The category describes the owner's decision. Questions ask for facts, decisions ask for a choice and problems need help.
+Approvals come from the system that controls the action. Improvements are proposed code changes.
+These labels never select an action or confer authority.
+When maintenance and Work refer to the same open question, Work provides its wording and the only row.
+An unavailable assignment leaves the host's maintenance alert visible.
 An agent's **Work** tab uses the same report, scoped to that agent, so a decision made in either place settles the same request.
 
 ## Nothing is kept twice

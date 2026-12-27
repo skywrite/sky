@@ -1609,13 +1609,14 @@ test('Money overview decisions and workspace needsCount include agent proposed o
         'include agent proposed orders in Money overview decisions and workspace needsCount matching Needs You, and validate allowedSellerDomains',
       actual: [
         needsYouRows.length,
+        needsYouRows[0].requestCategory,
         overview.decisions.map((d) => d.id),
         workspace.needsCount,
         badDomainRes.status,
         goodDomainRes.status,
         savedGrant.grant.allowedSellerDomains,
       ],
-      expected: [1, [`order:${agentProposal.id}`], 1, 400, 200, ['atlas.example.com']],
+      expected: [1, 'approval', [`order:${agentProposal.id}`], 1, 400, 200, ['atlas.example.com']],
     })
   } finally {
     await rm(dir, { recursive: true, force: true })

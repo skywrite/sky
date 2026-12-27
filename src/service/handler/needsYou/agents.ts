@@ -179,6 +179,7 @@ export function agentRows(
       ...own,
       kind: 'review',
       type: request.kind,
+      requestCategory: 'improvement',
       projectName: request.projectName,
       prompt: { context: label, text: request.title },
       stage: request.stage,
@@ -194,7 +195,14 @@ export function agentRows(
     })
   }
   for (const { id, request, sender, folderScope } of work?.pending ?? []) {
-    const shared = { ...own, id: `send:${key}:${id}`, version: id, kind: 'review' as const, urgent: false }
+    const shared = {
+      ...own,
+      requestCategory: 'approval' as const,
+      id: `send:${key}:${id}`,
+      version: id,
+      kind: 'review' as const,
+      urgent: false,
+    }
     if ('folder' in request) {
       const change = describeChange(request)
       const words =
@@ -241,7 +249,8 @@ export function agentRows(
           },
     )
   }
-  for (const item of work?.assignments?.items ?? []) {
+  const assignments = work?.assignments?.items ?? []
+  for (const item of assignments) {
     const { id, revision, status, title, due, awaitingGoAhead, hasOpenInvitation } = item
     const href = `/agents/${key}/work/${encodeURIComponent(id)}`
     if (status === 'review' || status === 'waiting' || status === 'failed') {
@@ -250,6 +259,12 @@ export function agentRows(
       rows.push({
         ...own,
         id: `assignment:${key}:${id}`,
+        requestCategory:
+          waitingApproach || status === 'review'
+            ? 'approval'
+            : status === 'failed' || agent.maintenance?.some((m) => m.workId === id)
+              ? 'problem'
+              : (item.requestCategory ?? 'question'),
         version: waitingApproach ? `${revision}:approach` : revision,
         kind: waitingApproach ? 'review' : STATUS[status].kind,
         ...(status === 'waiting' && !waitingApproach
@@ -274,6 +289,7 @@ export function agentRows(
         version: revision,
         kind: 'direction',
         ...ask(title, item.openQuestion),
+        requestCategory: item.requestCategory ?? 'question',
         action: 'Answer',
         urgent: false,
         type: 'page',
@@ -294,6 +310,7 @@ export function agentRows(
       ...own,
       id: `software:${key}:${item.id}`,
       version: item.id,
+      requestCategory: 'approval',
       kind: 'review',
       action: 'Review',
       line: line(`{agent} needs your approval to ${what}.`),
@@ -304,12 +321,22 @@ export function agentRows(
   }
   for (const update of agent.maintenance ?? []) {
     if (update.state !== 'decision' && update.state !== 'blocked') continue
+    // A maintenance alert can be the host's copy of the very same assignment.
+    const linked = update.workId && assignments.find((item) => item.id === update.workId)
+    if (
+      linked &&
+      (['waiting', 'failed', 'review'].includes(linked.status) ||
+        (update.state === 'decision' && linked.status !== 'paused'))
+    )
+      continue
     rows.push({
       ...own,
       id: `update:${key}:${update.id}`,
       version: update.state === 'decision' ? update.id : `${update.id}:blocked`,
       kind: 'direction',
       blocked: true,
+      requestCategory: 'problem',
+      ...(update.message && { prompt: { context: 'Maintenance', text: excerpt(update.message) } }),
       action: update.state === 'decision' ? 'Answer' : 'Review',
       line: line(
         update.state === 'decision'
@@ -318,7 +345,9 @@ export function agentRows(
       ),
       urgent: false,
       type: 'page',
-      href: `/agents/${key}/settings/software`,
+      href: update.workId
+        ? `/agents/${key}/work/${encodeURIComponent(update.workId)}`
+        : `/agents/${key}/settings/software`,
     })
   }
   return rows

@@ -27,6 +27,56 @@ function sampleAgent(overrides: Partial<AgentSummary> = {}): AgentSummary {
   }
 }
 
+test('Agent categories and maintenance refer to the decision the owner can actually make', () => {
+  const agent = sampleAgent({
+    maintenance: [{ id: 'notice', workId: 'repair', at: 1, state: 'decision', message: 'Inspect a setting.' }],
+  })
+  const assignments: AssignmentReport = {
+    protocol: 1,
+    agent: 'atlas',
+    items: [
+      { id: 'repair', revision: rev, title: 'Repair', status: 'waiting', summary: 'The setting is missing.' },
+      {
+        id: 'choice',
+        revision: rev,
+        title: 'Choose',
+        status: 'queued',
+        summary: 'Working.',
+        hasOpenInvitation: true,
+        openQuestion: 'Which size?',
+        requestCategory: 'decision',
+      },
+      { id: 'ask', revision: rev, title: 'Lookup', status: 'waiting', summary: 'Which address?' },
+      { id: 'approve', revision: rev, title: 'Plan', status: 'waiting', summary: 'Start?', awaitingGoAhead: true },
+    ],
+  }
+  const rows = agentRows(agent, { assignments, pending: [] }, NOW, [
+    { version: 'patch', projectName: 'Sky', project: 'sky', kind: 'code-review', title: 'Fix a bug', reviewing: false },
+  ])
+  const offline = agentRows(agent, null, NOW)
+  assignments.items[0].status = 'completed'
+  const settled = agentRows(agent, { assignments, pending: [] }, NOW)
+  assert({
+    given: 'one repair reported by both maintenance and Work, a choice, a question, a hold and a proposed patch',
+    should:
+      'show one actionable row per request, keep the precise fallback when offline and drop a stale alert after completion',
+    actual: [
+      rows.map((r) => r.requestCategory),
+      offline.length,
+      offline[0].prompt?.text,
+      offline[0].type === 'page' && offline[0].href,
+      settled.length,
+    ],
+    expected: [
+      ['improvement', 'problem', 'decision', 'question', 'approval'],
+      1,
+      'Inspect a setting.',
+      '/agents/atlas/work/repair',
+      3,
+    ],
+  })
+})
+
 test('agentRows() surfaces awaitingGoAhead, share_progress invitations, blocked maintenance, and software reviews', () => {
   const agent = sampleAgent({
     maintenance: [

@@ -1,6 +1,7 @@
 import type { FolderChange } from '#lib/agents/folders/protocol.ts'
 import type { ReviewStage } from '#lib/involvement/discussion.ts'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
+import type { RequestCategory } from '#universal/agentRequests.ts'
 
 /** What Needs You lists: the situations only the owner can settle, gathered from every part of Sky. */
 
@@ -135,6 +136,7 @@ export type NeedWork =
     }
 
 export type Need = {
+  requestCategory?: RequestCategory
   id: string
   /** Changes when the thing itself does. What was set aside comes back early with it. */
   version: string
