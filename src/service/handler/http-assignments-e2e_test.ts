@@ -1480,7 +1480,14 @@ test('an agent asked for suggestions only waits for an owner answer, even after 
       },
       now,
     )
-    const proposed = (await history()).selected!
+    const conversation = await history()
+    const proposed = await get(conversation.items.find((item) => item.title === 'Library announcement')!.id)
+    assert({
+      given: 'an independently suggested assignment pending approval',
+      should: 'leave Chat without a reply target while the proposal is held in Work',
+      actual: conversation.selected,
+      expected: undefined,
+    })
     source.version = 'b'.repeat(64)
     await scanWorkstreams({ store, now: today + ' 09:05', ...execution })
     const drafts = calls.length
@@ -1639,10 +1646,19 @@ test(
       const detailTitle = await page.title()
       await page.getByRole('navigation', { name: 'Atlas' }).getByRole('link', { name: 'Chat' }).click()
       const conversation = page.getByRole('region', { name: 'Chat with Atlas' })
-      await conversation.getByText('Welcome to the library.', { exact: true }).waitFor()
+      await conversation.locator('.sky-agent-chat-start').waitFor()
+      const tabs = page.getByRole('navigation', { name: 'Atlas' })
+      const requests = tabs.getByRole('link', { name: 'Needs You', exact: true })
+      await requests.getByText('1').waitFor()
+      const autoInserted = await conversation.locator('.sky-assignment-review, .sky-turn-user').count()
+      await requests.click()
+      const list = page.getByRole('region', { name: 'Needs You', exact: true })
+      await list.getByText('Finished', { exact: true }).waitFor()
+      await list.getByRole('button', { name: 'Review' }).click()
+      await page.getByRole('dialog').getByText('Welcome to the library.', { exact: true }).waitFor()
       assert({
         given: 'a recurring responsibility in About Me and a scheduled pass with no chat, then browser history',
-        should: 'show the cited draft and the active page title without any extra control or owner turn',
+        should: 'keep Chat clear and show the cited draft in Work and Needs You without an owner turn',
         actual: [
           fits,
           link === '/agents/atlas/heartbeat',
@@ -1653,7 +1669,7 @@ test(
           cited.includes(instruction),
           direct,
           detailTitle,
-          await conversation.locator('.sky-turn-user').count(),
+          autoInserted,
         ],
         expected: [
           true,

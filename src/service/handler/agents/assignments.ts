@@ -317,12 +317,7 @@ export function guestAssignments(projects: Projects) {
     sample?: string,
   ): Promise<AssignmentReport> {
     const records = (await store.list()).filter(isAssignment).sort((a, b) => b.created.localeCompare(a.created))
-    // A self-started draft has no owner turn to hang from. Surface it directly without inventing
-    // a user message or displacing the open assignment the conversation is already about.
-    if (forChat && !records.some((work) => work.id === selectedId && work.state === 'active')) {
-      selectedId =
-        records.find((work) => work.assignment?.initiativeSource && work.state === 'active')?.id ?? selectedId
-    }
+    // Chat follows the work attached to its own turns. Independent requests belong in Needs You.
     const running = records.length > 0 && (await projects.automation())?.status === 'active'
     const items: AssignmentSummary[] = []
     let selected: AssignmentDetails | undefined

@@ -913,6 +913,8 @@ Both installations need agent chat support.
 Chat uses the agent’s **Reasoning** model. If you opted out of sharing, connect its provider in the agent’s notebook.
 Open the agent on the owner’s **Agents** page.
 **Chat** opens a direct conversation with that agent.
+Only work attached to the conversation can take over its reply target.
+Independent requests go to the agent’s [Needs You](../../../service/handler/needsYou/docs/README.md) tab.
 Ask for advice, a private draft or an investigation in the agent’s VM.
 Include the relevant facts, sources and any deadline in the message.
 **Work** lists the assignments and their status. Open one to inspect its brief, answer a question or review a draft.
@@ -976,7 +978,7 @@ The first run uses the same lock and effort limits as the scheduled scan, which 
 Closing the chat leaves accepted work running.
 
 An independent check can return a draft for revision.
-Questions and drafts appear in Chat and Work. An answer can resume the project unless approach approval is pending.
+Review questions and drafts in **Needs You** or **Work**. An answer can resume the project unless approach approval is pending.
 Approval records the exact draft content hash and closes the project. A later edit needs fresh review.
 Approving a result never authorizes sending or publication. Each external action requires its own grant.
 
