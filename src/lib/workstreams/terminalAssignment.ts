@@ -20,6 +20,7 @@ const receipt = z.strictObject({
   missions: z.array(
     z.strictObject({
       mission: terminalMission,
+      verificationOf: z.enum(['diagnosis', 'repair']).optional(),
       attempt,
       revision: z.string().optional(),
       diagnostic: modelFailure.optional(),
@@ -181,7 +182,7 @@ export function assignmentTerminal(
         ]
       })
     },
-    async delegate(mission: TerminalMission, signal: AbortSignal) {
+    async delegate(mission: TerminalMission, signal: AbortSignal, verificationOf?: 'diagnosis' | 'repair') {
       if (busy) throw new WorkstreamError('One mission is already running.')
       busy = true
       const revoked = new AbortController()
@@ -204,6 +205,7 @@ export function assignmentTerminal(
         const job = data.key + '-' + missions.length // the same place in the journal, so this continues its work
         const entry: Receipt['missions'][number] = {
           mission: terminalMission.parse(mission),
+          verificationOf,
           attempt: retries,
           revision,
         }

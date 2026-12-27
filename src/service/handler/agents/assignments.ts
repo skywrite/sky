@@ -109,7 +109,7 @@ export function guestAssignments(projects: Projects) {
         activeRun.phase === 'terminal' || activeRun.phase === 'terminal_review'
           ? activeRun.summary
           : (progress?.summary ?? 'Working on the assignment and checking results against the brief.')
-    } else if (previous?.phase === 'awaiting_recovery') {
+    } else if (previous?.phase === 'awaiting_recovery' || previous?.phase === 'checking_repair') {
       status = 'queued'
       summary = previous.summary
     } else if (work.sky.error?.includes('today’s effort limit')) {

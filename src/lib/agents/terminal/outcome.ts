@@ -12,13 +12,16 @@ export const terminalResult = z.strictObject({
 })
 export type TerminalResult = z.infer<typeof terminalResult>
 
+export function missingChecks(result: TerminalResult) {
+  return [
+    ...(!result.checks.length ? ['Run a concrete check and record its result in checks.'] : []),
+    ...(!result.evidence.length ? ['Cite what you observed and where in evidence.'] : []),
+    ...result.outstanding,
+  ]
+}
+
 export function checked(result?: TerminalResult) {
-  return (
-    result?.outcome === 'completed' &&
-    result.checks.length > 0 &&
-    result.evidence.length > 0 &&
-    !result.outstanding.length
-  )
+  return result?.outcome === 'completed' && !missingChecks(result).length
 }
 
 export const reporting = [
@@ -44,13 +47,13 @@ export function incomplete(report: string): TerminalResult {
 
 export function observedOutcome(result: TerminalResult, observed: boolean, lastFailed: boolean): TerminalResult {
   if (result.outcome !== 'completed') return result
-  if (observed && !lastFailed && result.checks.length && result.evidence.length && !result.outstanding.length)
-    return result
+  const gaps = missingChecks(result)
+  if (lastFailed) gaps.unshift('The last tool call failed. Investigate the failure and verify the result again.')
+  else if (!observed) gaps.unshift('No tool succeeded. Inspect the actual state with a tool before reporting success.')
+  if (!gaps.length) return result
   return {
     ...result,
     outcome: 'partial',
-    outstanding: result.outstanding.length
-      ? result.outstanding
-      : ['The run lacks a successful observation or a verification result.'],
+    outstanding: gaps.slice(0, 20),
   }
 }

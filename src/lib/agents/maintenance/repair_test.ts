@@ -3,7 +3,7 @@ import { assignmentTerminal } from '#lib/workstreams/terminalAssignment.ts'
 import { assert, test } from '#test'
 import { withAssignment } from '../../../test/assignmentTrial.ts'
 import type { TerminalHarness } from '../terminal/mod.ts'
-import type { TerminalResult } from '../terminal/outcome.ts'
+import { observedOutcome, type TerminalResult } from '../terminal/outcome.ts'
 import { operationalIssues, operationalMonitor, operationStatus } from './health.ts'
 import { checkRecovery, repairOperation, waitingForRetry } from './repair.ts'
 
@@ -33,10 +33,10 @@ async function setup(store: WorkstreamStore, key: string, run: TerminalHarness) 
   const work = (await store.get(key))!
   const grant = await store.getGrant(key)
   const read = () => operationStatus(store.stateDir, store.notebookRoot, store.today(), issue.id)
-  const attempt = (baseline?: number) =>
+  const attempt = (baseline?: number, limit?: number) =>
     repairOperation(
       read,
-      assignmentTerminal(store, work, grant.revision, run, true),
+      assignmentTerminal(store, work, grant.revision, run, true, limit),
       AbortSignal.timeout(5000),
       '',
       baseline,
@@ -117,7 +117,7 @@ test('Recovery during diagnosis cancels the repair and verifies the original ope
     async () => {
       calls++
       await onInspect()
-      return diagnosis
+      return observedOutcome(diagnosis, false, false)
     },
     async ({ attempt, read, recover }) => {
       onInspect = recover
@@ -136,23 +136,72 @@ test('Recovery during diagnosis cancels the repair and verifies the original ope
   )
 })
 
-test('Incomplete evidence, unauthorized changes and denied repairs require owner attention', async () => {
-  for (const [first, second] of [
-    [{ ...diagnosis, checks: [] }],
+test('Missing proof can be gathered across scans without repeating the repair or asking the owner', async () => {
+  const calls: Parameters<TerminalHarness>[0][] = []
+  const reports = [
+    observedOutcome({ ...diagnosis, checks: [] }, false, false),
+    diagnosis,
+    observedOutcome({ ...repair, rollback: undefined }, true, true),
+    { ...repair, changes: [], report: 'Read the updated setting and its backup.' },
+  ]
+  await fixture(
+    async (mission) => {
+      calls.push(mission)
+      return reports[calls.length - 1]
+    },
+    async ({ attempt, recover }) => {
+      const stages: boolean[] = []
+      for (let i = 0; i < 3; i++) stages.push('defer' in (await attempt(undefined, 1)))
+      const pending = await attempt(undefined, 1)
+      if (!('wait' in pending)) throw new Error('Expected to wait for the service.')
+      await recover()
+      const result = await attempt(pending.wait)
+      if (!('report' in result)) throw new Error('Expected a verified report.')
+      assert({
+        given: 'a diagnosis with no observations, a failed check and missing undo steps, with one mission per scan',
+        should: 'identify the gaps and keep both original results and both follow-ups in the final report',
+        actual: [
+          stages,
+          calls.map((m) => !!m.constraints?.includes('Read-only')),
+          calls[1].context?.includes('No tool succeeded'),
+          calls[1].context?.includes('concrete check'),
+          calls[3].context?.includes('last tool call failed'),
+          calls[3].context?.includes('undo steps'),
+          calls[3].constraints?.includes('Do not repeat'),
+          result.report.question,
+          [diagnosis.report, repair.changes[0], repair.rollback!, reports[3].report].every((part) =>
+            result.report.draft.includes(part),
+          ),
+        ],
+        expected: [[true, true, true], [true, true, false, true], true, true, true, true, true, '', true],
+      })
+    },
+  )
+})
+
+test('Unresolved checks, unauthorized changes and denied repairs require a specific decision', async () => {
+  for (const reports of [
+    [
+      { ...diagnosis, checks: [] },
+      { ...diagnosis, checks: [] },
+    ],
     [{ ...diagnosis, changes: ['Changed a setting during inspection.'] }],
     [diagnosis, { ...repair, outcome: 'blocked', outstanding: ['Requires permission.'] }],
-    [diagnosis, { ...repair, rollback: undefined }],
-  ] as [TerminalResult, TerminalResult?][]) {
+    [diagnosis, { ...repair, rollback: undefined }, diagnosis],
+    [{ ...diagnosis, checks: [] }, repair],
+    [{ ...diagnosis, outcome: 'blocked' }],
+  ] as TerminalResult[][]) {
     let calls = 0
     await fixture(
-      async () => (++calls === 1 ? first : second!),
+      async () => reports[calls++],
       async ({ attempt }) => {
+        await attempt()
         const result = await attempt()
         assert({
           given: 'an incomplete diagnosis or repair result',
-          should: 'stop with a private question at the affected stage',
-          actual: [calls, 'report' in result && !!result.report.question],
-          expected: [second ? 2 : 1, true],
+          should: 'stop at the boundary or after one failed recheck and preserve the decision on restart',
+          actual: [calls, 'report' in result && result.report.question.endsWith('?')],
+          expected: [reports.length, true],
         })
       },
     )

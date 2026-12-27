@@ -1020,12 +1020,13 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
             if (!status || !terminal || !draft)
               throw new WorkstreamError('A repair requires a managed VM and an active project grant.')
             const outcome = await repairOperation(status, terminal, signal, draft.notes, baseline)
-            if ('wait' in outcome) {
+            if (!('report' in outcome)) {
               run = {
                 ...run,
                 status: 'completed',
-                phase: 'awaiting_recovery',
-                repairAttempts: outcome.wait,
+                ...('wait' in outcome
+                  ? { phase: 'awaiting_recovery', repairAttempts: outcome.wait }
+                  : { phase: 'checking_repair' }),
                 summary: outcome.summary,
                 finished: now,
               }

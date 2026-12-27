@@ -49,6 +49,7 @@ import { projectWake, wakeAgentProjects } from './projectWake.ts'
 import * as activity from './software/activity.ts'
 import * as jobs from './terminal/jobs.ts'
 import * as terminal from './terminal/mod.ts'
+import { observedOutcome } from './terminal/outcome.ts'
 import { defaultWorkPolicy, type WorkPolicy } from './workPolicy.ts'
 
 const waitForRequest = 'Check the upcoming agenda when asked.'
@@ -2908,15 +2909,19 @@ test('A fresh maintenance job can diagnose a failed assignment, test a fix and r
       attempts.push(job!)
       if (attempts.length === 1) throw new ModelRejection(issue)
       const repair = attempts.length === 3
-      return {
-        outcome: 'completed',
-        report: repair ? 'Tested the local correction.' : 'Checked the request.',
-        checks: ['Validated the request.'],
-        evidence: ['Observed inline input.'],
-        changes: repair ? ['Corrected the request.'] : [],
-        rollback: repair ? 'Restore the previous adapter.' : undefined,
-        outstanding: [],
-      }
+      return observedOutcome(
+        {
+          outcome: 'completed',
+          report: repair ? 'Tested the local correction.' : 'Checked the request.',
+          checks: ['Validated the request.'],
+          evidence: ['Observed inline input.'],
+          changes: repair ? ['Corrected the request.'] : [],
+          rollback: repair ? 'Restore the previous adapter.' : undefined,
+          outstanding: [],
+        },
+        !repair,
+        false,
+      )
     },
   )
   try {
@@ -2953,8 +2958,8 @@ test('A fresh maintenance job can diagnose a failed assignment, test a fix and r
     await f.scan('08:20')
     const after = await status()
     assert({
-      given: 'a model request error, independent diagnosis and tested repair, then a Projects restart',
-      should: 'keep the repair isolated and verify only the successful follow-up in the original job',
+      given: 'a model request error, a repair missing a successful observation and a Projects restart',
+      should: 'recheck the repair read-only, then verify the successful follow-up in the original job',
       actual: [
         failed.failed,
         first.reviewed,
@@ -2965,11 +2970,13 @@ test('A fresh maintenance job can diagnose a failed assignment, test a fix and r
         after.state,
         attempts.length,
         new Set(attempts).size,
-        attempts[0] === attempts[3],
+        attempts[0] === attempts[4],
         delegate.mock.calls[1]?.[0].context?.includes('background'),
         delegate.mock.calls[1]?.[0].constraints?.includes('Read-only'),
+        delegate.mock.calls[3]?.[0].context?.includes('No tool succeeded'),
+        delegate.mock.calls[3]?.[0].constraints?.includes('Read-only'),
       ],
-      expected: [1, 1, 'failing', 0, 1, 2, 'recovered', 4, 3, true, true, true],
+      expected: [1, 1, 'failing', 0, 1, 2, 'recovered', 5, 4, true, true, true, true, true],
     })
   } finally {
     delegate.mockRestore()
