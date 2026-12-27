@@ -8,13 +8,17 @@ import { Initiative, planInitiative } from '#lib/workstreams/ai.ts'
 import {
   assignmentPrefix,
   awaitingEvidence,
+  cutOff,
   draftActivity,
   isAssignment,
   isHealthInvestigation,
+  lastOwnerAction,
+  latestFirst,
 } from '#lib/workstreams/assignment.ts'
 import { plannedTodos } from '#lib/workstreams/assignmentProgress.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { acceptAssignment, agentProfile, type AssignmentHost } from '#lib/workstreams/handoff.ts'
+import { strandedByRestart } from '#lib/workstreams/modelCheck.ts'
 import { createWorkstreamStore, projectAutomation } from '#lib/workstreams/runtime.ts'
 import { setupWorkstreams } from '#lib/workstreams/setup.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
@@ -173,20 +177,56 @@ export type InitiativeHost = AssignmentHost & {
   plan?: typeof planInitiative
 }
 
-function inventory(records: WorkstreamRecord[]) {
-  return records
-    .filter(isAssignment)
-    .slice(0, 100)
-    .map((work) => {
+// A project stays active and its draft stays ready even when Projects has stopped retrying it.
+// Give the planner the execution state without forwarding arbitrary tool errors or guest paths.
+async function execution(store: WorkstreamStore, work: WorkstreamRecord, running: boolean) {
+  if (work.state !== 'active') return { state: work.state }
+  const draft = work.activities.find((a) => a.id === draftActivity)
+  if (work.sky.mode === 'off' || (await store.getGrant(work.id)).mode === 'off') return { state: 'paused' }
+  if (draft?.state === 'waiting')
+    return { state: draft.actionVerification?.outcome === 'accepted' ? 'review' : 'waiting' }
+  if (!running || draft?.state !== 'ready' || draft.executor !== 'sky') return { state: 'paused' }
+  const [last, prior] = latestFirst(await store.runs(work))
+  if (last?.status === 'running') return { state: 'working' }
+  const current =
+    last &&
+    last.ownerAction === lastOwnerAction(work) &&
+    !work.history.some((h) => h.actor === 'sky' && h.retryOf === last.id)
+  if (current && cutOff(last) && last.modelAway)
+    return { state: 'waiting', reason: 'Projects will resume when the model answers again.' }
+  if (work.sky.error?.includes('today’s effort limit'))
+    return { state: 'waiting', reason: 'Daily effort limit reached.' }
+  if (work.sky.error || (current && last.status === 'failed')) {
+    const reason = last?.modelFailure
+      ? describeFailure(last.modelFailure)
+      : last && strandedByRestart(last, prior)
+        ? 'The shared model connection was lost between attempts.'
+        : last?.terminalFailed
+          ? 'The terminal mission failed.'
+          : 'The assignment stopped. Review the failed attempt in Work.'
+    return { state: 'failed', reason }
+  }
+  return { state: 'queued' }
+}
+
+async function inventory(host: InitiativeHost, records: WorkstreamRecord[]) {
+  const assignments = records.filter(isAssignment).slice(0, 100)
+  const running = !host.projectsActive || !assignments.length || (await host.projectsActive())
+  return Promise.all(
+    assignments.map(async (work) => {
       const draft = work.activities.find((a) => a.id === draftActivity)
       const todos = plannedTodos(work)
+      const status = await execution(host.store, work, running).catch(() => ({
+        state: 'unknown',
+        reason: 'Sky could not read the latest assignment status.',
+      }))
       return {
         id: work.id,
         brief: work.intent.slice(0, 500),
-        ...(canRevisit(work) && { canContinue: true }),
+        ...((status.state === 'waiting' || status.state === 'queued') && canRevisit(work) && { canContinue: true }),
         ...(work.assignment?.awaitingGoAhead && { awaitingGoAhead: true }),
         ...(work.assignment?.progress?.waitForAction && { pendingAction: true }),
-        ...(work.sky.mode === 'off' && { paused: true }),
+        ...(status.state === 'paused' && { paused: true }),
         ...(todos.length && {
           done: todos.filter((t) => t.done).length,
           remaining: todos
@@ -196,13 +236,14 @@ function inventory(records: WorkstreamRecord[]) {
         }),
         title: work.title,
         due: work.due,
-        state: work.state,
+        ...status,
         draft: draft?.state,
         waitingFor: draft?.waitingFor.slice(0, 200),
         progress: work.assignment?.progress?.summary.slice(0, 240),
         sourceId: work.assignment?.initiativeSource,
       }
-    })
+    }),
+  )
 }
 
 const normalize = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -621,12 +662,12 @@ async function reviewInitiative(
   const projects = openProjects(recordsBefore)
   // Ordinary progress belongs to Projects. Revisit the wider responsibility when a
   // project stops, even if a read-only folder's bytes and the Today page never change.
-  const assignments = inventory(recordsBefore)
+  const assignments = await inventory(host, recordsBefore)
   const stopped = assignments
     .filter(
       (a) =>
         (!a.sourceId || a.sourceId === 'profile' || a.sourceId === 'heartbeat') &&
-        (a.state !== 'active' || a.draft !== 'ready' || a.pendingAction || a.paused),
+        ((a.state !== 'queued' && a.state !== 'working') || a.draft !== 'ready' || a.pendingAction),
     )
     .sort((a, b) => a.id.localeCompare(b.id))
   const version = hash(JSON.stringify([projects, stopped]))
@@ -701,7 +742,7 @@ async function reviewInitiative(
         JSON.stringify((await host.messages?.(review.seen)) ?? []) !== JSON.stringify(incomingMessages) ||
         JSON.stringify((await host.notes?.()) ?? []) !== JSON.stringify(notes) ||
         JSON.stringify(openProjects(records)) !== JSON.stringify(projects) ||
-        JSON.stringify(inventory(records)) !== JSON.stringify(assignments)
+        JSON.stringify(await inventory(host, records)) !== JSON.stringify(assignments)
       ) {
         review.summary = 'The context changed. I’ll check the latest information on the next pass.'
         await save()

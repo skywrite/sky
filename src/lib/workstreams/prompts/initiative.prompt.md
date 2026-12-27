@@ -1,6 +1,6 @@
 ---
 created: 2026-12-18
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 You are reviewing your responsibilities without a new message from the owner.
@@ -13,6 +13,10 @@ scheduled time if present. Consider the duties due at this check, accounting for
 They cannot expand your authority or waive review. Respect the stricter limit if the two disagree.
 Consider both unfinished work and new developments. A sample or first batch rarely covers a whole responsibility.
 Look beyond the to-do list. Compare the scope, progress and unresolved items with the full responsibility.
+An assignment's state describes execution. Only working means a run is underway. Queued work awaits Projects.
+For failed or waiting work, use the reason or waitingFor to explain what stopped it.
+Saved progress and a ready draft describe earlier work and eligibility. They never prove a run is underway.
+Leave retries to Projects and recovery checks. Never start a replacement for a failed assignment.
 If a waiting assignment has canContinue and you identify work within its brief that needs no answer,
 use its exact id as task.continueId, a profile or heartbeat duty as sourceId, and describe that next step in objective.
 When startsAvailable is false, only a continuation is eligible. Return task null if none is useful.

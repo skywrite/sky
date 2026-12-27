@@ -15,12 +15,20 @@ import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { installation } from '#lib/upgrade/state.ts'
 import * as ai from '#lib/workstreams/ai.ts'
-import { assignmentEvidence, draftActivity, openPreviews } from '#lib/workstreams/assignment.ts'
+import {
+  assignmentEvidence,
+  draftActivity,
+  lastOwnerAction,
+  latestFirst,
+  openPreviews,
+} from '#lib/workstreams/assignment.ts'
 import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
 import { acceptAssignment } from '#lib/workstreams/handoff.ts'
+import * as modelCheck from '#lib/workstreams/modelCheck.ts'
 import { runWorkstream, scanWorkstreams } from '#lib/workstreams/runner.ts'
 import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
 import { setupWorkstreams } from '#lib/workstreams/setup.ts'
+import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
 import * as sharedInference from '#shared/ai/sharedInference.ts'
 import { dayFile, readDay } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
@@ -2478,6 +2486,135 @@ test('Heartbeat verifies the host fix and continues a failed browser mission in 
     await f.close()
   }
 })
+
+for (const scenario of ['between checkpoints', 'on upgrade', 'on upgrade with a second restart']) {
+  const legacy = scenario !== 'between checkpoints'
+  test('Scheduled Projects resumes a shared model outage ' + scenario, async () => {
+    const f = await fixture()
+    f.local.HEADLESS = true
+    let connected = true
+    let writes = 0
+    let wakes = 0
+    const notes: unknown[] = []
+    const receipts: unknown[] = []
+    const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+    const answers = spyOn(modelCheck, 'modelAnswers').mockResolvedValue(true)
+    const mocks = [
+      plan,
+      answers,
+      spyOn(terminal, 'terminalGuest').mockReturnValue(true),
+      spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run()),
+      spyOn(sharedInference, 'sharingModels').mockImplementation(() => connected),
+      spyOn(sharedInference, 'modelsConnected').mockImplementation(async () => connected),
+      spyOn(sharedInference, 'sharedModelReady').mockImplementation(async () => connected),
+      spyOn(brokerClient, 'requestBroker').mockImplementation(async (request) => {
+        const input = request as { op: string; content: string }
+        if (input.op === 'folder.create') {
+          writes++
+          await writeFile(path.join(f.local.DIR_BASE, 'summary.md'), input.content, { flag: 'wx' })
+        }
+        return { ok: true, message: 'Done.' }
+      }),
+    ]
+    try {
+      const { id } = await acceptAssignment(
+        {
+          store: f.store,
+          now: () => day + ' 08:00',
+          planDay: async (id) => (await f.store.get(id))!,
+          setup: () => setupWorkstreams(f.local.DIR_AUTOMATIONS, f.store.stateDir, day),
+        },
+        { requestId: 'atlas-catalog', title: 'Atlas catalog', brief: 'Check both catalog entries.' },
+      )
+      // Reopen the store on every scheduled pass, including the broker journal and workload checkpoint.
+      const projects = (at: string) =>
+        scanWorkstreams({
+          ...f.runtime(),
+          now: day + ' ' + at,
+          assignmentsOnly: true,
+          limit: 1,
+          draft: async (context, signal, checks) => {
+            if (!connected) throw new Error(MISSING_ANTHROPIC_KEY)
+            notes.push((context.progress as { notes: string } | undefined)?.notes)
+            const receipt = await checks!.actions!.request(
+              {
+                op: 'folder.create',
+                folder: 'edb27cc4-df81-4c3a-80be-da5c924c88cc',
+                path: 'summary.md',
+                content: 'First entry checked.',
+              },
+              signal,
+            )
+            receipts.push(receipt.diagnostic?.rule ?? receipt.ok)
+            const summary = notes.length === 1 ? 'First entry checked.' : 'Second entry checked.'
+            return { draft: '', question: '', summary, progress: { notes: summary } }
+          },
+        })
+      const tick = (at: string) =>
+        runHeartbeat(f.local, day + ' ' + at, undefined, f.runtime().store, {
+          wakeProjects: async () => {
+            wakes++
+          },
+        })
+      const planned = () => (plan.mock.calls.at(-1)?.[0].assignments as { state: string; reason?: string }[])?.[0]
+      await projects('08:01')
+      await tick('08:01')
+      const queued = planned()
+      const saved = (await f.store.get(id))!
+      const [first] = await f.store.runs(saved)
+      connected = false
+      if (legacy) {
+        // Supply the on-disk shape left by an old guest, including the failed input in the queue.
+        await f.store.putRun({ ...first, sharedModels: false })
+      }
+      await projects('08:02')
+      if (legacy) await f.store.putRun(first)
+      const [lost] = latestFirst(await f.store.runs(id))
+      await tick('08:05')
+      const seen = planned()
+      await projects('08:06')
+      const held = (await f.store.runs(id)).length
+      const probesWhileAway = answers.mock.calls.length
+      connected = true
+      await tick('08:10')
+      await tick('08:15')
+      const rechecked = planned()
+      if (scenario === 'on upgrade with a second restart') {
+        // Heartbeat can reach the host, but it may restart again before Projects gets its turn.
+        connected = false
+        await projects('08:16')
+        connected = true
+      }
+      const resumed = await projects('08:20')
+      const after = (await f.store.get(id))!
+      assert({
+        given: 'a successful checkpoint, a missing guest key while the relay is gone and a restored connection',
+        should: 'show the interruption, wait without using attempts, then advance the same assignment exactly once',
+        actual: {
+          checkpoint: [first.sharedModels, first.status, queued?.state],
+          outage: [lost.status, lost.sharedModels, seen?.state, seen?.reason?.includes('model')],
+          offline: [held, probesWhileAway],
+          recovery: [wakes, after.history.filter((h) => h.retryOf === lost.id).length, rechecked?.state],
+          result: [resumed.reviewed, after.sky.error, after.assignment?.progress?.notes],
+          original: [(await f.store.list()).length, lastOwnerAction(after) === lastOwnerAction(saved)],
+          effects: [writes, receipts, notes],
+        },
+        expected: {
+          checkpoint: [true, 'completed', 'queued'],
+          outage: legacy ? ['failed', false, 'failed', true] : ['interrupted', true, 'waiting', true],
+          offline: [2, 0],
+          recovery: legacy ? [1, 1, 'queued'] : [0, 0, 'waiting'],
+          result: [1, undefined, 'Second entry checked.'],
+          original: [1, true],
+          effects: [1, [true, 'receipt'], [undefined, 'First entry checked.']],
+        },
+      })
+    } finally {
+      for (const mock of mocks) mock.mockRestore()
+      await f.close()
+    }
+  })
+}
 
 test('A shared model refusal survives Projects and real policy holds never trigger automatic repair', async () => {
   const f = await fixture()

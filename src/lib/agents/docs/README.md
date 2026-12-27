@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # Agent setup
@@ -264,10 +264,20 @@ In a managed guest the immediate handoff starts one bounded Projects job so Hear
 The regular Projects schedule remains responsible for recovery after a failed handoff.
 
 Heartbeat also checks the latest assignment runs in a managed guest.
+An active project and a ready draft can still have a failed run.
+Heartbeat reports the execution state separately from saved progress and checks for a queued retry before
+reporting an earlier failure.
 For a shared limit or the older browser-history refusal, it can test the host with a synthetic local tool call.
 This check uses no provider key or model request. Only a positive result can release the affected attempt.
 Older runs require a matching unfinished mission and a successful browser read followed by the exact relay error
 in the private Pi session. A generic terminal failure alone cannot establish the cause.
+
+During a parent restart the guest can lose the shared model socket between two successful checkpoints.
+The SDK then looks for a local provider key. Projects recognizes this error after a shared checkpoint
+and waits for the connection to return.
+For older guests that saved a hard failure, Heartbeat checks the preceding run, grant and owner action,
+probes the restored host, then queues one retry against the original project and its receipts.
+The check runs again on later ticks if the host was offline during the upgrade.
 
 Heartbeat runs every five minutes by default. An interval checks standing duties at the start of a notebook day
 and when a saved standing duty comes due. Hourly instructions also work without a planner-supplied due time.
