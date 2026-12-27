@@ -10,6 +10,7 @@ import { assignmentContext, assignmentSources, isHealthInvestigation, repairInci
 import type { AssignmentActions } from './assignmentActions.ts'
 import { plannedTodos, readyTodos, type AssignmentAnswer } from './assignmentProgress.ts'
 import { executionGaps } from './assignmentProof.ts'
+import type { AssignmentWorkspace } from './assignmentWorkspace.ts'
 import type { WorkstreamStore } from './store.ts'
 import type { AssignmentTerminal } from './terminalAssignment.ts'
 import {
@@ -35,6 +36,7 @@ export function assignmentChecks(options: {
   assess: ActionAssessor
   signal: AbortSignal
   terminal?: AssignmentTerminal
+  workspace?: AssignmentWorkspace
   actions?: AssignmentActions
   workPolicy?: WorkPolicy
   steps?: number
@@ -87,6 +89,7 @@ export function assignmentChecks(options: {
     hash(JSON.stringify([content, todos, summary, sources()]))
   return {
     terminal,
+    workspace: options.workspace,
     steps: options.steps,
     workPolicy: options.workPolicy,
     actions: options.actions,

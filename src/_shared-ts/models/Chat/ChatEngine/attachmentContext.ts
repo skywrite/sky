@@ -25,7 +25,7 @@ const PDF_PAGE_LIMIT = 2
 // Linked-folder photo reads happen sequentially across many steps in one turn; keep only
 // the latest pair inline so base64 previews cannot accumulate unbounded across steps.
 const LINKED_FOLDER_PREFIX = 'linked-folder:'
-const LINKED_FOLDER_IMAGE_LIMIT = 2
+export const LINKED_FOLDER_IMAGE_LIMIT = 2
 
 function isLinkedFolderImage(source: string, file: LanguageModelV4FilePart) {
   return source.startsWith(LINKED_FOLDER_PREFIX) && file.mediaType.startsWith('image/')

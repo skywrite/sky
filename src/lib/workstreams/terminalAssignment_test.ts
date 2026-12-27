@@ -104,6 +104,109 @@ test('A change of coding budget preserves earlier mission evidence', async () =>
   })
 })
 
+test('The supervisor keeps private findings across an interruption before its first handoff', async () => {
+  await fixture(async (store, work) => {
+    const folder = 'ed23ff46-8a72-44ed-a921-149c5752fa6e'
+    const read = { op: 'folder.read', folder, path: 'Sample.png', version: 'd'.repeat(32) }
+    const note = 'Sample shows a cobalt mark. Verify it against the catalog.'
+    const stale = 'An obsolete finding from the superseded turn.'
+    const path = 'observations.tsv'
+    const content = 'sample-017\tcobalt\tunconfirmed'
+    const summary = 'Checked the sample. Continuing the comparison.'
+    const next = [
+      step('inspect', 'linked_folders', { request: read }),
+      step('record', 'save_note', { note }),
+      step('index', 'workspace', { request: { op: 'write', path, content } }),
+      step('obsolete', 'save_note', { note: stale }),
+      step('resume', 'workspace', { request: { op: 'read', path } }),
+      step('check', 'verify_outcome', { draft: 'The mark is unconfirmed.' }),
+      step('handoff', 'save_progress', { summary, notes: 'Compare the original source.' }),
+    ]
+    let turn = 0
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        if (turn === 3) {
+          const latest = (await store.get(work.id))!
+          await store.put({ ...latest, title: 'Updated sample review' }, latest.revision)
+        }
+        return next[turn++]
+      },
+    })
+    const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    const reads = spyOn(broker, 'requestBroker').mockResolvedValue({
+      ok: true,
+      message: 'Read the sample.',
+      image: { mediaType: 'image/jpeg', data: 'YWJj' },
+    })
+    let review: unknown
+    const run = (at: string) =>
+      runWorkstream({
+        store,
+        id: work.id,
+        now: at,
+        trigger: 'scheduled',
+        verifyAction: async (evidence) => {
+          review = evidence
+          return {
+            satisfied: false,
+            rationale: 'No verified source.',
+            missingInputs: ['Catalog'],
+            artifactEvidence: [],
+            sourceEvidence: [],
+            requiresExternalResult: false,
+          }
+        },
+      })
+    const prompt = (index: number) => JSON.stringify(model.doStreamCalls[index]?.prompt ?? [])
+    try {
+      const interrupted = await run(now)
+      const before = await store.get(work.id)
+      const resumed = await run('2025-06-01 12:05')
+      const after = await store.get(work.id)
+      const visible = JSON.stringify([before, after, await store.runs(work)])
+      assert({
+        given: 'a preview, two private writes and an assignment revision before another tool call',
+        should: 'explain the preview limit, stop the stale write, recover notes and read the file in a new turn',
+        actual: {
+          status: [
+            interrupted.status,
+            before?.assignment?.progress,
+            resumed.status,
+            after?.assignment?.progress?.summary,
+          ],
+          preview: [prompt(1).includes('At most 2 recent previews'), reads.mock.calls.length],
+          recovery: [
+            prompt(4).includes(note),
+            prompt(4).includes(stale),
+            prompt(4).includes(path),
+            prompt(4).includes('sample-017'),
+            prompt(5).includes('sample-017'),
+          ],
+          privacy: [
+            visible.includes(note),
+            visible.includes('cobalt'),
+            !!review,
+            JSON.stringify(review ?? {}).includes('cobalt'),
+          ],
+          artifacts: after?.artifacts.length,
+        },
+        expected: {
+          status: ['interrupted', undefined, 'completed', summary],
+          preview: [true, 1],
+          recovery: [true, false, true, false, true],
+          privacy: [false, false, true, false],
+          artifacts: 0,
+        },
+      })
+    } finally {
+      reads.mockRestore()
+      select.mockRestore()
+      guest.mockRestore()
+    }
+  })
+})
+
 test('An item question keeps the project ready for the next scheduled attempt without an owner reply', async () => {
   await fixture(async (store, work) => {
     const summary = 'One item checked. Continuing the catalog.'
@@ -908,10 +1011,12 @@ test('Heartbeat work uses the supervisor and can research shared facts without t
           tools.includes('delegate_to_terminal_agent'),
           tools.includes('install_packages'),
           tools.includes('send_email'),
+          tools.includes('save_note'),
+          tools.includes('workspace'),
           task.state,
           task.actionVerification?.outcome,
         ],
-        expected: ['completed', 2, false, false, false, 'waiting', 'accepted'],
+        expected: ['completed', 2, false, false, false, false, false, 'waiting', 'accepted'],
       })
     } finally {
       select.mockRestore()

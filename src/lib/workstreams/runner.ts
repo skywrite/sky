@@ -56,6 +56,7 @@ import {
   updateProjectTodos,
   verificationCandidate,
 } from './assignmentProgress.ts'
+import { assignmentWorkspace } from './assignmentWorkspace.ts'
 import { applyDecisionEvaluation, evaluateDecision } from './decisionPolicy.ts'
 import type { createReportDelivery, ReportDeliveryGrant } from './delivery.ts'
 import { lostSharedConnection, modelAnswers, strandedByRestart } from './modelCheck.ts'
@@ -863,6 +864,14 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               now,
               signal,
               terminal,
+              workspace:
+                delegated && preferred !== 'health' && store.agentConfigFile
+                  ? assignmentWorkspace(
+                      path.dirname(store.agentConfigFile),
+                      workstream.id,
+                      workstream.assignment!.requestHash,
+                    )
+                  : undefined,
               steps: limits?.steps,
               workPolicy: preferences,
               actions,

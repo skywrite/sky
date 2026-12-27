@@ -777,7 +777,17 @@ New owner input supersedes the wait.
 Neither kind of progress grants approval for a pending action.
 The agent can update its own supporting to-dos in the same write. Only the assigned outcome goes through verification.
 
-Research is scoped to this assignment. The model cannot choose a filesystem path for the supervisor to open.
+The supervisor can work directly in a private assignment directory under `~/.sky/workspaces/` on the VM.
+It uses the same project and original request identity as the terminal journal, across attempts and feedback.
+Only assignments eligible for terminal work get these tools. Health investigations never get them.
+`workspace` reads and organizes regular text files there. The terminal can use the same directory for local programs.
+`save_note` appends to `notes.md` without ending the turn. The next attempt receives a short directory listing
+and the last 4,000 characters of notes, even if the previous attempt stopped before `save_progress`.
+Older notes remain readable with `workspace`.
+Private files stay out of Work, approval records and the evidence used for independent verification.
+The agent must still check the original source or receipt.
+
+Research outside the private directory is scoped to this assignment.
 Reference search covers project sources and shared documents.
 For assigned public research the supervisor can delegate several related lookups in a single terminal mission.
 Pi's `read_public_page` opens Chromium on the VM's virtual display and returns rendered text, links and the final URL.
