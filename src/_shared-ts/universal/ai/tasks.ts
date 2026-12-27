@@ -180,6 +180,15 @@ export const TASK_GROUPS = [
           'Check installed commands, required arguments, available connections, and existing routines. Propose a validated charter or explain unmet requirements directly.',
         role: 'reasoning',
       },
+      {
+        id: 'automation-run',
+        label: 'Automation execution',
+        description: 'Run scheduled AI tasks to research permitted sources, judge what stands out, and draft privately',
+        instructions:
+          'Read only explicitly permitted sources, avoid repeating previously delivered results, stay quiet when nothing stands out, and write only to the private output destination.',
+        role: 'reasoning',
+        prompt: 'lib/automations/prompts/ai-task.prompt.md',
+      },
     ],
   },
   {

@@ -15,6 +15,7 @@ export const AutomationSetupSchema = z
     commands: z.array(AutomationCommandStepSchema).min(1).max(50),
     name: z.string().trim().optional(),
     template: z.string().optional(),
+    onFailure: z.enum(['continue', 'stop']).optional(),
     at: z.union([z.string(), z.array(z.string()).min(1)]).optional(),
     every: z.string().optional(),
     tz: z.string().optional(),

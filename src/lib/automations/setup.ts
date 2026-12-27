@@ -26,6 +26,7 @@ import {
   type AvailableConnection,
   type ExistingAutomationSummary,
 } from './setupTypes.ts'
+import { ALLOWED_AI_TASK_TOOLS } from './sources.ts'
 import { validateAutomationCharter, type CommandParamSpec } from './validate.ts'
 
 export interface AutomationSetupContext {
@@ -184,6 +185,7 @@ export async function resolveAutomationSetup(
         existingNames,
         revising: Boolean(request.revise),
         getCommandParams: facts.getCommandParams,
+        setupOnlySources: request.sources.setupOnly,
       })
       if (checked.ok) {
         proposal = proposalFromDraft(configured)
@@ -317,6 +319,7 @@ export async function runAutomationSetup(
         installedCommandCount: commands.length,
         existingRoutineCount: existing.length,
         availableConnections: connections,
+        aiTaskTools: ALLOWED_AI_TASK_TOOLS,
       }),
     )
     engine.appendUserMessage(latest.content)

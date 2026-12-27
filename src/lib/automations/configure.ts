@@ -44,6 +44,7 @@ export function setupFromCharter(name: string, contents: string): AutomationSetu
   return {
     name,
     commands: automation.commands,
+    ...(automation.onFailure === 'stop' ? { onFailure: 'stop' as const } : {}),
     ...(trigger.kind === 'every'
       ? { every: trigger.raw }
       : { at: trigger.times.map((time) => time.raw), ...(trigger.zone ? { tz: trigger.zone } : {}) }),
@@ -158,6 +159,7 @@ export function configureAutomation(
       commands.length > 1
         ? commands.map(({ run, args }) => ({ run, ...(Object.keys(args).length ? { args } : {}) }))
         : undefined,
+    onFailure: setup.onFailure === 'stop' ? 'stop' : undefined,
     at: setup.at,
     every: setup.every,
     tz: setup.tz || undefined,

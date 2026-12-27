@@ -51,3 +51,47 @@ test('executeAutomationCommands - preserves quiet, successful and reported failu
     expected: { outcome: 'nothing', message: 'No new entries' },
   })
 })
+
+test('executeAutomationCommands - dependent chains stop on failure so downstream steps cannot publish stale output', async () => {
+  const ran: string[] = []
+  const result = await executeAutomationCommands(
+    [
+      { run: 'research:sources', args: {} },
+      { run: 'draft:summarize', args: {} },
+      { run: 'draft:deliver', args: {} },
+    ],
+    async ({ run }) => {
+      ran.push(run)
+      if (run === 'research:sources') return { outcome: 'failed', message: 'Lost access to newsletter feed' }
+      return { outcome: 'acted', message: 'Delivered' }
+    },
+    { dependent: true },
+  )
+
+  assert({
+    given: 'a dependent multi-step automation whose first step fails',
+    should: 'stop immediately without running downstream steps and report a single failed outcome',
+    actual: [ran, result.outcome, result.message?.includes('skipped after research:sources failed')],
+    expected: [['research:sources'], 'failed', true],
+  })
+
+  const quietRan: string[] = []
+  const quiet = await executeAutomationCommands(
+    [
+      { run: 'research:sources', args: {} },
+      { run: 'draft:deliver', args: {} },
+    ],
+    async ({ run }) => {
+      quietRan.push(run)
+      return { outcome: 'nothing', message: 'Nothing standout today' }
+    },
+    { dependent: true, stopOnNothing: true },
+  )
+
+  assert({
+    given: 'a dependent chain with stopOnNothing where step 1 is quiet',
+    should: 'skip downstream delivery and preserve a quiet outcome',
+    actual: [quietRan, quiet.outcome],
+    expected: [['research:sources'], 'nothing'],
+  })
+})

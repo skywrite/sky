@@ -23,9 +23,11 @@ import { parseTrigger, type Trigger } from './trigger.ts'
 
 export type AutomationStatus = 'active' | 'paused'
 export type AutomationKind = 'personal' | 'system'
+export type AutomationFailurePolicy = 'continue' | 'stop'
 export type AutomationCommandStep = { run: string; args: Record<string, unknown> }
 
 const STATUSES = new Set<string>(['active', 'paused'])
+const FAILURE_POLICIES = new Set<string>(['continue', 'stop'])
 
 /**
  * Keys a charter may carry. The trigger keys are validated by parseTrigger;
@@ -36,6 +38,7 @@ const KNOWN_KEYS = new Set([
   'kind',
   'run',
   'commands',
+  'onFailure',
   'every',
   'at',
   'tz',
@@ -81,6 +84,14 @@ function parseKind(value: unknown): AutomationKind {
   return value
 }
 
+function parseFailurePolicy(value: unknown): AutomationFailurePolicy {
+  if (value === undefined || value === null) return 'continue'
+  if (typeof value !== 'string' || !FAILURE_POLICIES.has(value.trim().toLowerCase())) {
+    throw new AutomationError(`onFailure: ${String(value)} is not one of continue, stop`)
+  }
+  return value.trim().toLowerCase() as AutomationFailurePolicy
+}
+
 function parseUntil(value: unknown): PlainDate | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'string' || !value.trim()) {
@@ -121,6 +132,8 @@ export default class Automation {
   readonly name: string
   readonly kind: AutomationKind
   readonly commands: AutomationCommandStep[]
+  /** Whether later commands stop when an earlier dependent step fails. */
+  readonly onFailure: AutomationFailurePolicy
   /** A display summary. Execution uses commands, never this joined label. */
   get run(): string {
     return this.commands.map((command) => command.run).join(', ')
@@ -142,6 +155,7 @@ export default class Automation {
     name: string
     kind: AutomationKind
     commands: AutomationCommandStep[]
+    onFailure: AutomationFailurePolicy
     trigger: Trigger
     status: AutomationStatus
     until: PlainDate | undefined
@@ -151,6 +165,7 @@ export default class Automation {
     this.name = fields.name
     this.kind = fields.kind
     this.commands = fields.commands
+    this.onFailure = fields.onFailure
     this.trigger = fields.trigger
     this.status = fields.status
     this.until = fields.until
@@ -176,6 +191,7 @@ export default class Automation {
       name,
       kind: parseKind(yaml.kind),
       commands: parseCommands(yaml),
+      onFailure: parseFailurePolicy(yaml.onFailure),
       trigger: parseTrigger(yaml),
       status: parseStatus(yaml.status),
       until: parseUntil(yaml.until),

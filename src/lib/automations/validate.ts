@@ -1,5 +1,6 @@
 import Automation from '#shared/models/Automation/mod.ts'
 import { argumentKey, type AutomationCapabilityGap, type AutomationCommand } from './setupTypes.ts'
+import { AI_TASK_COMMAND, validateAiTaskArgs } from './sources.ts'
 
 /** kebab-case charter identity, so file names and URLs never need quoting */
 export const AUTOMATION_NAME_RE = /^[a-z0-9][a-z0-9-]*$/
@@ -16,6 +17,8 @@ export interface CharterValidationContext {
   revising: boolean
   /** Checks required parameters against the live command implementation when available. */
   getCommandParams?: (run: string) => Promise<Record<string, CommandParamSpec> | undefined>
+  /** Setup-only sources that must never leak into ongoing scheduled run sources. */
+  setupOnlySources?: readonly string[]
 }
 
 export type CharterValidationResult =
@@ -35,7 +38,9 @@ export function checkedCommandArgs(command: AutomationCommand, args: Record<stri
           ? typeof value === 'number' && Number.isFinite(value)
           : flag.type === 'stringOrBool'
             ? typeof value === 'string' || typeof value === 'boolean'
-            : typeof value === 'string'
+            : flag.type === 'stringArray'
+              ? typeof value === 'string' || (Array.isArray(value) && value.every((entry) => typeof entry === 'string'))
+              : typeof value === 'string'
     if (!valid) throw new Error(`${command.name}: ${key} needs a ${flag.type} value.`)
     normalized[argumentKey(flag.name)] = value
   }
@@ -121,6 +126,13 @@ export async function validateAutomationCharter(
         command: step.run,
       })
       continue
+    }
+
+    if (step.run === AI_TASK_COMMAND) {
+      const checkedPolicy = validateAiTaskArgs(step.args, name, { setupOnlySources: context.setupOnlySources })
+      if (!checkedPolicy.ok) {
+        gaps.push(...checkedPolicy.gaps)
+      }
     }
 
     if (context.getCommandParams) {

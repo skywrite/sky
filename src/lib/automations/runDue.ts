@@ -156,14 +156,18 @@ export default async function runDueAutomations(options: RunDueOptions): Promise
 
     let result: InvokeResult
     try {
-      result = await executeAutomationCommands(automation.commands, async (command) => {
-        const invocation = invoke({ name, ...command, context })
-        if (timeoutMs === null) return invocation
-        const settled = await withTimeout(invocation, timeoutMs)
-        return 'timedOut' in settled
-          ? { outcome: 'failed', message: `abandoned after ${Math.round(timeoutMs / 60_000)}m without finishing` }
-          : settled
-      })
+      result = await executeAutomationCommands(
+        automation.commands,
+        async (command) => {
+          const invocation = invoke({ name, ...command, context })
+          if (timeoutMs === null) return invocation
+          const settled = await withTimeout(invocation, timeoutMs)
+          return 'timedOut' in settled
+            ? { outcome: 'failed', message: `abandoned after ${Math.round(timeoutMs / 60_000)}m without finishing` }
+            : settled
+        },
+        { dependent: automation.onFailure === 'stop' },
+      )
     } catch (err) {
       // A command that throws still has to leave a stamp, or it is retried on
       // every tick for as long as it keeps throwing.
