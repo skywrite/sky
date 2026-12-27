@@ -1251,7 +1251,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                 actionVerification = await checks.verify(content, assignment?.todos, assignment?.summary)
                 finishVerified =
                   grant.mode === 'drive' &&
-                  canCommissionMission(workstream) &&
+                  (canCommissionMission(workstream) || !!incident) &&
                   preferences?.autoComplete === true &&
                   workPolicy(store.agentConfigFile).autoComplete &&
                   !workstream.assignment?.awaitingGoAhead &&

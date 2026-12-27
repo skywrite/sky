@@ -170,8 +170,8 @@ export function assignmentChecks(options: {
           ...(preferred ? [preferred] : []),
         ]),
       ]
-      const assessDraft = () =>
-        assess(
+      const assessDraft = async (verificationFeedback?: string[]) => {
+        const assessment = await assess(
           {
             now,
             activity: { title: activity.title, outcome: activity.outcome, notes: activity.notes },
@@ -184,19 +184,46 @@ export function assignmentChecks(options: {
             progress: work.assignment?.progress,
             missions: terminal?.coverage(),
             receipts: options.actions?.receipts(),
+            ...(verificationFeedback && { verificationFeedback }),
             ...assignmentContext(work, options.workPolicy),
           },
           signal,
         )
-      let assessment
+        return verifyActionArtifact({
+          activity,
+          policy: { ...policy, requiredSourceIds },
+          assessment,
+          content,
+          sources: evidence,
+          runId,
+          now,
+          policyRevision: grant.revision,
+        })
+      }
+      let checked: ActionVerification
       try {
         try {
-          assessment = await assessDraft()
+          checked = await assessDraft()
         } catch (error) {
           if (rejectionFrom(error)?.retryable === false || !temporary(error) || waitedEnough(error)) throw error
           await delay(400, undefined, { signal })
           await options.checkCurrent?.()
-          assessment = await assessDraft()
+          checked = await assessDraft()
+        }
+        // The repair report is generated from the journal. A missing citation can be
+        // corrected by the reviewer without starting the terminal or changing that report.
+        if (
+          repairing &&
+          observation?.verified &&
+          checked.outcome === 'needs_review' &&
+          !checked.requiresOwnerReview &&
+          !checked.requiresExternalResult &&
+          (checked.satisfied || checked.missingInputs.length)
+        ) {
+          await options.checkCurrent?.()
+          const fresh = await options.probe?.(content, signal)
+          if (fresh?.verified && fresh.evidence === observation.evidence) checked = await assessDraft(checked.reasons)
+          else checked.reasons.push('The original operation could no longer be verified.')
         }
       } catch (error) {
         if ((temporary(error) || signal.aborted) && summary) options.interrupted?.({ draft: content, summary, todos })
@@ -206,16 +233,7 @@ export function assignmentChecks(options: {
           'The independent draft check failed. Check the Reasoning model in the agent’s settings and retry.',
         )
       }
-      const checked = verifyActionArtifact({
-        activity,
-        policy: { ...policy, requiredSourceIds },
-        assessment,
-        content,
-        sources: evidence,
-        runId,
-        now,
-        policyRevision: grant.revision,
-      })
+      const assessment = checked
       const unfinished = projectTodos.filter((t) => !t.done)
       if (unfinished.length) {
         checked.outcome = 'needs_review'

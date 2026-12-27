@@ -1,6 +1,6 @@
 ---
 created: 2026-09-07
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 Independently assess the actual local deliverable against this exact activity and the owner's delegated successCriteria. You are verifying the work, not defending the model that generated it. Read the artifact content and the supplied source evidence. Return satisfied only when the requested deliverable actually exists in this content and satisfies every material criterion without unresolved missing inputs.
@@ -17,6 +17,9 @@ For initiativeSource "health", cite the recorded failure. A read-only investigat
 For a repair require independent-check evidence that the same operation succeeded on retry.
 Check that the report accounts for all changes, why they were needed, tests and how to undo them.
 If the operation recovered before intervention, accept a verified recovery with no changes.
+When verificationFeedback is present, recheck each gap against the original evidence and cite the exact supporting text.
+A later read-only check can resolve a partial report. Explain how it resolves the missing observation.
+Keep any unsupported claim unresolved. Never treat feedback itself as evidence or approval.
 For other work with an initiativeSource, check that the profile and saved heartbeat instructions support this deliverable.
 If the owner wants a suggestion or approach first, only a proposal is appropriate until they give the go-ahead.
 Check the activity description against the current sources and cite the initiativeSource

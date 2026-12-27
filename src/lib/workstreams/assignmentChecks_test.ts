@@ -79,6 +79,59 @@ test('A draft check follows the exact proposed artifact and the current evidence
   })
 })
 
+test('A repair review cannot retry past a real hold, a changed receipt or a second incomplete assessment', async () => {
+  await withAssignment('A scheduled worker failed.', async (store, id) => {
+    const work = (await store.get(id))!
+    const incident = work.assignment!.requestHash
+    work.creationOperationId = 'agent-assignment:health:' + incident
+    work.assignment!.initiativeSource = 'health'
+    work.assignment!.repairIncident = incident
+    const grant = await store.getGrant(id)
+    const review = async (mode: 'missing' | 'changed' | 'owner' | 'external') => {
+      let probes = 0
+      let assessments = 0
+      const checks = assignmentChecks({
+        work,
+        activity: work.activities[0],
+        grant,
+        now,
+        runId: 'test',
+        signal: AbortSignal.timeout(5000),
+        shared: [],
+        search: async () => [],
+        artifacts: [],
+        probe: async () => ({ verified: ++probes === 1 || mode !== 'changed', evidence: 'Retry succeeded.' }),
+        assess: async () => {
+          assessments++
+          return {
+            satisfied: true,
+            rationale: 'Checked the worker.',
+            artifactEvidence: ['The worker recovered.'],
+            sourceEvidence: [],
+            missingInputs: [],
+            requiresExternalResult: mode === 'external',
+            requiresOwnerReview: mode === 'owner',
+          }
+        },
+      })
+      const result = await checks.verify('The worker recovered.')
+      await checks.verify('The worker recovered.')
+      return [result.outcome, probes, assessments]
+    }
+    assert({
+      given: 'an uncited recovery, lost confirmation, an owner decision and an external dependency',
+      should: 'retry only a correctable review with the same evidence and cache the unresolved result',
+      actual: [await review('missing'), await review('changed'), await review('owner'), await review('external')],
+      expected: [
+        ['needs_review', 2, 2],
+        ['needs_review', 2, 1],
+        ['needs_review', 1, 1],
+        ['needs_review', 1, 1],
+      ],
+    })
+  })
+})
+
 test('Research is scoped to assignment records and detects a source change before publication', async () => {
   await withAssignment('Read the schedule.', async (store, id) => {
     const work = (await store.get(id))!

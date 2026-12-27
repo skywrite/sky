@@ -205,7 +205,7 @@ export async function assignmentLessons(store: WorkstreamStore): Promise<string>
 export function assignmentContext(work: Workstream, policy = defaultWorkPolicy) {
   return {
     profile: work.assignment?.profile,
-    autoComplete: policy.autoComplete && !isHealthInvestigation(work),
+    autoComplete: policy.autoComplete && (!isHealthInvestigation(work) || !!repairIncident(work)),
     workPolicy: policy,
     approachApproved: work.history.some((h) => h.kind === 'approveApproach' && h.actor === 'human'),
     initiativeSource: work.assignment?.initiativeSource,

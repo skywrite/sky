@@ -3,7 +3,7 @@ import type { AgentDocument } from '#lib/agents/document.ts'
 import { assignmentLimits, workPolicy } from '#lib/agents/managedGuest.ts'
 import { migrateBuiltBrief } from '#lib/agents/policyMigration.ts'
 import { hash, readOptional } from '#lib/outbox/files.ts'
-import { assignmentPrefix, draftActivity } from './assignment.ts'
+import { assignmentPrefix, draftActivity, repairIncident } from './assignment.ts'
 import { workstreamIdentityTime } from './identities.ts'
 import { workstreamNow, type WorkstreamStore } from './store.ts'
 import { ActivitySchema, SkySchema, WorkstreamError, type WorkstreamRecord } from './types.ts'
@@ -128,7 +128,9 @@ export async function acceptAssignment(
   await store.configureSky(
     work.id,
     SkySchema.parse({
-      mode: investigation ? 'assist' : 'drive',
+      // Only a monitor-created incident has a service receipt that can close its private report.
+      mode:
+        investigation && !(repairIncident(work) && workPolicy(store.agentConfigFile).autoComplete) ? 'assist' : 'drive',
       ...(!investigation && { maxRunsPerDay: assignmentLimits(store.agentConfigFile).runsPerDay }),
       instruction: assignmentInstruction,
       reviewEveryHours: 1,

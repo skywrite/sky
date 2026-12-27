@@ -1130,23 +1130,30 @@ test('Projects repairs a recurring day failure and waits for an independently ve
     const duplicate = await f.scan('08:15')
     const work = (await f.store.get(id))!
     const first = work.intent.split('\n')[0]
+    const reviews: unknown[] = []
     const projects = (time: string) =>
       scanWorkstreams({
         ...f.runtime(),
         now: day + ' ' + time,
-        verifyAction: async () => ({
-          satisfied: true,
-          rationale: report,
-          artifactEvidence: [report],
-          missingInputs: [],
-          requiresExternalResult: false,
-          sourceEvidence: [
-            { sourceId: 'health', quote: first },
-            { sourceId: 'terminal-1', quote: report },
-            { sourceId: 'terminal-2', quote: repaired },
-            { sourceId: 'independent-check', quote: 'Sky reread the saved start time' },
-          ],
-        }),
+        verifyAction: async ({ verificationFeedback }) => {
+          reviews.push(verificationFeedback)
+          return {
+            satisfied: true,
+            requiresOwnerReview: false,
+            rationale: report,
+            artifactEvidence: [report],
+            missingInputs: [],
+            requiresExternalResult: false,
+            sourceEvidence: [
+              { sourceId: 'health', quote: first },
+              { sourceId: 'terminal-1', quote: report },
+              { sourceId: 'terminal-2', quote: repaired },
+              ...(verificationFeedback
+                ? [{ sourceId: 'independent-check', quote: 'Sky reread the saved start time' }]
+                : []),
+            ],
+          }
+        },
       })
     const firstPass = await projects('08:16')
     const waiting = await projects('08:17')
@@ -1201,6 +1208,17 @@ test('Projects repairs a recurring day failure and waits for an independently ve
     })
     const result = await projects('08:19')
     const verified = (await f.store.get(id))!
+    assert({
+      given: 'the first reviewer overlooked the service receipt in the repair evidence',
+      should: 'identify the missing citation, recheck once and close the verified report without a human decision',
+      actual: [
+        reviews.length,
+        JSON.stringify(reviews[1])?.includes('independent-check'),
+        verified.state,
+        !!verified.assignment?.completedDigest,
+      ],
+      expected: [2, true, 'completed', true],
+    })
     const { content } = await f.store.readArtifact(verified, verified.artifacts[0].id)
     const local = f.local.DIR_SKY_LOCAL
     const delivered = await guestReport('atlas', local, installation(local, f.local.DIR_BASE, local, true), f.store)
@@ -1320,6 +1338,7 @@ test('A health investigation interrupted before the grant resumes once with its 
   const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
   const grant = spyOn(f.store, 'configureSky').mockRejectedValueOnce(new Error('Interrupted'))
   try {
+    await writeFile(f.identity, configuredAgent({ autoComplete: false }))
     const monitor = operationalMonitor(f.local.DIR_SKY_LOCAL)
     for (let i = 0; i < 3; i++) await monitor.automation(null, true)
     await runHeartbeat(f.local, day + ' 09:00', undefined, f.store).catch(() => undefined)
@@ -1328,8 +1347,8 @@ test('A health investigation interrupted before the grant resumes once with its 
     await monitor.automation(null, true)
     const restored = await f.scan('10:05')
     assert({
-      given: 'a fourth failure of the same worker while its first investigation is being created',
-      should: 'resume using the same incident and brief without relying on the updated failure count',
+      given: 'a fourth failure while starting an investigation with automatic completion disabled',
+      should: 'resume using the same incident and brief, with final review still required',
       actual: [before, restored, (await f.store.getGrant(partial.id)).mode, (await f.store.list()).length],
       expected: ['off', partial.id, 'assist', 1],
     })
