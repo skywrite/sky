@@ -37,6 +37,7 @@
     "@ai-sdk/cerebras": "3.0.112",
     "@ai-sdk/google": "^4.0.148",
     "@ai-sdk/openai": "4.0.143",
+    "@bklit/ui": "0.1.0-beta.1",
     "@clack/core": "0.5.0",
     "@clack/prompts": "0.11.0",
     "@earendil-works/pi-coding-agent": "1.11.0",
@@ -53,6 +54,7 @@
     "ai": "7.1.17",
     "chokidar": "5.0.0",
     "cross-keychain": "1.1.0",
+    "d3-shape": "3.2.0",
     "diff": "5.2.2",
     "emoji-datasource": "16.0.0",
     "execa": "7.1.1",
@@ -118,6 +120,7 @@
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",
+    "@types/d3-shape": "3.1.8",
     "@types/google.maps": "3.66.4",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.7",

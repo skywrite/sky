@@ -1,4 +1,5 @@
 import '@mantine/core/styles.css'
+import '@bklit/ui/styles.css'
 import './shell/shell.css'
 import { Button, MantineProvider } from '@mantine/core'
 import { Fragment, type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'

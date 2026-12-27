@@ -196,3 +196,92 @@
   --sky-score-0-ink: #ffffff;
   --sky-score-empty: var(--mantine-color-dark-3);
 }
+
+/* Shared chart tokens for @bklit/ui, aligned to Sky's surface and palette tokens. */
+:root {
+  --bklit-background: var(--sky-bg);
+  --bklit-foreground: var(--sky-text);
+  --bklit-card: var(--sky-card);
+  --bklit-card-foreground: var(--sky-text);
+  --bklit-popover: color-mix(in srgb, var(--sky-card) 96%, transparent);
+  --bklit-popover-foreground: var(--sky-text);
+  --bklit-muted: var(--sky-side);
+  --bklit-muted-foreground: var(--sky-dim);
+  --bklit-border: var(--sky-border-soft);
+  --bklit-ring: var(--sky-accent);
+  --chart-1: var(--sky-accent);
+  --chart-2: var(--sky-workstream-mint-accent);
+  --chart-3: var(--sky-workstream-violet-accent);
+  --chart-4: var(--sky-workstream-orange-accent);
+  --chart-5: var(--sky-workstream-red-accent);
+  --chart-positive: var(--sky-green);
+  --chart-negative: var(--sky-action-danger);
+  --chart-background: var(--sky-bg);
+  --chart-foreground: var(--sky-text);
+  --chart-foreground-muted: var(--sky-dim);
+  --chart-line-primary: var(--chart-1);
+  --chart-line-secondary: var(--chart-2);
+  --chart-crosshair: color-mix(in srgb, var(--sky-dim) 70%, transparent);
+  --chart-grid: var(--sky-border-soft);
+  --chart-brush-border: var(--sky-border-soft);
+  --chart-tooltip-background: var(--bklit-popover);
+  --chart-tooltip-foreground: var(--sky-text);
+  --chart-tooltip-muted: var(--sky-dim);
+  --chart-marker-background: var(--sky-card);
+  --chart-marker-border: var(--sky-border-soft);
+  --chart-marker-foreground: var(--sky-text);
+  --chart-label: var(--sky-dim);
+  --chart-scale-mix: var(--sky-bg);
+  --chart-scale-01: var(--sky-side);
+  --chart-indicator-color: var(--sky-text);
+  --chart-indicator-secondary-color: var(--sky-border-soft);
+  --legend: var(--sky-card);
+  --legend-foreground: var(--sky-text);
+  --legend-muted: var(--sky-side);
+  --legend-muted-foreground: var(--sky-dim);
+  --legend-track: var(--sky-border-soft);
+}
+
+[data-mantine-color-scheme='dark'] {
+  --bklit-background: var(--sky-bg);
+  --bklit-foreground: var(--sky-text);
+  --bklit-card: var(--sky-card);
+  --bklit-card-foreground: var(--sky-text);
+  --bklit-popover: color-mix(in srgb, var(--sky-card) 96%, transparent);
+  --bklit-popover-foreground: var(--sky-text);
+  --bklit-muted: var(--sky-side);
+  --bklit-muted-foreground: var(--sky-dim);
+  --bklit-border: var(--sky-border-soft);
+  --bklit-ring: var(--sky-accent);
+  --chart-1: var(--sky-accent);
+  --chart-2: var(--sky-workstream-mint-accent);
+  --chart-3: var(--sky-workstream-violet-accent);
+  --chart-4: var(--sky-workstream-orange-accent);
+  --chart-5: var(--sky-workstream-red-accent);
+  --chart-positive: var(--sky-green);
+  --chart-negative: var(--sky-action-danger);
+  --chart-background: var(--sky-bg);
+  --chart-foreground: var(--sky-text);
+  --chart-foreground-muted: var(--sky-dim);
+  --chart-line-primary: var(--chart-1);
+  --chart-line-secondary: var(--chart-2);
+  --chart-crosshair: color-mix(in srgb, var(--sky-dim) 65%, transparent);
+  --chart-grid: var(--sky-border-soft);
+  --chart-brush-border: var(--sky-border-soft);
+  --chart-tooltip-background: var(--bklit-popover);
+  --chart-tooltip-foreground: var(--sky-text);
+  --chart-tooltip-muted: var(--sky-dim);
+  --chart-marker-background: var(--sky-card);
+  --chart-marker-border: var(--sky-border-soft);
+  --chart-marker-foreground: var(--sky-text);
+  --chart-label: var(--sky-dim);
+  --chart-scale-mix: var(--sky-bg);
+  --chart-scale-01: var(--sky-side);
+  --chart-indicator-color: var(--sky-text);
+  --chart-indicator-secondary-color: var(--sky-border-soft);
+  --legend: var(--sky-card);
+  --legend-foreground: var(--sky-text);
+  --legend-muted: var(--sky-side);
+  --legend-muted-foreground: var(--sky-dim);
+  --legend-track: var(--sky-border-soft);
+}
