@@ -2,8 +2,10 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import process from 'node:process'
 import sharp from 'sharp'
 import type { FaceDetectionEngine } from '#lib/photos/faces/onnxEngine.ts'
+import { runCommand } from '#lib/sys/mod.ts'
 import { assert, test } from '#test'
 import { rectAfterEdit, type UnitRect } from '#universal/photos/edit.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
@@ -37,7 +39,7 @@ attachments:
   - file: kite.jpg
     rel: Jane Doe
     caption: The red kite over the hill.
-  - file: beach.heic
+  - file: scan.tif
   - file: linked.jpg
 ---
 
@@ -60,7 +62,7 @@ test('a photo edit takes the photo’s place, keeps every version in its history
     const original = await samplePhoto(180, 70, 60)
     await writeFile(notePath, NOTE)
     await writeFile(kitePath, original)
-    await writeFile(path.join(notesDir, 'beach.heic'), 'not really a photo')
+    await writeFile(path.join(notesDir, 'scan.tif'), 'not really a photo')
     await writeFile(path.join(notesDir, 'real.jpg'), await samplePhoto(60, 70, 180))
     await symlink(path.join(notesDir, 'real.jpg'), path.join(notesDir, 'linked.jpg'))
 
@@ -117,7 +119,7 @@ test('a photo edit takes the photo’s place, keeps every version in its history
 
     // What the viewer learns before offering Edit.
     const kiteMeta = await metaOf(kite)
-    const heicMeta = await metaOf('notes/beach.heic?document=notes/park.md')
+    const tiffMeta = await metaOf('notes/scan.tif?document=notes/park.md')
     const historyBeforeAnyEdit = await versionsOf()
 
     // Jane is confirmed on the photo before it is edited.
@@ -128,7 +130,7 @@ test('a photo edit takes the photo’s place, keeps every version in its history
     const refused = {
       nothingToSave: await post(`edit/${kite}`, { turns: 0 }),
       unreadable: await post(`edit/${kite}`, { turns: 1, crop: { x: 0.5, y: 0, w: 0.9, h: 1 } }),
-      heic: await post('edit/notes/beach.heic?document=notes/park.md', { turns: 1 }),
+      tiff: await post('edit/notes/scan.tif?document=notes/park.md', { turns: 1 }),
       symlink: await post('edit/notes/linked.jpg?document=notes/park.md', { turns: 1 }),
       otherSite: await post(
         `edit/${kite}`,
@@ -137,14 +139,14 @@ test('a photo edit takes the photo’s place, keeps every version in its history
       ),
     }
     const refusedStatuses = Object.fromEntries(Object.entries(refused).map(([name, res]) => [name, res.status]))
-    const heicMessage = ((await refused.heic.json()) as { message: string }).message
+    const tiffMessage = ((await refused.tiff.json()) as { message: string }).message
 
     assert({
-      given: 'a JPEG with a confirmed face, a HEIC photo, a symlinked photo, and requests that carry no real change',
+      given: 'a JPEG with a confirmed face, a TIFF photo, a symlinked photo, and requests that carry no real change',
       should: 'offer editing only where Sky can save the result, refuse the rest, and start no history for them',
       actual: {
         kite: [kiteMeta.canEdit, kiteMeta.editBlocked, `${kiteMeta.width}x${kiteMeta.height}`],
-        heic: [heicMeta.canEdit, heicMeta.editBlocked?.includes('HEIC'), heicMessage.includes('HEIC')],
+        tiff: [tiffMeta.canEdit, tiffMeta.editBlocked?.includes('TIF'), tiffMessage.includes('TIF')],
         historyBeforeAnyEdit,
         refusedStatuses,
         untouchedAfterRefusals: (await readFile(kitePath)).equals(original),
@@ -152,9 +154,9 @@ test('a photo edit takes the photo’s place, keeps every version in its history
       },
       expected: {
         kite: [true, undefined, '120x90'],
-        heic: [false, true, true],
+        tiff: [false, true, true],
         historyBeforeAnyEdit: [],
-        refusedStatuses: { nothingToSave: 400, unreadable: 400, heic: 400, symlink: 409, otherSite: 403 },
+        refusedStatuses: { nothingToSave: 400, unreadable: 400, tiff: 400, symlink: 409, otherSite: 403 },
         untouchedAfterRefusals: true,
         historyStarted: false,
       },
@@ -397,3 +399,138 @@ test('a photo pulled in from a message cannot be edited or restored', async () =
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('a HEIC photo is offered for editing on a Mac and refused, with the reason, anywhere else', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sky-photo-edit-heic-elsewhere-'))
+  try {
+    const notesDir = path.join(root, 'notes')
+    await mkdir(notesDir, { recursive: true })
+    await writeFile(path.join(notesDir, 'park.md'), '---\ntitle: Park Day\nattachments:\n  - file: beach.heic\n---\n')
+    await writeFile(path.join(notesDir, 'beach.heic'), 'stands in for a photo; nothing reads it here')
+    const answers = async (platform: NodeJS.Platform) => {
+      const app = createTestHttpApp([notesDir], {
+        userDataDir: path.join(root, 'data'),
+        media: { skyLocalDir: path.join(root, '.sky-local'), cacheDir: path.join(root, 'cache'), platform },
+      })
+      const address = 'notes/beach.heic?document=notes/park.md'
+      const meta = (await (await app.request(`http://localhost/docs/_api/media/meta/${address}`)).json()) as {
+        canEdit: boolean
+        editBlocked?: string
+      }
+      return { meta, app, address }
+    }
+    const mac = await answers('darwin')
+    const linux = await answers('linux')
+    const refused = await linux.app.request(`http://localhost/docs/_api/media/edit/${linux.address}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ turns: 1 }),
+    })
+
+    assert({
+      given: 'the same HEIC photo, asked about on a Mac and on a Linux computer',
+      should: 'offer Edit on the Mac, and elsewhere say that only a Mac can save HEIC',
+      actual: {
+        mac: [mac.meta.canEdit, mac.meta.editBlocked],
+        linux: [linux.meta.canEdit, linux.meta.editBlocked?.includes('only when Sky runs on a Mac')],
+        refused: [refused.status, ((await refused.json()) as { message: string }).message.includes('Mac')],
+      },
+      expected: { mac: [true, undefined], linux: [false, true], refused: [400, true] },
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// HEIC is read and written by macOS's own tool, so this runs only on a Mac.
+test(
+  {
+    name: 'a HEIC photo is edited in place, stays HEIC, and its versions show as pictures a browser can open',
+    skip: process.platform !== 'darwin',
+    timeout: 60000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'sky-photo-edit-heic-'))
+    try {
+      const notesDir = path.join(root, 'notes')
+      const userDataDir = path.join(root, 'data')
+      const historyDir = path.join(userDataDir, 'state/photo-history/in-notebook/notes/beach.heic')
+      await mkdir(notesDir, { recursive: true })
+      await writeFile(path.join(notesDir, 'park.md'), '---\ntitle: Park Day\nattachments:\n  - file: beach.heic\n---\n')
+      const sips = async (...args: string[]) => {
+        const result = await runCommand('sips', args, { timeout: 30_000 })
+        if (!result.success) throw new Error(result.stderr)
+        return result.stdout
+      }
+      const jpeg = path.join(root, 'beach.jpg')
+      const heicPath = path.join(notesDir, 'beach.heic')
+      await writeFile(jpeg, await samplePhoto(60, 140, 200))
+      await sips('-s', 'format', 'heic', jpeg, '--out', heicPath)
+      const original = await readFile(heicPath)
+      /** What macOS reads from the file: its format and its size. */
+      const onDisk = async () => {
+        const out = await sips('-g', 'format', '-g', 'pixelWidth', '-g', 'pixelHeight', heicPath)
+        const value = (key: string) => new RegExp(`${key}: (\\w+)`).exec(out)?.[1]
+        return `${value('format')} ${value('pixelWidth')}x${value('pixelHeight')}`
+      }
+      const before = await onDisk()
+
+      const app = createTestHttpApp([notesDir], {
+        userDataDir,
+        media: { skyLocalDir: path.join(root, '.sky-local'), cacheDir: path.join(root, 'cache') },
+      })
+      const address = 'notes/beach.heic?document=notes/park.md'
+      const post = (route: string, body: unknown) =>
+        app.request(`http://localhost/docs/_api/media/${route}/${address}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      const editRes = await post('edit', { turns: 1 })
+      const edited = (await editRes.json()) as { width: number; height: number; previous: string }
+      const afterEdit = await onDisk()
+      const versions = (
+        (await (await app.request(`http://localhost/docs/_api/media/history/${address}`)).json()) as {
+          versions: Version[]
+        }
+      ).versions
+      const whole = await app.request(
+        `http://localhost/docs/_api/media/history-file/${address}&version=${encodeURIComponent(edited.previous)}`,
+      )
+      const small = await app.request(
+        `http://localhost/docs/_api/media/history-file/${address}&version=${encodeURIComponent(edited.previous)}&w=160`,
+      )
+      const undoRes = await post('history-restore', { version: edited.previous })
+
+      assert({
+        given: 'a 120 × 90 HEIC photo, turned once from the viewer, then put back',
+        should:
+          'save the turned picture as HEIC under the same name, keep both versions as HEIC, show a version as a JPEG, and restore the original byte for byte',
+        actual: {
+          before,
+          edit: [editRes.status, `${edited.width}x${edited.height}`, afterEdit],
+          history: shown(versions),
+          versionFiles: (await readdir(historyDir)).map((name) => path.extname(name)),
+          versionPictures: [
+            [whole.status, whole.headers.get('content-type')],
+            [small.status, small.headers.get('content-type')],
+          ],
+          undo: [undoRes.status, (await readFile(heicPath)).equals(original)],
+        },
+        expected: {
+          before: 'heic 120x90',
+          edit: [200, '90x120', 'heic 90x120'],
+          history: 'Rotated*, Original',
+          versionFiles: ['.heic', '.heic'],
+          versionPictures: [
+            [200, 'image/jpeg'],
+            [200, 'image/jpeg'],
+          ],
+          undo: [200, true],
+        },
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)

@@ -5,7 +5,9 @@
 import { existsSync } from 'node:fs'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import process from 'node:process'
 import sharp from 'sharp'
+import { runCommand } from '#lib/sys/mod.ts'
 import { assert, test } from '#test'
 import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
@@ -243,6 +245,106 @@ test(
               history: ['Cropped and rotated | Current', 'Original | Restore'],
             },
             atTheEnd: { backToOriginal: true, versionsKept: 2, nothingInTheTrash: false },
+            errors: [],
+          },
+        })
+      },
+    )
+  },
+)
+
+// HEIC is read and written by macOS's own tool, so this runs only on a Mac.
+test(
+  {
+    name: 'photo editor — a HEIC photo is turned, shown again without a reload, listed under History, and undone',
+    timeout: 45000,
+    skip: process.platform !== 'darwin',
+  },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown:
+          '---\nwhen: 2026-06-14\nsummary: Kite Afternoon\nattachments:\n  - file: kite.heic\n---\n\n# Kite Afternoon\n',
+        tempPrefix: 'sky-photo-edit-heic-e2e-',
+        media: (_notebookBaseDir, userDataDir) => ({
+          skyLocalDir: path.join(userDataDir, 'sky-local'),
+          cacheDir: path.join(userDataDir, 'preview-cache'),
+          readPhotosConfig: () => ({
+            faceRecognition: false,
+            faceModel: 'buffalo_l',
+            autoDescribe: false,
+            firstNamesInFilenames: false,
+          }),
+        }),
+      },
+      async ({ page, origin, file, errors }) => {
+        const notesDir = path.dirname(file)
+        const photo = path.join(notesDir, 'kite.heic')
+        const jpeg = path.join(notesDir, 'kite-source.jpg')
+        await writeFile(jpeg, await quartersJpeg())
+        const made = await runCommand('sips', ['-s', 'format', 'heic', jpeg, '--out', photo], { timeout: 30_000 })
+        if (!made.success) throw new Error(made.stderr)
+        const original = await readFile(photo)
+
+        await page.setViewportSize({ width: 1400, height: 900 })
+        await page.goto(`${origin}/explorer/notes/preview.md`)
+        await page.locator('.sky-rail .sky-files-media-card[data-file="kite.heic"] img').waitFor()
+        await page.click('.sky-files-media-card[data-file="kite.heic"] .sky-files-media-name')
+        await page.waitForSelector('.sky-mv-head')
+        const shown = page.locator('.sky-mv-media-wrap img')
+        const shownSize = (width: number) =>
+          page.waitForFunction((expected) => {
+            const img = document.querySelector<HTMLImageElement>('.sky-mv-media-wrap img')
+            return img?.complete === true && img.naturalWidth === expected
+          }, width)
+        await shownSize(400)
+
+        await page.locator('.sky-mv-head').getByRole('button', { name: 'Edit photo' }).click()
+        await page.locator('.sky-pe-crop').waitFor()
+        await page.getByRole('button', { name: '↻ Rotate right' }).click()
+        await page.getByRole('button', { name: 'Save', exact: true }).click()
+        await page.locator('.sky-mv-status', { hasText: 'Saved.' }).waitFor()
+        await shownSize(300)
+        await page.locator('.sky-ph-row').nth(1).waitFor()
+        await page.waitForFunction(() =>
+          [...document.querySelectorAll<HTMLImageElement>('.sky-ph-thumb img')].every(
+            (img) => img.complete && img.naturalWidth > 0,
+          ),
+        )
+        const afterSave = {
+          shown: await shown.evaluate((img: HTMLImageElement) => `${img.naturalWidth}x${img.naturalHeight}`),
+          askedForTheNewPicture: (await shown.getAttribute('src'))?.includes('v=1'),
+          history: await page
+            .locator('.sky-ph-row')
+            .evaluateAll((rows) =>
+              rows.map(
+                (row) =>
+                  `${row.querySelector('.sky-ph-label')?.textContent} | ${row.querySelector('.sky-mv-face-badge, button')?.textContent}`,
+              ),
+            ),
+          stillHeic: /format: heic/.test(
+            (await runCommand('sips', ['-g', 'format', photo], { timeout: 30_000 })).stdout,
+          ),
+        }
+
+        await page.locator('.sky-mv-status').getByRole('button', { name: 'Undo' }).click()
+        await page.locator('.sky-mv-status', { hasText: 'Undone.' }).waitFor()
+        await shownSize(400)
+
+        assert({
+          given: 'a HEIC photo in the viewer, one turn to the right, Save, then Undo',
+          should:
+            'show the turned picture without a reload, keep the file HEIC, list both versions with pictures, and restore the original',
+          actual: { afterSave, backToOriginal: (await readFile(photo)).equals(original), errors },
+          expected: {
+            afterSave: {
+              shown: '300x400',
+              askedForTheNewPicture: true,
+              history: ['Rotated | Current', 'Original | Restore'],
+              stillHeic: true,
+            },
+            backToOriginal: true,
             errors: [],
           },
         })

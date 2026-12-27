@@ -43,6 +43,7 @@ import {
   isPhotoFile,
   isVideoFile,
   isVisualMediaFile,
+  needsImageConversion,
   sanitizeAttachmentRename,
 } from '#lib/photos/mediaTypes.ts'
 import { photoGroupsFromStore, resolvePeopleFilenameGrouping } from '#lib/photos/peopleGrouping.ts'
@@ -391,7 +392,7 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     if (!fileParam) return { ok: false, status: 400, message: 'Invalid file path.' }
     const resolved = await resolveSafeMediaFile(fileParam, documentParam, options)
     if (!resolved.ok) return resolved
-    const support = photoEditSupport(resolved.value.filePath)
+    const support = photoEditSupport(resolved.value.filePath, platform)
     if (!support.ok) return { ok: false, status: 400, message: support.reason }
     const docPath = resolved.value.documentPath
     const relFile = attachmentRelPath(resolved.value.relativeFilePath, docPath)
@@ -492,7 +493,9 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
       docPath && origin === 'attached' ? await faceStore.pendingAutoTagsFor(docPath, fileName) : []
     const config = readConfig()
     const editSupport =
-      origin !== 'message' && isPhotoFile(resolved.value.filePath) ? photoEditSupport(resolved.value.filePath) : null
+      origin !== 'message' && isPhotoFile(resolved.value.filePath)
+        ? photoEditSupport(resolved.value.filePath, platform)
+        : null
     return c.json({
       ...meta,
       origin,
@@ -941,7 +944,8 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     return c.json({ versions: historyDir ? await listPhotoVersions(historyDir, resolved.value.filePath) : [] })
   })
 
-  // One version's picture: a thumbnail with `?w=`, the stored file itself without.
+  // One version's picture: a thumbnail with `?w=`, the whole picture without. A browser cannot show
+  // HEIC, so a HEIC version is always sent as a JPEG made from it.
   app.get('/docs/_api/media/history-file/*', async (c) => {
     const fileParam = decodeRoutePath(c.req.url, '/docs/_api/media/history-file/')
     if (!fileParam) return c.json({ message: 'Invalid file path.' }, 400)
@@ -949,20 +953,22 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     if (!resolved.ok) return c.json({ message: resolved.message }, resolved.status)
     const historyDir = await photoHistoryDir(resolved.value.filePath, photoHomes)
     const versionFile = historyDir ? photoVersionPath(historyDir, c.req.query('version') ?? '') : null
-    const support = versionFile ? photoEditSupport(versionFile) : null
-    if (!versionFile || !support?.ok || !existsSync(versionFile)) {
+    if (!versionFile || !isPhotoFile(versionFile) || !existsSync(versionFile)) {
       return c.json({ message: 'That version is no longer in this photo’s history.' }, 404)
     }
     const rawWidth = c.req.query('w')
+    const width = rawWidth !== undefined && Number.isFinite(Number(rawWidth)) ? Number(rawWidth) : undefined
     const headers = { 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=31536000, immutable' }
-    if (rawWidth !== undefined && Number.isFinite(Number(rawWidth))) {
+    if (width !== undefined || needsImageConversion(versionFile)) {
       try {
-        const jpeg = await getMediaPreviewJpeg(versionFile, { cacheDir: options.cacheDir, width: Number(rawWidth) })
+        const jpeg = await getMediaPreviewJpeg(versionFile, { cacheDir: options.cacheDir, width: width ?? 0 })
         return c.body(jpeg as Uint8Array<ArrayBuffer>, 200, { ...headers, 'content-type': 'image/jpeg' })
       } catch {
-        return c.json({ message: 'Preview could not be generated for this version.' }, 404)
+        return c.json({ message: 'This version could not be shown on this computer.' }, 404)
       }
     }
+    const support = photoEditSupport(versionFile, platform)
+    if (!support.ok) return c.json({ message: support.reason }, 404)
     const data = await readFile(versionFile)
     return c.body(data as Uint8Array<ArrayBuffer>, 200, { ...headers, 'content-type': `image/${support.format}` })
   })

@@ -95,9 +95,8 @@ export function attachmentThumbHref(docPath: string, attachmentName: string, wid
 }
 
 export function attachmentDisplayHref(docPath: string, attachmentName: string): string {
-  if (needsPreviewConversion(attachmentName)) {
-    return encodedMediaRoute('/docs/_api/media/thumb', docPath, attachmentName, 'w=0')
-  }
+  // A HEIC or TIFF is shown as a full-size JPEG made from it; `0` asks for that, with the photo's revision.
+  if (needsPreviewConversion(attachmentName)) return attachmentThumbHref(docPath, attachmentName, 0)
   return attachmentFileHref(docPath, attachmentName)
 }
 

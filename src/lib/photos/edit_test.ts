@@ -1,7 +1,9 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import process from 'node:process'
 import sharp from 'sharp'
+import { runCommand } from '#lib/sys/mod.ts'
 import { assert, test } from '#test'
 import { PhotoEditRefused, photoEditSupport, renderPhotoEdit } from './edit.ts'
 import { extractExifMetadataFromBuffer } from './exif.ts'
@@ -54,18 +56,27 @@ async function look(data: Uint8Array): Promise<{ size: string; corners: string }
 }
 
 test('photoEditSupport names the photo formats Sky can save back and explains the rest', () => {
-  const heic = photoEditSupport('IMG_0001.HEIC')
+  const heicElsewhere = photoEditSupport('IMG_0001.HEIC', 'linux')
+  const tiffOnAMac = photoEditSupport('scan.tif', 'darwin')
+  const tiffElsewhere = photoEditSupport('scan.tif', 'linux')
   const pdf = photoEditSupport('notes.pdf')
 
   assert({
-    given: 'JPEG, PNG and WebP names, a HEIC photo and a PDF',
-    should: 'allow the three formats and give a reason in plain words for the others',
+    given: 'JPEG, PNG and WebP names, HEIC on a Mac and elsewhere, a TIFF and a PDF',
+    should: 'allow HEIC only on a Mac, and give a reason in plain words for whatever it refuses',
     actual: {
       jpg: photoEditSupport('a.jpg'),
       jpeg: photoEditSupport('folder/b.JPEG'),
       png: photoEditSupport('c.png'),
       webp: photoEditSupport('d.webp'),
-      heicNamesItsFormat: !heic.ok && heic.reason.includes('HEIC') && heic.reason.includes('another app'),
+      heicOnAMac: photoEditSupport('IMG_0001.HEIC', 'darwin'),
+      heifOnAMac: photoEditSupport('IMG_0002.heif', 'darwin'),
+      heicElsewhereSaysWhy:
+        !heicElsewhere.ok && heicElsewhere.reason.includes('Mac') && heicElsewhere.reason.includes('another app'),
+      tiffNamesItsFormat: [
+        !tiffOnAMac.ok && tiffOnAMac.reason.includes('TIF') && tiffOnAMac.reason.includes('HEIC'),
+        !tiffElsewhere.ok && tiffElsewhere.reason.includes('TIF') && !tiffElsewhere.reason.includes('HEIC'),
+      ],
       pdf,
     },
     expected: {
@@ -73,7 +84,10 @@ test('photoEditSupport names the photo formats Sky can save back and explains th
       jpeg: { ok: true, format: 'jpeg' },
       png: { ok: true, format: 'png' },
       webp: { ok: true, format: 'webp' },
-      heicNamesItsFormat: true,
+      heicOnAMac: { ok: true, format: 'heic' },
+      heifOnAMac: { ok: true, format: 'heic' },
+      heicElsewhereSaysWhy: true,
+      tiffNamesItsFormat: [true, true],
       pdf: { ok: false, reason: 'Only photos can be cropped or rotated.' },
     },
   })
@@ -229,17 +243,17 @@ test('renderPhotoEdit refuses what it cannot save, in words for the person', asy
     }
 
     assert({
-      given: 'an edit that changes nothing, a HEIC photo, and an animated WebP',
+      given: 'an edit that changes nothing, a TIFF photo, and an animated WebP',
       should: 'refuse each with its own reason instead of saving a damaged picture',
       actual: {
         nothingToSave: await refusal(plain, { turns: 0 }),
-        heic: (await refusal(path.join(dir, 'IMG_0001.heic'), { turns: 1 })).includes('HEIC'),
+        tiff: (await refusal(path.join(dir, 'scan.tif'), { turns: 1 })).includes('TIF'),
         animated: await refusal(moving, { turns: 1 }),
         plainStillSaves: await refusal(plain, { turns: 1 }),
       },
       expected: {
         nothingToSave: 'Turn or crop the photo first; there is nothing to save yet.',
-        heic: true,
+        tiff: true,
         animated: 'Animated pictures can’t be cropped or rotated.',
         plainStillSaves: 'saved',
       },
@@ -248,3 +262,85 @@ test('renderPhotoEdit refuses what it cannot save, in words for the person', asy
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+// HEIC is read and written by macOS's own tool, so this runs only on a Mac.
+test(
+  {
+    name: 'renderPhotoEdit turns and crops a HEIC photo, keeps it HEIC, and keeps its capture time and place',
+    skip: process.platform !== 'darwin',
+    timeout: 60000,
+  },
+  async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'sky-photo-edit-heic-test-'))
+    try {
+      const sips = async (...args: string[]) => {
+        const result = await runCommand('sips', args, { timeout: 30_000 })
+        if (!result.success) throw new Error(result.stderr)
+        return result.stdout
+      }
+      // The colored quarters with a capture time and a place, made into a HEIC the way a Mac would.
+      const jpeg = path.join(dir, 'quarters.jpg')
+      const heic = path.join(dir, 'quarters.heic')
+      await writeFile(
+        jpeg,
+        await sharp(quarters(), { raw: { width: WIDTH, height: HEIGHT, channels: 3 } })
+          .withExif({
+            IFD2: { DateTimeOriginal: '2026:06:14 16:45:00' },
+            IFD3: {
+              GPSLatitudeRef: 'N',
+              GPSLatitude: '48/1 51/1 30/1',
+              GPSLongitudeRef: 'E',
+              GPSLongitude: '2/1 17/1 40/1',
+            },
+          })
+          .jpeg({ quality: 98, chromaSubsampling: '4:4:4' })
+          .toBuffer(),
+      )
+      await sips('-s', 'format', 'heic', jpeg, '--out', heic)
+      const before = await readFile(heic)
+
+      /** A HEIC as a viewer would show it: macOS unpacks it, then the usual look. */
+      const lookAtHeic = async (data: Uint8Array, name: string) => {
+        const packed = path.join(dir, `${name}.heic`)
+        const unpacked = path.join(dir, `${name}.png`)
+        await writeFile(packed, data)
+        await sips('-s', 'format', 'png', packed, '--out', unpacked)
+        const format = /format: (\w+)/.exec(await sips('-g', 'format', packed))?.[1]
+        return { format, ...(await look(await readFile(unpacked))) }
+      }
+
+      const turned = await renderPhotoEdit(heic, { turns: 1 })
+      // The top-left quarter: a box starting at a left corner is the case macOS's own crop gets wrong.
+      const corner = await renderPhotoEdit(heic, { turns: 0, crop: { x: 0, y: 0, w: 0.5, h: 0.5 } })
+      const turnedThenCropped = await renderPhotoEdit(heic, { turns: 1, crop: { x: 0.5, y: 0, w: 0.5, h: 0.5 } })
+      const meta = await sharp(turned.data).metadata()
+      const exif = meta.exif ? extractExifMetadataFromBuffer(meta.exif) : null
+
+      assert({
+        given: 'a HEIC photo showing red, green, blue and yellow quarters, with a capture time and a GPS position',
+        should:
+          'turn and crop it like any other photo, save it as HEIC, keep the time and the place, and leave the file alone',
+        actual: {
+          turned: await lookAtHeic(turned.data, 'turned'),
+          corner: await lookAtHeic(corner.data, 'corner'),
+          turnedThenCropped: await lookAtHeic(turnedThenCropped.data, 'turned-then-cropped'),
+          reportedSizes: [turned, corner, turnedThenCropped].map((r) => `${r.width}x${r.height}`),
+          taken: exif?.taken?.prefix,
+          location: exif?.location,
+          fileUntouched: (await readFile(heic)).equals(before),
+        },
+        expected: {
+          turned: { format: 'heic', size: '300x400', corners: 'blue red yellow green' },
+          corner: { format: 'heic', size: '200x150', corners: 'red red red red' },
+          turnedThenCropped: { format: 'heic', size: '150x200', corners: 'red red red red' },
+          reportedSizes: ['300x400', '200x150', '150x200'],
+          taken: '2026-06-14_16-45',
+          location: { latitude: 48.858333, longitude: 2.294444 },
+          fileUntouched: true,
+        },
+      })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  },
+)

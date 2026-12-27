@@ -124,7 +124,12 @@ Markdown link keep working without a rewrite.
   The capture time, GPS position and color profile are kept, and the camera's orientation flag is applied to the
   pixels and cleared.
   JPEG, PNG and WebP are saved back in their own format.
-  HEIC, TIFF, GIF and animated pictures are refused with a reason, because Sky cannot write them back unchanged.
+  On a Mac, HEIC is too.
+  The image library cannot read or write HEIC, so macOS's `sips` unpacks the photo to a lossless PNG, the usual turn
+  and crop run on that, and `sips` packs the result as HEIC again.
+  The PNG matters: a TIFF in between loses the capture time and the place.
+  `sips` is not used for the crop itself, because its crop goes wrong for a box that starts at a left corner.
+  On Windows and Linux a HEIC photo is refused with a reason, as TIFF, GIF and animated pictures are everywhere.
 - **Faces follow the photo.**
   An edit changes the file's digest, which is how the local face store knows a photo.
   Confirmed examples move to the new digest with their boxes turned and cropped the same way, so the same face is
