@@ -294,7 +294,7 @@ export function agentRows(
   }
   const assignments = work?.assignments?.items ?? []
   for (const item of assignments) {
-    const { id, revision, status, title, due, awaitingGoAhead, hasOpenInvitation } = item
+    const { id, revision, status, title, due, awaitingGoAhead, hasOpenInvitation, hasView } = item
     const href = `/agents/${key}/work/${encodeURIComponent(id)}`
     if (status === 'review' || status === 'waiting' || status === 'failed') {
       const waitingApproach = status === 'waiting' && Boolean(awaitingGoAhead)
@@ -324,23 +324,43 @@ export function agentRows(
         type: 'assignment',
         work: id,
         status,
+        ...(hasView && { hasView: true }),
         href,
       })
     } else if (hasOpenInvitation && (status === 'working' || status === 'queued' || status === 'completed')) {
-      rows.push({
-        ...own,
-        id: `invitation:${key}:${id}`,
-        version: revision,
-        kind: 'direction',
-        ...ask(title, item.openQuestion),
-        requestCategory: item.requestCategory ?? 'question',
-        requestState: status === 'completed' ? 'finished' : 'continuing',
-        action: 'Answer',
-        ...dueFields(due, now),
-        urgent: pressing(due, now),
-        type: 'page',
-        href,
-      })
+      rows.push(
+        hasView
+          ? {
+              ...own,
+              id: `invitation:${key}:${id}`,
+              version: revision,
+              kind: 'direction',
+              ...ask(title, item.openQuestion),
+              requestCategory: item.requestCategory ?? 'question',
+              requestState: status === 'completed' ? 'finished' : 'continuing',
+              ...dueFields(due, now),
+              urgent: pressing(due, now),
+              type: 'assignment',
+              work: id,
+              status: 'invitation',
+              hasView: true,
+              href,
+            }
+          : {
+              ...own,
+              id: `invitation:${key}:${id}`,
+              version: revision,
+              kind: 'direction',
+              ...ask(title, item.openQuestion),
+              requestCategory: item.requestCategory ?? 'question',
+              requestState: status === 'completed' ? 'finished' : 'continuing',
+              action: 'Answer',
+              ...dueFields(due, now),
+              urgent: pressing(due, now),
+              type: 'page',
+              href,
+            },
+      )
     }
   }
   for (const item of softwareReviews) {

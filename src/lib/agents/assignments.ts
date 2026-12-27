@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { AssignmentView } from '#lib/views/schema.ts'
 import { AssignmentPreview, Id, WorkstreamSchema } from '#lib/workstreams/types.ts'
 import { questionCategories } from '#universal/agentRequests.ts'
 import { agentDocument, documentName } from './document.ts'
@@ -66,6 +67,7 @@ const Summary = z.strictObject({
     .optional(),
   awaitingGoAhead: z.boolean().optional(),
   hasOpenInvitation: z.boolean().optional(),
+  hasView: z.boolean().optional(),
   requestCategory: z.enum([...questionCategories, 'approval', 'improvement']).optional(),
   openQuestion: z.string().max(1000).optional(),
   waitingForAction: z.boolean().optional(),
@@ -80,6 +82,7 @@ const Details = Summary.extend({
   // Active feedback is bound to the owner’s instructions. Only draft decisions use the full review revision.
   steeringRevision: review.revision.optional(),
   preview: AssignmentPreview.optional(),
+  view: AssignmentView.optional(),
   products: ProductList.optional(),
   policy: WorkPolicy.optional(),
   invitations: z.array(z.strictObject({ revision: review.revision, summary: z.string().max(160) })).optional(),

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { hash } from '#lib/outbox/files.ts'
+import type { AssignmentView } from '#lib/views/schema.ts'
 import type { QuestionCategory } from '#universal/agentRequests.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { RequiredEffect } from './actionOutcome.ts'
@@ -56,6 +57,7 @@ export type AssignmentAnswer = {
   resource?: AssignmentResource
   progress?: z.infer<typeof progress>
   todos?: z.infer<typeof checklist>
+  view?: AssignmentView
 }
 
 export function resumeHold(work: Workstream, now: string) {

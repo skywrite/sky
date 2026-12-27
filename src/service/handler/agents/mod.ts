@@ -31,6 +31,7 @@ import { softwareCommand } from '#lib/agents/software/policy.ts'
 import { agentKey, selfKey } from '#lib/agents/types.ts'
 import { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
+import { compileView } from '#lib/views/compile.ts'
 import { Id, WorkstreamError } from '#lib/workstreams/types.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { hold } from '../../activity.ts'
@@ -50,6 +51,14 @@ import { builderSessions } from './sessions.ts'
 
 // Older owner installations validate a strict protocol. Only include live feedback controls when requested.
 export function compatibleProgress(report: AssignmentReport, query: Record<string, string>) {
+  if (query.views !== '1') {
+    for (const item of report.items) delete item.hasView
+    if (report.selected) {
+      delete report.selected.hasView
+      delete report.selected.view
+      if (report.selected.preview) delete report.selected.preview.view
+    }
+  }
   if (query.schedule !== '1') {
     for (const item of report.items) delete item.scheduleNote
     if (report.selected) delete report.selected.scheduleNote
@@ -475,6 +484,54 @@ export function createAgentRoutes(
     const bytes = await host.workspace.reportPhoto(key, product.folder, product.photo).catch(() => undefined)
     if (!bytes) return c.notFound()
     return c.body(bytes, 200, { 'Content-Type': 'image/jpeg' })
+  })
+  // Compile an assignment's interactive React view on the host and attach only validated linked-folder photos.
+  app.get('/:key/assignments/view', ownerOnly, async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    c.header('Cross-Origin-Resource-Policy', 'same-origin')
+    c.header('X-Content-Type-Options', 'nosniff')
+    const key = c.req.param('key')
+    const query = z.strictObject({ id: Id, revision: z.string().regex(/^[a-f0-9]{64}$/) }).safeParse(c.req.query())
+    if (key === selfKey || !query.success) return c.notFound()
+    const { id, revision } = query.data
+    const { selected } = await agentRequest(host, key, undefined, id, revision)
+    if (selected?.id !== id) return c.notFound()
+    const view =
+      selected.steeringRevision === revision && selected.preview?.view
+        ? selected.preview.view
+        : selected.revision === revision && selected.view
+          ? selected.view
+          : undefined
+    if (!view) return c.notFound()
+    const compiled = await compileView(view.code)
+    if (!compiled.ok) return c.json({ message: compiled.error }, 422)
+    let data: Record<string, unknown> = {}
+    if (view.data) {
+      try {
+        const parsed = JSON.parse(view.data) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          data = parsed as Record<string, unknown>
+        } else {
+          data = { value: parsed }
+        }
+      } catch {
+        return c.json({ message: 'View data is not valid JSON.' }, 422)
+      }
+    }
+    const photos: Record<string, { src: string; alt?: string }> = {}
+    if (view.photos?.length && host.workspace) {
+      await Promise.all(
+        view.photos.map(async (ref) => {
+          const bytes = await host.workspace!.reportPhoto(key, ref.folder, ref.path).catch(() => undefined)
+          if (!bytes) return
+          photos[ref.id] = {
+            src: `data:image/jpeg;base64,${Buffer.from(bytes).toString('base64')}`,
+            ...(ref.alt && { alt: ref.alt }),
+          }
+        }),
+      )
+    }
+    return c.json({ compiled: compiled.compiled, data, photos, ...(view.title && { title: view.title }) })
   })
   app.on(['GET', 'POST'], '/:key/assignments', async (c) => {
     c.header('Cache-Control', 'no-store')

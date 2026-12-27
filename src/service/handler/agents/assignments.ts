@@ -131,7 +131,10 @@ export function guestAssignments(projects: Projects) {
     const draft = clampDraft(rawDraft)
     const approved = work.assignment?.approvedDigest
     const completed = work.assignment?.completedDigest
-    const revision = hash(JSON.stringify([work.revision, draftId, rawDraft]))
+    const view = work.assignment?.view
+    const revision = hash(
+      JSON.stringify(view ? [work.revision, draftId, rawDraft, view] : [work.revision, draftId, rawDraft]),
+    )
     const needsRuns =
       detailed || (running && task.state === 'ready') || (work.state === 'completed' && Boolean(completed) && !approved)
     const runs = needsRuns ? await store.runs(work) : []
@@ -214,7 +217,7 @@ export function guestAssignments(projects: Projects) {
       !isHealthInvestigation(work) &&
       !work.assignment?.awaitingGoAhead &&
       ['working', 'queued', 'waiting', 'review', 'completed'].includes(status)
-        ? openPreviews(work, runs).filter(({ preview }) => preview.question || preview.report)
+        ? openPreviews(work, runs).filter(({ preview }) => preview.question || preview.report || preview.view)
         : []
     const invitations = detailed ? openInvitations : []
     const question = openInvitations.find(({ preview }) => !!preview.question?.trim())
@@ -284,10 +287,12 @@ export function guestAssignments(projects: Projects) {
       draft,
       steeringRevision,
       preview,
+      view: detailed ? view : undefined,
       policy,
       awaitingGoAhead: work.assignment?.awaitingGoAhead ? true : undefined,
       // Reports stay in Work. Only an unanswered question belongs in Needs You.
       hasOpenInvitation: question ? true : undefined,
+      hasView: question?.preview.view || view ? true : undefined,
       requestCategory:
         status === 'review' || work.assignment?.awaitingGoAhead
           ? 'approval'
@@ -340,6 +345,7 @@ export function guestAssignments(projects: Projects) {
         draft: _draft,
         steeringRevision: _steer,
         preview: _sample,
+        view: _view,
         policy: _policy,
         invitations: _invitations,
         products: _products,
@@ -497,6 +503,7 @@ export function guestAssignments(projects: Projects) {
         if (assignment.progress) assignment.progress.resumeAt = at
         delete assignment.completedDigest
         delete assignment.approvedDigest
+        delete assignment.view
         delete task.actionVerification
         delete work.sky.error
         delete work.sky.waitingFor

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { agentDocument } from '#lib/agents/document.ts'
 import { modelFailure } from '#lib/agents/inference/rejection.ts'
 import { ProductList } from '#lib/agents/productReview.ts'
+import { AssignmentView } from '#lib/views/schema.ts'
 import { questionCategories } from '#universal/agentRequests.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { ActionPolicySchema, ActionVerificationSchema, RequiredEffect } from './actionOutcome.ts'
@@ -277,6 +278,7 @@ export const WorkstreamSchema = z
         awaitingGoAhead: z.boolean().optional(),
         completedDigest: z.string().optional(),
         approvedDigest: z.string().optional(),
+        view: AssignmentView.optional(),
       })
       .optional(),
     deletion: z.object({ id: Id, at: z.string(), previousRevision: z.string() }).optional(),
@@ -359,6 +361,9 @@ export const AssignmentPreview = z.strictObject({
     .max(24000)
     .optional()
     .describe('Optional partial results in Markdown, including the product table for linked photos.'),
+  view: AssignmentView.optional().describe(
+    'Optional interactive React view (TSX importing only react and @sky/view) rendered in Needs You and Work.',
+  ),
 })
 export type AssignmentPreview = z.infer<typeof AssignmentPreview>
 

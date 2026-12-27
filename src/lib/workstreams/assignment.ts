@@ -125,8 +125,10 @@ export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
   const changes = work.history.filter(
     (entry) => entry.actor === 'sky' && entry.kind === 'request' && entry.requestChange,
   )
-  const sampleId = ({ summary, question, report }: AssignmentPreview, products?: ReturnType<typeof productReview>) =>
-    hash(JSON.stringify([work.id, work.assignment?.requestHash, { summary, question, report }, products]))
+  const sampleId = (
+    { summary, question, report, view }: AssignmentPreview,
+    products?: ReturnType<typeof productReview>,
+  ) => hash(JSON.stringify([work.id, work.assignment?.requestHash, { summary, question, report, view }, products]))
   const invitation = (revision: string, original: AssignmentPreview, origin: string) => {
     let preview = original
     for (const entry of changes) {
@@ -168,7 +170,7 @@ export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
     })
     .concat(held)
     .filter(({ revision, preview }) => {
-      const digest = hash(JSON.stringify([preview.summary, preview.question, preview.report]))
+      const digest = hash(JSON.stringify([preview.summary, preview.question, preview.report, preview.view]))
       if (unique.has(digest)) return false
       unique.add(digest)
       return !resolved.has(revision)
@@ -293,7 +295,7 @@ export async function assignmentReview(
   lessons = '',
 ): Promise<
   WorkstreamReview &
-    Pick<AssignmentAnswer, 'progress' | 'todos' | 'resource' | 'category'> & { preview?: AssignmentPreview }
+    Pick<AssignmentAnswer, 'progress' | 'todos' | 'resource' | 'category' | 'view'> & { preview?: AssignmentPreview }
 > {
   const activity = work.activities.find((a) => a.id === draftActivity)!
   const last = work.history.at(-1)
@@ -347,12 +349,13 @@ export async function assignmentReview(
   // A question with a next step is a checkpoint. Its partial report can never enter the
   // approval path, and its question cannot set waitingFor or prevent a scheduled run.
   const preview =
-    result.progress && (result.draft || result.question)
+    result.progress && (result.draft || result.question || result.view)
       ? AssignmentPreview.parse({
           summary,
           category: result.question ? result.category : undefined,
           question: result.question || undefined,
           report: result.draft || undefined,
+          view: result.view || undefined,
         })
       : undefined
   const draft = preview ? '' : result.draft
@@ -363,6 +366,7 @@ export async function assignmentReview(
     )
   return {
     preview,
+    view: preview ? undefined : result.view,
     progress: result.progress && progress.parse(result.progress),
     todos: result.todos,
     summary,

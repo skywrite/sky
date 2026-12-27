@@ -97,8 +97,9 @@ export type NeedWork =
       name: string
       registration: string
       work: string
-      /** Its draft waits for approval, its question for an answer, or it stopped on a problem */
-      status: 'review' | 'waiting' | 'failed'
+      /** Its draft waits for approval, its question for an answer, an interactive update invites feedback, or it stopped on a problem */
+      status: 'review' | 'waiting' | 'failed' | 'invitation'
+      hasView?: boolean
       href: string
     }
   | {

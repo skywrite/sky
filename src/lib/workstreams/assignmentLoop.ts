@@ -14,6 +14,8 @@ import {
   terminalDescription,
   terminalMission,
 } from '#lib/agents/terminal/mod.ts'
+import { compileView } from '#lib/views/compile.ts'
+import { AssignmentView } from '#lib/views/schema.ts'
 import { LINKED_FOLDER_IMAGE_LIMIT } from '#shared/models/Chat/ChatEngine/attachmentContext.ts'
 import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
 import { agentTaskModel, type WorkstreamAIContext } from './ai.ts'
@@ -29,7 +31,10 @@ const todos = checklist
   .describe(
     'Optional changes to your own project to-dos. Use the exact title and mark done only after checking the result.',
   )
-const finish = z.strictObject({ draft, summary, todos })
+const view = AssignmentView.optional().describe(
+  'Optional interactive React view (TSX importing only react and @sky/view) rendered in Needs You and Work.',
+)
+const finish = z.strictObject({ draft, summary, todos, view })
 const ask = z.strictObject({
   category: AssignmentPreview.shape.category.unwrap(),
   summary,
@@ -52,6 +57,7 @@ const ask = z.strictObject({
       'For item, give yourself the next independent step and where to resume. For assignment, explain why nothing else can proceed.',
     ),
   todos,
+  view,
 })
 
 const guidance = `Decide the next useful action against the original brief and success criteria. Use the tools individually.
@@ -199,6 +205,14 @@ export async function superviseAssignment(
       inputSchema: finish,
       execute: (input) =>
         once(async () => {
+          if (input.view) {
+            const compiled = await compileView(input.view.code)
+            if (!compiled.ok)
+              return {
+                accepted: false,
+                feedback: `View failed to compile: ${compiled.error} Fix the TSX or omit view.`,
+              }
+          }
           const review = await evaluate(input.draft, input)
           if (review.accepted) answer = { ...input, question: '' }
           return review
@@ -210,6 +224,10 @@ export async function superviseAssignment(
       inputSchema: ask,
       execute: (input) =>
         once(async () => {
+          if (input.view) {
+            const compiled = await compileView(input.view.code)
+            if (!compiled.ok) return { error: `View failed to compile: ${compiled.error} Fix the TSX or omit view.` }
+          }
           const { scope, reason, ...result } = input
           if (scope === 'item' || checks.hasReady(result.todos)) {
             if (context.initiativeSource === 'health')
@@ -228,12 +246,16 @@ export async function superviseAssignment(
       const shared = new Set<string>()
       tools.share_progress = tool({
         description:
-          'Show the owner one early result and optionally ask for feedback in Chat and Work. Use a separate update for each batch of results. Include the table in report for linked photos. Keep working without waiting.',
+          'Show the owner one early result and optionally ask for feedback in Chat and Work. Use a separate update for each batch of results. Include the table in report for linked photos or attach an interactive view. Keep working without waiting.',
         inputSchema: AssignmentPreview,
         execute: (preview) =>
           once(async () => {
             if (preview.question && !preview.category)
               return { error: 'Choose question, decision or problem for this request.' }
+            if (preview.view) {
+              const compiled = await compileView(preview.view.code)
+              if (!compiled.ok) return { error: `View failed to compile: ${compiled.error} Fix the TSX or omit view.` }
+            }
             const key = JSON.stringify(preview)
             if (shared.has(key))
               return { error: 'This update is already visible. Continue working or save your progress.' }
