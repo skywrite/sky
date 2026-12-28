@@ -1,6 +1,6 @@
 ---
 created: 2026-04-12
-updated: 2026-12-23
+updated: 2026-12-27
 ---
 
 # AGENTS.md
@@ -199,6 +199,22 @@ When a change meets the threshold above, use its existing topic home and the sma
   That guarantees recourse for recovery.
   Permanent removal is only for Sky's own disposable staging, temp, or cache files.
 - **Browser sign-ins must persist.** Respect the person's selected browser connection: when their existing Brave is connected, use its live sessions through the Playwright extension and disconnect without quitting Brave. Otherwise use Sky's persistent browser profile across tasks, pauses, retries, and service restarts. Do not create a disposable profile for each run or delete login state during task cleanup. Task authorization and saved browser sessions have separate lifecycles. Temporary profiles belong in isolated tests or an explicitly requested temporary session. See [browser session ownership](src/lib/browser/docs/README.md#credential-backed-tasks).
+
+### Agent Autonomy
+
+Agents own execution and recovery.
+Heartbeat checks accepted work even when discovery is disabled, out of budget or failing.
+Projects organize context and objectives. Agents execute assignments independently of projects.
+Keep the agent free to choose its approach, save progress, use its coding harness and verify repairs inside the VM.
+Continue independent steps while questions and approvals are pending.
+Ask the owner only when their instructions require it or a real boundary leaves no safe way forward.
+
+Bound each attempt and checkpoint unfinished work. Do not impose a default daily count, reserve attempts for feedback
+or require a human to restart ordinary work.
+Respect owner pauses and limits, broker grants, approvals, resource ceilings and uncertain effects across upgrades.
+When changing these rules, test a restart and an upgrade with existing assignments, including feedback, failures,
+pending actions and work that continues beyond the old defaults.
+See [agent execution and recovery](src/lib/agents/docs/README.md#how-an-agent-chooses-its-next-assignment).
 
 ### Names and Capitalization
 

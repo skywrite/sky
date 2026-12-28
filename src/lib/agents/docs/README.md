@@ -114,9 +114,9 @@ Turn off **Allow notebook changes** in the agent's **About Sky** to update only 
 For an agent created before this default, turn on both switches there.
 
 The guest stores active assignments outside the notebook.
-After boot, before the scheduled pass, it runs the ordered steps in `migrations.ts` against its own Projects state.
+After boot, before the scheduled pass, it runs the ordered steps in `migrations.ts` against its saved assignments.
 A direct Heartbeat check can also catch up before the first scheduled pass.
-Each write checks the project revision. If interrupted, the guest replays unfinished steps from its last checkpoint.
+Each write checks the assignment revision. If interrupted, the guest replays unfinished steps from its last checkpoint.
 Version 3 drops execution switches and per-assignment preference snapshots.
 It recognizes the original generated assignment instruction and success criteria together.
 Only this generated handoff is upgraded from draft preparation to execution, subject to the same host grants.
@@ -125,18 +125,23 @@ The immutable registration is read through a migration adapter. Guest preference
 A disabled checkout setting stays disabled even if an older registration also contained a dormant checkout flag.
 
 Version 4 classifies resource and maintenance waits locally.
-The first active Heartbeat reviews existing questions, including invitations on completed projects.
+The first active Heartbeat reviews existing questions, including invitations on completed assignments.
 It also rechecks them after a build, capability, permission, feedback or progress change.
-Projects checks its own questions after a milestone. Neither boot nor a project write lock waits on a model.
-The guest keeps only review fingerprints in local state. Project history holds the original question and the reason
+The agent rechecks its own questions after a milestone. Neither boot nor an assignment write lock waits on a model.
+The guest keeps only review fingerprints in local state. Assignment history holds the original question and the reason
 for each change. A classification preserves the invitation revision. Revising the question changes it.
 Retiring a question beside product cards leaves the cards and all prior choices intact.
+
+Version 5 removes generated daily limits from matching handoffs and clears their obsolete waiting messages.
+The agent preserves explicit settings, custom grants, past attempts and pending decisions.
+A previously paused Projects schedule transfers its pause once to existing assignments.
+Resume them individually in **Work**. Later Projects changes have no effect on the agent.
 
 The reviewer can cite later owner input or progress on this assignment.
 It cannot supply an answer, accept a deliverable, change permissions or settle a broker request.
 A repair needs independent evidence from the original operation before a read-only diagnosis can return to verification.
 Heartbeat can withdraw a stale question about automatic terminal output after the monitor verifies that same incident.
-Projects still runs its independent review and respects the owner's completion settings.
+The agent still runs its independent review and respects the owner's completion settings.
 A possible write, rollback or interrupted repair still needs its own resolution.
 
 The notebook updater owns changes to the written profile and Heartbeat charter.
@@ -215,7 +220,7 @@ The optional `agent` object in the installation's `~/.sky/config.jsonc` identifi
 the phone's More menu. It is independent of headless operation and update settings.
 Only the name and role are required.
 
-Chat, Heartbeat, project execution, maintenance and terminal sessions share the
+Chat, Heartbeat, assignment execution, maintenance and terminal sessions share the
 [autonomy instructions](../prompts/autonomy.prompt.md) when the installation has a valid agent identity.
 Sky loads them when assembling each system prompt so existing agents inherit updates without rewriting their profiles.
 These instructions guide decisions within each task. Tool access, review requirements and host permissions remain
@@ -250,7 +255,7 @@ A chat, a new file and a separate assignment are all optional.
 **Identity & Brief → Initiative & Review** controls whether to start new work and which decisions require review.
 Turning initiative off skips discovery and still follows up on accepted work.
 Every agent can choose how to pursue the requested outcome inside the VM.
-The broker, network policy, machine limits, project pauses and owner instructions constrain the applicable actions.
+The broker, network policy, machine limits, pauses and owner instructions constrain the applicable actions.
 
 The builder saves preferences separately from the text of the role.
 Start review applies at handoff. A planner-requested proposal must cite an instruction in the profile or Heartbeat.
@@ -264,22 +269,22 @@ For example, “When a shared brief confirms a launch date, prepare a private an
 Heartbeat uses the agent’s **Reasoning** model. Share any needed collections separately.
 **Work** shows results and links to **Heartbeat**.
 
-Heartbeat looks for new work. **Projects** (`workstreams:scan`) advances accepted work.
-Each has its own schedule, pause switch and run history.
-A handoff sets up Projects if needed and preserves any pause.
-Pausing Heartbeat leaves existing assignments running. Pausing Projects leaves new work queued.
-**Run now** runs one check even while paused, preserving the schedule and its history.
+Heartbeat handles discovery, continuation and recovery.
+Chat and feedback can wake the same agent worker immediately.
+Pausing Heartbeat stops scheduled checks and new attempts. Pause individual assignments in **Work**.
+**Run now** can check for duties while paused. Accepted work waits for Heartbeat to resume.
+Projects supply context. An agent can act on a delegated task without a project schedule.
 
 Before planning new work, an active Heartbeat checks for ready to-dos and missing resources on accepted assignments.
 It checks the guest browser installation and readable folder grants only when relevant.
-It leaves the question in project history and queues one recheck per observed resource version.
+It leaves the question in assignment history and queues one recheck per observed resource version.
 An unavailable probe supplies no evidence of a change. A confirmed removal followed by restoration allows another try.
 An approach hold, a pending broker action or an owner review keeps its own release condition.
-In a managed guest the immediate handoff starts one bounded Projects job so Heartbeat can finish during a long attempt.
-The regular Projects schedule remains responsible for recovery after a failed handoff.
+In a managed guest Heartbeat starts a bounded worker so a long attempt can continue after the check finishes.
+The next active check picks up eligible work after an interrupted handoff or service restart.
 
 Heartbeat also checks the latest assignment runs in a managed guest.
-An active project and a ready draft can still have a failed run.
+An active assignment with a ready draft can still have a failed attempt.
 Heartbeat reports the execution state separately from saved progress and checks for a queued retry before
 reporting an earlier failure.
 For a shared limit or the older browser-history refusal, it can test the host with a synthetic local tool call.
@@ -288,10 +293,10 @@ Older runs require a matching unfinished mission and a successful browser read f
 in the private Pi session. A generic terminal failure alone cannot establish the cause.
 
 During a parent restart the guest can lose the shared model socket between two successful checkpoints.
-The SDK then looks for a local provider key. Projects recognizes this error after a shared checkpoint
+The SDK then looks for a local provider key. The agent recognizes this error after a shared checkpoint
 and waits for the connection to return.
 For older guests that saved a hard failure, Heartbeat checks the preceding run, grant and owner action,
-probes the restored host, then queues one retry against the original project and its receipts.
+probes the restored host, then queues one retry against the original assignment and its receipts.
 The check runs again on later ticks if the host was offline during the upgrade.
 
 Heartbeat runs every five minutes by default. An interval checks standing duties at the start of a notebook day
@@ -304,17 +309,17 @@ Heartbeat looks for the next duty on the next check until nothing else is due.
 Scheduled times also trigger a review. An unchanged interval costs no planning call.
 
 When an assignment waits or finishes, Heartbeat checks the remaining responsibility against existing work.
-A verified duty can point to an independent next step on a waiting project.
-The existing question stays open and the project keeps its grant, journals and budget.
+A verified duty can point to an independent next step on a waiting assignment.
+The existing question stays open and the assignment keeps its grant, journals and budget.
 The same instruction cannot keep rearming a wait without completed steps, an owner decision or a changed folder.
 Only the uncovered part of a broader responsibility calls for separate work.
 Heartbeat considers up to six changed document excerpts and sixteen open notebook items per check.
 It reads the agent’s own Day lists and standing commitments, skipping completed items and project links.
 An item can come back for consideration on a later day or at a specific time, including later today.
 Changes to active projects prompt a fresh look at duties so the agent can see what’s already covered.
-Agents allow 48 planning calls and 12 new assignments per notebook day by default.
-Configure both under **Machine & Work Limits**. Continuing an existing assignment consumes no new start.
-Changing a limit preserves the day's counters. Project work and verification have separate limits.
+Planning calls and starts have no daily cap by default.
+Optional limits in **Machine & Work Limits** retain the day's counts across changes and restarts.
+Continuing an assignment consumes no new start. Recovery runs even if discovery fails or has used its allowance.
 All model requests count toward shared usage when enabled.
 
 The model receives a structural schema. Heartbeat checks field limits locally and gives one immediate
@@ -330,7 +335,7 @@ Work prompted by Heartbeat instructions, a notebook item or a verified delivery 
 The original notebook entry is checked again before handoff. It cannot grant terminal access or authorize a purchase.
 The brief records the reason and passages. The planner’s description cannot serve as evidence for the draft.
 In a managed VM a standing duty can include technical work, such as checking and repairing a local service.
-Projects can delegate this work to the terminal without an owner message, subject to the same go-ahead and pause settings.
+The agent can delegate this work to the terminal without an owner message, subject to the same go-ahead and pause settings.
 The agent can install tools under its own account and manage its processes.
 It reports what it changed, why, what it verified and how to undo it.
 The system package policy and host permissions still apply.
@@ -340,8 +345,8 @@ An updated excerpt can answer an outstanding factual question on an existing ass
 It cannot grant the go-ahead for a proposal or replace a draft awaiting approval.
 
 Before accepting a proposal the agent rechecks its identity, role, Heartbeat charter, sources and assignments.
-Saving the decision before creating the project lets a later run finish an interrupted handoff without
-creating a second project or restoring a revoked grant.
+Saving the decision before creating the assignment lets a later run finish an interrupted handoff without
+creating a second assignment or restoring a revoked grant.
 
 ### Operational health
 
@@ -358,35 +363,35 @@ It excludes raw errors and uses a digest to distinguish automations without copy
 Keep this state independent of the notebook and skip both Today links and focus rows for repairs.
 The failing operation can be the write to that very page.
 
-An active Heartbeat can open one repair in Projects per incident, subject to initiative settings and daily limits.
-For assignments the monitor groups matching failures across projects using digests of the affected projects and runs.
+An active Heartbeat can open one repair in Work per incident, subject to any owner limit on starts.
+For assignments the monitor groups matching failures by digests of the affected assignments and attempts.
 A failed assignment can already be held indefinitely, so one hard failure can warrant diagnosis.
 Repeated tool failures, identical progress and interrupted attempts require three observations.
 Polling the same run again never contributes another observation.
 The repair has its own terminal sessions. It cannot authorize an external action, edit the original assignment,
 or change the parent installation. A parent fix can be tested separately and submitted for review.
 Heartbeat reserves the repair handoff separately so an earlier assignment waiting to write to Today can resume after recovery.
-After a tested local repair, Heartbeat can queue one verification attempt on the original project.
+After a tested local repair, Heartbeat can queue one verification attempt on the original assignment.
 The retry keeps the original grant, pending approvals, action history and effort limits.
 Every affected assignment must show new work under the same instructions before the monitor records recovery.
 A completed open to-do, newly confirmed action, independently accepted deliverable or verified terminal result can count.
 An interrupted terminal job must succeed in that job, and repeated tool failures require success with that tool.
 Changing notes or saving an unchecked draft proves nothing. Three such checkpoints leave the retry unconfirmed.
 Only the monitor can supply the incident ID. Existing read-only investigations keep their original scope.
-Projects checks the incident before a read-only diagnosis and again before commissioning one reversible repair.
-If either report lacks evidence, Projects can request one read-only check with the specific gaps for that stage.
+The agent checks the incident before a read-only diagnosis and again before commissioning one reversible repair.
+If either report lacks evidence, the agent can request one read-only check with the specific gaps for that stage.
 The journal identifies these checks separately so a new scan can finish verification without repeating the repair.
 Pi can save truncated command output automatically.
 Keep those logs in the journal as diagnostics. They provide no proof of a repair or of recovery.
 A deliberate write, even in a temporary directory, still counts as a change.
 An interrupted repair needs a check for partial changes before any more work.
 
-Projects releases the worker after the repair so an idle reload and the original operation can run.
+The agent releases the worker after the repair so an idle reload and the original operation can run.
 The service retries day startup every 30 seconds. Automations retry on their own schedules.
 Forcing an extra run could duplicate external actions or bypass a pause.
 Only a successful retry of the affected operation records recovery for that incident.
 A missing alert, changed command or new calendar date cannot establish recovery.
-For day startup, Projects also rereads the saved start time.
+For day startup, the agent also rereads the saved start time.
 
 The agent leaves a private report with the diagnosis, changes, verification and undo instructions.
 The reviewer can correct a missing citation once against the same evidence after Sky rechecks the receipt.
@@ -451,7 +456,7 @@ Use `sky agent:maintenance` to inspect the latest result and `--disable` to revo
 This duty requires automatic updates between assignments.
 A retry leaves any notebook migration to the updater, which checks its plan again.
 Only an actual updater failure for the current CI-approved target can start it.
-General repairs run through Projects. They cannot trigger this updater retry or change its permissions.
+General repairs run through Work. They cannot trigger this updater retry or change its permissions.
 
 The guest’s Reasoning model reads the failure and commissions a read-only investigation from its terminal agent.
 It can then delegate a reversible user-level prerequisite repair or ask the owner for a decision.
@@ -472,7 +477,7 @@ A later Heartbeat checks the running service, installed revision, runtime and he
 
 ### How an agent chooses its next assignment
 
-Chat handoffs and the Projects automation share one workload loop in the guest.
+Chat handoffs and Heartbeat share one [agent worker](../worker.ts) in the guest.
 It considers active assignments, checks grants, prerequisites, start dates, effort limits and outstanding questions,
 then compares the work that can advance.
 The agent’s **Settings → AI → Models → By Task → Agent priorities** follows **Background Decisions** by default.
@@ -484,16 +489,16 @@ The first eligible attempt after owner feedback takes priority over background s
 The saved run names the owner action it received, so a restart cannot spend the same priority twice.
 Otherwise deadlines through tomorrow come first. If scoring fails, deadlines and request order break ties.
 One ready assignment needs no scoring call.
-After each attempt, reread Projects so new evidence, cancellations, approvals and dependencies take effect.
-The guest saves scores, input fingerprints and waiting reasons under its project state directory.
-An unchanged wait costs no model calls. A failed attempt needs new inputs or an explicit retry.
-The next scan continues an attempt that was cut off.
+After each attempt, reread the assignments so new evidence, cancellations, approvals and dependencies take effect.
+The guest saves scores, input fingerprints and waiting reasons under its local state directory.
+An unchanged wait costs no model calls. A failed attempt needs changed inputs, verified recovery or an explicit retry.
+The next active check continues an attempt that was cut off.
 An independent check can request one immediate revision before the agent asks for help.
 
 Today links up to three current priorities under **Most Important**, with actionable work above waiting work.
-Today links to the assigned outcome. The agent can organize the supporting work as to-dos inside the project.
+Today links to the assigned outcome. The agent can organize the supporting work as to-dos inside the assignment.
 Only replace focus rows the agent wrote and the owner left untouched. Preserve summarized days.
-Heartbeat can notice a reminder. Projects owns the schedule once the agent accepts the work.
+Both kinds of links open Work in the agent’s notebook.
 
 ## Host broker and activity
 
@@ -657,7 +662,7 @@ Scheduled maintenance catches up when the agent is running and idle.
 Daily checks cover free space, package consistency and security updates.
 Weekly checks include ordinary upgrades, APT cache cleanup and available SmolVM and bundled kernel versions.
 The owner updates SmolVM on the Mac. Changing an Ubuntu kernel package cannot update the kernel SmolVM boots.
-Guest project runs hold a shared lock across processes. Maintenance needs the exclusive lock.
+Guest assignment attempts hold a shared lock across processes. Maintenance needs the exclusive lock.
 On-demand installs can run during an assignment. A disconnected client leaves the package job running.
 
 The Mac keeps policy, recent inventory, pending reviews and job history under the agent’s local `software/` directory,
@@ -786,29 +791,29 @@ It records the attempt before sending. Check GitHub after an uncertain response 
 
 For ordinary assignments the guest runs one bounded `ChatEngine` turn per attempt with its **Reasoning** model.
 [Operational repairs](#operational-health) use a fixed sequence so report generation cannot repeat a repair.
-The project holds the brief, grant, feedback and artifacts across runs.
+The assignment holds the brief, grant, feedback and artifacts across runs.
 During the turn Sky can search shared documents and linked project references, inspect prior artifacts,
 commission terminal work, check a draft, ask the owner a question or submit the result for review.
 For long assignments, show a representative result early with `share_progress`.
 Each sample can include a question for the owner while independent work continues.
-The sample lives on the run so showing it never changes the project revision or makes a draft eligible for approval.
+The sample lives on the run so showing it never changes the assignment revision or makes a draft eligible for approval.
 Work retains samples across turns. Only unanswered questions and decisions appear in **Needs You**.
 An `ask_owner` question must identify its scope.
-For an item, the agent supplies the next independent step. Projects saves it as progress and shows the question
+For an item, the agent supplies the next independent step. The agent saves it as progress and shows the question
 and any partial report as a sample. Only a question that blocks the whole assignment puts it on hold.
 A structured response with both progress and a question follows the same rule.
 For other continuing work, `save_progress` records a summary for Work, notes for the next turn and an optional delay.
 An assignment with a new checkpoint can continue in the same scan, after other ready assignments.
 An unchanged checkpoint waits until the next scan. A delay defers the attempt until the first eligible scan.
 Attach dependencies to individual to-dos. Ready items prevent a question or broker wait from pausing the batch.
-If only broker decisions remain, save a pending reference in `waitForAction`. Projects checks pending references
+If only broker decisions remain, save a pending reference in `waitForAction`. The agent checks pending references
 on the existing schedule and resumes when any of them changes, without model calls while they are unchanged.
 New owner input supersedes the wait.
 Neither kind of progress grants approval for a pending action.
 The agent can update its own supporting to-dos in the same write. Only the assigned outcome goes through verification.
 
 The supervisor can work directly in a private assignment directory under `~/.sky/workspaces/` on the VM.
-It uses the same project and original request identity as the terminal journal, across attempts and feedback.
+It uses the same assignment and original request identity as the terminal journal, across attempts and feedback.
 Only assignments eligible for terminal work get these tools. Health investigations never get them.
 `workspace` reads and organizes regular text files there. The terminal can use the same directory for local programs.
 `save_note` appends to `notes.md` without ending the turn. The next attempt receives a short directory listing
@@ -838,10 +843,12 @@ Pi calls `finish_mission` with findings, changes, checks and outstanding issues.
 Only a completed result backed by tool activity, evidence and checks qualifies as a successful tool result.
 Plain prose is partial. A restriction stops the affected action.
 Each additional mission should settle a specific gap that could change the answer.
-The project saves a pending mission before starting Pi and its result before asking Sky to continue.
+The agent saves a pending mission before starting Pi and its result before asking Sky to continue.
 Restarts recover that evidence and rejected draft feedback. A repeated objective reuses the earlier result.
 A crash, restart, time limit or unavailable model can cut an attempt short.
-The next project check continues the mission within the daily budget.
+Heartbeat can requeue a supervisor that failed on a conflicting objective with an unfinished terminal job.
+The supervisor checks current instructions and partial effects before resuming the exact saved mission in its original job.
+A conflicting objective returns the pending mission for inspection. It cannot replace that job.
 Operational repairs stop after four consecutive interruptions. A tested repair can release one verification attempt.
 After a model went away, Sky asks it for one word and starts an attempt only once it answers.
 It asks after 5, 10, 20 and 40 minutes and then every hour, because each question counts toward the shared request limit.
@@ -866,24 +873,22 @@ A temporary verification outage saves the candidate for another check with backo
 The next attempt can verify it directly when the instructions, grant and evidence are still current.
 A caller with an independent check can also test the proposed result and return that evidence to Sky.
 A rejection goes back to the same turn. Sky can revise, gather missing evidence or pause for the owner.
-For owner assignments and verified duties, a check can close the project only if both the current preferences and the
+For owner assignments and verified duties, a check can close the assignment only if both the current preferences and the
 independent checker permit completion without final review. Work labels the result **Completed**.
 The verified content hash is separate from an owner approval. Editing either result requires fresh review.
 
 Standard defaults to 40 supervisor steps and four terminal missions per 20-minute attempt.
-The guest reads the attempt limits on each run. The project snapshots its daily budget at handoff
-(32 attempts by default). Its owner can adjust this limit in Projects.
-An ongoing assignment with more than one daily attempt reserves the last one for new feedback.
-Work and Needs You show the current count and reset date. The owner can add up to five runs for this assignment today.
-Extra runs are available immediately. They expire with the agent’s notebook day or a change of grant.
-A separate allowance bound to the grant avoids invalidating in-flight permission checks or renewing the lifetime budget.
-Chat and generated views cannot issue this command.
+The agent reads the attempt limits from its settings before each attempt.
+Daily attempts are unlimited by default. An explicit limit applies to existing work on the next attempt.
+A tighter owner limit on a saved assignment still applies.
+Feedback is saved immediately and takes priority on the next eligible attempt.
+Shared model limits, device resources, approvals and broker policies still apply.
 The journal retains evidence across attempts and restarts. The supervisor sees the latest eight terminal reports
 and can read earlier reports by their stable IDs.
 
 ### Acting through the host
 
-For owner assignments and verified standing duties the project can request account and host browser
+For owner assignments and verified standing duties the agent can request account and host browser
 operations through `agent_broker` and purchases through `buy_item`. The Mac still checks each grant.
 The terminal returns evidence to the supervisor and must never perform these actions directly.
 A send or submission can request stricter review. The agent cannot approve its own request.
@@ -892,7 +897,7 @@ when the brief and the owner's current Money rules allow it.
 The host applies this limit to Chat and Work, including raw broker requests.
 A proposed order is evidence of a request only. A purchase needs a confirmed order.
 
-The project reserves each exact effect before dispatch. Its journal keeps the request fingerprint, action,
+The agent reserves each exact effect before dispatch. Its journal keeps the request fingerprint, action,
 target, reference and outcome without copying message bodies, forms or credentials.
 A proven preflight failure permits a corrected request. A lost acknowledgement keeps the reservation.
 The guest looks up the exact attempt in host Activity and checks the order in Money for a purchase.
@@ -927,8 +932,8 @@ Chat uses the agent’s **Reasoning** model. If you opted out of sharing, connec
 Open the agent on the owner’s **Agents** page.
 **Chat** opens a direct conversation with that agent.
 Messages start in general Chat.
-Use **Reply about this** or **Give feedback** to target the displayed version of a project.
-A past handoff remains a link in the transcript without binding future questions to that project.
+Use **Reply about this** or **Give feedback** to target the displayed version of an assignment.
+A past handoff remains a link in the transcript without binding future questions to that assignment.
 Independent requests go to the agent’s [Needs You](../../../service/handler/needsYou/docs/README.md) tab.
 Ask for advice, a private draft or an investigation in the agent’s VM.
 Include the relevant facts, sources and any deadline in the message.
@@ -959,7 +964,7 @@ and checks the linked folder grant under the registration lock before returning 
 Work saves the photo rows with each update and binds feedback to that exact version.
 Each choice on an update is saved immediately. The tab remembers its position.
 Earlier questions remain available across checkpoints and verified completion until answered or dismissed.
-A late decision can reopen the same project. It grants no purchase approval.
+A late decision can reopen the same assignment. It grants no purchase approval.
 Older guests and full drafts use a single answer after the last choice or **Finish early**.
 
 Ask the agent for a private illustration in Chat, then request edits to its last finished image.
@@ -978,8 +983,8 @@ Pi receives the same bounded reads and must cite a real observation. This check 
 Current locations alone cannot establish who moved a file or whether the work on it was verified.
 
 Ordinary replies stay in the conversation.
-For an active project, **Give feedback** in Chat or Work passes the exact text directly to the next step.
-The project records this as feedback, preserving its checkpoint, terminal history and permissions.
+For an active assignment, **Give feedback** in Chat or Work passes the exact text directly to the next step.
+The agent records this as feedback, preserving its checkpoint, terminal history and permissions.
 An intervening checkpoint can advance the same work while the owner types.
 The Agent feedback task separates the scope of a correction from whether it answers a sample’s question.
 The original wording stays with the sample. Broader corrections can change the plan and earlier results.
@@ -987,23 +992,23 @@ An optional question needs an answer grounded in the owner’s words or an expli
 A generated view’s selections cannot teach a lasting preference. Neither the interpretation nor a reply grants approval.
 A pause or cancellation prevents further feedback.
 If a turn is already running, the next tool or commit check rejects the superseded result.
-The existing scheduler picks up the new instructions. No second worker or new project is needed.
+The existing scheduler picks up the new instructions. The same worker continues the assignment.
 For a new draft, the guest copies the relevant owner messages verbatim into the brief.
-For a revision it applies the owner's exact feedback to the referenced project and checks the version again.
+For a revision it applies the owner's exact feedback to the referenced assignment and checks the version again.
 The guest records the command before applying it so a retry can reuse the same request ID and decision.
 Chat can initiate assignments, supply feedback and create private images.
 Only explicit controls can approve, cancel or retry work.
 
 The assignment protocol owns the commitment.
-The guest snapshots its current `me/about.md` and creates a [project](../../../../docs/public/topics/workstreams/README.md)
-with one assigned activity linked to Today.
-The project stores the grant, progress, draft versions and decisions.
-The first run uses the same lock and effort limits as the scheduled scan, which can resume drafting after a restart.
+The guest snapshots its current `me/about.md` and creates an assignment linked to Today.
+Work keeps the grant, progress, draft versions and decisions.
+Projects and assignments share storage. Only assignments can have execution settings.
+Only the agent worker selects assignments. It uses the same lock for a handoff and a scheduled continuation.
 Closing the chat leaves accepted work running.
 
 An independent check can return a draft for revision.
-Review questions and drafts in **Needs You** or **Work**. An answer can resume the project unless approach approval is pending.
-Approval records the exact draft content hash and closes the project. A later edit needs fresh review.
+Review questions and drafts in **Needs You** or **Work**. An answer can resume the assignment unless approach approval is pending.
+Approval records the exact draft content hash and closes the assignment. A later edit needs fresh review.
 Approving a result never authorizes sending or publication. Each external action requires its own grant.
 
 ## Ownership and recovery

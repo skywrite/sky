@@ -1,6 +1,6 @@
 ---
 created: 2026-09-04
-updated: 2026-12-23
+updated: 2026-12-27
 ---
 
 # Projects and workstreams
@@ -10,7 +10,7 @@ The code and CLI call the [same record](2026-11-29-projects-and-workstreams-are-
 On **Projects** (`/projects`), open notebook projects and work created in Sky share the same Map and Timeline.
 
 A project can start with a provisional outcome and a note.
-Dates, goals, metrics, a team, reporting and Sky's help are optional.
+Dates, goals, metrics and a team are optional.
 A standalone task can stay in Today. Add it to a project when it needs the same context or decision as other work.
 An incoming request stays a request until the owner accepts it.
 
@@ -18,8 +18,8 @@ An incoming request stays a request until the owner accepts it.
 
 Suppose the owner wants a partner to agree to the scope of the Atlas pilot.
 
-1. The owner links the partner's request and asks Sky to prepare an outline.
-   Sky saves the outline, its sources and a decision about what the pilot will cover.
+1. The owner links the partner's request and adds a decision about what the pilot will cover.
+   An agent can prepare an outline if the owner delegates that action.
 2. The owner plans that decision for Today. Recording the choice there updates the project.
 3. Outbox uses the decision in a reply on the original thread. Reviewing the wording and placing a draft in the
    messaging app leave the activity open.
@@ -48,14 +48,14 @@ For a project with a notebook folder, use **Close project…**.
 Pausing moves it to `projects/hold/`. Completing or canceling moves it to the corresponding archive under
 `projects/completed/<year>/` or `projects/canceled/<year>/`.
 Resuming or reopening returns it to `projects/open/`.
-The project keeps its ID, history, collection links and Sky settings.
+The project keeps its ID, history and collection links.
 The menu hides **Delete project** for projects with a folder.
 The [service](../../../../src/service/handler/workstreams/mod.ts) also rejects deletion.
 
 **Delete project** applies only to work without a notebook folder.
-It stops ongoing help and hides the work while keeping its files and history recoverable.
+It hides the work while keeping its files and history recoverable.
 Related projects and children survive. A prerequisite that depends on deleted work becomes unavailable.
-**Undo** restores the same identity with ongoing help off.
+**Undo** restores the same identity.
 **Hide** dismisses the notice for that deletion in this browser. **Deleted Work** still lists recoverable items.
 
 **Delete permanently…** requires confirmation and has no Undo.
@@ -105,7 +105,7 @@ Keep the revision receipt so a delayed first save or start request cannot bring 
 Copying a local file to Library is a separate explicit action and survives closing or discarding the draft.
 
 Starting a project saves its approved outcome, situation, goals, decisions, actions and team.
-Only direct document selections can become sensitive runner sources.
+Only direct document selections can become sensitive project sources.
 Inferred matches and included collections stay subject to
 [collection membership and evidence review](../../../../src/service/handler/collections/docs/README.md#evidence-and-projects).
 Historical evidence can inform a new project without editing old notebook links.
@@ -147,13 +147,12 @@ Draw a link or choose **Relate to…** to open the editor.
 Only saving the relationship changes the work. Review Sky's proposed links in the Brief.
 Accepting a proposal saves the relationship and removes the suggestion in one operation.
 
-- **Related to**, **Contributes to** and **Part of** describe connections without blocking execution.
+- **Related to**, **Contributes to** and **Part of** describe how projects fit together.
   Contribution can be mutual. Finishing a child leaves the parent outcome for separate review.
 - **Needs a result from** names the dependent activity, the supplying activity and the required result.
   Reject cycles and keep a prerequisite visible when a filter hides the supplying project.
-  Changes to incoming or outgoing relationships can prompt another review.
 - Promoting an activity creates a child project and leaves a reference with the original daily history.
-  Retries reuse the same child. The child needs its own permissions.
+  Retries reuse the same child.
 
 ### The project page
 
@@ -161,20 +160,17 @@ The **Brief** shows the outcome, current situation, next decision, prepared resu
 It counts achieved goals when defined, otherwise completed steps.
 Finishing the list prompts a check against the agreed outcome. The owner decides when to close the project.
 
-**Work** holds activities and suggestions. **Decisions** keeps choices, rationales and pinned references.
+**Actions** holds activities and suggestions. **Decisions** keeps choices, rationales and pinned references.
 **Documents** uses the [project collection](../../../../src/service/handler/collections/docs/README.md).
 Owner review can use pinned text with gaps in coverage visible.
 **Team** records responsibilities. Sending a reviewed brief reserves a request ID so a retry after restart
-cannot create a second assignment. **Details** contains sources, files, reporting, people, metrics and history.
+cannot create a second assignment. **Details** contains sources, files, people, metrics and history.
 
-**Send to Sky** saves the composer's context and requests one review.
-With no new text, **Review this project** uses existing context.
-**Save note only** records context without starting a review.
-Both leave ongoing responsibility unchanged. A submission ID prevents duplicate notes after a lost response.
+**Save note** appends context to the project. A submission ID prevents duplicate notes after a lost response.
 
 ## Records and integration rules
 
-A project owns each activity, its desired result and executor, its prerequisites and references to actual results.
+A project owns each activity, its desired result and owner, its prerequisites and references to actual results.
 The brief preserves the accepted outcome, optional success criteria, sources, decisions and attributed history.
 Sky proposes material changes for review. A source can supply evidence but cannot change permissions.
 
@@ -188,17 +184,14 @@ DIR_STATE/workstreams/<notebook-hash>/
     workstream.md
     decisions/<activity-id>.md
     artifacts/<artifact-id>.md
-    runs/<run-id>.md
-    deliveries/<delivery-id>.md
-  automations/<charter-name>.md
 ```
 
 Logical `workstreams/…` links resolve inside the content root. Shared notebook sources resolve inside the notebook.
 Document routes expose project content while keeping permission and runtime records separate.
 The project store supplies context because the notebook Markdown index excludes this collection.
-Back up the notebook and its data together. Grant ongoing responsibility separately on a new machine.
+Back up the notebook and its data together.
 
-[Initialization](../../../../src/lib/workstreams/storage.ts) moves legacy content and automation charters before
+[Initialization](../../../../src/lib/workstreams/storage.ts) moves legacy project content before
 acquiring writer locks to prevent deadlock. It verifies copied bytes and stops on conflicts.
 Decision files outside the expected workstream tree need relocation first.
 Shared source notes and day plans stay in the notebook.
@@ -248,85 +241,30 @@ Approval rechecks the source and project revisions and preserves human edits if 
 Sky can only reason from the sources and messages it has seen.
 A missing capture leaves the reply status unknown. Archiving a draft proves nothing about delivery.
 
-## Sky's execution and recovery
+## Delegating an action
 
-A manual review works with ongoing help off.
-Enabling ongoing help installs an [automation](../../../../src/service/handler/automations/docs/README.md)
-that runs `workstreams:scan` every five minutes.
-The scan checks each project's cadence, changed sources, relevant dates and waiting conditions.
-The automation schedules checks. The owner grants authority separately from the editable brief.
-Creating a project, naming a stakeholder or suggesting an assignment grants no unattended authority.
+Projects organize work. The agent owns execution, limits and retries.
+Creating a project, changing its status or editing a note never starts a job.
+The owner can send an action to an agent from **Team**.
+The agent tracks the resulting assignment in **Work** and continues it through **Heartbeat**.
+The [agent worker](../../../../src/lib/agents/worker.ts) only accepts records with a saved assignment and handoff identity.
+Project activities and assignments share storage, so this check also applies to explicit attempts to run a record by ID.
 
-The [runner](../../../../src/lib/workstreams/runner.ts) handles both manual and scheduled reviews.
-
-1. Read the current project, selected sources, related work, open decisions, earlier results and effective permissions.
-   Show missing or truncated evidence. Reconcile interrupted attempts before choosing new work.
-2. Select an eligible activity. A wait records what is missing and when to check again.
-   Continue independent work without drafting the same result again while the inputs are unchanged.
-3. Before acting, check the assignment, revisions, prerequisites, capability, permission and effort budget outside
-   the model. Record the operation and attempt IDs. A changed outcome or revoked grant invalidates stale plans.
-4. Inspect the result and save the evidence, effect and next action.
-   A timeout leaves the effect uncertain. Reconcile it before retrying, including after a restart.
-
-Use a single writer per project, revision checks and atomic writes.
-Keep model calls outside long writer locks. Coalesce wake-ups and avoid new runs caused solely by Sky's own writes.
-A failed attempt leaves independent work available.
-Pausing or closing prevents new effects. Late results stay in history and cannot reactivate a project.
-
-A regular review can prepare one artifact or one communication and assess existing decisions.
-The default limit is two new activities. Model calls, elapsed time and daily effort are bounded.
-A lifetime run limit is optional.
-
-Ongoing reviews, action assessments and reports use the configured Astra profile (`ASTRA_PROFILE`).
-Agent chat, Heartbeat planning, assignment supervision, drafting and verification use the guest's `reasoning` role.
-See [Roles and Agents](../roles-and-agents/README.md) for responsibility across projects and
-[supervising an assignment](../../../../src/lib/agents/docs/README.md#supervising-an-assignment)
-for the guest's tool loop, evidence checks and recovery.
-
-### Decisions and deliverables
-
-The owner can keep a decision, request a recommendation or authorize a choice among explicit options.
-[Decision policy](../../../../src/lib/workstreams/decisionPolicy.ts) applies to that decision alone.
-Keep the question, alternatives, rationale, verified quotes and versions, stakeholder evidence, assumptions,
-risks and authority revision with the result.
-Escalate contradictions, missing prerequisites, expired authority and choices outside the allowed options.
-Unconfirmed assumptions require explicit permission. Model confidence cannot supply it.
-
-A human decision's linked Markdown document holds its current result.
-A delegated resolution keeps its original attribution. Reconsidering it creates a new decision.
-
-For a local deliverable, the owner can define success criteria, require sources and allow Sky to finish the activity.
-A separate assessment reads the saved artifact. The executor verifies the quoted evidence before recording completion.
-An incomplete result can return for revision. A signature or external approval needs evidence of that event.
-
-### Recurring reports
-
-[Report delivery](../../../../src/lib/workstreams/delivery.ts) has its own schedule or trigger, audience,
-destination, source permissions and required artifacts.
-Generate each audience's version from permitted sources only. Detail and access to sensitive information are
-independent settings. A presentation or video outline leaves the actual presentation or recording outstanding.
-
-- Email reports stay in Outbox for review, including reports with older send grants.
-  The owner sends them manually from Gmail.
-- Slack requires approval for the report or a standing grant for that audience and destination,
-  plus the connection's [sending permission](../../../../src/lib/writingVoice/docs/README.md#reviewed-sending).
-
-Recheck the actual links and scope just before delivery.
-Supplying a missing link can unblock a report without changing the audience grant or the next scheduled update.
-Keep the history of superseded reviews, reuse the delivery intent on retries and reconcile uncertain sends using
-provider receipts. Sending a report grants no other external action.
+Historical drafts, decisions, reporting notes, and evidence remain readable.
+A saved review schedule or permission file cannot start work.
+The automation loader skips retired project commands and keeps other commands in a group in their original order.
+The agent upgrade reads the original schedule once to preserve a prior pause on existing assignments.
 
 ## Working on projects
 
 The [service routes](../../../../src/service/handler/workstreams/mod.ts) and CLI use the same project store.
-The CLI exposes `workstreams:list`, `workstreams:create`, `workstreams:draft`, `workstreams:run`,
-`workstreams:setup` and `workstreams:scan`.
+The CLI exposes `workstreams:list`, `workstreams:create` and `workstreams:draft`.
 Use the [shared HTML renderer](../../../../src/web/docs/README.md#text-selection-and-rendered-html)
-for prose and report previews so updates preserve text selection.
+for prose and saved drafts so updates preserve text selection.
 
 Run the project browser tests from `src/` with Playwright Chromium installed.
 Set `SKY_BROWSER_EXECUTABLE` to use a compatible local browser.
-The tests exercise the real routes, store, runner, Today and Outbox with an isolated synthetic notebook.
+The tests exercise the real routes, store, Today and Outbox with an isolated synthetic notebook.
 
 ```bash
 SKY_BROWSER_TESTS=1 bun test service/handler/http-workstreams*-e2e_test.ts

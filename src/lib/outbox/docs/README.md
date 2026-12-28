@@ -1,6 +1,6 @@
 ---
 created: 2026-09-06
-updated: 2026-12-23
+updated: 2026-12-27
 ---
 
 # Outbox — decisions prepared from saved conversations
@@ -11,7 +11,7 @@ The connection from objectives and workstreams into Outbox review and back to re
 `lib/workstreams/outbox.ts` and described in the
 [workstream design](../../../../docs/public/topics/workstreams/README.md).
 The scanner continues to discover saved conversations.
-Workstream execution can also prepare a local communication in the same Outbox.
+The owner can also draft a message from a project action.
 
 Outbox is the first **system automation**. `sky outbox:setup` installs an ordinary charter in `automations/outbox.md`: `kind: system`, `run: outbox:scan`, `every: 5m`. The existing automation scheduler supplies cadence, quiet hours, pausing, and run history. Setup is idempotent and preserves an existing charter's status and schedule. Slack follow checks and Gmail follow sync remain in the service heartbeat; they are not migrated by this feature. `kind` is a designation, not a second scheduler or a new privilege.
 
@@ -104,7 +104,7 @@ Check now returns HTTP 202 after a detached worker is registered in local state.
 
 Beeper Desktop captures are saved messages too. `beeper:inbox:sync` writes one file per chat per day with `chat:` and `account:` ids beside the network's name in `medium:`; discovery admits a saved message by those ids whatever its medium, joins a chat's days by the chat id, and names the desktop app as the destination (`target.medium: 'Beeper'`). The card reads WhatsApp or iMessage; Beeper is the app the draft is ready in. See the [Beeper design](../../beeper/docs/README.md).
 
-Outbox’s native placement writes use the existing `slack:draft:reply` / `google:email:draft:reply` and their draft-update commands; a Beeper chat takes the draft through the desktop app's draft endpoint, which fills only an empty composer, and Open in Beeper brings the app forward on the chat. Placement does not send. Request plans distinguish an answer in the source conversation from a promised message elsewhere. Separate messages, and older promises without an established destination, stay local for copying; refreshing the source cannot turn its thread into their destination. Workstream reports can separately use the explicitly authorized [report delivery boundary](../../../lib/workstreams/delivery.ts), which records a provider receipt and then archives the linked review item. A confirmed native reference is required before a row becomes Ready. An interrupted or ambiguous write becomes `placement_unknown` and is never automatically retried; the user checks the app. A process killed during placement is detected on the next status read. Archive removes a row from Outbox without claiming the native draft was sent or deleting it.
+Outbox’s native placement writes use the existing `slack:draft:reply` / `google:email:draft:reply` and their draft-update commands; a Beeper chat takes the draft through the desktop app's draft endpoint, which fills only an empty composer, and Open in Beeper brings the app forward on the chat. Placement does not send. Request plans distinguish an answer in the source conversation from a promised message elsewhere. Separate messages, and older promises without an established destination, stay local for copying; refreshing the source cannot turn its thread into their destination. A confirmed native reference is required before a row becomes Ready. An interrupted or ambiguous write becomes `placement_unknown` and is never automatically retried; the user checks the app. A process killed during placement is detected on the next status read. Archive removes a row from Outbox without claiming the native draft was sent or deleting it.
 
 The message scanner consumes saved Slack/email conversations and observes actual replies only after they appear in those captures. Approved replies can also produce the linked follow-ups described below. Chat/voice capture into the same queue remains a subsequent producer. Freshness is checked against saved captures; changes not yet captured by follow sync are outside that guarantee. The owner can use Record that I sent it before their native reply has been captured.
 
@@ -172,9 +172,7 @@ invent a native reply destination.
 Each link snapshots the relevant outcome, activity, canonical decisions, and
 selected source hashes. The service refreshes changed context while retaining the
 draft. Approval rechecks that context and the saved conversation before native
-placement. A missing decision or source prevents approval until repaired. Sky's
-producer additionally checks the original workstream, permission, and selected
-source revisions under the workstream writer lock before queuing its local effect.
+placement. A missing decision or source prevents approval until repaired. The project checks the original activity and selected source revisions under its writer lock before linking the draft.
 
 `Record that I sent it` records explicit owner evidence and archives the review
 item without sending anything. The activity then waits for a result. A separately
@@ -184,7 +182,7 @@ requested result. The original request snapshot is retained even when the scanne
 refreshes the current conversation. Native readiness, owner-reported sending,
 and assessed responses remain distinct; none closes the whole workstream.
 
-Workstream details and Sky's review derive communication status from the existing
+Project details derive communication status from the existing
 Outbox item. The observation checks its latest saved conversation and includes
 bounded recent messages with a stable version, so a captured response can wake a
 review without waiting for a new periodic deadline. This read does not mutate the
