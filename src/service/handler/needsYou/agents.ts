@@ -308,10 +308,10 @@ export function agentRows(
         id: `assignment:${key}:${id}`,
         requestState: status === 'review' ? 'finished' : 'blocked',
         requestCategory:
-          waitingApproach || status === 'review'
-            ? 'approval'
-            : status === 'failed' || agent.maintenance?.some((m) => m.workId === id)
-              ? 'problem'
+          status === 'failed' || item.requestCategory === 'problem' || agent.maintenance?.some((m) => m.workId === id)
+            ? 'problem'
+            : waitingApproach || status === 'review'
+              ? 'approval'
               : (item.requestCategory ?? 'question'),
         version: waitingApproach ? `${revision}:approach` : revision,
         kind: waitingApproach ? 'review' : STATUS[status].kind,
@@ -328,7 +328,7 @@ export function agentRows(
         type: 'assignment',
         work: id,
         status,
-        ...(hasView && { hasView: true }),
+        ...(hasView && !waitingApproach && { hasView: true }),
         href,
       })
     } else if (hasOpenInvitation && (status === 'working' || status === 'queued' || status === 'completed')) {

@@ -1,6 +1,6 @@
 import type { AgentSummary } from '#lib/agents/types.ts'
-import { requestLabels } from '#universal/agentRequests.ts'
 import type { Need } from '../../../service/handler/needsYou/types.ts'
+import { requestSections } from '../needsYou/agentRequests.ts'
 import { NeedDialog } from '../needsYou/NeedDialog.tsx'
 import { OffPageRows } from '../needsYou/OffPageRows.tsx'
 import { Quiet } from '../needsYou/Quiet.tsx'
@@ -39,8 +39,6 @@ export function AgentRequests({
   const online = agent.status === 'running' || agent.status === 'degraded'
   const problem = report?.failed.find((entry) => entry.href === agentHref(agent.key) || entry.source === 'Agents')
   const aside = report?.aside.filter((row) => row.agent === agent.key && row.registration === agent.registration) ?? []
-  // requestsFor orders explicit holds first. Keep that order across groups as well as within each.
-  const groups = Map.groupBy(requests, (item) => item.requestCategory ?? 'question')
   return (
     <section className="sky-agent-requests" aria-label="Needs You">
       {(unread || problem) && (
@@ -64,10 +62,14 @@ export function AgentRequests({
       {report && online && !problem && !requests.length && (
         <p role="status">{agent.name} has no open requests for you.</p>
       )}
-      {[...groups].map(([category, items]) => (
-        <section key={category} className="sky-ny-group">
+      {requestSections(requests).map(({ title, items }) => (
+        <section
+          key={title}
+          className="sky-ny-group"
+          data-requests={title === 'Ready for Review' ? 'reviews' : undefined}
+        >
           <h2 className="sky-ny-ghead">
-            {requestLabels[category]}s <span>{items.length}</span>
+            {title} <span>{items.length}</span>
           </h2>
           {items.map((item) => (
             <Row

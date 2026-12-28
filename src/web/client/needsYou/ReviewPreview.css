@@ -1,0 +1,59 @@
+.sky-ny-item[data-interactive-review] .sky-ny-row {
+  padding-block: 16px;
+}
+.sky-ny-item[data-interactive-review] .sky-ny-row-line:has(.sky-review-photo) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 16px;
+}
+.sky-review-photo {
+  grid-column: 1;
+  grid-row: 1 / 4;
+  width: clamp(52px, 8vw, 88px);
+  aspect-ratio: 1;
+  align-self: center;
+  border-radius: var(--mantine-radius-md);
+  background: var(--sky-side);
+  object-fit: contain;
+}
+.sky-review-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 12px;
+  margin: 3px 0 5px;
+  font-size: 21px;
+  line-height: 1.3;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.sky-review-title > span {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--sky-text-2);
+}
+.sky-ny-group .sky-ny-item[data-interactive-review] .sky-ny-btn {
+  background: var(--sky-action-primary);
+  color: var(--sky-action-primary-text);
+}
+.sky-ny-group .sky-ny-item[data-interactive-review] .sky-ny-btn:hover {
+  background: var(--sky-action-primary-hover);
+}
+@media (max-width: 900px) {
+  .sky-ny-row[data-end='review'] > .sky-ny-row-line {
+    grid-column: 1 / -1;
+  }
+  .sky-ny-row[data-end='review']:has(> .sky-ny-when:empty) > .sky-ny-btn {
+    grid-column: 1 / -1;
+    width: 100%;
+    margin-top: 6px;
+  }
+}
+@media (max-width: 600px) {
+  .sky-ny-item[data-interactive-review] .sky-ny-row-line:has(.sky-review-photo) {
+    column-gap: 10px;
+  }
+  .sky-review-title {
+    font-size: 19px;
+  }
+}

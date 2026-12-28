@@ -335,12 +335,12 @@ export function guestAssignments(host: AssignmentHost) {
       hasOpenInvitation: question ? true : undefined,
       hasView: question?.preview.view || view ? true : undefined,
       requestCategory:
-        status === 'review' || work.assignment?.awaitingGoAhead
-          ? 'approval'
-          : status === 'failed'
-            ? 'problem'
+        status === 'failed' || (isHealthInvestigation(work) && (status === 'review' || status === 'waiting'))
+          ? 'problem'
+          : status === 'review' || work.assignment?.awaitingGoAhead
+            ? 'approval'
             : status === 'waiting'
-              ? isHealthInvestigation(work) || work.assignment?.resourceWait
+              ? work.assignment?.resourceWait
                 ? 'problem'
                 : (work.assignment?.requestCategory ?? 'question')
               : question

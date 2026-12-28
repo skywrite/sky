@@ -8,6 +8,7 @@ import { request } from '../agents/request.ts'
 import { ViewFrame } from '../views/ViewFrame.tsx'
 import { type Act, Actions } from './Actions.tsx'
 import { type DialogProps, tomorrow } from './dialog.ts'
+import { reviewTarget } from './reviewTarget.ts'
 import { Sheet } from './Sheet.tsx'
 
 /** An agent's work, stopped on the owner: a draft to approve, a question to answer, an interactive view, or a try that failed. */
@@ -37,12 +38,7 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
     void load()
   }, [load])
 
-  const viewTarget =
-    details?.preview?.view && details.steeringRevision && (need.status === 'invitation' || !details.view)
-      ? { revision: details.steeringRevision, preview: true, view: details.preview.view }
-      : details?.view
-        ? { revision: details.revision, preview: false, view: details.view }
-        : null
+  const viewTarget = reviewTarget(details, need.status)
   const hasActiveView = Boolean(viewTarget && !viewFailed)
   const viewEndpoint = viewTarget
     ? `/agents/_api/${encodeURIComponent(agent)}/assignments/view?id=${encodeURIComponent(details!.id)}&revision=${encodeURIComponent(viewTarget.revision)}`

@@ -503,14 +503,14 @@ test(
       await page.goto(origin + '/agents/atlas/needs-you')
       const requests = page.getByRole('region', { name: 'Needs You', exact: true })
       const badge = page.locator('.sky-agent-tabs .sky-agent-request-count')
-      await requests.getByRole('heading', { name: /Decisions/ }).waitFor()
+      await requests.getByRole('heading', { name: /Questions/ }).waitFor()
       const progress = (text: string) => row(text).locator('[data-progress]').innerText()
       assert({
         given: 'a decision made globally and a mix of holds, optional input and finished work',
         should: 'show only outstanding requests and distinguish a single held action from a stalled assignment',
         actual: [
           await badge.innerText(),
-          await requests.locator('h2').evaluateAll((rows) => rows.map((h) => h.innerText.split(/\s/)[0]).sort()),
+          await requests.locator('h2').evaluateAll((rows) => rows.map((h) => h.innerText.split(/\s/)[0])),
           await row('Launch plan').count(),
           await progress('Press list'),
           await progress('“Catalog”'),
@@ -521,7 +521,7 @@ test(
         ],
         expected: [
           '7',
-          ['Approvals', 'Decisions', 'Problems', 'Questions'],
+          ['Approvals', 'Questions', 'Problems'],
           0,
           'Blocked',
           'Continuing',

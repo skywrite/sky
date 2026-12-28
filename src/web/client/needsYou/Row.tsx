@@ -1,12 +1,14 @@
 import { requestLabels } from '#universal/agentRequests.ts'
 import type { Need, NeedKind } from '../../../service/handler/needsYou/types.ts'
 import { AssignmentLimit } from '../agents/AssignmentLimit.tsx'
+import { interactiveReview } from './agentRequests.ts'
 import { Chevron } from './Chevron.tsx'
 import type { Settled } from './dialog.ts'
 import { Due } from './Due.tsx'
 import { Names } from './Names.tsx'
 import { Quiet } from './Quiet.tsx'
 import { QuietLink } from './QuietLink.tsx'
+import { ReviewPreview } from './ReviewPreview.tsx'
 import { SettledRow } from './SettledRow.tsx'
 import { ViaMark } from './ViaMark.tsx'
 
@@ -61,7 +63,9 @@ export function Row({
   navigate: (path: string) => void
 }) {
   if (settled) return <SettledRow settled={settled} navigate={navigate} />
-  const category = !inAgent && need.requestCategory && requestLabels[need.requestCategory]
+  const review = inAgent && interactiveReview(need) ? need : null
+  const category =
+    (!inAgent || need.requestCategory === 'decision') && need.requestCategory && requestLabels[need.requestCategory]
   const state = need.requestState
   const page = need.type === 'page' ? need.href : null
   const answers = answersOf(need)
@@ -75,11 +79,21 @@ export function Row({
         ? (need.action ?? 'Open')
         : need.type === 'assignment' && need.status === 'failed'
           ? 'Open'
-          : VERB[need.kind]
+          : review
+            ? 'Review'
+            : VERB[need.kind]
   const go = () => (page ? navigate(page) : open(need))
   return (
-    <article className="sky-ny-item" data-code-review={need.type === 'code-review' || undefined}>
-      <div className="sky-ny-row" data-end={answers.length ? 'answers' : verb ? 'button' : 'arrow'} onClick={go}>
+    <article
+      className="sky-ny-item"
+      data-interactive-review={review ? true : undefined}
+      data-code-review={need.type === 'code-review' || undefined}
+    >
+      <div
+        className="sky-ny-row"
+        data-end={answers.length ? 'answers' : review ? 'review' : verb ? 'button' : 'arrow'}
+        onClick={go}
+      >
         {!inAgent && (
           <span className="sky-ny-row-via">
             <ViaMark via={need.via} />
@@ -97,10 +111,11 @@ export function Row({
               {category && state && ' · '}
               {state && <span data-progress={state}>{progress[state]}</span>}
               {state && need.urgent && !need.due && <span className="sky-ny-urgent"> · Urgent</span>}
-              {(category || state) && need.prompt && ' · '}
-              {need.prompt?.context}
+              {!review && (category || state) && need.prompt && ' · '}
+              {!review && need.prompt?.context}
             </span>
           )}
+          {review && <ReviewPreview key={review.registration + ':' + review.version} need={review} />}
           {need.prompt ? need.prompt.text : inAgent ? need.line.text : <Names line={need.line} navigate={navigate} />}
         </span>
         <Due due={need.due} first={first} />

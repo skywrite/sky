@@ -1,6 +1,6 @@
 ---
 created: 2026-12-24
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Needs You
@@ -19,7 +19,9 @@ Approvals come from the system that controls the action. Improvements are propos
 These labels never select an action or confer authority.
 When maintenance and Work refer to the same open question, Work provides its wording and the only row.
 An unavailable assignment leaves the host's maintenance alert visible.
-The agent’s **Needs You** tab groups the same rows by category for the current registration.
+The agent’s **Needs You** tab leads with interactive work in **Ready for Review**.
+A preview can show the title, item count and first linked photo without running the agent’s code.
+The same registration’s approvals, questions, problems and improvements each have their own section.
 Both views open the same controls and use the same revision to settle each request.
 
 **Blocked**, **Continuing** and **Finished** describe the work behind a request, independently of its deadline.

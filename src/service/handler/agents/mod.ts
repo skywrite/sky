@@ -542,19 +542,36 @@ export function createAgentRoutes(
     c.header('X-Content-Type-Options', 'nosniff')
     const key = c.req.param('key')
     const query = z
-      .strictObject({ id: Id, revision: z.string().regex(/^[a-f0-9]{64}$/), index: z.string().regex(/^\d{1,3}$/) })
+      .strictObject({
+        id: Id,
+        revision: z.string().regex(/^[a-f0-9]{64}$/),
+        index: z.string().regex(/^\d{1,3}$/),
+        source: z.literal('view').optional(),
+      })
       .safeParse(c.req.query())
     if (!host.workspace || key === selfKey || !query.success) return c.notFound()
     const { id, revision, index } = query.data
     const { selected } = await agentRequest(host, key, undefined, id, revision)
     if (selected?.id !== id) return c.notFound()
-    const report = productReport(selected.revision === revision ? { ...selected, preview: undefined } : selected)
-    if (report.revision !== revision) return c.notFound()
-    const product = (report.preview && selected.products ? selected.products : productReview(report.text))?.[
-      Number(index)
-    ]
-    if (!product?.photo) return c.notFound()
-    const bytes = await host.workspace.reportPhoto(key, product.folder, product.photo).catch(() => undefined)
+    let photo: { folder: string; path: string } | undefined
+    if (query.data.source === 'view') {
+      const view =
+        selected.steeringRevision === revision
+          ? selected.preview?.view
+          : selected.revision === revision
+            ? selected.view
+            : undefined
+      photo = view?.photos?.[Number(index)]
+    } else {
+      const report = productReport(selected.revision === revision ? { ...selected, preview: undefined } : selected)
+      if (report.revision !== revision) return c.notFound()
+      const product = (report.preview && selected.products ? selected.products : productReview(report.text))?.[
+        Number(index)
+      ]
+      if (product?.photo) photo = { folder: product.folder, path: product.photo }
+    }
+    if (!photo) return c.notFound()
+    const bytes = await host.workspace.reportPhoto(key, photo.folder, photo.path).catch(() => undefined)
     if (!bytes) return c.notFound()
     return c.body(bytes, 200, { 'Content-Type': 'image/jpeg' })
   })

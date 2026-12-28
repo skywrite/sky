@@ -36,3 +36,31 @@ export function requestsFor(agent: Pick<AgentSummary, 'key' | 'registration'>, r
     )
     .sort(byPriority)
 }
+
+export function interactiveReview(need: Need): need is Extract<Need, { type: 'assignment' }> & { hasView: true } {
+  return need.type === 'assignment' && !!need.hasView && need.status !== 'failed'
+}
+
+const sectionNames = ['Ready for Review', 'Approvals', 'Questions', 'Problems', 'Improvements'] as const
+
+function sectionOf(need: Need): (typeof sectionNames)[number] {
+  if (need.type === 'code-review' || need.requestCategory === 'improvement') return 'Improvements'
+  if (need.requestCategory === 'problem' || (need.type === 'assignment' && need.status === 'failed')) return 'Problems'
+  if (interactiveReview(need)) return 'Ready for Review'
+  if (
+    need.requestCategory === 'approval' ||
+    need.via === 'Money' ||
+    (need.type === 'assignment' && need.status === 'review')
+  )
+    return 'Approvals'
+  return 'Questions'
+}
+
+/** Put interactive work first. Keep the priority order of requestsFor inside each section. */
+export function requestSections(requests: Need[]) {
+  const sections = Map.groupBy(requests, sectionOf)
+  return sectionNames.flatMap((title) => {
+    const items = sections.get(title)
+    return items ? [{ title, items }] : []
+  })
+}

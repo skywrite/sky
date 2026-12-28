@@ -77,6 +77,32 @@ test('Agent categories and maintenance refer to the decision the owner can actua
   })
 })
 
+test('Repair reports keep their review action alongside other problems', () => {
+  const common = { title: 'Investigation', status: 'review', revision: rev, summary: 'Review the report.' } as const
+  const assignments: AssignmentReport = {
+    protocol: 1,
+    agent: 'atlas',
+    items: [
+      { ...common, id: 'health', requestCategory: 'problem' },
+      { ...common, id: 'maintenance', requestCategory: 'approval' },
+      { ...common, id: 'draft', requestCategory: 'approval' },
+    ],
+  }
+  const agent = sampleAgent({
+    maintenance: [{ id: 'notice', workId: 'maintenance', at: 1, state: 'decision', message: 'Review the repair.' }],
+  })
+  assert({
+    given: 'a health report, a maintenance report and an ordinary draft',
+    should: 'separate the repairs from approvals and keep one review action for each',
+    actual: agentRows(agent, { assignments, pending: [] }, NOW).map((r) => [r.requestCategory, r.kind]),
+    expected: [
+      ['problem', 'review'],
+      ['problem', 'review'],
+      ['approval', 'review'],
+    ],
+  })
+})
+
 test('An exhausted assignment is visible once and keeps its own unanswered question', () => {
   const item = {
     title: 'Atlas',

@@ -305,9 +305,68 @@ test(
       page.setDefaultTimeout(10_000)
       page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`))
 
+      const row = (text: string) => page.locator('.sky-ny-row').filter({ hasText: text })
+      await page.goto(`${origin}/agents/atlas/needs-you`)
+      const list = page.getByRole('region', { name: 'Needs You', exact: true })
+      await list.getByRole('heading', { name: /Ready for Review.*2/ }).waitFor()
+      const sample = row('Balcony Railing Picks')
+      await sample.getByText('2 items', { exact: true }).waitFor()
+      const cover = sample.locator('img')
+      await cover.evaluate((photo: HTMLImageElement) => photo.decode())
+      const title = await page.title()
+      const photoQuery = new URL((await cover.getAttribute('src'))!, origin).searchParams
+      const invalid = new URLSearchParams(photoQuery)
+      invalid.set('revision', revOrder)
+      const stale = await page.request.get(origin + '/agents/_api/atlas/assignments/photo?' + invalid)
+      const invalidPath = new URLSearchParams(photoQuery)
+      invalidPath.set('path', 'other.jpg')
+      const arbitrary = await page.request.get(origin + '/agents/_api/atlas/assignments/photo?' + invalidPath)
+      await maybeScreenshot(page, 'agent-review-list.png', { animations: 'disabled' })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await maybeScreenshot(page, 'agent-review-mobile.png', { animations: 'disabled' })
+      assert({
+        given: 'two interactive requests with linked images and only one list of items',
+        should:
+          'show the item count and the matching photo without running the view or accepting a stale revision or a path',
+        actual: [
+          title,
+          photoQuery.get('revision'),
+          stale.status(),
+          arbitrary.status(),
+          await list.locator('iframe').count(),
+          await list.getByText('2 items').count(),
+          await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+          receivedChat.length,
+          receivedCommands.length,
+        ],
+        expected: ['sky · Needs You · Atlas · Agents', steerDeck, 404, 404, 0, 1, true, 0, 0],
+      })
+      await page.setViewportSize({ width: 1280, height: 900 })
+      await sample.getByRole('button', { name: 'Review' }).click()
+      const panel = page.locator('.mantine-Modal-content')
+      await panel.locator('iframe.sky-view-iframe').waitFor()
+      const opened = page.url()
+      const openedTitle = await page.title()
+      await page.goBack()
+      await panel.waitFor({ state: 'hidden' })
+      const closedTitle = await page.title()
+      await page.goForward()
+      await panel.locator('iframe.sky-view-iframe').waitFor()
+      assert({
+        given: 'a review opened from the agent and revisited with browser history',
+        should: 'keep the request address and the tab title in sync with the visible review',
+        actual: [
+          opened.includes('?request='),
+          openedTitle.includes('Which of these 2 railing tables'),
+          closedTitle,
+          page.url(),
+          await page.title(),
+        ],
+        expected: [true, true, title, opened, openedTitle],
+      })
+
       // 1. Global Needs You: open the interactive ReviewDeck invitation directly in Needs You
       await page.goto(`${origin}/needs-you`)
-      const row = (text: string) => page.locator('.sky-ny-row').filter({ hasText: text })
       await row('Which of these 2 railing tables').waitFor()
       await row('Which of these 2 railing tables').getByRole('button', { name: 'Answer' }).click()
 
@@ -354,7 +413,7 @@ test(
       // 2. Agent's Needs You tab (/agents/atlas/needs-you): open OrderSummary + Chart + host Inspector Drawer
       await page.goto(`${origin}/agents/atlas/needs-you`)
       await row('Ready to order Solstice Teak Rail Table').waitFor()
-      await row('Ready to order Solstice Teak Rail Table').getByRole('button', { name: 'Answer' }).click()
+      await row('Ready to order Solstice Teak Rail Table').getByRole('button', { name: 'Review' }).click()
 
       await iframe.waitFor()
       await frame.getByText('Final order total').waitFor()
