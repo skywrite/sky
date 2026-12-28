@@ -322,6 +322,107 @@ test('Accepted work continues without a quota, while deliberate limits and pause
   })
 })
 
+test('An older note about presentation cannot consume the decisions in a saved report', async () => {
+  await withGuest(async ({ store, guest, assign }) => {
+    const id = await assign()
+    const question = 'Include archived items?'
+    const report =
+      '| Product | Seller | Photo |\n|---|---|---|\n| Lamp | Example | lamp.png |\n| Desk | Example | desk.png |'
+    await store.putRun({
+      id: 'sample',
+      workstreamId: id,
+      status: 'completed',
+      trigger: 'context',
+      started: now,
+      summary: 'Catalog',
+      artifactIds: [],
+      preview: { summary: 'First options', question, report },
+    })
+    const revision = (await guest.details(id))!.steeringRevision!
+    const work = (await store.get(id))!
+    const note = 'Please show a larger photo for each option.'
+    work.history.push({
+      id: 'guidance',
+      actor: 'human',
+      kind: 'steer',
+      at: now,
+      summary: note,
+      requestTitle: question,
+      invitation: revision,
+      inReplyTo: report,
+      resolved: false,
+    })
+    await store.put(work, work.revision)
+    const restored = (await guest.details(id))!
+    const context = assignmentContext((await store.get(id))!)
+    const history = await guest.requestHistory()
+    const choose = (index: number) => guest.submit('atlas', { action: 'choose', id, revision, choice: 'pass', index })
+    await choose(0)
+    const feedback = 'Exclude archived items.'
+    store.interpretFeedback = async () => ({ scope: 'item', next: 'Exclude older items.', answerQuote: feedback })
+    const response = (await guest.submit('atlas', { action: 'steer', id, revision, feedback }, randomUUID())).selected!
+    const remaining = (await guest.details(id, revision))!
+    const done = (await choose(1)).selected!
+    assert({
+      given: 'a legacy correction, a choice, and an answer to the question above a table',
+      should: 'keep the note and the original choices addressable until the last row is decided',
+      actual: [
+        restored.steeringRevision,
+        restored.openQuestion,
+        restored.products?.length,
+        context.ownerDirection.at(-1)?.feedback,
+        context.clarifications,
+        history,
+        response.openQuestion,
+        remaining.steeringRevision,
+        remaining.choices,
+        remaining.products?.length,
+        done.invitations,
+      ],
+      expected: [
+        revision,
+        question,
+        2,
+        note,
+        [],
+        [],
+        undefined,
+        revision,
+        [{ index: 0, choice: 'pass' }],
+        2,
+        undefined,
+      ],
+    })
+  })
+})
+
+test('Free text does not dismiss an interactive preview without a question', async () => {
+  await withGuest(async ({ store, guest, assign }) => {
+    const id = await assign()
+    await store.putRun({
+      id: 'sample',
+      workstreamId: id,
+      status: 'completed',
+      trigger: 'context',
+      started: now,
+      summary: 'Options',
+      artifactIds: [],
+      preview: { summary: 'Compare finishes', view: { code: 'export default function Sample(){return null}' } },
+    })
+    const revision = (await guest.details(id))!.steeringRevision!
+    const input = { id, revision, action: 'steer', feedback: 'Use larger labels.' } as const
+    const after = (await guest.submit('atlas', input, randomUUID())).selected!
+    const history = await guest.requestHistory()
+    const dismissed = (await guest.submit('atlas', { id, revision, action: 'dismiss' })).selected!
+    assert({
+      given: 'guidance with no classifier followed by an explicit dismissal',
+      should: 'close the view only on dismissal and record a single receipt',
+      actual: [after.invitations?.[0].revision, history, dismissed.invitations, (await guest.requestHistory()).length],
+      expected: [revision, [], undefined, 1],
+    })
+  })
+})
+
 test('A correction changes the plan without answering an unrelated question or granting permissions', async () => {
   await withGuest(async ({ store, guest, assign, root }) => {
     const id = await assign()

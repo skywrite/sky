@@ -149,13 +149,21 @@ export function snapshotPreview(preview: AssignmentPreview) {
   return { preview, products: preview.report ? productReview(preview.report) : undefined }
 }
 
+// Older steering notes could be attached to a question without saying whether the owner answered it.
+// Keep the guidance, but require affirmative evidence before using it as an answer.
+export function answersRequest(entry: Workstream['history'][number]) {
+  return entry.feedback?.answered ?? (entry.kind !== 'steer' || entry.resolved === true)
+}
+
 // Bind feedback to the immutable sample, independent of subsequent checkpoints and the final draft.
 export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
-  const resolved = new Set(
-    work.history
-      .filter((h) => h.invitation && (!h.feedback || h.feedback.answered) && (!h.selection || h.resolved))
-      .map((h) => h.invitation),
-  )
+  const resolved = new Set<string>()
+  const answered = new Set<string>()
+  for (const entry of work.history) {
+    if (!entry.invitation || !answersRequest(entry)) continue
+    if (entry.kind === 'steer') answered.add(entry.invitation)
+    else if (!entry.selection || entry.resolved) resolved.add(entry.invitation)
+  }
   const unique = new Set<string>()
   const lastReset = work.history.findLast(
     (h) => h.actor === 'human' && !h.invitation && !h.feedback && ['revise', 'steer'].includes(h.kind),
@@ -205,16 +213,20 @@ export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
         .map(({ preview, products }) => {
           // An identical update after a restart still owns the original decisions.
           const revision = sampleId(preview, products)
-          return { ...invitation(revision, preview, run.id), products }
+          const item = invitation(revision, preview, run.id)
+          // Answering the accompanying question never decides the individual rows.
+          if (products?.length && answered.has(item.revision))
+            item.preview = { ...item.preview, question: undefined, category: undefined }
+          return { ...item, products }
         })
         .reverse()
     })
     .concat(held)
-    .filter(({ revision, preview }) => {
+    .filter(({ revision, preview, products }) => {
       const digest = hash(JSON.stringify([preview.summary, preview.question, preview.report, preview.view]))
       if (unique.has(digest)) return false
       unique.add(digest)
-      return !resolved.has(revision)
+      return !resolved.has(revision) && (!answered.has(revision) || !!products?.length)
     })
 }
 
@@ -305,7 +317,7 @@ export function assignmentContext(work: Workstream, policy = defaultWorkPolicy) 
         (entry) =>
           (entry.kind === 'revise' || entry.kind === 'steer' || entry.kind === 'choose') &&
           entry.inReplyTo &&
-          (entry.feedback ? entry.feedback.answered : entry.kind !== 'steer'),
+          answersRequest(entry),
       )
       .slice(-8)
       .map((entry) => ({ question: entry.inReplyTo?.slice(0, 3000), answer: entry.summary })),

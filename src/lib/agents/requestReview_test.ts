@@ -112,7 +112,15 @@ test('Agent consolidates equivalent asks and revises or retires only those suppo
     const previous = before.find((a) => a.preview.question === 'Size and color')!
     const work = (await store.get(id))!
     const quote = 'There are four. Skip the appendix. The size is medium.'
-    work.history.push({ id: 'reply', at: now, actor: 'human', kind: 'steer', summary: quote, invitation: 'another' })
+    work.history.push({
+      id: 'reply',
+      at: now,
+      actor: 'human',
+      kind: 'steer',
+      summary: quote,
+      invitation: 'another',
+      feedback: { scope: 'item', answered: true, next: 'Use the answer.' },
+    })
     await store.put(work, work.revision)
     const calls = reviewer(store, ({ question }) => {
       const supported = {
@@ -337,6 +345,33 @@ test('Review of a legacy backlog retries a failed model call and covers subseque
   })
 })
 
+test('An old steering note cannot supply evidence to close another decision', async () => {
+  await withAssignment('Review the fixture list.', async (store, id) => {
+    await sample(store, id, 'Use the first option?', 'decision')
+    const before = await open(store, id)
+    const work = (await store.get(id))!
+    const quote = 'Show the first option in more detail.'
+    work.history.push({
+      id: 'note',
+      at: now,
+      actor: 'human',
+      kind: 'steer',
+      invitation: 'other',
+      resolved: false,
+      summary: quote,
+    })
+    await store.put(work, work.revision)
+    reviewer(store, () => ({ ...keep, action: 'resolve', source: 'note', quote }))
+    await heartbeat(store)
+    assert({
+      given: 'a review model that cites a note with no recorded answer',
+      should: 'keep the original decision open at the same address',
+      actual: (await open(store, id)).map((row) => row.revision),
+      expected: [before[0].revision],
+    })
+  })
+})
+
 test('A question attached to product cards can go away without responding to a single card', async () => {
   await withAssignment('Check the sample catalog.', async (store, id) => {
     await sample(store, id, 'Should I include archived products?')
@@ -376,7 +411,15 @@ test('A question attached to product cards can go away without responding to a s
     const [stillOpen] = await open(store, id)
     const changed = (await store.get(id))!
     source = 'scope'
-    changed.history.push({ id: source, at: now, actor: 'human', kind: 'steer', summary: quote, invitation: 'another' })
+    changed.history.push({
+      id: source,
+      at: now,
+      actor: 'human',
+      kind: 'steer',
+      summary: quote,
+      invitation: 'another',
+      feedback: { scope: 'item', answered: true, next: 'Use the answer.' },
+    })
     await store.put(changed, changed.revision)
     await heartbeat(store)
     const [saved] = await open(store, id)
@@ -406,7 +449,14 @@ test('Only a supported resolution can release a blocking question and an outstan
     const reply = 'Use the second quarter.'
     work.history.push(
       { actor: 'sky', id: 'ask', kind: 'reviewed', operationId: 'initial', summary: question, at: now },
-      { actor: 'human', id: 'feedback', kind: 'steer', summary: reply, at: now },
+      {
+        actor: 'human',
+        id: 'feedback',
+        kind: 'steer',
+        summary: reply,
+        at: now,
+        feedback: { scope: 'item', answered: true, next: 'Use the answer.' },
+      },
     )
     await store.put(work, work.revision)
     const journal = (state: string) =>

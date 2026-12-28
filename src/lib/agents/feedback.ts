@@ -65,6 +65,7 @@ export async function interpretOwnerFeedback(
     ? plan
       ? !!plan.answerQuote && feedback.includes(plan.answerQuote)
       : input.action === 'revise'
-    : input.action === 'revise' || scope === 'item' || scope === 'unclassified'
+    : input.action === 'revise' ||
+      (!sample?.view && !item.products?.length && (scope === 'item' || scope === 'unclassified'))
   return { direction: { scope, answered, next: plan?.next ?? 'Review your feedback before continuing.' }, lesson }
 }

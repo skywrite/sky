@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Agent setup
@@ -798,6 +798,8 @@ For long assignments, show a representative result early with `share_progress`.
 Each sample can include a question for the owner while independent work continues.
 The sample lives on the run so showing it never changes the assignment revision or makes a draft eligible for approval.
 Work retains samples across turns. Only unanswered questions and decisions appear in **Needs You**.
+An older steering note with no recorded answer remains guidance, including during automatic question cleanup.
+Answering a question attached to a report leaves its individual choices open until decided or dismissed.
 An `ask_owner` question must identify its scope.
 For an item, the agent supplies the next independent step. The agent saves it as progress and shows the question
 and any partial report as a sample. Only a question that blocks the whole assignment puts it on hold.

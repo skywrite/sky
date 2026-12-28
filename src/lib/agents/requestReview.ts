@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import {
+  answersRequest,
   awaitingEvidence,
   dailyEffortLimit,
   draftActivity,
@@ -74,10 +75,7 @@ function evidenceFor(work: WorkstreamRecord, runs: WorkstreamRun[]) {
   return work.history
     .flatMap((h, index) => {
       const owner =
-        h.actor === 'human' &&
-        ['revise', 'steer', 'choose'].includes(h.kind) &&
-        !h.proposalOnly &&
-        (!h.feedback || h.feedback.answered)
+        h.actor === 'human' && ['revise', 'steer', 'choose'].includes(h.kind) && !h.proposalOnly && answersRequest(h)
       if (!owner && !(h.actor === 'sky' && h.operationId && progress.has(h.operationId))) return []
       return [
         {

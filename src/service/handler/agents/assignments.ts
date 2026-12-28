@@ -16,6 +16,7 @@ import { workPolicy } from '#lib/agents/managedGuest.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
 import {
+  answersRequest,
   assignmentBudget,
   cutOff,
   feedbackPickup,
@@ -68,7 +69,7 @@ export function assignmentHistory(work: Pick<WorkstreamRecord, 'id' | 'title' | 
       title = entry.inReplyTo || title
       reason = entry.summary
     } else {
-      if (entry.actor !== 'human' || entry.feedback?.answered === false) continue
+      if (entry.actor !== 'human' || !answersRequest(entry)) continue
       switch (entry.kind) {
         case 'approve':
           reason = 'You approved the draft.'
