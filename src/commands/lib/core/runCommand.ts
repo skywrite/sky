@@ -4,6 +4,9 @@ import type {
   ConfirmPrompt,
   FormAnswers,
   FormPrompt,
+  MeetingCategoryReview,
+  MeetingDraft,
+  MeetingReviewAnswer,
   MultiselectAtAnswer,
   MultiselectAtPrompt,
   MultiselectPrompt,
@@ -49,6 +52,8 @@ export interface RunOptions {
   args?: Record<string, unknown>
   /** What the host states outright, as the CLI would have typed it — a stated `when` beats an extracted one */
   rawArgs?: Args
+  /** Optional local assessment for the meeting write-up review. */
+  meetingCategory?: (draft: MeetingDraft) => Promise<MeetingCategoryReview>
   /** The host's cancel */
   signal?: AbortSignal
 }
@@ -60,7 +65,20 @@ export class EventPrompter implements Prompter {
   private counter = 0
   private cancelled = false
 
-  constructor(private readonly push: (event: PromptEvent) => void) {}
+  readonly reviewMeeting?: Prompter['reviewMeeting']
+
+  constructor(
+    private readonly push: (event: PromptEvent) => void,
+    meetingCategory?: RunOptions['meetingCategory'],
+  ) {
+    if (meetingCategory) {
+      this.reviewMeeting = async (prompt, draft) => {
+        if (this.cancelled) return null
+        const { guess, picked } = await meetingCategory(draft)
+        return this.ask<MeetingReviewAnswer>({ kind: 'meeting-review', prompt: { ...prompt, guess, picked } })
+      }
+    }
+  }
 
   private ask<T>(request: PromptRequest): Promise<T | null> {
     // Asked on the way out of a cancelled run: no one is left to answer, and
@@ -129,7 +147,7 @@ export async function* runCommand(name: string, options: RunOptions): AsyncGener
   const onHostAbort = () => controller.abort()
   if (options.signal?.aborted) controller.abort()
   else options.signal?.addEventListener('abort', onHostAbort, { once: true })
-  const prompter = new EventPrompter(push)
+  const prompter = new EventPrompter(push, options.meetingCategory)
   controller.signal.addEventListener('abort', () => prompter.cancel(), { once: true })
 
   const context = options.context.fork({

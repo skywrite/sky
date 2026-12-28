@@ -4,7 +4,7 @@ import { generateText } from 'ai'
 import colors from 'picocolors'
 import { aiEffortFlag } from '#commands/lib/aiParams.ts'
 import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
-import type { Prompter } from '#commands/lib/prompt/Prompter.ts'
+import type { MeetingCategory, TextPrompt } from '#commands/lib/prompt/Prompter.ts'
 import { Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { DIR_OUTPUT, DIR_PEOPLE, DIR_PEOPLE_OLD, FILE_ABOUT_ME } from '#config'
@@ -145,6 +145,7 @@ type Result = {
   who: string[] // Attendees - people in the meeting
   rel: string[] // Related - people mentioned but not attending
   actionItems: TranscriptActionItem[] // Structured action-item bullets (meeting template; [] when none)
+  meetingCategory?: MeetingCategory
   summary: string
   body: string // Full markdown output
   cleanedText: string // Input transcript (cleaned if from audio pipeline)
@@ -614,11 +615,28 @@ export default class AudioTranscriptSummaryTask extends Command {
     // Ask for corrections when someone is there to answer, and ask again
     // after each round: a second thought is one more line, not a re-run.
     let rounds = 0
+    let meetingCategory: MeetingCategory | undefined
     while (context.prompt.interactive && !args.acceptAllReviews) {
-      const corrections = await this.askForCorrections(context.prompt, output, {
+      const prompt = this.correctionsPrompt({
         unmatched: (matches?.unmatched.length ?? 0) > 0,
         again: rounds > 0,
       })
+      output.log('')
+      let corrections: string | null
+      if (context.parentTaskName === 'meeting:new' && context.prompt.reviewMeeting) {
+        const answer = await context.prompt.reviewMeeting(prompt, {
+          title: title !== 'Transcript Summary' ? title : extractedTitle,
+          when: extractedTime,
+          who: finalWho,
+          writeup: summary,
+          transcript,
+        })
+        if (!answer || context.signal?.aborted) return CommandResult.fail('Cancelled')
+        corrections = answer.corrections
+        meetingCategory = answer.category
+      } else {
+        corrections = await context.prompt.text(prompt)
+      }
       if (!corrections) break
       rounds++
       {
@@ -804,6 +822,7 @@ ${summary}
       who: finalWho,
       rel: finalRel,
       actionItems: extractedActionItems,
+      ...(meetingCategory ? { meetingCategory } : {}),
       // The summary section (its header differs per template), from the write-up as the check left it
       summary: extractSection(summary, isMessageTemplate ? 'Summary' : 'Meeting Summary') || '',
       body: summary,
@@ -915,28 +934,18 @@ ${summary}
     return fullText
   }
 
-  /**
-   * The corrections line: a typed field, a sentence about what is wrong, or
-   * nothing. Null when there is nothing — Enter, or a cancel.
-   */
-  private async askForCorrections(
-    prompt: Prompter,
-    output: OutputHandler,
-    hints: { unmatched: boolean; again: boolean },
-  ): Promise<string | null> {
+  private correctionsPrompt(hints: { unmatched: boolean; again: boolean }): TextPrompt {
     const hint = ['e.g., "time: 2026-01-20 14:30", or a name spelled wrong: "it\'s Sam, not Pam"']
     if (hints.unmatched) {
       hint.push(
         'a name under "No match" reaches no profile — retype its list with the full name, e.g. "rel: Sam Rivera, Jordan"',
       )
     }
-    output.log('')
-    const answer = await prompt.text({
+    return {
       message: hints.again ? 'Anything else? (Enter to accept)' : 'Any corrections? (Enter to accept, or type changes)',
       hint,
       placeholder: 'time: …, who: …, rel: …, or what to change',
-    })
-    return answer ? answer : null
+    }
   }
 
   /**

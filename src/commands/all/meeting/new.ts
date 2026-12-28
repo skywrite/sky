@@ -130,7 +130,6 @@ export default class MeetingNewTask extends Command {
 
     // Handle --from-voice-memo / --from-zoom-vtt / --from-text pipeline via audio:transcript:summary
     const usePipeline = sources.length === 1
-    const willRouteActions = !args.noActions && category.startsWith('Professional')
 
     // The run record for the source file: what an earlier run of it already
     // produced, picked up rather than paid for again. Known up front when the
@@ -173,7 +172,10 @@ export default class MeetingNewTask extends Command {
           : []),
         { id: 'tags', label: 'Adding tags and links' },
         { id: 'file', label: 'Filing' },
-        ...(willRouteActions ? [{ id: 'actions', label: 'Action Items' }] : []),
+        // The web review can still change the category. Its Action Items step joins the plan when it starts.
+        ...(!context.prompt.reviewMeeting && !args.noActions && category.startsWith('Professional')
+          ? [{ id: 'actions', label: 'Action Items' }]
+          : []),
       ])
 
       // Delegate to audio:transcript:summary which handles:
@@ -201,6 +203,7 @@ export default class MeetingNewTask extends Command {
       if (context.signal?.aborted) return CommandResult.fail('Cancelled')
 
       const data = summaryResult.data
+      if (data.meetingCategory) category = `${data.meetingCategory} Complete`
 
       // A file found on the Desktop was keyed by the pipeline; the filed check
       // it could not have up front happens here, before anything is written.
@@ -328,6 +331,8 @@ export default class MeetingNewTask extends Command {
       duration = `${Math.round(args.defaultDuration)}m`
     }
 
+    if (context.signal?.aborted) return CommandResult.fail('Cancelled')
+    const willRouteActions = !args.noActions && category.startsWith('Professional')
     if (usePipeline) output.stage('file', 'Filing')
 
     const whenDate = when.plainDate
@@ -389,7 +394,7 @@ export default class MeetingNewTask extends Command {
 
     try {
       const dayItem = `${entryWhen} > ${who} ${medium} -> [${summary}](${file})`
-      await writeDayItems(whenDate, category, dayItem)
+      await writeDayItems(whenDate, category, dayItem, { timeDir: config.DIR_TIME })
     } catch (err) {
       return CommandResult.error(err as Error, 'Failed to write day item')
     }

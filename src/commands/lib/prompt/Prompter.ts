@@ -30,6 +30,27 @@ export interface TextPrompt {
   initial?: string
 }
 
+/** The import host sees the draft locally. Only the category decision travels with the corrections question. */
+export interface MeetingDraft {
+  title: string
+  when: string | null
+  who: string[]
+  writeup: string
+  transcript: string
+}
+
+export type MeetingCategory = 'Professional' | 'Personal'
+
+export interface MeetingCategoryReview {
+  guess: { category: MeetingCategory | null; confidence: number } | null
+  picked: MeetingCategory | null
+}
+
+export interface MeetingReviewAnswer {
+  corrections: string
+  category?: MeetingCategory
+}
+
 export interface ConfirmPrompt {
   message: string
   initial?: boolean
@@ -156,6 +177,7 @@ export type FormAnswers = Record<string, FormAnswer>
 /** A question as a host carries it: which kind, and the question itself. */
 export type PromptRequest =
   | { kind: 'text'; prompt: TextPrompt }
+  | { kind: 'meeting-review'; prompt: TextPrompt & MeetingCategoryReview }
   | { kind: 'confirm'; prompt: ConfirmPrompt }
   | { kind: 'select'; prompt: SelectPrompt }
   | { kind: 'multiselect'; prompt: MultiselectPrompt }
@@ -167,6 +189,8 @@ export interface Prompter {
   /** Whether anyone is there to answer. False means every method answers null. */
   readonly interactive: boolean
   text(prompt: TextPrompt): Promise<string | null>
+  /** Hosts that choose the filing category during the write-up check can collect both answers together. */
+  reviewMeeting?(prompt: TextPrompt, draft: MeetingDraft): Promise<MeetingReviewAnswer | null>
   confirm(prompt: ConfirmPrompt): Promise<boolean | null>
   select(prompt: SelectPrompt): Promise<string | null>
   multiselect(prompt: MultiselectPrompt): Promise<string[] | null>
