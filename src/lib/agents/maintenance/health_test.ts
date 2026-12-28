@@ -243,7 +243,10 @@ test('Worker failures, unreadable schedules and individual automation failures r
     for (const id of ['a', 'b', 'c'])
       await monitor.automation(
         job(id, {
-          ran: [{ name: 'atlas', run: 'workstreams:scan', outcome: 'failed', lateMinutes: 0 }],
+          ran: [
+            { name: 'old', run: 'workstreams:scan', outcome: 'failed', lateMinutes: 0 },
+            { name: 'atlas', run: 'sample:one', outcome: 'failed', lateMinutes: 0 },
+          ],
           stateError: 'Private error',
         }),
       )
@@ -258,13 +261,13 @@ test('Worker failures, unreadable schedules and individual automation failures r
     await monitor.automation(job('f', { notDue: ['atlas'] }))
     assert({
       given: 'a worker stops, cannot launch, stops again, and then finishes a quiet pass',
-      should: 'report the worker once and retain only the project failure after it recovers',
+      should: 'report the worker once and retain only the active command failure after it recovers',
       actual: [first, two, all, await components()],
       expected: [
-        ['automation-config', 'projects'],
-        ['automation-config', 'projects'],
-        ['automation-config', 'automation-worker', 'projects'],
-        ['projects'],
+        ['automation', 'automation-config'],
+        ['automation', 'automation-config'],
+        ['automation', 'automation-config', 'automation-worker'],
+        ['automation'],
       ],
     })
   })

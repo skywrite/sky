@@ -78,7 +78,7 @@
   margin-top: 10px;
 }
 
-.sky-workstream-brief .sky-workstream-brief-sky {
+.sky-workstream-brief .sky-workstream-brief-notes {
   padding: 18px 0;
   margin: 18px 0 0;
   background: none;
@@ -374,7 +374,7 @@
   height: 7px;
   accent-color: var(--sky-action-primary);
 }
-.sky-project-page .sky-workstream-brief-sky {
+.sky-project-page .sky-workstream-brief-notes {
   margin-top: 32px;
 }
 .sky-project-page .sky-workstream-section-head h3 {

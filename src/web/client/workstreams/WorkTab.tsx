@@ -6,12 +6,10 @@ import { complete, useWorkstreamDetail } from './WorkstreamDetailContext.ts'
 
 export function WorkTab({
   decisions,
-  delegatedDecisions,
   showCompleted,
   onShowCompletedChange,
 }: {
   decisions: Activity[]
-  delegatedDecisions: Activity[]
   showCompleted: boolean
   onShowCompletedChange: (show: boolean) => void
 }) {
@@ -45,17 +43,6 @@ export function WorkTab({
           ))}
         </section>
       )}
-      {delegatedDecisions.length > 0 && (
-        <section className="sky-workstream-section">
-          <div className="sky-workstream-section-head">
-            <h3>Decisions Sky Is Handling</h3>
-            <span className="sky-workstream-hint">{delegatedDecisions.length}</span>
-          </div>
-          {delegatedDecisions.map((activity) => (
-            <ActivityRow key={activity.id} activity={activity} />
-          ))}
-        </section>
-      )}
       <section className="sky-workstream-section">
         <div className="sky-workstream-section-head">
           <h3>Actions & Follow-through</h3>
@@ -66,7 +53,7 @@ export function WorkTab({
                 ActivitySchema.parse({
                   id: crypto.randomUUID(),
                   title: 'New action',
-                  executor: item.sky.mode === 'drive' ? 'sky' : 'human',
+                  executor: 'human',
                 }),
               )
             }
@@ -77,9 +64,7 @@ export function WorkTab({
         {activities.length ? (
           activities.map((activity) => <ActivityRow key={activity.id} activity={activity} />)
         ) : (
-          <p className="sky-workstream-hint">
-            Start with one useful action. You and Sky can develop the rest as the work unfolds.
-          </p>
+          <p className="sky-workstream-hint">Start with one action that moves this project forward.</p>
         )}
         {done > 0 && (
           <Button size="xs" onClick={() => onShowCompletedChange(!showCompleted)}>

@@ -2,16 +2,15 @@ import { z } from 'zod'
 
 export const budgetFields = [
   { key: 'steps', label: 'Steps per attempt', value: 40, max: 200 },
-  { key: 'runsPerDay', label: 'Attempts per assignment per day', value: 32, max: 96 },
-  { key: 'checksPerDay', label: 'Heartbeat plans per day', value: 48, max: 288 },
-  { key: 'startsPerDay', label: 'New assignments per day', value: 12, max: 96 },
+  { key: 'runsPerDay', label: 'Attempts per assignment per day', value: undefined, max: 96 },
+  { key: 'checksPerDay', label: 'Heartbeat plans per day', value: undefined, max: 288 },
+  { key: 'startsPerDay', label: 'New assignments per day', value: undefined, max: 96 },
 ] as const
 
 export type BudgetKey = (typeof budgetFields)[number]['key']
-export const budgetDefaults = Object.fromEntries(budgetFields.map(({ key, value }) => [key, value])) as Record<
-  BudgetKey,
-  number
->
+export const budgetDefaults = Object.fromEntries(budgetFields.map(({ key, value }) => [key, value])) as {
+  steps: number
+} & Partial<Record<BudgetKey, number>>
 
 // Share the same bounds between setup, saved profiles and the guest's per-attempt budget.
 export const workLimits = z.strictObject({

@@ -12,7 +12,12 @@ import {
 import { assignmentActions } from '#lib/workstreams/assignmentActions.ts'
 import { plannedTodos } from '#lib/workstreams/assignmentProgress.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
-import { WorkstreamError, type WorkstreamRecord, type WorkstreamRun } from '#lib/workstreams/types.ts'
+import {
+  WorkstreamError,
+  type AssignmentRecord,
+  type WorkstreamRecord,
+  type WorkstreamRun,
+} from '#lib/workstreams/types.ts'
 import type { QuestionCategory } from '#universal/agentRequests.ts'
 import { workPolicy } from './managedGuest.ts'
 import type { ResourceProbe } from './recovery.ts'
@@ -34,7 +39,7 @@ type Ask = {
   products?: string[]
 }
 
-function questions(work: WorkstreamRecord, runs: WorkstreamRun[]) {
+function questions(work: AssignmentRecord, runs: WorkstreamRun[]) {
   const asks: Ask[] = []
   const task = work.activities.find((a) => a.id === draftActivity)!
   if (awaitingEvidence(task) && !task.actionVerification && !work.assignment!.resourceWait) {
@@ -91,7 +96,7 @@ function evidenceFor(work: WorkstreamRecord, runs: WorkstreamRun[]) {
 // The model has no tools and never supplies answers. A quote from later work can make
 // a question obsolete. It cannot supply an owner's choice or authorize an action.
 function applyPlan(
-  work: WorkstreamRecord,
+  work: AssignmentRecord,
   asks: Ask[],
   evidence: ReturnType<typeof evidenceFor>,
   reviews: RequestReview[],

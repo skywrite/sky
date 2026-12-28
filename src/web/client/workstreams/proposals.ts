@@ -24,7 +24,7 @@ export function normalizeWorkstreamProposal(value: DraftProposal): Proposal {
           id: crypto.randomUUID(),
           title: activity.title,
           notes: activity.description ?? '',
-          executor: activity.executor ?? 'human',
+          executor: 'human',
           state: 'proposed',
         }),
       ),

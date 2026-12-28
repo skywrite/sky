@@ -13,13 +13,14 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 export default class WorkstreamsList extends Command {
   static override description: CommandDescription = {
     name: 'workstreams:list',
-    description: 'Read projects, current activities, decisions, and recorded Sky progress.',
+    description: 'Read projects, current activities, decisions, and saved results.',
     usage: ['sky workstreams:list'],
   }
 
   async run({ context }: CommandArgs): Promise<CommandResult<Result>> {
     const { store } = createWorkstreamsRuntime(context.config)
-    const result = await store.report()
+    const report = await store.report()
+    const result = { ...report, items: report.items.filter((item) => !item.assignment) }
     context.output.log(JSON.stringify(result, null, 2))
     return CommandResult.success(result)
   }

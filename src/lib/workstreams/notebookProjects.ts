@@ -116,7 +116,7 @@ const passes = new Map<string, Promise<ProjectSyncProblem[]>>()
 
 /**
  * Make the saved work follow the notebook's project folders. The direction is one way: a folder defines a project's
- * name, outcome and status, and the record that holds its activities, history and Sky settings copies them.
+ * name, outcome and status, and the record that holds its activities and history copies them.
  *
  * Every open project gets a record the first time it is seen. A project that later moves to another status folder
  * keeps its record, in the matching state. Nothing in the notebook is written.

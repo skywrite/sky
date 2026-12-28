@@ -15,15 +15,17 @@ export async function revisitDiagnosis(
   now: string,
   active: () => Promise<boolean>,
 ) {
+  const sky = work.sky
   const incident = repairIncident(work)
   const task = work.activities.find((a) => a.id === draftActivity)
   const read = store.operationStatus
   if (
+    !sky ||
     !incident ||
     !read ||
     !task ||
     work.state !== 'active' ||
-    work.sky.error ||
+    sky.error ||
     !awaitingEvidence(task) ||
     task.actionVerification ||
     task.subworkstreamId ||
@@ -80,9 +82,9 @@ export async function revisitDiagnosis(
       })
       task.state = 'ready'
       task.waitingFor = ''
-      delete work.sky.waitingFor
+      delete sky.waitingFor
       delete work.assignment!.requestCategory
-      work.sky.lastSummary = summary
+      sky.lastSummary = summary
       work.updated = now
       await store.commitRunEffect(work, work.revision, grant.revision)
       return summary

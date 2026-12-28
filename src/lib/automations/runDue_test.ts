@@ -152,38 +152,25 @@ test('runDueAutomations - a second pass finds nothing owed', async () => {
   }
 })
 
-test('runDueAutomations - managed workstream charters keep their existing schedule, pause and ledger identity', async () => {
-  const { root, dir, statePath } = await makeDirs({ 'ordinary.md': PAUSED })
-  const managed = path.join(root, 'managed-automations')
-  await mkdir(managed)
-  const file = path.join(managed, 'review-work.md')
-  await writeFile(file, EVERY_5M.replace('google:email:inbox:fetch', 'workstreams:scan'))
+test('runDueAutomations ignores retired project commands and preserves the rest of a group', async () => {
+  const { root, dir, statePath } = await makeDirs({
+    'standalone.md': '---\nrun: workstreams:run\nevery: 5m\n---\n',
+    'group.md':
+      '---\ncommands:\n  - run: workstreams:scan\n  - run: agent:heartbeat\n  - run: workstreams:setup\n  - run: day:start\nevery: 5m\n---\n',
+  })
   try {
+    const managed = path.join(root, 'managed')
+    await mkdir(managed)
+    await writeFile(path.join(managed, 'group.md'), EVERY_5M.replace('google:email:inbox:fetch', 'workstreams:scan'))
     const first = recorder()
     const options = { dir, additionalDirs: [managed], statePath, systemNow: mondayMorning(), invoke: first.invoke }
     const initial = await runDueAutomations(options)
     const again = await runDueAutomations({ ...options, systemNow: mondayMorning('09:37') })
-    await writeFile(
-      file,
-      EVERY_5M.replace('google:email:inbox:fetch', 'workstreams:scan').replace(
-        'every: 5m',
-        'every: 5m\nstatus: paused',
-      ),
-    )
-    const paused = await runDueAutomations({ ...options, systemNow: mondayMorning('09:45') })
     assert({
-      given: 'an active workstream job outside the notebook, retried before cadence and later paused',
-      should: 'run once under its unchanged identity and respect both cadence and pause',
-      actual: [initial.ran.map((run) => run.name), again.notDue, paused.stoodDown, first.calls.map((call) => call.run)],
-      expected: [
-        ['review-work'],
-        ['review-work'],
-        [
-          { name: 'ordinary', reason: 'paused' },
-          { name: 'review-work', reason: 'paused' },
-        ],
-        ['workstreams:scan'],
-      ],
+      given: 'a managed project schedule sharing a name with a grouped Heartbeat and a separate manual run',
+      should: 'keep only active commands, in order, with the same cadence',
+      actual: [initial.charterErrors, first.calls.map((call) => call.run), again.notDue],
+      expected: [[], ['agent:heartbeat', 'day:start'], ['group']],
     })
   } finally {
     await rm(root, { recursive: true, force: true })

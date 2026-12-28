@@ -23,11 +23,6 @@ async function fixture() {
       draft: async () => {
         throw new Error('No model calls in this fixture.')
       },
-      run: async () => {
-        throw new Error('No runs in this fixture.')
-      },
-      setup: async () => ({}),
-      automation: async () => null,
       planDay: async () => work,
     },
   })

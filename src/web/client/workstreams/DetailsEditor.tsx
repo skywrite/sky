@@ -1,6 +1,6 @@
-import { ActionIcon, Button, Checkbox, Modal, NumberInput, Select, Switch, Textarea, TextInput } from '@mantine/core'
+import { ActionIcon, Button, Checkbox, Modal, Switch, TextInput } from '@mantine/core'
 import { useState } from 'react'
-import { ReportingSchema, SourceSchema, type Workstream, type WorkstreamRecord } from '#lib/workstreams/types.ts'
+import { SourceSchema, type Workstream, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 
 export function DetailsEditor({
   item,
@@ -16,10 +16,6 @@ export function DetailsEditor({
   const [people, setPeople] = useState(item.stakeholders)
   const [metrics, setMetrics] = useState(item.metrics)
   const [sources, setSources] = useState(item.sources)
-  const [reporting, setReporting] = useState(item.reporting)
-  const [artifactText, setArtifactText] = useState<Record<string, string>>(() =>
-    Object.fromEntries(item.reporting.map((report) => [report.id, report.artifacts.join(', ')])),
-  )
   return (
     <Modal opened onClose={onClose} title="Details That Help the Work" size="xl">
       <div className="sky-workstream-edit">
@@ -119,8 +115,8 @@ export function DetailsEditor({
           </Button>
         </section>
         <section>
-          <h3>Sources for Sky</h3>
-          <p className="sky-workstream-hint">Link notebook documents that give Sky the context it needs.</p>
+          <h3>Sources</h3>
+          <p className="sky-workstream-hint">Link notebook documents that provide context for this project.</p>
           {sources.map((source, index) => (
             <div className="sky-workstream-edit-card" key={source.id}>
               <div className="sky-workstream-row">
@@ -187,177 +183,6 @@ export function DetailsEditor({
             ＋ Source
           </Button>
         </section>
-        <section>
-          <h3>Reporting</h3>
-          <p className="sky-workstream-hint">
-            Each audience can have its own cadence, medium, level of detail, and permitted sources.
-          </p>
-          {reporting.map((report, index) => {
-            const change = (patch: Partial<typeof report>) =>
-              setReporting(reporting.map((value, offset) => (offset === index ? { ...value, ...patch } : value)))
-            return (
-              <div className="sky-workstream-edit-card" key={report.id}>
-                <div className="sky-workstream-row">
-                  <TextInput
-                    label="Audience"
-                    value={report.audience}
-                    onChange={(event) => change({ audience: event.currentTarget.value })}
-                  />
-                  <ActionIcon
-                    aria-label="Remove reporting arrangement"
-                    onClick={() => setReporting(reporting.filter((_, offset) => offset !== index))}
-                  >
-                    ×
-                  </ActionIcon>
-                </div>
-                <div className="sky-workstream-form-grid">
-                  <Select
-                    label="Medium"
-                    value={report.medium}
-                    data={['email', 'slack', 'document', 'other']}
-                    onChange={(medium) => change({ medium: medium as typeof report.medium })}
-                  />
-                  <NumberInput
-                    label="Every (days)"
-                    min={1}
-                    max={365}
-                    value={report.cadenceDays}
-                    onChange={(value) => change({ cadenceDays: Number(value) || 7 })}
-                  />
-                </div>
-                <Select
-                  label="Level of detail"
-                  value={report.detail}
-                  data={[
-                    { value: 'summary', label: 'High-level summary' },
-                    { value: 'operational', label: 'Operational detail' },
-                  ]}
-                  onChange={(detail) => change({ detail: detail as typeof report.detail })}
-                />
-                <TextInput
-                  label="Destination"
-                  placeholder="A person, channel, or email audience"
-                  value={report.destination}
-                  onChange={(event) => change({ destination: event.currentTarget.value })}
-                />
-                <Textarea
-                  label="What should this audience receive?"
-                  description="Describe the useful level of detail and what should stay out."
-                  autosize
-                  minRows={3}
-                  value={report.instructions}
-                  onChange={(event) => change({ instructions: event.currentTarget.value })}
-                />
-                <TextInput
-                  label="Files to include"
-                  description="Optional files alongside the written report, separated with commas, such as presentation, Loom video."
-                  value={artifactText[report.id] ?? report.artifacts.join(', ')}
-                  onChange={(event) => {
-                    const text = event.currentTarget.value
-                    setArtifactText({ ...artifactText, [report.id]: text })
-                    change({
-                      artifacts: text
-                        .split(',')
-                        .map((value) => value.trim())
-                        .filter(Boolean),
-                    })
-                  }}
-                />
-                {report.artifacts.map((name) => (
-                  <TextInput
-                    key={name}
-                    label={`${name} link`}
-                    description="An actual HTTPS link is needed before this file can be delivered."
-                    type="url"
-                    value={
-                      report.attachments?.find((attachment) => attachment.name.toLowerCase() === name.toLowerCase())
-                        ?.url ?? ''
-                    }
-                    onChange={(event) => {
-                      const url = event.currentTarget.value
-                      change({
-                        attachments: [
-                          ...(report.attachments ?? []).filter(
-                            (attachment) => attachment.name.toLowerCase() !== name.toLowerCase(),
-                          ),
-                          ...(url ? [{ name, url }] : []),
-                        ],
-                      })
-                    }}
-                  />
-                ))}
-                <div className="sky-workstream-source-permissions">
-                  <strong>Sources This Audience May See</strong>
-                  <Checkbox
-                    label="Include this project · Sensitive"
-                    description="Its outcome, progress, decisions, and working notes. The brief may contain mixed private context."
-                    checked={sources.some(
-                      (source) => source.path === item.path && report.permittedSourceIds.includes(source.id),
-                    )}
-                    onChange={(event) => {
-                      const existing = sources.find((source) => source.path === item.path)
-                      if (!event.currentTarget.checked) {
-                        if (existing)
-                          change({ permittedSourceIds: report.permittedSourceIds.filter((id) => id !== existing.id) })
-                        return
-                      }
-                      const source = existing
-                        ? { ...existing, sensitive: true }
-                        : SourceSchema.parse({
-                            id: crypto.randomUUID(),
-                            path: item.path,
-                            label: 'This project',
-                            sensitive: true,
-                          })
-                      setSources(
-                        existing
-                          ? sources.map((value) => (value.id === source.id ? source : value))
-                          : [...sources, source],
-                      )
-                      change({ permittedSourceIds: [...new Set([...report.permittedSourceIds, source.id])] })
-                    }}
-                  />
-                  {sources
-                    .filter((source) => source.path.trim() && source.path !== item.path)
-                    .map((source) => (
-                      <Checkbox
-                        key={source.id}
-                        label={`${source.label || source.path}${source.sensitive ? ' · Sensitive' : ''}`}
-                        checked={report.permittedSourceIds.includes(source.id)}
-                        onChange={(event) =>
-                          change({
-                            permittedSourceIds: event.currentTarget.checked
-                              ? [...report.permittedSourceIds, source.id]
-                              : report.permittedSourceIds.filter((id) => id !== source.id),
-                          })
-                        }
-                      />
-                    ))}
-                  {!report.allowSensitive &&
-                    sources.some((source) => source.sensitive && report.permittedSourceIds.includes(source.id)) && (
-                      <p className="sky-workstream-hint">
-                        Selected sensitive sources stay excluded until this audience is allowed to receive sensitive
-                        information below.
-                      </p>
-                    )}
-                </div>
-                <Switch
-                  label="This audience may receive sensitive information"
-                  checked={report.allowSensitive === true}
-                  onChange={(event) => change({ allowSensitive: event.currentTarget.checked })}
-                />
-              </div>
-            )
-          })}
-          <Button
-            size="sm"
-            onClick={() =>
-              setReporting([...reporting, ReportingSchema.parse({ id: crypto.randomUUID(), audience: ' ' })])
-            }
-          >
-            ＋ Reporting audience
-          </Button>
-        </section>
         <Button
           variant="primary"
           disabled={busy}
@@ -366,7 +191,6 @@ export function DetailsEditor({
               stakeholders: people.filter((value) => value.name.trim()),
               metrics: metrics.filter((value) => value.name.trim()),
               sources: sources.filter((value) => value.path.trim()),
-              reporting: reporting.filter((value) => value.audience.trim()),
             })
           }
         >

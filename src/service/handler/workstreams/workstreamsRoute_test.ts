@@ -8,7 +8,6 @@ import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
 import {
   ActivitySchema,
-  SkySchema,
   type WorkstreamDeletionReceipt,
   type WorkstreamRecord,
   type WorkstreamReport,
@@ -53,18 +52,7 @@ async function fixture(options: FixtureOptions = {}) {
       now: () => NOW,
       today: () => NOW.slice(0, 10),
       capture: options.capture,
-      automation: async () => null,
-      setup: async () => ({}),
       draft: async () => ({ title: 'Atlas pilot' }),
-      run: async (id) => ({
-        id: 'run',
-        workstreamId: id,
-        status: 'nothing',
-        trigger: 'manual',
-        started: NOW,
-        summary: '',
-        artifactIds: [],
-      }),
       planDay: async (id) => (await store.get(id))!,
       ...(options.withProjectsDir
         ? {
@@ -843,7 +831,6 @@ test('deletion, undo, and purge enforce origin/revision checks and idempotent re
   const f = await fixture()
   try {
     let work = await f.store.create({ title: 'Atlas launch' }, NOW)
-    work = await f.store.configureSky(work.id, SkySchema.parse({ mode: 'assist' }), work.revision)
     await f.send('/layout', { id: work.id, x: 120, y: -40, order: 3 }, { method: 'PUT' })
 
     const foreignDel = await f.send(
@@ -884,7 +871,7 @@ test('deletion, undo, and purge enforce origin/revision checks and idempotent re
       actual: [
         [foreignDel.status, badDel.status, staleDel.status, removed.status, hidden.status],
         await retryDel.json(),
-        [wrongUndo.status, restoredResp.status, restored.sky.mode, restoredReport.layout[work.id]],
+        [wrongUndo.status, restoredResp.status, restored.sky, restoredReport.layout[work.id]],
         [
           activePurge.status,
           foreignPurge.status,
@@ -901,7 +888,7 @@ test('deletion, undo, and purge enforce origin/revision checks and idempotent re
       expected: [
         [403, 400, 409, 200, 404],
         receipt,
-        [409, 200, 'off', { x: 120, y: -40, order: 3 }],
+        [409, 200, undefined, { x: 120, y: -40, order: 3 }],
         [409, 403, 409, 400, 200, 200, 409],
         { id: work.id, revision: deletedAgain.revision },
         { id: work.id, revision: deletedAgain.revision },

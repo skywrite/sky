@@ -13,9 +13,7 @@ import { lastOwnerAction, openPreviews } from '#lib/workstreams/assignment.ts'
 import { assignmentActions } from '#lib/workstreams/assignmentActions.ts'
 import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
 import { acceptAssignment } from '#lib/workstreams/handoff.ts'
-import { scanWorkstreams } from '#lib/workstreams/runner.ts'
 import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
-import { setupWorkstreams } from '#lib/workstreams/setup.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { guestAssignments } from '#service/handler/agents/assignments.ts'
 import { moneyRows } from '#service/handler/needsYou/money.ts'
@@ -36,6 +34,7 @@ import { migrateAgentState } from './migrations.ts'
 import * as activity from './software/activity.ts'
 import * as jobs from './terminal/jobs.ts'
 import * as terminal from './terminal/mod.ts'
+import { runAgentAssignments } from './worker.ts'
 import { defaultWorkPolicy } from './workPolicy.ts'
 
 const day = '2025-03-10'
@@ -58,14 +57,13 @@ const brief = {
 
 // The old grant, failed run and browser transcript predate the build under test.
 // Preserve the old journal key so retrying a mission cannot open a second session.
-async function oldBatch(store: WorkstreamStore, automations: string, transcript: string) {
+async function oldBatch(store: WorkstreamStore, transcript: string) {
   const now = day + ' 08:00'
   const { id } = await acceptAssignment(
     {
       store,
       now: () => now,
       identityTime: () => now,
-      setup: () => setupWorkstreams(automations, store.stateDir, day),
       planDay: async (key) => (await store.get(key))!,
     },
     { requestId: 'catalog', title: 'Review catalog', brief: duty },
@@ -101,7 +99,7 @@ async function oldBatch(store: WorkstreamStore, automations: string, transcript:
   const saved = await store.configureSky(
     id,
     {
-      ...work.sky,
+      ...work.sky!,
       mode: 'assist',
       maxRunsPerDay: 8,
       error,
@@ -109,7 +107,7 @@ async function oldBatch(store: WorkstreamStore, automations: string, transcript:
         'Manage this assignment within its permissions. Continue useful work independently and return a verified result. Ask for decisions when necessary.',
       actionPolicies: {
         draft: {
-          ...work.sky.actionPolicies.draft,
+          ...work.sky!.actionPolicies.draft,
           successCriteria:
             'The private draft or report addresses the brief and owner feedback, supports claims with evidence and invents no quotes. For local actions, document changes, verification and recovery. Approval and publication are separate.',
         },
@@ -313,11 +311,11 @@ test(
       )
       await agentHeartbeatSetup(guest, () => brief)()
       const { store } = runtime()
-      const { id, job, objective, grant, orders } = await oldBatch(store, guest.DIR_AUTOMATIONS, transcript)
+      const { id, job, objective, grant, orders } = await oldBatch(store, transcript)
       let wakes = 0
       const heartbeat = (time: string) =>
         runHeartbeat(guest, day + ' ' + time, undefined, runtime().store, {
-          wakeProjects: async () => {
+          wakeAssignments: async () => {
             wakes++
           },
         })
@@ -341,13 +339,12 @@ test(
           upgraded.assignment?.profile.includes('Wait for my go-ahead.'),
           await migrateAgentState(runtime().store),
         ],
-        expected: ['acted', 1, job, 'drive', 32, true, defaultWorkPolicy, 1, true, false, 0],
+        expected: ['acted', 1, job, 'drive', undefined, true, defaultWorkPolicy, 1, true, false, 0],
       })
       const pass = (time: string) =>
-        scanWorkstreams({
+        runAgentAssignments({
           ...runtime(),
           now: day + ' ' + time,
-          assignmentsOnly: true,
           limit: 5,
           draft: async (input, signal, checks) => {
             const actions = checks!.actions!
@@ -415,12 +412,7 @@ test(
       const workView = guestAssignments({
         store,
         now: () => day + ' 08:15',
-        setup: async () => {},
-        automation: async () => ({ name: 'workstreams', status: 'active' }),
         planDay: async () => work,
-        run: async () => {
-          throw new Error('Viewing Work must never execute the assignment.')
-        },
       })
       const view = AssignmentReport.parse(await workView.report(brief.name, id))
       const receipts = await assignmentActions(store, work).recover()

@@ -133,8 +133,6 @@ async function captureFixture(mobile = false, theme: 'light' | 'dark' = 'light')
         syncNotebookProjects({ store, projectsDir: path.join(root, 'projects'), now: () => NOW, place }),
       now: () => NOW,
       today: () => NOW.slice(0, 10),
-      setup: async () => ({}),
-      automation: async () => null,
       capture: (input, _signal, context) =>
         new Promise((resolve, reject) => {
           calls.push({ input, context, resolve, reject })
@@ -142,9 +140,6 @@ async function captureFixture(mobile = false, theme: 'light' | 'dark' = 'light')
         }),
       draft: async () => {
         throw new Error('Capture must not request a full project draft.')
-      },
-      run: async () => {
-        throw new Error('This fixture creates human-led work only.')
       },
       planDay: async () => {
         throw new Error('The capture fixture never changes a day.')
@@ -862,7 +857,6 @@ test(
       await ready.waitFor()
       await f.screenshot('review-top.png')
       await f.dialog.getByLabel('Timing', { exact: true }).selectOption('this-week')
-      await f.dialog.getByRole('checkbox', { name: 'Let Sky check in and prepare next steps', exact: true }).uncheck()
       assert({
         given: 'Review brief with a pending answer and a short timeline',
         should: 'use that answer and keep the project brief',
@@ -925,8 +919,8 @@ test(
       assert({
         given: 'retrying the ambiguous save after revisiting and editing steps',
         should: 'send the identical payload and request ID and retain exactly one project with the accepted wording',
-        actual: [payloads.length, payloads[1], items.length, items[0]?.outcome, items[0]?.sky.mode, f.errors],
-        expected: [2, payloads[0], 1, SUGGESTION, 'off', []],
+        actual: [payloads.length, payloads[1], items.length, items[0]?.outcome, items[0]?.sky, f.errors],
+        expected: [2, payloads[0], 1, SUGGESTION, undefined, []],
       })
       const project = items[0]!
       const projectPath = '/projects/' + project.project
@@ -1055,7 +1049,6 @@ test(
       await f.dialog.getByRole('button', { name: 'Send', exact: true }).click()
       await f.answer(0, { horizon: 'few-weeks', horizonLabel: 'A few weeks' })
       await f.dialog.getByRole('button', { name: 'Review brief', exact: true }).click()
-      await f.dialog.getByRole('checkbox', { name: 'Let Sky check in and prepare next steps', exact: true }).uncheck()
       const creation = f.page.waitForResponse(
         (value) => value.url().endsWith('/workstreams/_api/create') && value.request().method() === 'POST',
       )
@@ -1153,7 +1146,6 @@ test(
       await f.dialog.getByRole('button', { name: 'Send', exact: true }).click()
       await f.answer(1)
       await f.dialog.getByRole('button', { name: 'Review brief', exact: true }).click()
-      await f.dialog.getByRole('checkbox', { name: 'Let Sky check in and prepare next steps', exact: true }).uncheck()
       const filteredCreation = f.page.waitForResponse(
         (value) => value.url().endsWith('/workstreams/_api/create') && value.request().method() === 'POST',
       )
@@ -1257,10 +1249,7 @@ test(
         store,
         now: () => NOW,
         today: () => NOW.slice(0, 10),
-        setup: unavailable,
-        automation: async () => null,
         draft: unavailable,
-        run: unavailable,
         planDay: unavailable,
       },
     })

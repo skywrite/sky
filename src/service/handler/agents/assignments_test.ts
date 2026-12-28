@@ -60,12 +60,7 @@ async function withGuest(
       store,
       now: () => now,
       identityTime: () => now,
-      setup: async () => {},
-      automation: async () => ({ name: 'workstreams', status: 'active' }),
       planDay: async (id) => (await store.get(id))!,
-      run: async () => {
-        throw new Error('Unused in unit test')
-      },
       wakeAssignments: async () => {
         wakes.push(1)
       },
@@ -155,7 +150,7 @@ test('A correction in Chat verifies newer work before answering, without targeti
     const first = await assign('First sample')
     const later = await assign('Remaining samples')
     const beforeLimit = (await store.get(later))!
-    await store.configureSky(later, { ...beforeLimit.sky, maxRunsPerDay: 1 }, beforeLimit.revision)
+    await store.configureSky(later, { ...beforeLimit.sky!, maxRunsPerDay: 1 }, beforeLimit.revision)
     await store.putRun({
       id: 'saved',
       workstreamId: later,
@@ -173,8 +168,8 @@ test('A correction in Chat verifies newer work before answering, without targeti
       notes: 'Checked the archive index.',
       resumeAt: now,
     }
-    current.sky.error = dailyEffortLimit
-    current.sky.lastSummary = dailyEffortLimit
+    current.sky!.error = dailyEffortLimit
+    current.sky!.lastSummary = dailyEffortLimit
     await store.put(current, current.revision)
     const before = (await store.get(later))!
     const earlier = {
@@ -191,11 +186,6 @@ test('A correction in Chat verifies newer work before answering, without targeti
     const chat = guestChat({
       store,
       now: () => now,
-      automation: async () => ({ status: 'active', name: 'workstreams' }),
-      setup: async () => {},
-      run: async () => {
-        throw new Error('unexpected assignment')
-      },
       planDay: async (id) => (await store.get(id))!,
       draft: async () => {
         throw new Error('unexpected draft')
@@ -293,13 +283,15 @@ test('A correction in Chat verifies newer work before answering, without targeti
   })
 })
 
-test('A daily boost is scoped to one day, one project and an exact current owner offer', async () => {
+test('Accepted work continues without a quota, while deliberate limits and pauses remain binding', async () => {
   await withGuest(async ({ store, assign, guest, wakes }) => {
     const id = await assign()
-    const other = await assign('Earlier edition')
+    const original = (await guest.details(id))!
+    const paused = (await guest.submit('atlas', { action: 'pause', id, revision: original.revision })).selected!
+    const before = wakes.length
+    const resumed = (await guest.submit('atlas', { action: 'resume', id, revision: paused.revision })).selected!
     const first = (await store.get(id))!
-    const work = await store.configureSky(id, { ...first.sky, maxRunsPerDay: 1 }, first.revision)
-    const grant = await store.getGrant(id)
+    await store.configureSky(id, { ...first.sky!, maxRunsPerDay: 1 }, first.revision)
     await store.putRun({
       id: 'first',
       workstreamId: id,
@@ -311,65 +303,21 @@ test('A daily boost is scoped to one day, one project and an exact current owner
       summary: 'One section',
     })
     const details = (await guest.details(id))!
-    const command = { action: 'boost', id, revision: details.dailyLimit!.revision } as const
-    const before = wakes.length
-    const wrong = await guest.submit('atlas', { ...command, id: other }).then(
-      () => false,
-      () => true,
-    )
-    const changed = AssignmentReport.parse(await guest.submit('atlas', command))
-    await guest.submit('atlas', command)
-    const updated = await store.getGrant(id)
-    const saved = await store.runs(work)
-    const tomorrow = '2026-01-14'
+    const command = { action: 'boost', id, revision: details.revision }
     assert({
-      given: 'one exhausted grant, an unrelated project and a repeated owner click',
-      should: 'raise only today’s cap, wake once, and preserve the durable grant and all authority',
+      given: 'an assignment, an explicit pause, a resume and an explicit owner limit',
+      should: 'honor the pause, wake on resume and reject attempts to award extra capacity',
       actual: [
-        details.dailyLimit,
-        wrong,
-        changed.selected?.dailyLimit,
-        changed.selected?.scheduleNote,
+        original.dailyLimit,
+        paused.status,
+        paused.canResume,
+        resumed.status,
         wakes.length - before,
-        grant.revision === updated.revision,
-        updated.maxRunsPerDay,
-        assignmentBudget(updated, saved, today).limit,
-        assignmentBudget(updated, saved, tomorrow).limit,
+        details.dailyLimit?.limit,
+        AssignmentCommand.safeParse(command).success,
         ChatHandoff.safeParse(command).success,
-        AssignmentCommand.safeParse({ ...command, limit: 40 }).success,
       ],
-      expected: [
-        { used: 1, limit: 1, resetOn: tomorrow, reserved: false, boostBy: 5, revision: command.revision },
-        true,
-        undefined,
-        undefined,
-        1,
-        true,
-        1,
-        6,
-        1,
-        false,
-        false,
-      ],
-    })
-    const latest = (await store.get(id))!
-    await store.configureSky(id, { ...latest.sky, maxRunsPerDay: 1, maxRunsTotal: 3 }, latest.revision)
-    const capped = (await guest.details(id))!.dailyLimit!
-    const prior = await guest.submit('atlas', command).then(
-      () => false,
-      () => true,
-    )
-    const active = (await store.get(id))!
-    await store.configureSky(id, { ...active.sky, mode: 'off' }, active.revision)
-    const revoked = await guest.submit('atlas', { ...command, revision: capped.revision }).then(
-      () => false,
-      () => true,
-    )
-    assert({
-      given: 'a replaced grant, a lifetime ceiling and then a pause',
-      should: 'discard the boost, clamp the offer and reject stale commands',
-      actual: [capped.boostBy, prior, revoked, (await guest.details(id))?.dailyLimit],
-      expected: [2, true, true, undefined],
+      expected: [undefined, 'paused', true, 'queued', 1, 1, false, false],
     })
   })
 })
@@ -949,12 +897,7 @@ test('active lessons inject with non-authoritative framing into assignmentReview
         now: () => now,
         identityTime: () => now,
         today: () => today,
-        setup: async () => {},
-        automation: async () => ({ name: 'workstreams', status: 'active' }),
         planDay: async (wid) => (await store.get(wid))!,
-        run: async () => {
-          throw new Error('Unused in unit test')
-        },
         capture: async () => {
           throw new Error('Unused')
         },
@@ -1003,7 +946,7 @@ test('Only inherited start holds are released, with real limits and custom grant
       const saved = await store.configureSky(
         id,
         {
-          ...work.sky,
+          ...work.sky!,
           mode: kind === 'revoked' ? 'off' : 'assist',
           instruction:
             kind === 'custom'
@@ -1011,7 +954,7 @@ test('Only inherited start holds are released, with real limits and custom grant
               : 'Work within this assignment. Return a private draft or verified work report. Ask for any missing facts.',
           actionPolicies: {
             draft: {
-              ...work.sky.actionPolicies.draft,
+              ...work.sky!.actionPolicies.draft,
               successCriteria:
                 'The private draft or report addresses the brief and owner feedback, supports claims with evidence and invents no quotes. For local actions, document changes, verification and recovery. Approval and publication are separate.',
             },

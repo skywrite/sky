@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { WorkstreamDraftSchema, WorkstreamReviewSchema } from './ai.ts'
+import { WorkstreamDraftSchema } from './ai.ts'
 import { acceptCoordination } from './coordinateWork.ts'
 import { CoordinationProposalSchema, groundCoordination } from './coordination.ts'
 import { WorkstreamSchema } from './types.ts'
@@ -96,7 +96,7 @@ test('metric proposals cannot invent targets by attaching an unrelated real quot
   })
 })
 
-test('coordination limits proposal growth and accepts the same optional payload in draft and review', () => {
+test('coordination limits proposal growth in a project draft', () => {
   const coordination = { stakeholders: [stakeholder], reporting: [reporting], metrics: [metric] }
   const common = {
     understanding: '',
@@ -109,28 +109,18 @@ test('coordination limits proposal growth and accepts the same optional payload 
     subworkstreams: [],
   }
   const draft = { ...common, title: 'Atlas pilot', outcome: 'A useful pilot.' }
-  const review = {
-    ...common,
-    summary: 'New coordination to review.',
-    outcomeSuggestion: '',
-    artifact: null,
-    communication: null,
-    waitingFor: '',
-    nextCheckMinutes: 1440,
-  }
   assert({
-    given: 'a draft and an ongoing review plus overlarge coordination arrays',
+    given: 'a draft plus overlarge coordination arrays',
     should: 'share the optional proposal contract and cap each collection at six',
     actual: [
       WorkstreamDraftSchema.safeParse(draft).success,
-      WorkstreamReviewSchema.safeParse(review).success,
       CoordinationProposalSchema.safeParse({ stakeholders: Array(7).fill(stakeholder) }).success,
       CoordinationProposalSchema.safeParse({ reporting: Array(7).fill(reporting) }).success,
       CoordinationProposalSchema.safeParse({ metrics: Array(7).fill(metric) }).success,
       CoordinationProposalSchema.safeParse({ reporting: [{ ...reporting, artifacts: Array(7).fill('outline') }] })
         .success,
     ],
-    expected: [true, true, false, false, false, false],
+    expected: [true, false, false, false, false],
   })
 })
 

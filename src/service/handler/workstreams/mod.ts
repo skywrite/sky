@@ -13,12 +13,6 @@ import {
 } from '#lib/workstreams/captureTypes.ts'
 import { WORKSTREAM_COLORS } from '#lib/workstreams/colors.ts'
 import { acceptCoordination } from '#lib/workstreams/coordinateWork.ts'
-import { DecisionAssumptionSchema, DecisionPolicySchema } from '#lib/workstreams/decisionPolicy.ts'
-import {
-  ReportDeliverySettingsSchema,
-  ReportDeliveryTargetSchema,
-  type createReportDelivery,
-} from '#lib/workstreams/delivery.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
 import { defaultWorkstreamPosition, nextWorkstreamPosition } from '#lib/workstreams/layout.ts'
 import type { ProjectNotebook } from '#lib/workstreams/projectLifecycle.ts'
@@ -27,13 +21,10 @@ import { type WorkstreamStore, workstreamNow } from '#lib/workstreams/store.ts'
 import {
   Id,
   DecisionBasis,
-  ReportingSchema,
-  SkySchema,
   WorkstreamError,
   WorkstreamSchema,
   type Workstream,
   type WorkstreamRecord,
-  type WorkstreamRun,
 } from '#lib/workstreams/types.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { projectDocuments, type ProjectDocuments } from '../collections/store.ts'
@@ -47,26 +38,18 @@ export type WorkstreamsRoutesOptions = {
   ensureProject?: (project: string, title: string, documents?: ProjectDocuments, reference?: string) => Promise<void>
   store: WorkstreamStore
   projectNotebook?: ProjectNotebook
-  wakeAssignments?: () => Promise<unknown>
+  assignmentsActive?: () => Promise<boolean>
+  wakeAssignments?: (id?: string) => Promise<unknown>
   now?: () => string
   identityTime?: () => string
   today?: () => string
   draft: (intent: string, sources: Workstream['sources']) => Promise<unknown>
   capture?: (request: CaptureRequest, signal?: AbortSignal, context?: CaptureContext) => Promise<CaptureResponse>
-  run: (
-    id: string,
-    request?: string,
-    trigger?: 'manual' | 'scheduled' | 'context',
-    reportingId?: string,
-  ) => Promise<WorkstreamRun>
-  setup: () => Promise<unknown>
-  automation: () => Promise<{ name: string; status: 'active' | 'paused' } | null>
   communications?: (id: string) => Promise<unknown[]>
   planDay: (id: string, activityId: string, day: string, revision: string) => Promise<WorkstreamRecord>
   outbox?: (id: string, activityId: string, data: Record<string, unknown>) => Promise<unknown>
   sent?: (id: string, activityId: string, data: Record<string, unknown>) => Promise<unknown>
   response?: (id: string, activityId: string, data: Record<string, unknown>) => Promise<unknown>
-  reportDelivery?: Pick<ReturnType<typeof createReportDelivery>, 'list' | 'configure' | 'approve' | 'reconcilePending'>
   /**
    * Bring the saved work in line with the notebook's project folders; returns the overviews it could not read.
    * Each project it adds is created through `place`, which gives it a position on the Map.
@@ -95,7 +78,6 @@ const PatchFields = WorkstreamSchema.pick({
   team: true,
   stakeholders: true,
   metrics: true,
-  reporting: true,
 }).partial()
 // Zod defaults inside optional fields also run on omitted keys. A patch must retain only supplied fields.
 const Patch = z.record(z.string(), z.unknown()).transform((input): Partial<Workstream> => {
@@ -261,8 +243,8 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
     const report = await host.store.report()
     return c.json({
       ...report,
+      items: report.items.filter((item) => !item.assignment),
       errors: [...report.errors, ...problems],
-      automation: await host.automation(),
       today: today(),
       layout: await layout(),
     })
@@ -313,7 +295,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
   })
   app.post('/create', async (c) => {
     const raw = z.record(z.string(), z.unknown()).parse(await c.req.json())
-    const data = { ...Patch.parse(raw), sky: raw.sky === undefined ? undefined : SkySchema.parse(raw.sky) }
+    const data = Patch.parse(raw)
     const documents = projectDocuments.optional().parse(raw.documents)
     const provision = async (work: WorkstreamRecord) => {
       try {
@@ -355,20 +337,21 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
           { operationId, identityTime: identityTime(), notebook: host.projectNotebook },
         ),
       )
-      let work = placed.work
+      const work = placed.work
       const provisioned = await provision(work)
-      if (data.sky && data.sky.mode !== 'off') {
-        await host.setup()
-        work = await host.store.configureSky(work.id, data.sky, work.revision)
-      }
       return c.json({ ...work, position: placed.position, ...provisioned }, 201)
     }
     return requestId ? drafts.whileActive(requestId, create) : create()
   })
+  // A saved assignment shares the storage format. Its controls and grants belong to Work.
+  app.use('/:id/*', async (c, next) => {
+    const id = Id.parse(c.req.param('id'))
+    if ((await host.store.get(id))?.assignment) return c.json({ message: 'Open this assignment in Work.' }, 404)
+    await next()
+  })
   app.get('/:id', async (c) =>
     c.json({
       workstream: await required(c.req.param('id')),
-      runs: await host.store.runs(c.req.param('id')),
       communications: (await host.communications?.(c.req.param('id'))) ?? [],
     }),
   )
@@ -464,77 +447,6 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
       }
       throw error
     }
-  })
-  app.post('/:id/sky', async (c) => {
-    const data = Revision.extend({ settings: SkySchema }).parse(await c.req.json())
-    await required(c.req.param('id'), data.revision)
-    if (data.settings.mode !== 'off') await host.setup()
-    return c.json(await host.store.configureSky(c.req.param('id'), data.settings, data.revision))
-  })
-  app.get('/:id/reporting/delivery', async (c) => {
-    if (!host.reportDelivery) return c.json({ grants: [], deliveries: [] })
-    return c.json(await host.reportDelivery.list(c.req.param('id')))
-  })
-  app.post('/:id/reporting/:reportingId/delivery', async (c) => {
-    if (!host.reportDelivery) throw new WorkstreamError('Report delivery is not available on this host.', 503)
-    const data = Revision.extend({ grantRevision: z.string(), settings: ReportDeliverySettingsSchema }).parse(
-      await c.req.json(),
-    )
-    return c.json(
-      await host.reportDelivery.configure({
-        workstreamId: c.req.param('id'),
-        reportingId: c.req.param('reportingId'),
-        ...data,
-      }),
-    )
-  })
-  app.post('/:id/reporting/:reportingId/prepare', async (c) => {
-    const data = Revision.parse(await c.req.json())
-    const work = await required(c.req.param('id'), data.revision)
-    const reportingId = c.req.param('reportingId')
-    if (!work.reporting.some((policy) => policy.id === reportingId))
-      throw new WorkstreamError('This reporting audience no longer exists.', 404)
-    return c.json(await host.run(work.id, undefined, 'manual', reportingId))
-  })
-  app.post('/:id/deliveries/:deliveryId/send', async (c) => {
-    if (!host.reportDelivery) throw new WorkstreamError('Report delivery is not available on this host.', 503)
-    const data = Revision.extend({
-      target: ReportDeliveryTargetSchema.optional(),
-      attachments: ReportingSchema.shape.attachments,
-    }).parse(await c.req.json())
-    return c.json(
-      await host.reportDelivery.approve({
-        workstreamId: c.req.param('id'),
-        deliveryId: c.req.param('deliveryId'),
-        ...data,
-      }),
-    )
-  })
-  app.post('/:id/deliveries/reconcile', async (c) => {
-    if (!host.reportDelivery) throw new WorkstreamError('Report delivery is not available on this host.', 503)
-    return c.json(await host.reportDelivery.reconcilePending(c.req.param('id')))
-  })
-  app.post('/:id/run', async (c) => {
-    const data = z.object({ request: z.string().max(20000).optional() }).parse(await c.req.json())
-    return c.json(await host.run(c.req.param('id'), data.request, 'manual'))
-  })
-  app.post('/:id/activities/:activityId/decision-policy', async (c) => {
-    const data = Revision.extend({
-      policy: DecisionPolicySchema,
-      assumptions: z.array(DecisionAssumptionSchema).max(30),
-    }).parse(await c.req.json())
-    const work = await required(c.req.param('id'), data.revision)
-    const grant = await host.store.getGrant(work.id)
-    const activityId = c.req.param('activityId')
-    const settings = SkySchema.parse({
-      ...work.sky,
-      ...grant,
-      decisionPolicies: { ...grant.decisionPolicies, [activityId]: data.policy },
-    })
-    if (settings.mode !== 'off') await host.setup()
-    return c.json(
-      await host.store.configureSky(work.id, settings, data.revision, { activityId, assumptions: data.assumptions }),
-    )
   })
   app.get('/:id/artifacts/:artifactId', async (c) =>
     c.json(await host.store.readArtifact(c.req.param('id'), c.req.param('artifactId'))),

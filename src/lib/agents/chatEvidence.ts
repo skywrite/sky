@@ -85,7 +85,6 @@ function scheduleEvidence({ scheduleNote, feedbackStatus, dailyLimit }: Assignme
       used: dailyLimit.used,
       limit: dailyLimit.limit,
       resetOn: dailyLimit.resetOn,
-      reserved: dailyLimit.reserved,
     },
   }
 }

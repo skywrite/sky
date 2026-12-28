@@ -1,4 +1,4 @@
-import { Button, Checkbox, NativeSelect, Textarea } from '@mantine/core'
+import { Button, NativeSelect, Textarea } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import { CAPTURE_HORIZON_CHOICES, type CaptureHorizon } from '#lib/workstreams/captureTypes.ts'
 import { errorText, request, type Recipients } from '../collections/api.ts'
@@ -116,12 +116,6 @@ export function CaptureReview({ flow }: { flow: CaptureFlow }) {
           data={[{ value: '', label: 'No timing set' }, ...CAPTURE_HORIZON_CHOICES]}
           disabled={disabled}
           onChange={(e) => update({ horizon: (e.currentTarget.value || undefined) as CaptureHorizon | undefined })}
-        />
-        <Checkbox
-          checked={d.assist}
-          label="Let Sky check in and prepare next steps"
-          disabled={disabled}
-          onChange={(e) => update({ assist: e.currentTarget.checked })}
         />
         {(error || issue) && <p role="alert">{error || issue}</p>}
         <footer className="builder-pair">

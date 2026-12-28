@@ -35,7 +35,7 @@ function target(input: Action) {
   return input.op
 }
 
-// The project run lock serializes the journal. Never persist message bodies, credentials, form fields or
+// The assignment lock serializes the journal. Never persist message bodies, credentials, form fields or
 // browser responses. A lost reply must leave a reservation, even across Retry, feedback and restarts.
 export function assignmentActions(
   store: Pick<WorkstreamStore, 'stateDir' | 'agentConfigFile'>,
@@ -179,7 +179,7 @@ export function assignmentActions(
       }
     },
     pending,
-    // The existing Projects scan can wait on a broker receipt without spending model steps or daily attempts.
+    // The assignment worker can wait on a broker receipt without spending model steps or daily attempts.
     async stillWaiting(reference: string, signal: AbortSignal) {
       await recover()
       const entry = pending(reference)

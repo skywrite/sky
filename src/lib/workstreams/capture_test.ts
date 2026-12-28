@@ -9,7 +9,7 @@ import * as models from '#shared/ai/models.ts'
 import { ALL_LAYOUTS } from '#shared/nbfs/layout/registry.ts'
 import { assert, test } from '#test'
 import { PlainDate, Week } from '#universal/dates/nbdt/mod.ts'
-import { WorkstreamReviewSchema } from './ai.ts'
+import { WorkstreamDraftSchema } from './ai.ts'
 import { captureWorkstream, resolveCapture, type CaptureContext } from './capture.ts'
 import { loadCaptureContext } from './captureContext.ts'
 import { resolveCaptureHorizon } from './captureTiming.ts'
@@ -963,8 +963,8 @@ test('strict provider schemas make optional fields nullable while preserving dom
   })
 })
 
-test('the complete review schema stays structural and strict at every nested object', async () => {
-  const wire = await workstreamGenerationSchema(WorkstreamReviewSchema).jsonSchema
+test('the project brief schema stays structural and strict at every nested object', async () => {
+  const wire = await workstreamGenerationSchema(WorkstreamDraftSchema).jsonSchema
   const issues: string[] = []
   let objects = 0
   const inspect = (schema: JSONSchema7, schemaPath: string) => {
@@ -985,9 +985,9 @@ test('the complete review schema stays structural and strict at every nested obj
   }
   inspect(wire, 'review')
   assert({
-    given: 'the composite review shape, including optional decision policies, coordination and relationships',
+    given: 'the project draft shape, including optional coordination and relationships',
     should: 'produce closed structural objects without compiled size constraints',
-    actual: [issues, objects > 10],
+    actual: [issues, objects > 5],
     expected: [[], true],
   })
 })

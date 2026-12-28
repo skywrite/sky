@@ -4,15 +4,14 @@ import { fileHref } from '../explorer/explorer.tsx'
 import { Prose } from './Prose.tsx'
 import { RelatedWork } from './RelatedWork.tsx'
 import { moment, useWorkstreamDetail } from './WorkstreamDetailContext.ts'
-import { WorkstreamReports } from './WorkstreamReports.tsx'
 
 export function DetailsTab({ historyOpen }: { historyOpen?: boolean }) {
-  const { item, runs, busy, act, onRelate, onSubstream, openEditor, openArtifact } = useWorkstreamDetail()
+  const { item, busy, onRelate, onSubstream, openEditor, openArtifact } = useWorkstreamDetail()
   return (
     <>
       <div className="sky-workstream-brief-view-intro">
         <h3>The Context Behind the Work</h3>
-        <p>People, source material, reporting, and what has happened.</p>
+        <p>People, source material, and what has happened.</p>
       </div>
       <section className="sky-workstream-section">
         <div className="sky-workstream-section-head">
@@ -49,9 +48,6 @@ export function DetailsTab({ historyOpen }: { historyOpen?: boolean }) {
           ))}
         </section>
       )}
-      {item.reporting.length > 0 && (
-        <WorkstreamReports item={item} busy={busy} act={act} onEdit={() => openEditor('details')} />
-      )}
       <section className="sky-workstream-section">
         <div className="sky-workstream-section-head">
           <h3>People, Timing & Details</h3>
@@ -69,9 +65,7 @@ export function DetailsTab({ historyOpen }: { historyOpen?: boolean }) {
             ))}
           </div>
         ) : (
-          <p className="sky-workstream-hint">
-            Add stakeholders, metrics, sources, and reporting when they become useful.
-          </p>
+          <p className="sky-workstream-hint">Add people, metrics, or sources when they become useful.</p>
         )}
         {item.metrics.map((metric) => (
           <p className="sky-workstream-metric" key={metric.id}>
@@ -91,23 +85,18 @@ export function DetailsTab({ historyOpen }: { historyOpen?: boolean }) {
         ))}
       </section>
 
-      <section className="sky-workstream-section">
-        <div className="sky-workstream-section-head">
-          <h3>Sky’s Responsibility</h3>
-          <Button size="xs" onClick={() => openEditor('sky')}>
-            {item.sky.mode === 'off' ? 'Give responsibility' : 'Responsibility'}
-          </Button>
-        </div>
-        <p className="sky-workstream-hint">
-          {item.sky.mode === 'off'
-            ? 'Ongoing help is off. You can still ask Sky for a specific next step.'
-            : `${item.sky.mode === 'drive' ? 'Carrying the work' : 'Assisting'} · Reviews every ${item.sky.reviewEveryHours} hours`}
-        </p>
-        {item.sky.instruction && <Prose text={item.sky.instruction} />}
-        {item.sky.mode !== 'off' && item.sky.nextReviewAt && (
-          <p className="sky-workstream-hint">Next review {moment(item.sky.nextReviewAt)}</p>
-        )}
-      </section>
+      {item.reporting.length > 0 && (
+        <details className="sky-workstream-disclosure">
+          <summary>Reporting Notes</summary>
+          <p className="sky-workstream-hint">These notes describe planned updates. Nothing is scheduled or sent.</p>
+          {item.reporting.map((report) => (
+            <p key={report.id}>
+              <strong>{report.audience}</strong> · {report.medium} · Every {report.cadenceDays} days
+              {report.instructions && <span> · {report.instructions}</span>}
+            </p>
+          ))}
+        </details>
+      )}
       {item.unknowns.length > 0 && (
         <details className="sky-workstream-disclosure">
           <summary>Still to Understand · {item.unknowns.length}</summary>
@@ -125,17 +114,7 @@ export function DetailsTab({ historyOpen }: { historyOpen?: boolean }) {
         </details>
       )}
       <details className="sky-workstream-disclosure sky-project-history" open={historyOpen || undefined}>
-        <summary>Activity & Sky Reviews</summary>
-        {[...runs].slice(0, 12).map((run) => (
-          <div className="sky-workstream-history" key={run.id}>
-            <small>
-              {moment(run.started)} · Sky · {run.status}
-            </small>
-            <p>
-              {run.error || run.summary || (run.status === 'running' ? 'Review in progress.' : 'No summary recorded.')}
-            </p>
-          </div>
-        ))}
+        <summary>Project History</summary>
         {[...item.history]
           .reverse()
           .slice(0, 30)

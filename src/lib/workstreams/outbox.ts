@@ -11,7 +11,6 @@ import {
   type OutboxRecord,
   type WorkstreamLink,
 } from '#lib/outbox/types.ts'
-import type { VoiceWriter } from '#lib/writingVoice/types.ts'
 import { toTimeRef } from '#shared/nbfs/timeRef.ts'
 import type { WorkstreamStore } from './store.ts'
 import { WorkstreamError, type WorkstreamRecord } from './types.ts'
@@ -21,7 +20,6 @@ export type WorkstreamOutboxOptions = {
   store: OutboxStore
   sources: SavedMessages
   now: () => string
-  writeVoice?: VoiceWriter
 }
 
 export type PrepareWorkstreamCommunication = {
@@ -36,12 +34,8 @@ export type PrepareWorkstreamCommunication = {
   draft: string
   medium: 'Email' | 'Slack'
   destination?: string
-  actor?: 'human' | 'sky'
-  expectedGrantRevision?: string
   expectedSourceVersions?: Record<string, string>
   expectedConversationVersion?: string
-  /** The trusted manual runner can use a single invocation while standing responsibility is off. */
-  allowManual?: boolean
 }
 
 export type WorkstreamCommunicationSnapshot = {
@@ -211,12 +205,7 @@ export function createWorkstreamOutbox(options: WorkstreamOutboxOptions) {
     return snapshots
   }
 
-  async function linkBack(
-    id: string,
-    activityId: string,
-    item: OutboxRecord,
-    actor: 'human' | 'sky' = 'human',
-  ): Promise<WorkstreamRecord> {
+  async function linkBack(id: string, activityId: string, item: OutboxRecord): Promise<WorkstreamRecord> {
     const record = await workstreams.get(id)
     if (!record) throw new WorkstreamError('No such project.', 404)
     const activity = record.activities.find((entry) => entry.id === activityId)
@@ -234,7 +223,7 @@ export function createWorkstreamOutbox(options: WorkstreamOutboxOptions) {
           {
             id: randomUUID(),
             at: now(),
-            actor,
+            actor: 'human',
             kind: 'outbox_prepared',
             activityId,
             operationId: `outbox:${item.id}`,
@@ -263,7 +252,7 @@ export function createWorkstreamOutbox(options: WorkstreamOutboxOptions) {
     const intent = `${record.id}:${input.activityId}:${input.intentId ?? 'communication'}`
     const records = await store.list()
     const retried = records.find((item) => item.intentIds?.includes(intent))
-    if (retried) return { item: retried, workstream: await linkBack(record.id, input.activityId, retried, input.actor) }
+    if (retried) return { item: retried, workstream: await linkBack(record.id, input.activityId, retried) }
     if (record.revision !== input.revision)
       throw new WorkstreamError('The work changed. Review it before preparing this communication.', 409)
     const initial: WorkstreamLink = {
@@ -271,7 +260,7 @@ export function createWorkstreamOutbox(options: WorkstreamOutboxOptions) {
       activityId: input.activityId,
       decisionIds:
         input.decisionIds ?? record.activities.filter((entry) => entry.kind === 'decision').map((entry) => entry.id),
-      fullContext: input.actor === 'sky',
+      fullContext: false,
       sourceIds: input.sourceIds ?? [],
       title: record.title,
       context: '',
@@ -283,27 +272,19 @@ export function createWorkstreamOutbox(options: WorkstreamOutboxOptions) {
         const latest = await workstreams.get(record.id)
         if (!latest || latest.revision !== input.revision)
           throw new WorkstreamError('The work changed before this draft could be queued.', 409)
-        if (input.actor === 'sky') {
-          const grant = await workstreams.getGrant(record.id)
-          if (
-            !input.expectedGrantRevision ||
-            grant.revision !== input.expectedGrantRevision ||
-            (grant.mode === 'off' && !input.allowManual)
-          )
-            throw new WorkstreamError('Sky’s responsibility changed before this draft could be queued.', 409)
-          if (latest.state !== 'active')
-            throw new WorkstreamError('Sky can prepare communications only for active work.', 409)
-        }
         const [fresh] = await currentContext([link])
         if (fresh.contextVersion !== link.contextVersion)
           throw new WorkstreamError('A selected source changed during preparation.', 409)
         for (const [id, version] of Object.entries(input.expectedSourceVersions ?? {})) {
           const source = latest.sources.find((entry) => entry.id === id)
           if (!source || hash((await readOptional(await workstreams.resolveFile(source.path))) ?? '') !== version)
-            throw new WorkstreamError('A source changed after Sky read it. The obsolete draft was not queued.', 409)
+            throw new WorkstreamError(
+              'A source changed while you were editing. The obsolete draft was not queued.',
+              409,
+            )
         }
         if (input.expectedConversationVersion && item.conversation.version !== input.expectedConversationVersion)
-          throw new WorkstreamError('The saved conversation changed after Sky read it.', 409)
+          throw new WorkstreamError('The saved conversation changed while you were editing.', 409)
         if (
           item.conversation.sources.length &&
           (await sources.current(item.conversation)).version !== item.conversation.version
@@ -354,17 +335,7 @@ export function createWorkstreamOutbox(options: WorkstreamOutboxOptions) {
     } else {
       const id = hash(conversation.key).slice(0, 32)
       const occupied = records.some((entry) => entry.id === id)
-      const draft =
-        input.actor === 'sky' && options.writeVoice
-          ? (
-              await options.writeVoice({
-                meaning: input.draft,
-                medium: input.medium,
-                recipient: input.destination ?? '',
-                context: input.title,
-              })
-            ).draft
-          : input.draft.trim()
+      const draft = input.draft.trim()
       item = await queue(
         {
           id: occupied ? hash(intent).slice(0, 32) : id,
@@ -391,7 +362,7 @@ export function createWorkstreamOutbox(options: WorkstreamOutboxOptions) {
         null,
       )
     }
-    return { item, workstream: await linkBack(record.id, input.activityId, item, input.actor) }
+    return { item, workstream: await linkBack(record.id, input.activityId, item) }
   }
 
   async function reportSent(id: string, revision: string, evidence: string): Promise<OutboxRecord> {

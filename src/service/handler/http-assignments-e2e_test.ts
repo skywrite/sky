@@ -16,13 +16,13 @@ import * as assets from '#lib/agents/image.ts'
 import * as software from '#lib/agents/software/activity.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
+import { runAgentAssignments } from '#lib/agents/worker.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { draftActivity } from '#lib/workstreams/assignment.ts'
 import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
-import { runWorkstream, scanWorkstreams, type RunWorkstreamOptions } from '#lib/workstreams/runner.ts'
-import { setupWorkstreams } from '#lib/workstreams/setup.ts'
+import { runAssignment, type RunAssignmentOptions } from '#lib/workstreams/runner.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { SkySchema, type WorkstreamRun } from '#lib/workstreams/types.ts'
 import * as models from '#shared/ai/models.ts'
@@ -39,6 +39,21 @@ import type { AgentRequestHistory } from './needsYou/types.ts'
 const today = '2026-01-12'
 const now = today + ' 09:00'
 const name = 'Atlas'
+function scanAssignments(options: Omit<RunAssignmentOptions, 'id' | 'trigger'>) {
+  return runAgentAssignments({
+    ...options,
+    agentWorkload: () => ({
+      name,
+      role: pressRelations.role,
+      timeDir: path.join(options.store.notebookRoot, 'time'),
+      preset: 'test',
+      model: () => {
+        throw new Error('No ranking required')
+      },
+      enabled: async () => true,
+    }),
+  })
+}
 const brief = 'Draft the announcement for the new library. Include its opening date.'
 const question = 'Which date has been confirmed?'
 const answer = 'The library opens on 2026-02-01.'
@@ -91,7 +106,7 @@ async function fixture(activity = false, maintenance?: Pick<AgentsHost, 'mainten
   )
   const runs: Promise<WorkstreamRun>[] = []
   const calls: Record<string, unknown>[] = []
-  const execution: Pick<RunWorkstreamOptions, 'draft' | 'verifyAction'> = {
+  const execution: Pick<RunAssignmentOptions, 'draft' | 'verifyAction'> = {
     draft: async (context) => {
       calls.push(context)
       return context.feedback
@@ -121,13 +136,13 @@ async function fixture(activity = false, maintenance?: Pick<AgentsHost, 'mainten
       now: () => now,
       identityTime: () => now,
       today: () => today,
-      setup: () => setupWorkstreams(path.join(root, 'automations'), store.stateDir, today),
-      automation: async () => ({ name: 'workstreams', status: switches.paused ? 'paused' : 'active' }),
+      assignmentsActive: async () => !switches.paused,
       draft: async () => {
         throw new Error('Do not use the general capture prompt')
       },
-      run: (id, request, trigger) => {
-        const run = runWorkstream({ store, id, trigger, request, now, ...execution })
+      wakeAssignments: (id) => {
+        if (!id) return Promise.resolve()
+        const run = runAssignment({ store, id, trigger: 'context', now, ...execution })
         runs.push(run)
         return run
       },
@@ -659,7 +674,7 @@ test('an owner can hand off a brief once, answer a question, and approve exactly
     const project = (await store.get(id))!
     assert({
       given: 'one handoff, a repeated transport request and unrelated guest data',
-      should: 'scope the model input, link one Today activity, install the scan and wait for missing facts',
+      should: 'scope the model input, link one Today activity, leave Projects unscheduled and wait for missing facts',
       actual: [
         receipt.items.length,
         pending.status,
@@ -670,24 +685,20 @@ test('an owner can hand off a brief once, answer a question, and approve exactly
         calls[0]?.brief,
         JSON.stringify(calls).includes('Other private work'),
         day.includes('/workstreams/' + id + '?activity=draft'),
-        (await readFile(path.join(store.stateDir, 'automations/workstreams.md'), 'utf8')).includes('workstreams:scan'),
+        await readFile(path.join(store.stateDir, 'automations/workstreams.md'), 'utf8').then(
+          () => true,
+          () => false,
+        ),
         project.due,
         project.activities[0].executor,
       ],
-      expected: [1, 'waiting', question, id, 409, 1, brief, false, true, true, input.due, 'sky'],
+      expected: [1, 'waiting', question, id, 409, 1, brief, false, true, false, input.due, 'sky'],
     })
     await writeFile(profile, 'A new role for future assignments')
     const reply = await send({ action: 'revise', id, revision: pending.revision, feedback: answer })
     const ready = await get(id)
     const duplicate = await send({ action: 'revise', id, revision: pending.revision, feedback: answer })
     const stale = await send({ action: 'approve', id, revision: pending.revision })
-    const quiet = await scanWorkstreams({
-      store,
-      now: '2026-01-13 09:00',
-      draft: async () => {
-        throw new Error('Already delivered')
-      },
-    })
     assert({
       given: 'new facts, an edited role and stale owner actions',
       should: 'finish under the original role and wait quietly for human review',
@@ -699,10 +710,8 @@ test('an owner can hand off a brief once, answer a question, and approve exactly
         calls[1]?.profile === calls[0]?.profile,
         duplicate.status,
         stale.status,
-        quiet.skipped,
-        quiet.failed,
       ],
-      expected: [200, 'review', answer, 2, true, 409, 409, 2, 0],
+      expected: [200, 'review', answer, 2, true, 409, 409],
     })
     const approve = { action: 'approve', id, revision: ready.revision }
     const accepted = await send(approve)
@@ -762,7 +771,7 @@ test('scheduled assignments honor pauses, recover without a browser, and never r
     switches.paused = false
     const id = accepted.id
     const recovered = new WorkstreamStore(store.dir, store.stateDir, store.notebookRoot, store.today, store.contentRoot)
-    const scan = await scanWorkstreams({ store: recovered, now, ...execution })
+    const scan = await scanAssignments({ store: recovered, now, ...execution })
     const waiting = await get(id)
     await recovered.configureSky(id, SkySchema.parse({ mode: 'off' }), (await recovered.get(id))!.revision)
     await send(input)
@@ -1112,12 +1121,12 @@ test(
 
 test(
   {
-    name: 'Work and Needs You explain a daily limit and one owner boost resumes saved feedback',
+    name: 'Work and Needs You respect an explicit owner limit and keep saved feedback',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 60000,
   },
   async () => {
-    const { owner, send, say, store, get, execution, close, calls } = await fixture()
+    const { owner, send, say, store, get, execution, close, calls, root } = await fixture()
     const feedback = 'Please use a table for every section.'
     const next = 'Revisit earlier sections and show a revised example.'
     store.interpretFeedback = async () => ({ scope: 'assignment', next })
@@ -1137,8 +1146,13 @@ test(
     try {
       const id = AssignmentReport.parse(await (await send(handoff())).json()).selected!.id
       await get(id)
-      const work = (await store.get(id))!
-      await store.configureSky(id, { ...work.sky, maxRunsPerDay: 1 }, work.revision)
+      store.agentConfigFile = path.join(root, 'config.jsonc')
+      await writeFile(
+        store.agentConfigFile,
+        JSON.stringify({
+          agent: { name, role: pressRelations.role, work: { minutes: 20, missions: 4, runsPerDay: 1 } },
+        }),
+      )
       const limited = await get(id)
       const saved = AgentChat.parse(
         await (
@@ -1155,7 +1169,7 @@ test(
       await page.goto(origin + '/agents/atlas/work/' + id)
       const notice = page.locator('.sky-assignment-limit:visible')
       await notice.getByText('Daily limit reached').waitFor()
-      await notice.getByText('1 run used').waitFor()
+      await notice.getByText('1 of 1 attempts used', { exact: false }).waitFor()
       await notice.getByText(next).waitFor()
       const direct = await page.title()
       await maybeScreenshot(page, 'agent-daily-limit.png')
@@ -1163,30 +1177,25 @@ test(
       await page.getByRole('link', { name: 'Assignment at daily limit' }).click()
       await notice.getByText('Daily limit reached').waitFor()
       await page.goto(origin + '/needs-you')
-      await page.getByRole('button', { name: 'Add 5 runs today' }).waitFor()
+      await notice.getByText('Daily limit reached').waitFor()
       await page.goto(origin + '/agents/atlas/work/' + id)
-      const button = page.getByRole('button', { name: 'Add 5 runs today' })
       await page.getByRole('link', { name: 'All work' }).click()
-      await button.waitFor()
+      await notice.waitFor()
       await page.getByRole('link', { name: 'Needs You', exact: true }).last().click()
-      await button.waitFor()
+      await notice.waitFor()
       const needs = await page.title()
       await page.goBack()
-      await button.waitFor()
+      await notice.waitFor()
       const list = await page.title()
       await page.goForward()
-      await button.waitFor()
+      await notice.waitFor()
       await page.setViewportSize({ width: 390, height: 820 })
       await maybeScreenshot(page, 'agent-limit-mobile.png')
       const fits = await notice.evaluate((el) => el.scrollWidth <= el.clientWidth)
-      await Promise.all([
-        page.waitForResponse((res) => res.url().endsWith('/atlas/assignments') && res.request().method() === 'POST'),
-        button.click(),
-      ])
       const result = await get(id)
       assert({
-        given: 'assignment feedback after the day’s last run and an explicit owner boost',
-        should: 'show the reason on both pages, preserve navigation and pass the original feedback to the next run',
+        given: 'assignment feedback at the owner’s explicit limit',
+        should: 'show the reason on both pages, preserve navigation and keep feedback queued without a boost control',
         actual: [
           saved.turns.at(-1)?.reply.includes(next),
           direct,
@@ -1194,9 +1203,10 @@ test(
           list,
           fits,
           calls.length,
-          calls[1]?.feedback,
-          result.status,
-          result.dailyLimit,
+          await page.getByRole('button', { name: 'Add 5 runs today' }).count(),
+          result.feedbackStatus?.status,
+          await notice.getByRole('link', { name: 'Manage work limits' }).getAttribute('href'),
+          result.dailyLimit?.used,
           (await store.getGrant(id)).maxRunsPerDay,
         ],
         expected: [
@@ -1205,11 +1215,12 @@ test(
           'sky · Needs You · Atlas · Agents',
           'sky · Work · Atlas · Agents',
           true,
-          2,
-          feedback,
-          'review',
-          undefined,
           1,
+          0,
+          'saved',
+          '/agents/atlas/settings/machine',
+          1,
+          undefined,
         ],
       })
     } finally {
@@ -1274,13 +1285,13 @@ test('a sample appears in Chat mid-run and guidance supersedes the old result wi
         model.turns.length,
         (await store.list()).length,
         after.artifacts.length,
-        after.sky.error,
+        after.sky!.error,
         after.assignment?.approvedDigest,
         after.history.filter((e) => e.kind === 'steer').length,
       ],
       expected: ['working', sample, '', undefined, id, feedback, undefined, 200, 409, 3, 1, 0, undefined, undefined, 1],
     })
-    await runWorkstream({ store, id, now, trigger: 'scheduled', ...execution })
+    await runAssignment({ store, id, now, trigger: 'scheduled', ...execution })
     const review = await get(id)
     assert({
       given: 'the next scheduled check',
@@ -1456,23 +1467,23 @@ test('a failed attempt can be retried and a failed quality check triggers an una
     const failed = await get(receipt.id)
     await send({ action: 'retry', id: receipt.id, revision: failed.revision })
     const queued = await get(receipt.id)
-    const early = await scanWorkstreams({ store, now: '2026-01-12 09:05', ...execution })
-    const later = await scanWorkstreams({ store, now: '2026-01-12 09:20', ...execution })
+    const early = await scanAssignments({ store, now: '2026-01-12 09:05', ...execution })
+    const later = await scanAssignments({ store, now: '2026-01-12 09:20', ...execution })
     const ready = await get(receipt.id)
     assert({
       given: 'an unavailable provider followed by an incomplete draft',
-      should: 'expose the failure, honor the next check and prepare a revision for its owner',
+      should: 'expose the failure and use the first available check to revise once',
       actual: [
         failed.status,
         failed.summary.includes('Synthetic provider failure'),
         queued.status,
-        early.skipped,
+        early.reviewed,
         later.reviewed,
         ready.status,
         attempts,
         ready.draft.trim(),
       ],
-      expected: ['failed', false, 'queued', 1, 1, 'review', 3, answer],
+      expected: ['failed', false, 'queued', 1, 0, 'review', 3, answer],
     })
   } finally {
     await close()
@@ -1498,7 +1509,7 @@ test('a waiting agent picks up new shared evidence without an owner reply and st
     }
     const receipt = AssignmentReport.parse(await (await send(handoff())).json()).selected!
     const waiting = await get(receipt.id)
-    const scan = (time: string) => scanWorkstreams({ store, now: today + ' ' + time, ...execution })
+    const scan = (time: string) => scanAssignments({ store, now: today + ' ' + time, ...execution })
     const before = await scan('09:30')
     source = { ...source, content: answer, version: 'b'.repeat(64) }
     const resumed = await scan('09:35')
@@ -1609,7 +1620,7 @@ test('an agent asked for suggestions only waits for an owner answer, even after 
       expected: undefined,
     })
     source.version = 'b'.repeat(64)
-    await scanWorkstreams({ store, now: today + ' 09:05', ...execution })
+    await scanAssignments({ store, now: today + ' 09:05', ...execution })
     const drafts = calls.length
     execution.verifyAction = async () => ({
       satisfied: true,
@@ -1764,7 +1775,7 @@ test(
         },
         now,
       )
-      const result = await scanWorkstreams({ store, now })
+      const result = await scanAssignments({ store, now })
       const page = await browser.newPage()
       page.setDefaultTimeout(8000)
       await page.goto(url)

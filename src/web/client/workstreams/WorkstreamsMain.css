@@ -206,12 +206,6 @@ details.sky-workstreams-alert {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.sky-workstreams-card-assistance {
-  flex-shrink: 0;
-}
-.sky-workstreams-card-bottom [data-assisting='true'] {
-  font-weight: 550;
-}
 .sky-workstreams-edges {
   position: absolute;
   left: 0;
@@ -609,7 +603,6 @@ details.sky-workstreams-alert {
 }
 .sky-workstream-section h3,
 .sky-workstream-outcome h3,
-.sky-workstream-sky h3,
 .sky-workstream-edit h3 {
   margin: 0 0 12px;
   font-size: 16px;
@@ -671,45 +664,6 @@ details.sky-workstreams-alert {
   max-width: 100%;
   display: block;
   overflow-x: auto;
-}
-.sky-workstream-sky {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 20px;
-  margin: 24px 0;
-  border-radius: 14px;
-  background: var(--sky-accent-soft);
-}
-.sky-workstream-sky .sky-workstream-section-head {
-  align-items: flex-start;
-  margin: 0;
-}
-.sky-workstream-sky .sky-workstream-section-head > button {
-  flex: none;
-}
-.sky-workstream-sky h3 {
-  padding-top: 5px;
-}
-.sky-workstream-sky-mark {
-  color: var(--sky-accent);
-  margin-right: 5px;
-}
-.sky-workstream-sky > p {
-  font-size: 15px;
-  line-height: 1.7;
-  margin: 0;
-  color: var(--sky-text-2);
-}
-.sky-workstream-sky > button {
-  align-self: flex-start;
-}
-.sky-workstream-sky-schedule {
-  display: flex;
-  flex-direction: column;
-  color: var(--sky-dim);
-  font-size: 12px;
-  margin-bottom: 4px;
 }
 .sky-workstream-activity {
   padding: 18px 0;
@@ -876,89 +830,6 @@ details.sky-workstreams-alert {
 .sky-workstream-action-verification ul {
   padding-left: 18px;
 }
-.sky-workstream-report-authority {
-  margin: 12px 0;
-  padding: 9px 12px;
-  background: var(--sky-side);
-  border-radius: 8px;
-}
-.sky-workstream-report-authority > span {
-  font-size: 13px;
-}
-.sky-workstream-report-authority > small {
-  display: block;
-  overflow-wrap: anywhere;
-  margin-top: 4px;
-  color: var(--sky-dim);
-  font-size: 12px;
-}
-.sky-workstream-report-status {
-  border-top: 1px solid var(--sky-border-soft);
-  padding-top: 14px;
-  margin-top: 12px;
-  font-size: 14px;
-}
-.sky-workstream-report-status > strong {
-  display: block;
-  font-weight: 550;
-}
-.sky-workstream-report-status[data-status='sent'] > strong {
-  color: var(--sky-green);
-}
-.sky-workstream-report-status[data-status='unknown'] > strong,
-.sky-workstream-report-status[data-status='failed'] > strong {
-  color: var(--sky-amber);
-}
-.sky-workstream-report-status > small {
-  color: var(--sky-dim);
-  font-size: 12px;
-}
-.sky-workstream-report-status ul {
-  color: var(--sky-text-2);
-  padding-left: 20px;
-}
-.sky-workstream-report-status > a {
-  font-size: 13px;
-  color: var(--sky-accent);
-}
-.sky-workstream-report-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 9px -6px 0;
-}
-.sky-workstream-report-history {
-  display: block;
-  width: 100%;
-  padding: 12px 0;
-  text-align: left;
-  border: 0;
-  background: none;
-  color: var(--sky-text);
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-}
-.sky-workstream-report-history > span {
-  display: block;
-}
-.sky-workstream-report-history > small {
-  display: block;
-  color: var(--sky-dim);
-  font-size: 12px;
-  margin-top: 3px;
-}
-.sky-workstream-delivery-scope {
-  padding: 16px;
-  border: 1px solid var(--sky-border-soft);
-  border-radius: 12px;
-}
-.sky-workstream-delivery-scope > strong {
-  font-size: 16px;
-}
-.sky-workstream-delivery-scope p {
-  margin: 8px 0 0;
-}
 .sky-workstream-activity-foot > div > button {
   padding-left: 7px;
   padding-right: 7px;
@@ -1076,27 +947,6 @@ details.sky-workstreams-alert {
   flex-wrap: wrap;
   gap: 2px;
   margin: 10px -12px;
-}
-.sky-workstream-report {
-  margin-top: 16px;
-  padding: 0 0 16px;
-  border-bottom: 1px solid var(--sky-border-soft);
-}
-.sky-workstream-report > strong {
-  font-size: 16px;
-  font-weight: 550;
-}
-.sky-workstream-report > span,
-.sky-workstream-report > small {
-  display: block;
-  font-size: 13px;
-  color: var(--sky-dim);
-  margin-top: 5px;
-}
-.sky-workstream-report p {
-  font-size: 14px;
-  color: var(--sky-text-2);
-  margin: 8px 0;
 }
 .sky-workstream-disclosure {
   margin: 19px 0;
@@ -1334,13 +1184,6 @@ details.sky-workstreams-alert {
     padding-left: 20px;
     padding-right: 20px;
   }
-  .sky-workstream-sky {
-    padding: 17px;
-  }
-  .sky-workstream-sky .sky-workstream-section-head {
-    flex-wrap: wrap;
-    gap: 0;
-  }
   .sky-workstream-activity-foot {
     align-items: flex-start;
     flex-direction: column;
@@ -1366,10 +1209,6 @@ details.sky-workstreams-alert {
   margin-top: 4px;
   color: var(--sky-dim);
   line-height: 1.5;
-}
-.sky-workstream-report-status > a {
-  display: block;
-  margin-top: 8px;
 }
 
 .sky-workstream-menu-trigger {

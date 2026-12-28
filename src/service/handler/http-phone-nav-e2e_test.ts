@@ -59,10 +59,7 @@ test(
       createTestHttpApp([path.join(root, 'time'), path.join(root, 'projects')], {
         workstreams: {
           store: projects,
-          setup: async () => ({}),
-          automation: async () => null,
           draft: unavailable,
-          run: unavailable,
           planDay: unavailable,
           syncProjects: (place) =>
             syncNotebookProjects({ store: projects, projectsDir: path.join(root, 'projects'), place }),

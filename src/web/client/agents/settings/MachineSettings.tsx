@@ -454,7 +454,8 @@ export function MachineSettings({
                 min={1}
                 max={max}
                 allowDecimal={false}
-                value={values.budgets[key] ?? budgetDefaults[key]}
+                placeholder={budgetDefaults[key] === undefined ? 'Unlimited' : undefined}
+                value={values.budgets[key] ?? budgetDefaults[key] ?? ''}
                 disabled={locked}
                 error={
                   parsedCandidate?.success === false &&
@@ -462,12 +463,12 @@ export function MachineSettings({
                     ? `Enter a whole number between 1 and ${max}.`
                     : undefined
                 }
-                onChange={(value) => patch({ budgets: { ...values.budgets, [key]: value } })}
+                onChange={(value) => patch({ budgets: { ...values.budgets, [key]: value === '' ? undefined : value } })}
               />
             ))}
           </div>
           <p className="sky-as-block-note" style={{ marginBottom: 0 }}>
-            Each attempt gets a fresh step and mission budget. Existing projects keep their daily attempt limits. Model
+            The agent saves progress between attempts. Leave daily limits blank for unlimited use. Model and spending
             limits still apply.
           </p>
         </div>

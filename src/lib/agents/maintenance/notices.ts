@@ -76,7 +76,7 @@ function describe(item: Incident): MaintenanceItem {
           : state === 'blocked'
             ? workId
               ? 'Recovery is unconfirmed. Review the repair in Work.'
-              : 'No repair has started. Check Heartbeat and Projects in Automations.'
+              : 'No repair has started. Check Heartbeat and the failed automation.'
             : workId
               ? 'Follow the investigation in Work.'
               : 'Waiting for Heartbeat to investigate.')

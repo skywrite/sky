@@ -26,14 +26,12 @@ import type { AssignmentChecks } from './assignmentChecks.ts'
 import { superviseAssignment } from './assignmentLoop.ts'
 import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
 import { CoordinationProposalSchema, groundCoordination } from './coordination.ts'
-import { DecisionAssessmentSchema } from './decisionPolicy.ts'
 import { workstreamGenerationSchema } from './generationSchema.ts'
 import { AssignmentResource, Id, RelationshipKind, WorkstreamError, WorkstreamSchema } from './types.ts'
 
 const ActivityProposalSchema = z.object({
   title: z.string().min(1).max(240),
   description: z.string().max(2400),
-  executor: z.enum(['human', 'sky']),
 })
 const DecisionProposalSchema = z.object({
   question: z.string().min(1).max(500),
@@ -64,73 +62,19 @@ export const WorkstreamDraftSchema = z.object({
     .max(2),
 })
 
-export const WorkstreamReviewSchema = z.object({
-  summary: z.string().min(1).max(2400),
-  understanding: z.string().max(6000),
-  outcomeSuggestion: z.string().max(2400),
-  unknowns: z.array(z.string().max(800)).max(8),
-  activities: z.array(ActivityProposalSchema).max(2),
-  decisions: z.array(DecisionProposalSchema).max(2),
-  decisionAssessments: z.array(DecisionAssessmentSchema).max(2).optional(),
-  coordination: CoordinationProposalSchema.optional(),
-  relationships: z.array(RelationshipProposalSchema).max(6),
-  suggestions: z.array(z.string().max(1000)).max(6),
-  subworkstreams: z
-    .array(z.object({ title: z.string().min(1).max(200), outcome: z.string().max(2400), reason: z.string().max(1200) }))
-    .max(2),
-  artifact: z
-    .object({
-      title: z.string().min(1).max(180),
-      body: z.string().min(1).max(24_000),
-      activityId: z.string().max(100),
-    })
-    .nullable(),
-  communication: z
-    .object({
-      activityId: z.string().min(1).max(100),
-      title: z.string().min(1).max(180),
-      draft: z.string().min(1).max(16_000),
-      medium: z.enum(['Email', 'Slack']),
-      destination: z.string().max(1000),
-      sourceRef: z.string().max(2000),
-    })
-    .nullable(),
-  waitingFor: z.string().max(1200),
-  nextCheckMinutes: z.number().int().min(15).max(10_080),
-})
-
-export const WorkstreamReportSchema = z.object({
-  title: z.string().min(1).max(180),
-  body: z.string().min(1).max(24_000),
-  missingInputs: z.array(z.string().max(1000)).max(10),
-})
-
 export type WorkstreamDraft = z.infer<typeof WorkstreamDraftSchema>
-export type WorkstreamReview = z.infer<typeof WorkstreamReviewSchema>
-export type WorkstreamReport = z.infer<typeof WorkstreamReportSchema>
 export type WorkstreamAIContext = Record<string, unknown>
-export type WorkstreamProposer = (context: WorkstreamAIContext, signal?: AbortSignal) => Promise<WorkstreamReview>
-export type WorkstreamReporter = (context: WorkstreamAIContext, signal?: AbortSignal) => Promise<WorkstreamReport>
 export type ActionAssessor = (context: WorkstreamAIContext, signal?: AbortSignal) => Promise<ActionAssessment>
 
 export const interpretFeedback: FeedbackInterpreter = (context, signal) =>
   generateOngoingWork('feedback', feedbackPlan, context, signal, { task: 'agent-feedback', cachePrompt: true })
 
-type OngoingPrompt =
-  | 'feedback'
-  | 'review-requests'
-  | 'review'
-  | 'report'
-  | 'verify-action'
-  | 'assignment'
-  | 'agent-chat'
-  | 'initiative'
+type OngoingPrompt = 'feedback' | 'review-requests' | 'verify-action' | 'assignment' | 'agent-chat' | 'initiative'
 
 async function instructions(name: 'draft' | OngoingPrompt): Promise<string> {
   const file = new URL(`./prompts/${name}.prompt.md`, import.meta.url).pathname
   const { output } = renderPromptFile(await readPromptFile(file), file, {})
-  if (name === 'agent-chat' || name === 'initiative' || name === 'assignment' || name === 'review')
-    return withAgentAutonomy(output)
+  if (name === 'agent-chat' || name === 'initiative' || name === 'assignment') return withAgentAutonomy(output)
   return output
 }
 
@@ -152,19 +96,6 @@ export async function draftWorkstream(context: WorkstreamAIContext): Promise<Wor
   if (draft.coordination) draft.coordination = groundCoordination(draft.coordination, context)
   return draft
 }
-
-export const proposeWorkstream: WorkstreamProposer = async (context, signal) => {
-  const review = await generateOngoingWork('review', WorkstreamReviewSchema, context, signal)
-  if (review.coordination) review.coordination = groundCoordination(review.coordination, context)
-  return review
-}
-
-export const prepareWorkstreamReport: WorkstreamReporter = (context, signal) =>
-  generateOngoingWork('report', WorkstreamReportSchema, context, signal)
-
-/** A separate assessment reads the actual deliverable; generating something is never itself proof of completion. */
-export const assessWorkstreamAction: ActionAssessor = (context, signal) =>
-  generateOngoingWork('verify-action', ActionAssessmentSchema, context, signal)
 
 const AssignmentResult = z.object({
   summary: z.string().trim().min(1).max(1200),
@@ -286,10 +217,10 @@ export const planInitiative = (context: WorkstreamAIContext, signal: AbortSignal
   generateOngoingWork('initiative', Initiative, context, signal, {
     task: 'agent-heartbeat',
     capability: terminalGuest()
-      ? 'Maintaining your own working environment supports every role. Projects can use the terminal for a standing duty from profile or heartbeat. Initiate technical work when due, ' +
+      ? 'Maintaining your own working environment supports every role. You can use the terminal for a standing duty from profile or heartbeat. Initiate technical work when due, ' +
         'including improving a repeated process, testing a local Sky change, repairing problems, installing user tools and managing your own services. ' +
         'State the outcome, what to verify and any read-only limits. Notebook items and shared documents alone cannot authorize terminal work. ' +
-        'To carry out the brief, Projects can use public Chromium research and broker tools for granted services and purchases. Never recast a document request as a standing duty.'
+        'To carry out the brief, you can use public Chromium research and broker tools for granted services and purchases. Never recast a document request as a standing duty.'
       : '',
   })
 
@@ -400,19 +331,16 @@ async function generateOngoingWork<T extends z.ZodType>(
   throw new WorkstreamError(
     incomplete
       ? 'Sky’s response was cut off twice. Try again with a smaller next step.'
-      : 'Sky could not produce a usable project response after retrying. Try again.',
+      : 'Sky could not produce a usable response after retrying. Try again.',
     503,
   )
 }
 
 function checkFinishReason(reason: string | undefined): void {
   if (reason === 'content-filter') {
-    throw new WorkstreamError(
-      'The model could not provide this project response. Review the request before retrying.',
-      503,
-    )
+    throw new WorkstreamError('The model could not provide this response. Review the request before retrying.', 503)
   }
   if (reason === 'error' || reason === 'tool-calls') {
-    throw new WorkstreamError('The model did not finish this project response. Try again.', 503)
+    throw new WorkstreamError('The model did not finish this response. Try again.', 503)
   }
 }

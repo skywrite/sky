@@ -61,7 +61,7 @@ export function recoverableQuestion(work: WorkstreamRecord) {
   return task
 }
 
-/** Change only the scheduling state. Projects still checks the grant, effort limits and
+/** Change only the scheduling state. The worker still checks the grant, effort limits and
  * prerequisites under its run lock. The original question is never recorded as answered. */
 export async function reconsiderQuestion(
   work: WorkstreamRecord,
@@ -70,7 +70,7 @@ export async function reconsiderQuestion(
   probe: ResourceProbe,
 ): Promise<{ state: 'queued' | 'waiting' | 'reset'; message: string } | undefined> {
   const task = recoverableQuestion(work)
-  if (!task || assignmentHold(work, task, grant) || resumeHold(work, now)) return
+  if (!work.sky || !task || assignmentHold(work, task, grant) || resumeHold(work, now)) return
   const delegated = grant.mode === 'drive' && !!grant.actionPolicies[draftActivity]
   const wait = work.assignment!.resourceWait
   let reason: string
@@ -154,14 +154,14 @@ export async function revisitAssignment(
   reason: string,
   folderVersion?: string,
 ) {
-  if (!canRevisit(work) || resumeHold(work, now)) return false
+  if (!work.sky || !canRevisit(work) || resumeHold(work, now)) return false
   const task = work.activities.find((a) => a.id === draftActivity)!
   const grant = await store.getGrant(work.id)
   if (
     grant.mode !== 'drive' ||
     grant.actionPolicies[draftActivity]?.activityTitle !== task.title ||
     !prerequisitesMet(task, records) ||
-    effortLimit(grant, await store.runs(work), store.today(), work)
+    effortLimit(grant, await store.runs(work), store.today(), store)
   )
     return false
   const assignment = work.assignment!
@@ -255,7 +255,7 @@ export async function recoverAssignments(
     } catch (error) {
       // An owner decision or another run won. The next check reads the new question.
       if (error instanceof WorkstreamError && error.status === 409) continue
-      blocked.push('Could not recheck ' + title + '. Review the project and its permissions in Projects.')
+      blocked.push('Could not recheck ' + title + '. Review this assignment in Work.')
     }
   }
   if (store.requestReviewer && (await active())) {

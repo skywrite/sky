@@ -3,7 +3,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { AssignmentReport } from '#lib/agents/assignments.ts'
 import { heartbeatPlanning } from '#lib/agents/autonomy.ts'
-import { heartbeatCommand } from '#lib/agents/heartbeat.ts'
+import { heartbeatCommand, heartbeatRevision } from '#lib/agents/heartbeat.ts'
 import {
   heartbeatCommandRequest,
   heartbeatReport,
@@ -112,7 +112,6 @@ function summarize(
   automation?: Automation,
 ): HeartbeatReport {
   const row = data.rows.find((r) => (!name || r.name === name) && includes(r, heartbeatCommand))
-  const projects = data.rows.find((r) => includes(r, 'workstreams:scan'))
   return {
     agent,
     protocol: 1,
@@ -121,10 +120,9 @@ function summarize(
           ...schedule(row, automation),
           brief: row.brief.slice(0, 16000),
           until: automation?.until?.ymd,
-          grouped: (row.commands?.length ?? 1) !== 1,
+          grouped: (automation?.commands.length ?? row.commands?.length ?? 1) !== 1,
         }
       : undefined,
-    projects: projects ? schedule(projects) : undefined,
     warning: data.stateError
       ? 'The run history could not be read. Check Automations in the agent’s notebook.'
       : undefined,
@@ -145,7 +143,7 @@ async function inGuest(
   // Default files may be identical across agents. A control applies only to this agent and file.
   const revision = contents ? hash(JSON.stringify([agent, job?.name, contents])) : undefined
   const single = automation?.commands.length === 1 && automation.run === heartbeatCommand
-  if (automation && hash(JSON.stringify(automation)) !== job?.revision) throw new AgentError(changed)
+  if (automation && heartbeatRevision(automation) !== job?.revision) throw new AgentError(changed)
   if (input) {
     if (!single || !contents || input.name !== job?.name || input.revision !== revision) throw new AgentError(changed)
     if (input.action === 'run') {

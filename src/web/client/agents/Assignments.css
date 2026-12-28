@@ -26,8 +26,7 @@
   margin-top: 10px;
 }
 .sky-assignment-resume,
-.sky-assignment-meta,
-.sky-assignment-remote-hint {
+.sky-assignment-meta {
   color: var(--sky-text-2);
   font-size: 15px;
   margin-top: 10px;

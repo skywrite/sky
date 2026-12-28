@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { hash } from '#lib/outbox/files.ts'
 import { dailyEffortLimit, openPreviews } from '#lib/workstreams/assignment.ts'
 import { acceptAssignment } from '#lib/workstreams/handoff.ts'
-import { runWorkstream } from '#lib/workstreams/runner.ts'
+import { runAssignment } from '#lib/workstreams/runner.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import type { AssignmentPreview, WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { assert, test } from '#test'
@@ -91,7 +91,7 @@ test('An upgrade reviews historical questions once and keeps the existing invita
         current.revision === original.revision,
         work.history.filter((h) => h.requestChange).length,
       ],
-      expected: [4, 1, 2, 'decision', true, 1],
+      expected: [5, 1, 2, 'decision', true, 1],
     })
   })
 })
@@ -197,7 +197,7 @@ test('Review uses a fresh assignment and grant and cannot answer a held approval
 test('A committed sample triggers review even before the next Heartbeat', async () => {
   await withAssignment('Check each item.', async (store, id) => {
     const calls = reviewer(store, () => keep)
-    const run = await runWorkstream({
+    const run = await runAssignment({
       store,
       id,
       now,
@@ -250,7 +250,7 @@ test('A verified completion can retire an obsolete question without completing a
         }
       },
     }
-    const run = await runWorkstream({
+    const run = await runAssignment({
       store,
       id,
       now,
@@ -289,12 +289,12 @@ test('Daily scheduling limits preserve question review without releasing work or
     await sample(store, id, 'Which finish?')
     const calls = reviewer(store, () => keep)
     const work = (await store.get(id))!
-    work.sky.error = 'The latest attempt failed.'
+    work.sky!.error = 'The latest attempt failed.'
     await store.put(work, work.revision)
     await heartbeat(store)
     const failed = calls()
     const limited = (await store.get(id))!
-    limited.sky.error = dailyEffortLimit
+    limited.sky!.error = dailyEffortLimit
     await store.put(limited, limited.revision)
     const { queued } = await heartbeat(store)
     await heartbeat(store)
@@ -302,7 +302,7 @@ test('Daily scheduling limits preserve question review without releasing work or
     assert({
       given: 'an old request on a failed assignment and then a daily hold',
       should: 'review only during the hold, exactly once, without lifting it or scheduling execution',
-      actual: [failed, calls(), queued, saved.sky.error, (await open(store, id))[0].preview.category],
+      actual: [failed, calls(), queued, saved.sky!.error, (await open(store, id))[0].preview.category],
       expected: [0, 1, [], dailyEffortLimit, 'decision'],
     })
   })
@@ -402,7 +402,7 @@ test('Only a supported resolution can release a blocking question and an outstan
     const question = 'Which quarter?'
     work.activities[0].state = 'waiting'
     work.activities[0].waitingFor = question
-    work.sky.waitingFor = question
+    work.sky!.waitingFor = question
     const reply = 'Use the second quarter.'
     work.history.push(
       { actor: 'sky', id: 'ask', kind: 'reviewed', operationId: 'initial', summary: question, at: now },
@@ -563,7 +563,7 @@ test('A saved output log question can reach verified completion without another 
         const verified = await heartbeat(store)
         const queued = (await store.get(id))!
         const repeated = await heartbeat(store)
-        const run = await runWorkstream({
+        const run = await runAssignment({
           store,
           id,
           now,

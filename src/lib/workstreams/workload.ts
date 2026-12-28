@@ -22,7 +22,7 @@ import {
   repairIncident,
 } from './assignment.ts'
 import { plannedTodos, resumeHold } from './assignmentProgress.ts'
-import type { WorkstreamScanReport } from './runner.ts'
+import type { AssignmentWorkReport } from './runner.ts'
 import type { WorkstreamStore } from './store.ts'
 import { Id, type WorkstreamRecord, type WorkstreamRun } from './types.ts'
 import { contextVersions, workloadContext } from './workloadContext.ts'
@@ -45,12 +45,13 @@ export type Selection = {
 type Options = {
   agent: AgentWorkload
   current: () => AgentWorkload | undefined
+  upgraded?: ReadonlySet<string>
   store: WorkstreamStore
   now: string
   limit?: number
   maxDurationMs?: number
   clock?: () => number
-  result: WorkstreamScanReport
+  result: AssignmentWorkReport
   run: (id: string, selection: Selection) => Promise<WorkstreamRun>
   attention: (id: string, reason: string) => Promise<void>
 }
@@ -91,13 +92,14 @@ async function inspect(
   today: string,
   previous?: Entry,
 ): Promise<string | Ready> {
+  if (!isAssignment(work)) return 'Missing assignment.'
   const { store, now } = options
   const task = work.activities.find((a) => a.id === draftActivity)
   const grant = await store.getGrant(work.id)
   const hold = assignmentHold(work, task, grant) ?? resumeHold(work, now)
   if (hold || !task) return hold || 'Missing draft activity.'
   if (task.kind !== 'action' || task.subworkstreamId || !prerequisitesMet(task, records))
-    return 'Waiting for a prerequisite in Projects.'
+    return 'Waiting for a prerequisite.'
   const start = [work.start, task.start]
     .filter((v): v is string => Boolean(v))
     .sort()
@@ -113,7 +115,7 @@ async function inspect(
     if (baseline !== undefined && waitingForRetry(await store.operationStatus(incident), baseline))
       return previous.summary
   }
-  const limit = effortLimit(grant, runs, today, work) ?? continueLimit(work, runs)
+  const limit = effortLimit(grant, runs, today, store) ?? continueLimit(work, runs)
   if (limit) {
     if (work.sky.error !== limit) await options.attention(work.id, limit)
     return limit
@@ -129,19 +131,26 @@ async function inspect(
   }
   const evidence = digest(shared.versions)
   // A new day, focus updates and a change to another project are not a retry request.
-  const input = digest([
-    work.id,
-    candidate,
-    work.intent,
-    work.assignment,
-    plannedTodos(work),
-    task.notes,
-    task.artifactIds,
-    task.requires,
-    grant.revision,
-    evidence,
-  ])
-  if (previous?.failed === input) return work.sky.error || 'Waiting for a retry or changed evidence.'
+  const fingerprint = (revision: string) =>
+    digest([
+      work.id,
+      candidate,
+      work.intent,
+      work.assignment,
+      plannedTodos(work),
+      task.notes,
+      task.artifactIds,
+      task.requires,
+      revision,
+      evidence,
+    ])
+  const input = fingerprint(grant.revision)
+  // Replacing a generated grant is not new evidence for a failed action.
+  if (
+    previous?.failed === input ||
+    (previous?.failed && grant.migratedFrom && previous.failed === fingerprint(grant.migratedFrom))
+  )
+    return work.sky.error || 'Waiting for a retry or changed evidence.'
   return { work, candidate, input, grant: grant.revision, evidence, feedback: pendingFeedback(work, runs), reason: '' }
 }
 
@@ -244,6 +253,7 @@ async function drain(options: Options) {
       .filter(
         (w) =>
           isAssignment(w) &&
+          (!options.upgraded || options.upgraded.has(w.id)) &&
           w.state === 'active' &&
           w.activities.some(
             (a) => a.id === draftActivity && a.executor === 'sky' && !['done', 'canceled'].includes(a.state),

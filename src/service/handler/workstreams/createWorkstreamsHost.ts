@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { z } from 'zod'
 import type * as Config from '#config'
+import { runAgentAssignments } from '#lib/agents/worker.ts'
 import { readOptional } from '#lib/outbox/files.ts'
 import { createOutboxRuntime } from '#lib/outbox/runtime.ts'
 import { draftWorkstream } from '#lib/workstreams/ai.ts'
@@ -10,9 +11,7 @@ import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
 import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
 import { createWorkstreamOutbox } from '#lib/workstreams/outbox.ts'
-import { runWorkstream, scanWorkstreams } from '#lib/workstreams/runner.ts'
 import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
-import { setupWorkstreams } from '#lib/workstreams/setup.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
@@ -27,7 +26,6 @@ export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesO
   const communications = createWorkstreamOutbox({ workstreams: store, ...outboxRuntime, now: workstreamNow })
   return {
     store,
-    reportDelivery: runtime.reportDelivery,
     now: workstreamNow,
     identityTime: workstreamIdentityTime,
     today: store.today,
@@ -44,11 +42,6 @@ export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesO
     },
     syncProjects: (place) =>
       syncNotebookProjects({ store, projectsDir: config.DIR_PROJECTS, now: workstreamNow, place }),
-    automation: runtime.automation,
-    setup: async () => {
-      await store.initialize()
-      return setupWorkstreams(config.DIR_AUTOMATIONS, store.stateDir, store.today())
-    },
     capture: async (input, signal, documents) => {
       const timeout = AbortSignal.timeout(input.documents ? 180_000 : 30_000)
       const captureSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
@@ -83,6 +76,7 @@ export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesO
         sources.push({ ...source, content: (await readOptional(file))?.slice(0, 12000) ?? '' })
       }
       const existing = (await store.list())
+        .filter((item) => !item.assignment)
         .slice(0, 100)
         .map(({ id, title, outcome, state, parentId, relations, activities }) => ({
           id,
@@ -104,9 +98,9 @@ export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesO
         today: store.today(),
       })
     },
-    run: (id, request, trigger, reportingId) =>
-      runWorkstream({ ...runtime, id, request, trigger, reportingId, now: workstreamNow() }),
-    wakeAssignments: () => scanWorkstreams({ ...runtime, now: workstreamNow(), assignmentsOnly: true }),
+    assignmentsActive: async () => (await runtime.agentWorkload()?.enabled()) ?? false,
+    wakeAssignments: () =>
+      runAgentAssignments({ ...runtime, now: workstreamNow(), trigger: 'context', maxDurationMs: 2 * 60_000 }),
     communications: communications.list,
     planDay: (id, activityId, day, revision) =>
       planWorkstreamDay({ store, timeDir: config.DIR_TIME, now: workstreamNow }, id, activityId, day, revision),

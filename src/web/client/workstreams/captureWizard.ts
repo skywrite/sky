@@ -15,7 +15,6 @@ export function startDraft(intent = '', parentId?: string, requestId: string = c
     answer: '',
     step: 'intro',
     documents: { include: [], exclude: [] },
-    assist: true,
     title: '',
     outcome: '',
     understanding: '',
@@ -142,7 +141,6 @@ export function manualBrief(d: ProjectDraft): ProjectDraft {
     title: d.title || d.intent.trim().split('\n')[0]!.slice(0, 160),
     outcome: d.outcome || d.intent.trim(),
     step: 'review',
-    assist: false,
     actions: d.actions.length ? d.actions : [''],
   }
 }
@@ -176,6 +174,5 @@ export function projectInput(d: ProjectDraft) {
     sources: (d.response?.sources ?? [])
       .filter((s) => !d.documents.exclude.includes(s.path) && d.documents.include.includes(s.path))
       .map(({ id, path, label }) => ({ id, path, label, sensitive: true })),
-    sky: { mode: d.assist ? 'assist' : 'off' },
   }
 }

@@ -148,7 +148,7 @@ export function Row({
         )}
       </div>
       {need.limit && 'agent' in need && need.agent && reload && (
-        <AssignmentLimit key={need.limit.id} item={need.limit} agent={need.agent} refresh={reload} />
+        <AssignmentLimit key={need.limit.id} agent={need.agent} navigate={navigate} item={need.limit} />
       )}
     </article>
   )

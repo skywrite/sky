@@ -284,7 +284,7 @@ test('createNeedsYouHost() asks for the rest of what is open', async () => {
         recommendation: '',
       },
       { id: 'b', kind: 'decision', state: 'done', title: 'Settled' },
-      { id: 'c', kind: 'decision', state: 'open', title: 'Sky decides this one' },
+      { id: 'c', kind: 'decision', state: 'open', title: 'Choose the pilot scope' },
       { id: 'd', kind: 'action', state: 'open', title: 'Not a question' },
     ],
   } as unknown as WorkstreamRecord
@@ -376,6 +376,7 @@ test('createNeedsYouHost() asks for the rest of what is open', async () => {
           ['decision:renew-lumen', 'decision', 'decision', 'Renew Lumen for one year or two?', 'was due yesterday'],
           ['message:chat', 'response', 'message', 'Jane Doe asked about dinner.', undefined],
           ['project:atlas:a', 'decision', 'project', 'Launch Atlas in one city or in all?', undefined],
+          ['project:atlas:c', 'decision', 'project', 'Choose the pilot scope.', undefined],
           ['decision:new-office', 'decision', 'page', 'It looks like you already decided on “New office”.', undefined],
           ['update:milo:u1', 'direction', 'page', 'Milo needs your answer to finish its update.', undefined],
           ['outbox:venue', 'review', 'page', 'Sky has a reply ready: The venue answer.', undefined],

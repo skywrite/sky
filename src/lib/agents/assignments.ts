@@ -44,7 +44,6 @@ export type ChatHandoff = z.infer<typeof ChatHandoff>
 export const AssignmentCommand = z.discriminatedUnion('action', [
   assign,
   revise,
-  z.strictObject({ action: z.literal('boost'), ...review }),
   z.strictObject({ action: z.literal('approveApproach'), ...review }),
   z.strictObject({ action: z.literal('dismiss'), ...review }),
   z.strictObject({
@@ -55,6 +54,8 @@ export const AssignmentCommand = z.discriminatedUnion('action', [
   }),
   z.strictObject({ action: z.literal('approve'), ...review }),
   z.strictObject({ action: z.literal('cancel'), ...review }),
+  z.strictObject({ action: z.literal('pause'), ...review }),
+  z.strictObject({ action: z.literal('resume'), ...review }),
   z.strictObject({ action: z.literal('retry'), ...review }),
 ])
 export type AssignmentCommand = z.infer<typeof AssignmentCommand>
@@ -65,13 +66,12 @@ const AssignmentTodo = z.strictObject({
   blockedBy: z.string().max(160).optional(),
 })
 
-const DailyLimit = z.strictObject({
+const DailyLimit = z.object({
+  source: z.enum(['agent', 'assignment']).optional(),
   revision: review.revision,
   used: z.number().int().nonnegative(),
   limit: z.number().int().positive().max(96),
   resetOn: z.string().regex(/^\d{4}-\d\d-\d\d$/),
-  reserved: z.boolean(),
-  boostBy: z.number().int().min(0).max(5),
 })
 export type DailyLimit = z.infer<typeof DailyLimit>
 const Summary = z.strictObject({
@@ -81,6 +81,7 @@ const Summary = z.strictObject({
   status: z.enum(['queued', 'working', 'waiting', 'review', 'completed', 'approved', 'canceled', 'paused', 'failed']),
   summary: z.string().max(2400),
   dailyLimit: DailyLimit.optional(),
+  canResume: z.boolean().optional(),
   feedbackStatus: z
     .strictObject({
       status: z.enum(['saved', 'working', 'received']),

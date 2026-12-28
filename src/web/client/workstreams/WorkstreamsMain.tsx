@@ -54,20 +54,8 @@ export function WorkstreamsMain({
   draftParent?: string
   navigate: (path: string, replace?: boolean) => void
 }) {
-  const {
-    report,
-    routes,
-    runs,
-    communications,
-    error,
-    notice,
-    busy,
-    setError,
-    setNotice,
-    refresh,
-    act,
-    replaceReport,
-  } = useWorkstreams(projectName)
+  const { report, routes, communications, error, notice, busy, setError, setNotice, act, replaceReport } =
+    useWorkstreams(projectName)
   const id = projectName && routes.idFor(projectName)
   const selectProject = (key: string, activityId?: string) => navigate(routes.href(key, activityId))
   const savedHref = (item: WorkstreamRecord) =>
@@ -150,7 +138,7 @@ export function WorkstreamsMain({
       setFilter('all')
       setDeletedView(null)
       navigate(savedHref(restored))
-      setNotice(`Restored “${restored.title}”. Ongoing Sky help is off.`)
+      setNotice(`Restored “${restored.title}”.`)
     })
   const purgeWorkstream = (receipt: WorkstreamDeletionReceipt) =>
     void act(async () => {
@@ -289,27 +277,19 @@ export function WorkstreamsMain({
   const closable = visible.filter((item) => statusGroup(item.state) !== 'closed')
   const canvasItems: CanvasWorkstream[] = visible.map((item) => {
     const needsDecision = item.activities.some(
-      (activity) =>
-        activity.kind === 'decision' &&
-        activity.state !== 'done' &&
-        activity.state !== 'canceled' &&
-        (item.sky.decisionPolicies[activity.id]?.mode !== 'delegate' ||
-          activity.decisionAnalysis?.outcome === 'escalated'),
+      (activity) => activity.kind === 'decision' && activity.state !== 'done' && activity.state !== 'canceled',
     )
     return {
       id: item.id,
       title: item.title,
       outcome: item.outcome,
       status: item.state,
-      assistance: item.sky.mode,
-      needsAttention: statusGroup(item.state) === 'active' && (needsDecision || !!item.sky.error),
+      needsAttention: statusGroup(item.state) === 'active' && needsDecision,
       attention: needsDecision
         ? 'A decision needs you'
-        : item.sky.error
-          ? 'Sky needs attention'
-          : item.proposals.some((proposal) => proposal.kind === 'relation')
-            ? 'Sky suggests a relationship'
-            : '',
+        : item.proposals.some((proposal) => proposal.kind === 'relation')
+          ? 'Sky suggests a relationship'
+          : '',
       position: report?.layout[item.id] ?? defaultPositions.get(item.id),
       color: report?.layout[item.id]?.color ?? 'blue',
       parentId: item.parentId,
@@ -533,7 +513,6 @@ export function WorkstreamsMain({
               <WorkstreamDetail
                 item={selected}
                 all={report?.items ?? []}
-                runs={runs}
                 communications={communications}
                 busy={busy}
                 act={act}
@@ -639,7 +618,6 @@ export function WorkstreamsMain({
             const { position, collectionIssue, ...item } = await workstreamRequest<
               WorkstreamRecord & { position?: WorkstreamReport['layout'][string]; collectionIssue?: string }
             >('/create', 'POST', input)
-            // Publish the durable result before navigation or any longer Sky run.
             // A status read started before creation must not hide it again.
             replaceReport((current) => {
               if (!current) return current
@@ -665,15 +643,6 @@ export function WorkstreamsMain({
             setFilter('active')
             navigate(savedHref(item), true)
             if (collectionIssue) setError(collectionIssue)
-            else if (item.sky.mode !== 'off') {
-              setNotice('Sky is starting with the context you shared.')
-              void workstreamRequest(`/${item.id}/run`, 'POST', {})
-                .then(() => refresh())
-                .catch((problem: Error) => setError(problem.message))
-                .finally(() =>
-                  setNotice((current) => (current === 'Sky is starting with the context you shared.' ? '' : current)),
-                )
-            }
           }}
         />
       )}

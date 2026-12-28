@@ -45,27 +45,14 @@ export function ActivityEditor({
               { value: 'decision', label: 'Decision' },
               { value: 'report', label: 'Report' },
             ]}
-            onChange={(kind) =>
-              change({ kind: kind as Activity['kind'], ...(kind === 'decision' ? { executor: 'human' as const } : {}) })
-            }
+            onChange={(kind) => change({ kind: kind as Activity['kind'] })}
           />
-          <Select
-            label="Who carries it?"
-            value={draft.executor}
-            data={[
-              { value: 'human', label: 'A person' },
-              { value: 'sky', label: 'Sky' },
-            ]}
-            onChange={(executor) => change({ executor: executor as Activity['executor'] })}
-          />
-        </div>
-        {draft.executor === 'human' && (
           <TextInput
             label="Person, if known"
             value={draft.person ?? ''}
             onChange={(event) => change({ person: event.currentTarget.value || undefined })}
           />
-        )}
+        </div>
         <Textarea
           label="What needs to be true when this is done?"
           autosize

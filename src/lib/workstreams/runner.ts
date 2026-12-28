@@ -12,20 +12,8 @@ import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { modelsConnected, sharingModels } from '#shared/ai/sharedInference.ts'
 import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
-import { verifyActionArtifact, type ActionAssessment, type ActionVerification } from './actionOutcome.ts'
-import {
-  assessAssignment,
-  assessWorkstreamAction,
-  draftAssignment,
-  prepareWorkstreamReport,
-  proposeWorkstream,
-  WorkstreamReportSchema,
-  WorkstreamReviewSchema,
-  type WorkstreamProposer,
-  type WorkstreamReporter,
-  type WorkstreamReview,
-  type ActionAssessor,
-} from './ai.ts'
+import type { ActionVerification } from './actionOutcome.ts'
+import { assessAssignment, draftAssignment, type ActionAssessor } from './ai.ts'
 import {
   assignmentEvidence,
   assignmentHold,
@@ -58,25 +46,19 @@ import {
   verificationCandidate,
 } from './assignmentProgress.ts'
 import { assignmentWorkspace } from './assignmentWorkspace.ts'
-import { applyDecisionEvaluation, evaluateDecision } from './decisionPolicy.ts'
-import type { createReportDelivery, ReportDeliveryGrant } from './delivery.ts'
 import { lostSharedConnection, modelAnswers, strandedByRestart } from './modelCheck.ts'
-import { relationshipProposal } from './relationships.ts'
 import type { WorkstreamStore } from './store.ts'
 import { assignmentTerminal } from './terminalAssignment.ts'
 import {
-  ActivitySchema,
   Id,
-  ReportingSchema,
   WorkstreamError,
   type Artifact,
   type SkyGrant,
-  type Workstream,
   type WorkstreamRecord,
   type WorkstreamRun,
   type WorkstreamSource,
 } from './types.ts'
-import { runAgentWorkload, type AgentWorkload, type Selection } from './workload.ts'
+import type { Selection } from './workload.ts'
 
 type SourceSnapshot = WorkstreamSource & { content: string; version: string; error?: string; truncated: boolean }
 type ArtifactSnapshot = {
@@ -93,53 +75,17 @@ const CheckpointSchema = z.object({
   nextCheckAt: z.string(),
   lastRunId: z.string(),
 })
-const ReportIntentSchema = z.object({
-  reportArtifactId: Id,
-  reportingId: Id,
-  reportGrantRevision: z.string(),
-  reportSourceVersions: z.record(z.string(), z.string()),
-  reportMissingInputs: z.array(z.string()).default([]),
-  reportAttachments: ReportingSchema.shape.attachments,
-})
-
-export type RunWorkstreamOptions = {
+export type RunAssignmentOptions = {
   store: WorkstreamStore
   id: string
   now: string
   trigger?: WorkstreamRun['trigger']
-  request?: string
   selection?: Selection
-  reportingId?: string
-  propose?: WorkstreamProposer
   draft?: typeof draftAssignment
-  report?: WorkstreamReporter
   verifyAction?: ActionAssessor
-  prepareCommunication?: PrepareWorkstreamCommunication
-  readCommunications?: (id: string) => Promise<Record<string, unknown>[]>
-  reportDelivery?: Pick<
-    ReturnType<typeof createReportDelivery>,
-    'grant' | 'dispatch' | 'reconcilePending' | 'sourceVersions'
-  >
 }
 
-export type PrepareWorkstreamCommunication = (input: {
-  workstreamId: string
-  activityId: string
-  revision: string
-  expectedGrantRevision: string
-  allowManual: boolean
-  intentId: string
-  sourceIds: string[]
-  expectedSourceVersions: Record<string, string>
-  sourceRef?: string
-  title: string
-  draft: string
-  medium: 'Email' | 'Slack'
-  destination?: string
-  actor: 'sky'
-}) => Promise<{ workstream: WorkstreamRecord; item: { id: string } }>
-
-export type WorkstreamScanReport = {
+export type AssignmentWorkReport = {
   outcome: 'acted' | 'nothing' | 'failed'
   considered: number
   reviewed: number
@@ -200,7 +146,7 @@ async function artifactsFor(store: WorkstreamStore, workstream: WorkstreamRecord
   for (const artifact of workstream.artifacts.slice(-6).reverse()) {
     try {
       const saved = await store.readArtifact(workstream.id, artifact.id)
-      const content = saved.content.slice(0, Math.min(remaining, isAssignment(workstream) ? 24_000 : 12_000))
+      const content = saved.content.slice(0, Math.min(remaining, 24_000))
       remaining -= content.length
       snapshots.push({
         id: artifact.id,
@@ -221,56 +167,6 @@ async function artifactsFor(store: WorkstreamStore, workstream: WorkstreamRecord
     }
   }
   return snapshots
-}
-
-function relatedContext(workstream: WorkstreamRecord, peers: WorkstreamRecord[]) {
-  const relatedIds = new Set([
-    workstream.parentId,
-    ...workstream.relations.map((relation) => relation.targetId),
-    ...workstream.activities.flatMap((activity) => activity.requires.map((requirement) => requirement.workstreamId)),
-  ])
-  for (const requirement of workstream.activities.flatMap((activity) => activity.requires)) {
-    const activity = peers
-      .find((peer) => peer.id === requirement.workstreamId)
-      ?.activities.find((candidate) => candidate.id === requirement.activityId)
-    if (activity?.subworkstreamId) relatedIds.add(activity.subworkstreamId)
-  }
-  return peers
-    .filter(
-      (peer) =>
-        peer.id !== workstream.id &&
-        (relatedIds.has(peer.id) ||
-          peer.parentId === workstream.id ||
-          peer.relations.some((relation) => relation.targetId === workstream.id) ||
-          peer.activities.some((activity) =>
-            activity.requires.some((requirement) => requirement.workstreamId === workstream.id),
-          )),
-    )
-    .map((peer) => ({
-      id: peer.id,
-      title: peer.title,
-      outcome: peer.outcome,
-      state: peer.state,
-      parentId: peer.parentId,
-      relations: peer.relations,
-      start: peer.start,
-      due: peer.due,
-      activities: peer.activities.map(
-        ({ id, title, outcome, state, result, requires, waitingFor, start, end, due }) => ({
-          id,
-          title,
-          outcome,
-          state,
-          result,
-          requires,
-          waitingFor,
-          start,
-          end,
-          due,
-        }),
-      ),
-    }))
-    .sort((a, b) => a.id.localeCompare(b.id))
 }
 
 function prerequisiteContext(workstream: WorkstreamRecord, peers: WorkstreamRecord[]) {
@@ -299,12 +195,10 @@ function fingerprint(
   peers: WorkstreamRecord[],
   now: string,
   artifacts: ArtifactSnapshot[],
-  communications: Record<string, unknown>[] = [],
   sharedVersions?: Record<string, string>,
-  pinnedVersion?: string,
 ): string {
   const { revision: _revision, path: _path, updated: _updated, history: _history, sky, ...work } = workstream
-  const related = isAssignment(workstream) ? prerequisiteContext(workstream, peers) : relatedContext(workstream, peers)
+  const related = prerequisiteContext(workstream, peers)
   const datesReached = [
     workstream.start,
     workstream.due,
@@ -314,17 +208,11 @@ function fingerprint(
     JSON.stringify({
       work,
       sharedVersions,
-      pinnedVersion,
       sources: sources.map(({ id, version }) => ({ id, version })),
       artifacts: artifacts.map(({ id, version }) => ({ id, version })),
-      communications: communications
-        .map((communication) => ({
-          id: communication.id,
-          version: communication.version ?? hash(JSON.stringify(communication)),
-        }))
-        .sort((a, b) => String(a.id).localeCompare(String(b.id))),
+      communications: [], // Preserve fingerprints of saved verification retries.
       grant,
-      instruction: sky.instruction,
+      instruction: sky?.instruction,
       related,
       datesReached,
     }),
@@ -372,94 +260,6 @@ function normalize(value: string): string {
   return value.trim().toLocaleLowerCase().replace(/\s+/g, ' ')
 }
 
-function applyReview(workstream: WorkstreamRecord, review: WorkstreamReview, mode: SkyGrant['mode']): Workstream {
-  const next: Workstream = structuredClone(workstream)
-  next.understanding = review.understanding || next.understanding
-  next.unknowns = review.unknowns
-  const titles = new Set(next.activities.map((activity) => normalize(activity.title)))
-  let added = 0
-  for (const decision of review.decisions) {
-    if (added >= 2 || titles.has(normalize(decision.question))) continue
-    next.activities.push(
-      ActivitySchema.parse({
-        id: randomUUID(),
-        title: decision.question,
-        kind: 'decision',
-        state: 'ready',
-        notes: decision.context,
-        recommendation: decision.recommendation,
-      }),
-    )
-    titles.add(normalize(decision.question))
-    added++
-  }
-  for (const action of review.activities) {
-    if (added >= 2 || titles.has(normalize(action.title))) continue
-    next.activities.push(
-      ActivitySchema.parse({
-        id: randomUUID(),
-        title: action.title,
-        notes: action.description,
-        executor: action.executor,
-        state: mode === 'drive' && action.executor === 'sky' ? 'ready' : 'proposed',
-      }),
-    )
-    titles.add(normalize(action.title))
-    added++
-  }
-  const proposals = [...next.proposals]
-  const propose = (proposal: Omit<Workstream['proposals'][number], 'id'>) => {
-    if (proposals.length >= 40) return
-    if (
-      !proposals.some(
-        (prior) =>
-          prior.kind === proposal.kind &&
-          prior.title === proposal.title &&
-          prior.targetId === proposal.targetId &&
-          prior.relationKind === proposal.relationKind &&
-          prior.activityId === proposal.activityId &&
-          prior.requiredActivityId === proposal.requiredActivityId &&
-          prior.requiredResult === proposal.requiredResult,
-      )
-    )
-      proposals.push({ id: randomUUID(), ...proposal })
-  }
-  if (review.outcomeSuggestion && normalize(review.outcomeSuggestion) !== normalize(workstream.outcome))
-    propose({
-      kind: 'outcome',
-      title: 'Refine the desired outcome',
-      outcome: review.outcomeSuggestion,
-      reason: review.summary,
-    })
-  for (const suggestion of review.suggestions)
-    propose({ kind: 'suggestion', title: suggestion, reason: 'Sky suggests reviewing this coordination need.' })
-  for (const child of review.subworkstreams)
-    propose({ kind: 'subworkstream', title: child.title, outcome: child.outcome, reason: child.reason })
-  for (const relation of review.relationships) propose(relationshipProposal(relation))
-  if (
-    review.coordination &&
-    (review.coordination.stakeholders?.length ||
-      review.coordination.reporting?.length ||
-      review.coordination.metrics?.length ||
-      review.coordination.timeline)
-  ) {
-    const coordination = review.coordination
-    const pending = proposals.find((prior) => prior.kind === 'coordination')
-    if (pending) pending.coordination = { ...pending.coordination, ...coordination }
-    else if (proposals.length < 40)
-      proposals.push({
-        id: randomUUID(),
-        kind: 'coordination',
-        title: 'People, timing, and reporting',
-        reason:
-          'Sky proposes these arrangements for your review. Accepting them does not grant sending or sensitive-source access.',
-        coordination,
-      })
-  }
-  next.proposals = proposals
-  return next
-}
-
 async function reconcile(
   store: WorkstreamStore,
   workstream: WorkstreamRecord,
@@ -468,19 +268,14 @@ async function reconcile(
 ): Promise<boolean> {
   let interrupted = false
   for (const run of runs.filter((candidate) => candidate.status === 'running')) {
-    const applied =
-      workstream.history.some((entry) => entry.operationId === run.id) &&
-      (run.phase !== 'awaiting_outbox' ||
-        workstream.activities.some((activity) => activity.id === run.communicationActivityId && activity.outboxId))
+    const applied = workstream.history.some((entry) => entry.operationId === run.id)
     await store.putRun({
       ...run,
       status: applied ? 'completed' : 'interrupted',
       finished: now,
       summary: applied
         ? 'Recovered the recorded result after interruption.'
-        : isAssignment(workstream)
-          ? 'A crash or restart cut this attempt off.'
-          : 'The previous attempt stopped before its result was confirmed. Review its local artifacts, then run Sky again to continue.',
+        : 'A crash or restart cut this attempt off.',
     })
     interrupted ||= !applied
   }
@@ -488,10 +283,10 @@ async function reconcile(
 }
 
 /** Show the owner a notice, or take the last one away. */
-async function attention(store: WorkstreamStore, id: string, now: string, message?: string): Promise<void> {
+export async function attention(store: WorkstreamStore, id: string, now: string, message?: string): Promise<void> {
   try {
     const work = await store.get(id)
-    if (!work || (work.sky.error === message && work.sky.lastSummary === message)) return
+    if (!work || !isAssignment(work) || (work.sky.error === message && work.sky.lastSummary === message)) return
     await store.put(
       { ...work, updated: now, sky: { ...work.sky, error: message, lastSummary: message } },
       work.revision,
@@ -525,36 +320,12 @@ async function modelIsBack(store: WorkstreamStore, previous: WorkstreamRun, now:
   return false
 }
 
-function reportingSource(source: SourceSnapshot, workstream: WorkstreamRecord): SourceSnapshot {
-  if (source.version !== 'workstream-context') return source
-  const {
-    title,
-    outcome,
-    understanding,
-    unknowns,
-    notes,
-    state,
-    activities,
-    stakeholders,
-    metrics,
-    start,
-    due: deadline,
-  } = workstream
-  const content = JSON.stringify(
-    { title, outcome, understanding, unknowns, notes, state, activities, stakeholders, metrics, start, due: deadline },
-    null,
-    2,
-  )
-  return { ...source, content: content.slice(0, 24_000), version: hash(content), truncated: content.length > 24_000 }
-}
-
-/** One workstream-aware operation for a person, a context update, or the existing scheduler. */
-export async function runWorkstream(options: RunWorkstreamOptions): Promise<WorkstreamRun> {
-  const run = await (terminalGuest() ? betweenUpdates(() => runProject(options)) : runProject(options))
+export async function runAssignment(options: RunAssignmentOptions): Promise<WorkstreamRun> {
+  const run = await (terminalGuest() ? betweenUpdates(() => attemptAssignment(options)) : attemptAssignment(options))
   const { store, id } = options
   const reviewer = store.requestReviewer
   if (reviewer && run.status === 'completed' && (run.workProgress || run.terminalVerified || run.samples?.length)) {
-    // Review the committed evidence outside the project lock. A missed review is
+    // Review the committed evidence outside the assignment lock. A missed review is
     // retried by Heartbeat and cannot turn a finished run into a failure.
     try {
       const { reviewAgentRequests } = await import('#lib/agents/requestReview.ts')
@@ -569,8 +340,8 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
   return run
 }
 
-async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun> {
-  const { store, id, request, propose = proposeWorkstream, report = prepareWorkstreamReport } = options
+async function attemptAssignment(options: RunAssignmentOptions): Promise<WorkstreamRun> {
+  const { store, id } = options
   Id.parse(id)
   await store.initialize()
   const trigger = options.trigger ?? 'manual'
@@ -578,102 +349,22 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
   return withLock(
     path.join(store.stateDir, `${id}.run.lock`),
     async () => {
-      let workstream = await store.get(id)
-      if (!workstream) throw new WorkstreamError('This project could not be found.', 404)
+      const initial = await store.get(id)
+      if (!initial || !isAssignment(initial)) throw new WorkstreamError('Agent assignment not found.', 404)
+      let workstream = initial
       const grant = await store.getGrant(id)
-      const assigned = isAssignment(workstream)
-      // A guest can prepare local results. No Outbox, delivery or general project tools.
-      const { prepareCommunication, readCommunications, reportDelivery } = assigned ? {} : options
-      const verifyAction = options.verifyAction ?? (assigned ? assessAssignment : assessWorkstreamAction)
-      const draft = assigned ? workstream.activities.find((a) => a.id === draftActivity) : undefined
+      const verifyAction = options.verifyAction ?? assessAssignment
+      const draft = workstream.activities.find((a) => a.id === draftActivity)
       const selection = options.selection
-      if (selection && (!assigned || selection.revision !== workstream.revision || selection.grant !== grant.revision))
+      if (selection && (selection.revision !== workstream.revision || selection.grant !== grant.revision))
         return nothing(id, now, trigger, 'The assignment changed during prioritization.')
-      if (assigned && assignmentHold(workstream, draft, grant))
+      if (assignmentHold(workstream, draft, grant))
         return nothing(id, now, trigger, 'This assignment has no pending draft.')
-      if (!['active', 'proposed'].includes(workstream.state))
-        return nothing(id, now, trigger, `Sky is stopped while this project is ${workstream.state}.`)
-      if (grant.mode === 'off' && trigger !== 'manual')
-        return nothing(id, now, trigger, 'This project has no active standing responsibility.')
-      if (trigger !== 'manual' && workstream.state !== 'active')
-        return nothing(id, now, trigger, 'This project has no active standing responsibility.')
-
-      if (reportDelivery) {
-        await reportDelivery.reconcilePending(id)
-        workstream = (await store.get(id))!
-      }
 
       let runs = await store.runs(id)
-      let recoveredDeliveryRun: WorkstreamRun | undefined
-      if (reportDelivery) {
-        for (const previous of runs.filter((entry) => entry.phase === 'awaiting_report' && !entry.deliveryId)) {
-          const intent = ReportIntentSchema.safeParse(previous)
-          if (!intent.success || !workstream.history.some((entry) => entry.operationId === previous.id)) continue
-          try {
-            const delivery = await reportDelivery.dispatch({
-              workstreamId: id,
-              reportingId: intent.data.reportingId,
-              artifactId: intent.data.reportArtifactId,
-              revision: workstream.revision,
-              expectedGrantRevision: intent.data.reportGrantRevision,
-              expectedSourceVersions: intent.data.reportSourceVersions,
-              attachments: intent.data.reportAttachments,
-              missingInputs: intent.data.reportMissingInputs,
-            })
-            recoveredDeliveryRun = {
-              ...previous,
-              status: 'completed',
-              finished: now,
-              deliveryId: delivery.id,
-              outboxId: delivery.outboxId,
-              summary:
-                delivery.status === 'sent'
-                  ? `Recovered the report delivery: ${delivery.receipt?.url ?? ''}`
-                  : 'Recovered the prepared report and its pending delivery.',
-              error: undefined,
-            }
-            await store.putRun(recoveredDeliveryRun)
-          } catch (error) {
-            await store.putRun({
-              ...previous,
-              status: 'completed',
-              finished: now,
-              summary: 'The report artifact was prepared; its delivery remains pending.',
-              error: error instanceof Error ? error.message : 'The report delivery could not be recovered.',
-            })
-          }
-          workstream = (await store.get(id))!
-        }
-        runs = await store.runs(id)
-      }
-      if (recoveredDeliveryRun && !request && !options.reportingId) {
-        const sources = await sourcesFor(store, workstream)
-        const artifacts = await artifactsFor(store, workstream)
-        const records = await store.list()
-        const communications = readCommunications ? await readCommunications(id) : []
-        const currentGrant = await store.getGrant(id)
-        await atomicWrite(
-          path.join(store.stateDir, `${id}.review.json`),
-          JSON.stringify({
-            fingerprint: fingerprint(workstream, sources, currentGrant, records, now, artifacts, communications),
-            checkedAt: now,
-            nextCheckAt: workstream.sky.nextReviewAt ?? later(now, currentGrant.reviewEveryHours * 60),
-            lastRunId: recoveredDeliveryRun.id,
-          }),
-        )
-        return recoveredDeliveryRun
-      }
       const recovered = await reconcile(store, workstream, runs, now)
       if (recovered) runs = await store.runs(id)
-      const [previous, prior] = assigned ? latestFirst(runs) : []
-      const latest = [...runs].sort(
-        (a, b) => stamp(b.started).localeCompare(stamp(a.started)) || Number(b.sequence ?? 0) - Number(a.sequence ?? 0),
-      )[0]
-      // An interrupted local draft can safely be regenerated. Committed drafts already wait for the owner.
-      if (!assigned && trigger !== 'manual' && (recovered || latest?.status === 'interrupted')) {
-        await attention(store, id, now, 'An interrupted attempt needs review before Sky continues.')
-        return nothing(id, now, trigger, 'An interrupted attempt needs review before Sky continues.')
-      }
+      const [previous, prior] = latestFirst(runs)
       const preferred = workstream.assignment?.initiativeSource
       const incident = repairIncident(workstream)
       const status = incident && store.operationStatus ? () => store.operationStatus!(incident) : undefined
@@ -688,11 +379,11 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       const recheckDraft = draft?.state === 'waiting'
       if (recheckDraft && !evidence?.changed.length)
         return nothing(id, now, trigger, 'No new shared evidence for the outstanding question.')
-      if (assigned && trigger !== 'manual' && resumeHold(workstream, now))
+      if (trigger !== 'manual' && resumeHold(workstream, now))
         return nothing(id, now, trigger, 'Waiting for the next planned check.')
       const limit =
-        effortLimit(grant, runs, store.today(), workstream) ??
-        (assigned && trigger !== 'manual' ? continueLimit(workstream, runs) : undefined)
+        effortLimit(grant, runs, store.today(), store) ??
+        (trigger !== 'manual' ? continueLimit(workstream, runs) : undefined)
       if (limit) {
         await attention(store, id, now, limit)
         return nothing(id, now, trigger, limit)
@@ -712,29 +403,17 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           return nothing(id, now, trigger, 'Waiting for a model to answer again.')
         if (workstream.sky.error === noModel) {
           await attention(store, id, now)
-          workstream = (await store.get(id))!
+          const refreshed = await store.get(id)
+          if (!refreshed || !isAssignment(refreshed)) throw new WorkstreamError('Agent assignment not found.', 404)
+          workstream = refreshed
         }
       }
 
-      const readPinned = async () =>
-        !assigned && trigger === 'manual' && !options.reportingId ? store.readProjectEvidence?.(id) : undefined
-      const pinned = await readPinned()
       const sources = await sourcesFor(store, workstream)
       const previousArtifacts = await artifactsFor(store, workstream)
-      const communications = readCommunications ? await readCommunications(id) : []
       const records = await store.list()
       const fingerprintFor = (record: WorkstreamRecord) =>
-        fingerprint(
-          record,
-          sources,
-          grant,
-          records,
-          now,
-          previousArtifacts,
-          communications,
-          sharedVersions,
-          pinned && hash(JSON.stringify(pinned)),
-        )
+        fingerprint(record, sources, grant, records, now, previousArtifacts, sharedVersions)
       const inputFingerprint = fingerprintFor(workstream)
       // Scheduling the same activity on a new day adds participation, but does not change the draft.
       // Only the verification retry may ignore those entries. The commit still checks the full current input.
@@ -746,28 +425,19 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       const stateFile = path.join(store.stateDir, `${id}.review.json`)
       const saved = await readOptional(stateFile)
       const checkpoint = saved ? CheckpointSchema.parse(JSON.parse(saved)) : null
-      const reporting = assigned
-        ? undefined
-        : options.reportingId
-          ? workstream.reporting.find((policy) => policy.id === options.reportingId)
-          : request
-            ? undefined
-            : workstream.reporting.find((policy) => due(policy.nextDueAt, now))
-      if (options.reportingId && !reporting) throw new WorkstreamError('This reporting audience no longer exists.', 404)
       if (
         trigger !== 'manual' &&
         checkpoint &&
         !selection?.revise &&
         !cutOff(previous) &&
         checkpoint.fingerprint === inputFingerprint &&
-        !due(checkpoint.nextCheckAt, now) &&
-        (!reporting || latest?.status === 'failed')
+        !due(checkpoint.nextCheckAt, now)
       )
-        return nothing(id, now, trigger, 'No new selected context or scheduled review is due.')
+        return nothing(id, now, trigger, 'No new evidence. Waiting for the next planned check.')
 
       // Only an owner request, a verified duty, or a later human revision can commission a mission.
-      const guest = assigned && terminalGuest()
-      const preferences = assigned ? workPolicy(store.agentConfigFile) : undefined
+      const guest = terminalGuest()
+      const preferences = workPolicy(store.agentConfigFile)
       const limits = guest ? assignmentLimits(store.agentConfigFile) : undefined
       const delegated = guest && !!grant.actionPolicies[draftActivity] && canCommissionMission(workstream)
       const actions =
@@ -800,18 +470,14 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         started: now,
         day: store.today(),
         sequence: Math.max(0, ...runs.map((previous) => Number(previous.sequence ?? 0))) + 1,
-        summary: reporting
-          ? 'Preparing the next audience update.'
-          : 'Reviewing current work and preparing the next useful move.',
+        summary: 'Reviewing the assignment and preparing the next step.',
         artifactIds: [],
         inputRevision: workstream.revision,
         grantRevision: grant.revision,
         fingerprint: inputFingerprint,
-        ...(assigned && {
-          ownerAction: lastOwnerAction(workstream),
-          // Still true while the owner's Sky is away, so that an attempt made without its models is one more cut-off.
-          sharedModels: sharingModels() || (cutOff(previous) && previous?.sharedModels),
-        }),
+        ownerAction: lastOwnerAction(workstream),
+        // Still true while the owner's Sky is away, so that an attempt made without its models is one more cut-off.
+        sharedModels: sharingModels() || (cutOff(previous) && previous?.sharedModels),
       }
       await store.putRun(run)
       let progressWrite = Promise.resolve()
@@ -891,7 +557,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           : undefined
       const signal = AbortSignal.timeout(limits ? limits.minutes * 60_000 : 75_000)
       const checks =
-        assigned && draft && grant.actionPolicies[draftActivity]
+        draft && grant.actionPolicies[draftActivity]
           ? assignmentChecks({
               work: workstream,
               activity: draft,
@@ -960,411 +626,185 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           recheckDraft,
           allowRecheck: trigger === 'manual' || Boolean(checkpoint && checkpoint.fingerprint !== inputFingerprint),
         })
-        let next: Workstream
         let artifact: Artifact | undefined
         let content = ''
         let summary = ''
-        let communication: WorkstreamReview['communication'] = null
         let actionVerification: ActionVerification | undefined
         let finishVerified = false
         let actionNeedsRevision = false
         let checkingPartial = false
         let continuing = false
-        let reportGrant: ReportDeliveryGrant | undefined
-        let reportSourceVersions: Record<string, string> | undefined
-        let reportMissingInputs: string[] = []
-        let reportObservedSources: SourceSnapshot[] | undefined
-        let nextCheckMinutes = grant.reviewEveryHours * 60
-        if (reporting) {
-          if (reportDelivery && ['email', 'slack'].includes(reporting.medium)) {
-            reportGrant = await reportDelivery.grant(id, reporting.id)
-            reportSourceVersions = await reportDelivery.sourceVersions(workstream, reporting)
+        const nextCheckMinutes = Math.min(grant.reviewEveryHours * 60, 15)
+        if (!eligibleActivityIds.includes(draftActivity))
+          throw new WorkstreamError('The assigned draft is blocked by a prerequisite.')
+        let generate = options.draft ?? draftAssignment
+        if (
+          checks &&
+          !incident &&
+          cutOff(previous) &&
+          previous?.verificationCandidate &&
+          previous.verificationFingerprint === verificationFingerprint() &&
+          previous.ownerAction === lastOwnerAction(workstream) &&
+          previous.grantRevision === grant.revision
+        ) {
+          const saved = verificationCandidate.safeParse(previous.verificationCandidate)
+          if (saved.success) {
+            const candidate = saved.data
+            const result = await checks.verify(candidate.draft, candidate.todos, candidate.summary)
+            if (result.outcome === 'accepted') generate = async () => ({ ...candidate, question: '' })
+            else await terminal?.remember(candidate.draft, result.reasons.join(' '))
           }
-          const allowed = new Set(reporting.permittedSourceIds)
-          // Do not pass the brief, decisions, history, metrics or general agent context to an audience report.
-          // Those may themselves contain information copied from an excluded source.
-          const selectedSources = workstream.sources.filter(
-            (source) => allowed.has(source.id) && (!source.sensitive || reporting.allowSensitive === true),
-          )
-          const permitted = (await sourcesFor(store, { ...workstream, sources: selectedSources })).map((source) =>
-            reportingSource(source, workstream),
-          )
-          reportObservedSources = permitted
-          const proposal = WorkstreamReportSchema.parse(
-            await report({ now, title: workstream.title, reporting, sources: permitted }, signal),
-          )
-          reportMissingInputs = [
-            ...new Set([
-              ...proposal.missingInputs,
-              ...selectedSources
-                .filter((source) => !permitted.some((entry) => entry.id === source.id))
-                .map((source) => `Selected source ${source.label || source.path} exceeded the report's context limit.`),
-              ...permitted
-                .filter((source) => source.error || source.truncated || !source.content.trim())
-                .map((source) => `Selected source ${source.label || source.path} is unavailable or incomplete.`),
-              ...(permitted.some((source) => !source.error && source.content.trim())
-                ? []
-                : ['No readable audience-permitted context was supplied.']),
-            ]),
-          ]
-          summary = `Prepared an update for ${reporting.audience}. It needs review${reportMissingInputs.length ? `; missing inputs: ${reportMissingInputs.join('; ')}` : ''}.`
-          content = `${proposal.body}\n${reportMissingInputs.length ? `\n## Inputs still needed\n\n${reportMissingInputs.map((input) => `- ${input}`).join('\n')}\n` : ''}`
-          artifact = {
-            id: run.id,
-            title: proposal.title,
-            path: path.join(path.dirname(workstream.path), 'artifacts', `${run.id}.md`),
-            created: now,
-            reportingId: reporting.id,
-            kind: 'report',
-          }
-          next = structuredClone(workstream)
-          next.reporting = next.reporting.map((policy) =>
-            policy.id === reporting.id
-              ? {
-                  ...policy,
-                  lastPreparedAt: now,
-                  nextDueAt:
-                    options.reportingId && policy.nextDueAt && !due(policy.nextDueAt, now)
-                      ? policy.nextDueAt
-                      : later(now, policy.cadenceDays * 1440),
-                }
-              : policy,
-          )
-        } else {
-          if (assigned && !eligibleActivityIds.includes(draftActivity))
-            throw new WorkstreamError('The assigned draft is blocked by a prerequisite.')
-          let generate = options.draft ?? draftAssignment
-          if (
-            assigned &&
-            checks &&
-            !incident &&
-            cutOff(previous) &&
-            previous?.verificationCandidate &&
-            previous.verificationFingerprint === verificationFingerprint() &&
-            previous.ownerAction === lastOwnerAction(workstream) &&
-            previous.grantRevision === grant.revision
-          ) {
-            const saved = verificationCandidate.safeParse(previous.verificationCandidate)
-            if (saved.success) {
-              const candidate = saved.data
-              const result = await checks.verify(candidate.draft, candidate.todos, candidate.summary)
-              if (result.outcome === 'accepted') generate = async () => ({ ...candidate, question: '' })
-              else await terminal?.remember(candidate.draft, result.reasons.join(' '))
+        }
+        if (incident) {
+          if (!status || !terminal || !draft)
+            throw new WorkstreamError('A repair requires a managed VM and an active assignment grant.')
+          const outcome = await repairOperation(status, terminal, signal, draft.notes, baseline)
+          if (!('report' in outcome)) {
+            run = {
+              ...run,
+              status: 'completed',
+              ...('wait' in outcome
+                ? { phase: 'awaiting_recovery', repairAttempts: outcome.wait }
+                : { phase: 'checking_repair' }),
+              summary: outcome.summary,
+              finished: now,
             }
+            await store.putRun(run)
+            return run
           }
-          if (incident) {
-            if (!status || !terminal || !draft)
-              throw new WorkstreamError('A repair requires a managed VM and an active project grant.')
-            const outcome = await repairOperation(status, terminal, signal, draft.notes, baseline)
-            if (!('report' in outcome)) {
+          // The terminal journal and service observation supply the report. Never give a drafting
+          // model an additional opportunity to change the VM or to assert that the retry worked.
+          generate = async () => outcome.report
+        }
+        const lessons = await assignmentLessons(store)
+        const assignment = await assignmentReview(
+          workstream,
+          previousArtifacts[0],
+          generate,
+          signal,
+          sharedDocuments,
+          guest ? checks : undefined,
+          lessons,
+          pendingFeedback(workstream, runs),
+        )
+        const next = structuredClone(workstream)
+        next.understanding = assignment.summary || next.understanding
+        next.unknowns = assignment.unknowns
+        if (next.assignment) {
+          next.assignment.requestCategory = assignment.category
+          if (assignment.view) next.assignment.view = assignment.view
+          else if (!assignment.progress) delete next.assignment.view
+          next.assignment.observedSources = sharedVersions
+          const previousWait = workstream.assignment?.resourceWait
+          if (!assignment.resource) delete next.assignment.resourceWait
+          else if (previousWait?.kind !== assignment.resource)
+            next.assignment.resourceWait = { kind: assignment.resource }
+          if (assignment.todos) updateProjectTodos(next, assignment.todos)
+          if (assignment.progress) {
+            continuing = true
+            if (assignment.preview)
               run = {
                 ...run,
-                status: 'completed',
-                ...('wait' in outcome
-                  ? { phase: 'awaiting_recovery', repairAttempts: outcome.wait }
-                  : { phase: 'checking_repair' }),
-                summary: outcome.summary,
-                finished: now,
+                preview: assignment.preview,
+                samples: [...(run.samples ?? []), snapshotPreview(assignment.preview)],
               }
-              await store.putRun(run)
-              return run
-            }
-            // The terminal journal and service observation supply the report. Never give a drafting
-            // model an additional opportunity to change the VM or to assert that the retry worked.
-            generate = async () => outcome.report
-          }
-          const lessons = assigned ? await assignmentLessons(store) : ''
-          const assignment = assigned
-            ? await assignmentReview(
-                workstream,
-                previousArtifacts[0],
-                generate,
-                signal,
-                sharedDocuments,
-                guest ? checks : undefined,
-                lessons,
-                pendingFeedback(workstream, runs),
-              )
-            : undefined
-          const proposal = WorkstreamReviewSchema.parse(
-            assignment ??
-              (await propose(
-                {
-                  now,
-                  request: request ?? '',
-                  workstream,
-                  sources: sources.map((source) => reportingSource(source, workstream)),
-                  pinnedProjectDocuments: pinned,
-                  previousArtifacts,
-                  communications,
-                  omittedSources: Math.max(0, workstream.sources.length - sources.length),
-                  authority: { ...grant, mode: grant.mode === 'off' ? 'assist' : grant.mode },
-                  eligibleActivityIds,
-                  communicationPreparation: Boolean(prepareCommunication),
-                  relatedWork: relatedContext(workstream, records),
-                  existingWorkstreams: records
-                    .filter((record) => record.id !== id)
-                    .slice(0, 100)
-                    .map((record) => ({
-                      id: record.id,
-                      title: record.title,
-                      outcome: record.outcome,
-                      parentId: record.parentId,
-                      state: record.state,
-                      relations: record.relations,
-                      activities: record.activities.slice(0, 12).map(({ id, title, outcome, state, result }) => ({
-                        id,
-                        title,
-                        outcome,
-                        state,
-                        result,
-                      })),
-                      omittedActivities: Math.max(0, record.activities.length - 12),
-                    })),
-                  previousRun: latest ?? null,
-                },
-                signal,
-              )),
-          )
-          next = applyReview(workstream, proposal, grant.mode === 'off' ? 'assist' : grant.mode)
-          if (assignment && next.assignment) {
-            next.assignment.requestCategory = assignment.category
-            if (assignment.view) next.assignment.view = assignment.view
-            else if (!assignment.progress) delete next.assignment.view
-            next.assignment.observedSources = sharedVersions
-            const previousWait = workstream.assignment?.resourceWait
-            if (!assignment.resource) delete next.assignment.resourceWait
-            else if (previousWait?.kind !== assignment.resource)
-              next.assignment.resourceWait = { kind: assignment.resource }
-            if (assignment.todos) updateProjectTodos(next, assignment.todos)
-            if (assignment.progress) {
-              continuing = true
-              if (assignment.preview)
-                run = {
-                  ...run,
-                  preview: assignment.preview,
-                  samples: [...(run.samples ?? []), snapshotPreview(assignment.preview)],
-                }
-              const activity = next.activities.find((a) => a.id === draftActivity)!
-              activity.state = 'ready'
-              activity.waitingFor = ''
-              delete activity.actionVerification
-              next.assignment.progress = {
-                summary: assignment.summary,
-                notes: assignment.progress.notes,
-                ...(assignment.progress.waitForAction &&
-                  actions?.pending(assignment.progress.waitForAction) && {
-                    waitForAction: assignment.progress.waitForAction,
-                  }),
-                resumeAt: later(now, assignment.progress.resumeInMinutes ?? 0),
-              }
-              // A later alarm by itself is not evidence of progress.
-              if (!next.assignment.progress.waitForAction)
-                run.progressDigest = hash(
-                  JSON.stringify([
-                    assignment.summary,
-                    assignment.progress.notes,
-                    projectTodos(next).map((todo) => [todo.title, todo.state, todo.assignmentWait]),
-                    run.samples,
-                    sharedVersions,
-                  ]),
-                )
-            } else if (!assignment.waitingFor) delete next.assignment.progress
-          }
-          summary =
-            !assigned && (proposal.decisionAssessments?.length || proposal.artifact || proposal.communication)
-              ? 'Reviewed the current work.'
-              : proposal.summary
-          for (const assessment of proposal.decisionAssessments ?? []) {
-            const activity = workstream.activities.find((candidate) => candidate.id === assessment.activityId)
-            if (!activity) throw new WorkstreamError('Sky assessed a decision that does not exist.')
-            const evaluation = evaluateDecision({
-              activity,
-              policy: grant.decisionPolicies[activity.id],
-              policyRevision: grant.revision,
-              assessment,
-              sources: sources.map((source) => reportingSource(source, workstream)),
-              stakeholders: workstream.stakeholders,
-              now,
-              runId: run.id,
-              prerequisitesSatisfied: activity.requires.every((requirement) => {
-                const required = records
-                  .find((record) => record.id === requirement.workstreamId)
-                  ?.activities.find((candidate) => candidate.id === requirement.activityId)
-                return required?.subworkstreamId
-                  ? records.some((record) => record.id === required.subworkstreamId && record.state === 'completed')
-                  : required?.state === 'done'
-              }),
-            })
-            next.activities = next.activities.map((candidate) =>
-              candidate.id === activity.id ? applyDecisionEvaluation(candidate, evaluation) : candidate,
-            )
-            if (evaluation.record) {
-              const decisionSummary =
-                evaluation.action === 'resolve'
-                  ? `Sky decided “${activity.title}”: ${evaluation.record.choiceLabel}.`
-                  : evaluation.action === 'escalate'
-                    ? `“${activity.title}” needs your judgment: ${evaluation.reasons.join(' ')}`
-                    : `Sky prepared a recommendation for “${activity.title}”.`
-              summary += `\n${decisionSummary}`
-              next.history.push({
-                id: randomUUID(),
-                at: now,
-                actor: 'sky',
-                kind: 'decision',
-                activityId: activity.id,
-                summary: decisionSummary,
-                operationId: run.id,
-              })
-            }
-          }
-          nextCheckMinutes = Math.min(grant.reviewEveryHours * 60, Math.max(15, proposal.nextCheckMinutes))
-          if (
-            grant.mode === 'drive' &&
-            next.activities.some(
-              (activity) =>
-                activity.executor === 'sky' &&
-                activity.state === 'ready' &&
-                !workstream.activities.some((prior) => prior.id === activity.id),
-            )
-          )
-            nextCheckMinutes = Math.min(nextCheckMinutes, 15)
-          if (proposal.waitingFor) next.sky.waitingFor = proposal.waitingFor
-          else delete next.sky.waitingFor
-          const validIds = new Set(records.map((record) => record.id))
-          if (
-            proposal.relationships.some(
-              (relation) => !validIds.has(relation.workstreamId) || relation.workstreamId === id,
-            )
-          )
-            throw new WorkstreamError('Sky proposed a relationship to an unavailable project.')
-          if (proposal.artifact && proposal.communication)
-            throw new WorkstreamError('Sky may prepare one artifact or one communication per review.')
-          if (proposal.communication) {
-            if (!prepareCommunication) throw new WorkstreamError('Outbox preparation is not available for this run.')
-            if (!eligibleActivityIds.includes(proposal.communication.activityId))
-              throw new WorkstreamError('The communication activity is not ready or assigned to Sky.')
-            if (
-              proposal.communication.sourceRef &&
-              !sources.some((source) => source.path === proposal.communication?.sourceRef)
-            )
-              throw new WorkstreamError('The communication source must be explicitly linked to this project.')
-            communication = proposal.communication
-            next.activities = next.activities.map((activity) =>
-              activity.id === communication?.activityId
-                ? { ...activity, state: 'waiting', waitingFor: 'Owner review in Outbox.' }
-                : activity,
-            )
-          }
-          if (proposal.artifact) {
-            if (proposal.artifact.activityId && !eligibleActivityIds.includes(proposal.artifact.activityId))
-              throw new WorkstreamError('Sky selected an activity it is not authorized or ready to prepare.')
-            const output = proposal.artifact
-            const prior = previousArtifacts.find(
-              (existing) =>
-                !existing.truncated &&
-                normalize(existing.title) === normalize(output.title) &&
-                existing.content.trim() === output.body.trim(),
-            )
-            // Newly supplied evidence can substantiate the existing wording without a second copy.
-            checkingPartial = Boolean(
-              recheckDraft && prior && prior.id === draft?.artifactIds.at(-1) && !proposal.waitingFor,
-            )
-            if (prior)
-              summary = `Reviewed the project. The existing draft “${prior.title}” already contains this preparation.`
-            else
-              artifact = {
-                id: run.id,
-                title: proposal.artifact.title,
-                path: path.join(path.dirname(workstream.path), 'artifacts', `${run.id}.md`),
-                created: now,
-                activityId: proposal.artifact.activityId || undefined,
-                kind: 'draft',
-              }
-            content = proposal.artifact.body
-            const activity = workstream.activities.find((candidate) => candidate.id === output.activityId)
-            const policy = activity ? grant.actionPolicies[activity.id] : undefined
-            if (artifact && !policy) summary += `\nPrepared “${artifact.title}” for your review.`
-            if ((artifact || checkingPartial) && activity && policy && !(assigned && proposal.waitingFor)) {
-              if (assigned) {
-                if (!checks) throw new WorkstreamError('The assignment has no active review policy.')
-                actionVerification = await checks.verify(content, assignment?.todos, assignment?.summary)
-                finishVerified =
-                  grant.mode === 'drive' &&
-                  (canCommissionMission(workstream) || !!incident) &&
-                  preferences?.autoComplete === true &&
-                  workPolicy(store.agentConfigFile).autoComplete &&
-                  !workstream.assignment?.awaitingGoAhead &&
-                  actionVerification.outcome === 'accepted' &&
-                  actionVerification.requiresOwnerReview === false
-              } else {
-                const evidence = sources.map((source) => reportingSource(source, workstream))
-                let assessment: ActionAssessment
-                try {
-                  assessment = await verifyAction(
-                    {
-                      now,
-                      activity: { title: activity.title, outcome: activity.outcome, notes: activity.notes },
-                      successCriteria: policy.successCriteria,
-                      requiredSourceIds: policy.requiredSourceIds,
-                      artifact: { title: output.title, content },
-                      sources: evidence,
-                    },
-                    signal,
-                  )
-                } catch (error) {
-                  signal.throwIfAborted()
-                  assessment = {
-                    satisfied: false,
-                    rationale: 'The independent check could not finish.',
-                    artifactEvidence: [],
-                    sourceEvidence: [],
-                    requiresExternalResult: false,
-                    missingInputs: [error instanceof Error ? error.message : 'The independent check is unavailable.'],
-                  }
-                }
-                actionVerification = verifyActionArtifact({
-                  activity,
-                  policy,
-                  assessment,
-                  content,
-                  sources: evidence,
-                  runId: run.id,
-                  now,
-                  policyRevision: grant.revision,
-                })
-              }
-              actionNeedsRevision =
-                !incident &&
-                !selection?.revise &&
-                actionVerification.outcome === 'needs_review' &&
-                !actionVerification.satisfied &&
-                !actionVerification.requiresExternalResult &&
-                actionVerification.missingInputs.length === 0 &&
-                actionVerification.reasons.length === 1 &&
-                actionVerification.reasons[0] ===
-                  'The prepared deliverable does not yet meet the agreed success criteria.'
-              summary +=
-                actionVerification.outcome === 'accepted'
-                  ? finishVerified
-                    ? '\nCompleted and independently verified.'
-                    : assigned
-                      ? incident
-                        ? '\nRecovery verified. The private repair report is ready.'
-                        : '\nDraft checked and ready for owner review.'
-                      : `\nCompleted the agreed deliverable: ${activity.title}.`
-                  : actionNeedsRevision
-                    ? `\nSky will revise the deliverable against the agreed success criteria: ${activity.title}.`
-                    : `\nThe deliverable needs review: ${actionVerification.reasons.join(' ')}`
-            }
-          }
-          if (assigned && !continuing && ((!artifact && !checkingPartial) || proposal.waitingFor)) {
             const activity = next.activities.find((a) => a.id === draftActivity)!
-            activity.state = 'waiting'
-            activity.waitingFor =
-              proposal.waitingFor || 'The proposed text matches a previous draft. Please clarify what should change.'
+            activity.state = 'ready'
+            activity.waitingFor = ''
             delete activity.actionVerification
+            next.assignment.progress = {
+              summary: assignment.summary,
+              notes: assignment.progress.notes,
+              ...(assignment.progress.waitForAction &&
+                actions?.pending(assignment.progress.waitForAction) && {
+                  waitForAction: assignment.progress.waitForAction,
+                }),
+              resumeAt: later(now, assignment.progress.resumeInMinutes ?? 0),
+            }
+            // A later alarm by itself is not evidence of progress.
+            if (!next.assignment.progress.waitForAction)
+              run.progressDigest = hash(
+                JSON.stringify([
+                  assignment.summary,
+                  assignment.progress.notes,
+                  projectTodos(next).map((todo) => [todo.title, todo.state, todo.assignmentWait]),
+                  run.samples,
+                  sharedVersions,
+                ]),
+              )
+          } else if (!assignment.waitingFor) delete next.assignment.progress
+        }
+        summary = assignment.summary
+        if (assignment.waitingFor) next.sky.waitingFor = assignment.waitingFor
+        else delete next.sky.waitingFor
+        if (assignment.artifact) {
+          if (assignment.artifact.activityId && !eligibleActivityIds.includes(assignment.artifact.activityId))
+            throw new WorkstreamError('Sky selected an activity it is not authorized or ready to prepare.')
+          const output = assignment.artifact
+          const prior = previousArtifacts.find(
+            (existing) =>
+              !existing.truncated &&
+              normalize(existing.title) === normalize(output.title) &&
+              existing.content.trim() === output.body.trim(),
+          )
+          // Newly supplied evidence can substantiate the existing wording without a second copy.
+          checkingPartial = Boolean(
+            recheckDraft && prior && prior.id === draft?.artifactIds.at(-1) && !assignment.waitingFor,
+          )
+          if (prior)
+            summary = `Reviewed the assignment. The existing draft “${prior.title}” already contains this preparation.`
+          else
+            artifact = {
+              id: run.id,
+              title: assignment.artifact.title,
+              path: path.join(path.dirname(workstream.path), 'artifacts', `${run.id}.md`),
+              created: now,
+              activityId: assignment.artifact.activityId || undefined,
+              kind: 'draft',
+            }
+          content = assignment.artifact.body
+          const activity = workstream.activities.find((candidate) => candidate.id === output.activityId)
+          const policy = activity ? grant.actionPolicies[activity.id] : undefined
+          if (artifact && !policy) summary += `\nPrepared “${artifact.title}” for your review.`
+          if ((artifact || checkingPartial) && activity && policy && !assignment.waitingFor) {
+            if (!checks) throw new WorkstreamError('The assignment has no active review policy.')
+            actionVerification = await checks.verify(content, assignment?.todos, assignment?.summary)
+            finishVerified =
+              grant.mode === 'drive' &&
+              (canCommissionMission(workstream) || !!incident) &&
+              preferences?.autoComplete === true &&
+              workPolicy(store.agentConfigFile).autoComplete &&
+              !workstream.assignment?.awaitingGoAhead &&
+              actionVerification.outcome === 'accepted' &&
+              actionVerification.requiresOwnerReview === false
+            actionNeedsRevision =
+              !incident &&
+              !selection?.revise &&
+              actionVerification.outcome === 'needs_review' &&
+              !actionVerification.satisfied &&
+              !actionVerification.requiresExternalResult &&
+              actionVerification.missingInputs.length === 0 &&
+              actionVerification.reasons.length === 1 &&
+              actionVerification.reasons[0] ===
+                'The prepared deliverable does not yet meet the agreed success criteria.'
+            summary +=
+              actionVerification.outcome === 'accepted'
+                ? finishVerified
+                  ? '\nCompleted and independently verified.'
+                  : incident
+                    ? '\nRecovery verified. The private repair report is ready.'
+                    : '\nDraft checked and ready for owner review.'
+                : actionNeedsRevision
+                  ? `\nSky will revise the deliverable against the agreed success criteria: ${activity.title}.`
+                  : `\nThe deliverable needs review: ${actionVerification.reasons.join(' ')}`
           }
+        }
+        if (!continuing && ((!artifact && !checkingPartial) || assignment.waitingFor)) {
+          const activity = next.activities.find((a) => a.id === draftActivity)!
+          activity.state = 'waiting'
+          activity.waitingFor =
+            assignment.waitingFor || 'The proposed text matches a previous draft. Please clarify what should change.'
+          delete activity.actionVerification
         }
         signal.throwIfAborted()
         const fresh = await store.get(id)
@@ -1373,12 +813,9 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           !fresh ||
           fresh.revision !== workstream.revision ||
           freshGrant.revision !== grant.revision ||
-          !['active', 'proposed'].includes(fresh.state)
+          fresh.state !== 'active'
         )
-          throw new WorkstreamError(
-            'Work or Sky responsibility changed while preparing this result. The obsolete proposal was not applied.',
-            409,
-          )
+          throw new WorkstreamError('The assignment or its permissions changed. The earlier result was discarded.', 409)
         if (
           draft &&
           JSON.stringify((await assignmentEvidence(store, workstream, draft)).documents) !==
@@ -1391,40 +828,11 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
             'The operation could no longer be verified. Review the repair and latest guest health before retrying.',
           )
         const freshSources = await sourcesFor(store, fresh)
-        if (reporting && reportObservedSources) {
-          const refreshed = (
-            await sourcesFor(store, {
-              ...fresh,
-              sources: fresh.sources.filter(
-                (source) =>
-                  reporting.permittedSourceIds.includes(source.id) && (!source.sensitive || reporting.allowSensitive),
-              ),
-            })
-          ).map((source) => reportingSource(source, fresh))
-          const versions = (values: SourceSnapshot[]) =>
-            JSON.stringify(values.map(({ id, version }) => ({ id, version })))
-          if (versions(refreshed) !== versions(reportObservedSources))
-            throw new WorkstreamError(
-              'The audience context changed while Sky prepared this report. The obsolete report was not applied.',
-              409,
-            )
-        }
-        const freshPinned = await readPinned()
         const freshRecords = await store.list()
         const freshArtifacts = await artifactsFor(store, fresh)
-        const freshCommunications = readCommunications ? await readCommunications(id) : []
         if (
-          fingerprint(
-            fresh,
-            freshSources,
-            freshGrant,
-            freshRecords,
-            now,
-            freshArtifacts,
-            freshCommunications,
-            sharedVersions,
-            freshPinned && hash(JSON.stringify(freshPinned)),
-          ) !== inputFingerprint
+          fingerprint(fresh, freshSources, freshGrant, freshRecords, now, freshArtifacts, sharedVersions) !==
+          inputFingerprint
         )
           throw new WorkstreamError(
             'Selected context or related work changed while Sky was working. The obsolete proposal was not applied.',
@@ -1445,15 +853,14 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           // A failed quality check can be revised with the same inputs. Evidence failures need new context.
           const reviseNow = actionNeedsRevision
           const completion =
-            (!assigned || finishVerified) && actionVerification?.outcome === 'accepted' ? actionVerification : undefined
+            finishVerified && actionVerification?.outcome === 'accepted' ? actionVerification : undefined
           if (finishVerified && next.assignment && content !== undefined) {
             next.assignment.completedDigest = hash(content)
             next.state = 'completed'
           }
-          const waitingFor =
-            assigned && next.sky.waitingFor
-              ? String(next.sky.waitingFor)
-              : actionVerification?.reasons.join(' ') || 'Owner review of the prepared draft.'
+          const waitingFor = next.sky.waitingFor
+            ? String(next.sky.waitingFor)
+            : actionVerification?.reasons.join(' ') || 'Owner review of the prepared draft.'
           next.activities = next.activities.map((activity) =>
             activity.id === prepared.activityId
               ? {
@@ -1471,15 +878,6 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               : activity,
           )
         }
-        if (
-          eligible(
-            next as WorkstreamRecord,
-            records.map((record) =>
-              record.id === next.id ? { ...next, path: record.path, revision: record.revision } : record,
-            ),
-          ).length
-        )
-          nextCheckMinutes = Math.min(nextCheckMinutes, 15)
         if (selection && next.sky.waitingFor && !summary.includes(String(next.sky.waitingFor)))
           summary += '\nWaiting for input. ' + String(next.sky.waitingFor)
         next.sky = {
@@ -1509,7 +907,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           operationId: run.id,
         })
         // This short CAS is the commit boundary. Model work never holds the document's writer lock.
-        if (assigned && !incident) {
+        if (!incident) {
           // An assignment can save new prose without advancing. Only count completed work
           // in a successful run. To-dos with external effects require a broker receipt.
           const open = projectTodos(workstream).filter((todo) => todo.state === 'ready')
@@ -1524,84 +922,10 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         }
         run = {
           ...run,
-          phase: communication ? 'awaiting_outbox' : reportGrant ? 'awaiting_report' : 'committing',
-          communicationActivityId: communication?.activityId,
-          ...(reportGrant && artifact && reporting
-            ? {
-                reportArtifactId: artifact.id,
-                reportingId: reporting.id,
-                reportSourceVersions,
-                reportGrantRevision: reportGrant.revision,
-                reportMissingInputs,
-                reportAttachments: reporting.attachments ?? [],
-              }
-            : {}),
+          phase: 'committing',
         }
         await store.putRun(run)
-        let committed = await store.commitRunEffect(
-          next,
-          workstream.revision,
-          grant.revision,
-          artifact,
-          content,
-          trigger === 'manual',
-        )
-        if (communication && prepareCommunication) {
-          signal.throwIfAborted()
-          const prepared = await prepareCommunication({
-            workstreamId: id,
-            activityId: communication.activityId,
-            revision: committed.revision,
-            expectedGrantRevision: grant.revision,
-            allowManual: trigger === 'manual',
-            actor: 'sky',
-            intentId: `activity-${communication.activityId}`,
-            sourceIds: sources.filter((source) => source.version !== 'workstream-context').map((source) => source.id),
-            expectedSourceVersions: Object.fromEntries(
-              sources
-                .filter((source) => source.version !== 'workstream-context')
-                .map((source) => [source.id, source.version]),
-            ),
-            sourceRef: communication.sourceRef || undefined,
-            title: communication.title,
-            draft: communication.draft,
-            medium: communication.medium,
-            destination: communication.destination || undefined,
-          })
-          committed = prepared.workstream
-          summary = `${summary}\nPrepared a communication in Outbox for review. It has not been sent.`
-          run.outboxId = prepared.item.id
-        }
-        if (reporting && artifact && reportDelivery && reportGrant) {
-          const delivery = await reportDelivery.dispatch({
-            workstreamId: id,
-            reportingId: reporting.id,
-            artifactId: artifact.id,
-            revision: committed.revision,
-            expectedGrantRevision: reportGrant.revision,
-            expectedSourceVersions: reportSourceVersions,
-            attachments: reporting.attachments,
-            missingInputs: reportMissingInputs,
-          })
-          committed = (await store.get(id))!
-          summary =
-            delivery.status === 'sent'
-              ? `Delivered the update for ${reporting.audience}. ${delivery.receipt?.url ?? ''}`
-              : delivery.status === 'unknown' || delivery.status === 'sending'
-                ? `The update for ${reporting.audience} has an unconfirmed delivery. Sky will reconcile the provider receipt before another attempt.`
-                : `Prepared the update for ${reporting.audience}. ${delivery.error ?? (delivery.blockers.join(' ') || 'It is ready for delivery review.')}`
-          run.deliveryId = delivery.id
-          run.outboxId = delivery.outboxId
-          const updated = {
-            ...committed,
-            sky: {
-              ...committed.sky,
-              lastSummary: summary,
-              ...(['failed', 'unknown'].includes(delivery.status) ? { error: summary } : {}),
-            },
-          }
-          committed = await store.put(updated, committed.revision)
-        }
+        const committed = await store.commitRunEffect(next, workstream.revision, grant.revision, artifact, content)
         run = { ...run, status: 'completed', finished: now, summary, artifactIds: artifact ? [artifact.id] : [] }
         await store.putRun(run)
         const savedArtifact = artifact ? await store.readArtifact(id, artifact.id) : null
@@ -1617,11 +941,6 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               ...freshArtifacts,
             ].slice(0, 6)
           : freshArtifacts
-        const committedCommunications = [...freshCommunications]
-        if (communication && readCommunications && !committedCommunications.some((item) => item.id === run.outboxId)) {
-          const prepared = (await readCommunications(id)).find((item) => item.id === run.outboxId)
-          if (prepared) committedCommunications.push(prepared)
-        }
         await atomicWrite(
           stateFile,
           JSON.stringify({
@@ -1632,7 +951,6 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               freshRecords,
               now,
               committedArtifacts,
-              committedCommunications,
               sharedVersions,
             ),
             checkedAt: now,
@@ -1642,18 +960,14 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         )
         return run
       } catch (error) {
-        const refusal = assigned && !signal.aborted ? rejectionFrom(error) : undefined
+        const refusal = !signal.aborted ? rejectionFrom(error) : undefined
         const message = refusal ? describeFailure(refusal) : error instanceof Error ? error.message : String(error)
         const current = await store.get(id)
-        const applied =
-          current?.history.some((entry) => entry.operationId === run.id) &&
-          (run.phase !== 'awaiting_outbox' ||
-            current.activities.some((activity) => activity.id === run.communicationActivityId && activity.outboxId))
+        const applied = current?.history.some((entry) => entry.operationId === run.id)
         // Owner guidance supersedes the old attempt. Keep its last committed progress and terminal
         // journal. The workload re-reads the updated inputs before the next step, including after restart.
         const owner = current?.history.findLast((entry) => entry.actor === 'human')
         if (
-          assigned &&
           !applied &&
           current?.state === 'active' &&
           owner &&
@@ -1681,20 +995,19 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           workstream.history.some((entry) => entry.actor === 'sky' && entry.retryOf === previous.id)
             ? prior
             : previous
-        const missedRelay = assigned && !applied && !refusal && lostSharedConnection(sharedCheckpoint, message)
+        const missedRelay = !applied && !refusal && lostSharedConnection(sharedCheckpoint, message)
         const modelAway =
-          assigned &&
           !applied &&
           !signal.aborted &&
           (refusal
             ? refusal.retryable
             : missedRelay || temporary(error) || (run.sharedModels === true && !(await modelsConnected())))
-        const stale = assigned && !applied && error instanceof WorkstreamError && error.status === 409
+        const stale = !applied && error instanceof WorkstreamError && error.status === 409
         const cut = modelAway
           ? 'The model was temporarily unavailable during this attempt.'
           : stale
             ? 'Context changed during this attempt. Continuing with the latest evidence.'
-            : assigned && !applied && signal.aborted
+            : !applied && signal.aborted
               ? 'Time ran out before this attempt finished.'
               : undefined
         run = {
@@ -1710,7 +1023,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               : 'failed',
           finished: now,
           summary: applied
-            ? 'The project result was recorded; later bookkeeping needs reconciliation.'
+            ? 'The assignment result was recorded. Its history still needs reconciliation.'
             : refusal
               ? message
               : (cut ?? 'Sky could not complete this attempt.'),
@@ -1718,34 +1031,6 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         }
         await store.putRun(run)
         // A failure backs off; an owner/source edit still wakes the next pass immediately.
-        if (run.status === 'interrupted' && run.phase === 'awaiting_outbox' && current) {
-          const activity = current.activities.find((candidate) => candidate.id === run.communicationActivityId)
-          if (
-            activity &&
-            !activity.outboxId &&
-            activity.state === 'waiting' &&
-            activity.waitingFor === 'Owner review in Outbox.'
-          ) {
-            await store
-              .put(
-                {
-                  ...current,
-                  activities: current.activities.map((candidate) =>
-                    candidate.id === activity.id
-                      ? {
-                          ...candidate,
-                          state: 'ready',
-                          waitingFor:
-                            'Review the interrupted attempt before retrying this same local communication intent.',
-                        }
-                      : candidate,
-                  ),
-                },
-                current.revision,
-              )
-              .catch(() => {})
-          }
-        }
         if (!cut && (run.status === 'failed' || run.status === 'interrupted'))
           await attention(store, id, now, refusal ? message : `${run.summary} ${message}`)
         await atomicWrite(
@@ -1763,79 +1048,13 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
     false,
   ).catch(async (error: unknown) => {
     if ((error as { status?: number }).status === 409 && !(error instanceof WorkstreamError))
-      return nothing(id, now, trigger, 'Sky is already working on this project.')
+      return nothing(id, now, trigger, 'Sky is already working on this assignment.')
     await attention(
       store,
       id,
       now,
-      `Sky could not check this project. ${error instanceof Error ? error.message : String(error)}`,
+      `Sky could not check this assignment. ${error instanceof Error ? error.message : String(error)}`,
     )
     throw error
   })
-}
-
-export async function scanWorkstreams(
-  options: Omit<RunWorkstreamOptions, 'id' | 'trigger' | 'request' | 'selection'> & {
-    limit?: number
-    maxDurationMs?: number
-    clock?: () => number
-    agentWorkload?: () => AgentWorkload | undefined
-    assignmentsOnly?: boolean
-  },
-): Promise<WorkstreamScanReport> {
-  const result: WorkstreamScanReport = {
-    outcome: 'nothing',
-    considered: 0,
-    reviewed: 0,
-    failed: 0,
-    skipped: 0,
-    errors: [],
-  }
-  const agent = options.agentWorkload?.()
-  if (agent) {
-    await runAgentWorkload({
-      agent,
-      current: options.agentWorkload!,
-      store: options.store,
-      now: stamp(options.now),
-      limit: options.limit,
-      maxDurationMs: options.maxDurationMs,
-      clock: options.clock,
-      result,
-      run: (id, selection) =>
-        runWorkstream({ ...options, id, selection, trigger: options.assignmentsOnly ? 'context' : 'scheduled' }),
-      attention: (id, reason) => attention(options.store, id, stamp(options.now), reason),
-    })
-  }
-  if (options.assignmentsOnly) {
-    result.outcome = result.failed ? 'failed' : result.reviewed ? 'acted' : 'nothing'
-    return result
-  }
-  const inventory = await options.store.report()
-  for (const error of inventory.errors) result.errors.push({ id: error.path, message: error.message })
-  result.failed += inventory.errors.length
-  let attempted = 0
-  for (const workstream of inventory.items) {
-    if (agent && isAssignment(workstream)) continue
-    if (attempted >= (options.limit ?? 3)) break
-    result.considered++
-    try {
-      const run = await runWorkstream({ ...options, id: workstream.id, trigger: 'scheduled' })
-      if (run.status === 'completed') {
-        result.reviewed++
-        attempted++
-      } else if (run.status === 'nothing') result.skipped++
-      else {
-        result.failed++
-        attempted++
-        result.errors.push({ id: workstream.id, message: run.error ?? run.summary })
-      }
-    } catch (error) {
-      result.failed++
-      attempted++
-      result.errors.push({ id: workstream.id, message: error instanceof Error ? error.message : String(error) })
-    }
-  }
-  result.outcome = result.failed ? 'failed' : result.reviewed ? 'acted' : 'nothing'
-  return result
 }

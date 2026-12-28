@@ -1,14 +1,12 @@
 import { ActionIcon, Button, Modal, Tabs, Textarea } from '@mantine/core'
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
-import type { Activity, Artifact, Workstream, WorkstreamRecord, WorkstreamRun } from '#lib/workstreams/types.ts'
+import type { Activity, Artifact, Workstream, WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { chatHref } from '../chat/routes.ts'
 import { ProjectCollections } from '../collections/ProjectCollections.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
-import { ActionCompletionEditor } from './ActionCompletionEditor.tsx'
 import { ActivityEditor } from './ActivityEditor.tsx'
 import { BriefTab } from './BriefTab.tsx'
 import { CommunicationEditor } from './CommunicationEditor.tsx'
-import { DecisionAuthorityEditor } from './DecisionAuthorityEditor.tsx'
 import { DecisionSources } from './DecisionSources.tsx'
 import { DecisionsTab } from './DecisionsTab.tsx'
 import { DetailsEditor } from './DetailsEditor.tsx'
@@ -19,7 +17,6 @@ import { ProjectOutcome } from './ProjectOutcome.tsx'
 import { statusGroup } from './projectStatus.ts'
 import { Prose } from './Prose.tsx'
 import { workstreamRequest } from './request.ts'
-import { SkyEditor } from './SkyEditor.tsx'
 import { TeamTab } from './TeamTab.tsx'
 import './WorkstreamDetail.css'
 import {
@@ -38,7 +35,6 @@ export type { WorkstreamCommunication } from './WorkstreamDetailContext.ts'
 type Props = {
   item: WorkstreamRecord
   all: WorkstreamRecord[]
-  runs: WorkstreamRun[]
   communications: WorkstreamCommunication[]
   busy: boolean
   act: (action: () => Promise<void>) => Promise<void>
@@ -59,12 +55,11 @@ type Props = {
   /** The page's notices. The dialog covers the page, so they are shown inside it. */
   banner?: ReactNode
 }
-type Editor = 'overview' | 'details' | 'sky' | null
+type Editor = 'overview' | 'details' | null
 
 export function WorkstreamDetail({
   item,
   all,
-  runs,
   communications,
   busy,
   act,
@@ -90,19 +85,16 @@ export function WorkstreamDetail({
   const [activityEdit, setActivityEdit] = useState<Activity | null>(null)
   const [resolution, setResolution] = useState<Activity | null>(null)
   const [communication, setCommunication] = useState<Activity | null>(null)
-  const [decisionAuthority, setDecisionAuthority] = useState<Activity | null>(null)
-  const [actionCompletion, setActionCompletion] = useState<Activity | null>(null)
   const [basis, setBasis] = useState<NonNullable<Activity['decisionBasis']>>({ rationale: '', citations: [] })
   const [result, setResult] = useState('')
   const [request, setRequest] = useState('')
-  const [savedRequest, setSavedRequest] = useState('')
   const contextOperation = useRef<{ text: string; id: string } | null>(null)
   const [view, setView] = useState('brief')
   const surface = useRef<HTMLDivElement>(null)
-  const ask = () => {
+  const focusNote = () => {
     setView('brief')
     requestAnimationFrame(() => {
-      const input = surface.current?.querySelector<HTMLTextAreaElement>('.sky-workstream-brief-sky textarea')
+      const input = surface.current?.querySelector<HTMLTextAreaElement>('.sky-workstream-brief-notes textarea')
       input?.focus({ preventScroll: true })
       input?.scrollIntoView({ block: 'center' })
     })
@@ -145,14 +137,9 @@ export function WorkstreamDetail({
     setBasis(activity.decisionBasis ?? { rationale: '', citations: [] })
     setResolution(activity)
   }
-  const openDecisions = item.activities.filter(
+  const decisions = item.activities.filter(
     (activity) => activity.kind === 'decision' && !complete(activity) && !activity.subworkstreamId,
   )
-  const delegatedDecisions = openDecisions.filter(
-    (activity) =>
-      item.sky.decisionPolicies[activity.id]?.mode === 'delegate' && activity.decisionAnalysis?.outcome !== 'escalated',
-  )
-  const decisions = openDecisions.filter((activity) => !delegatedDecisions.includes(activity))
   const saveActivity = (value: Activity) =>
     void act(async () => {
       await patch(editBase, {
@@ -166,41 +153,19 @@ export function WorkstreamDetail({
     if (contextOperation.current?.text !== text.trim()) contextOperation.current = null
     setRequest(text)
   }
-  const review = (noteOnly = false) =>
+  const saveNote = () =>
     void act(async () => {
       const text = request.trim()
-      if (text && text !== savedRequest) {
-        if (contextOperation.current?.text !== text) contextOperation.current = { text, id: crypto.randomUUID() }
-        await workstreamRequest(`/${item.id}/context`, 'POST', {
-          revision: item.revision,
-          text,
-          operationId: contextOperation.current.id,
-        })
-        // Keep a successful note write across a failed run so retrying cannot append it again.
-        setSavedRequest(text)
-      }
-      if (noteOnly) {
-        setRequest('')
-        setSavedRequest('')
-        contextOperation.current = null
-        notice('Note saved to this project.')
-        return
-      }
-      const run = await workstreamRequest<WorkstreamRun>(`/${item.id}/run`, 'POST', {
-        request: text || undefined,
+      if (!text) return
+      if (contextOperation.current?.text !== text) contextOperation.current = { text, id: crypto.randomUUID() }
+      await workstreamRequest(`/${item.id}/context`, 'POST', {
+        revision: item.revision,
+        text,
+        operationId: contextOperation.current.id,
       })
-      notice(
-        run.status === 'running'
-          ? 'Sky has started reviewing this project.'
-          : run.status === 'failed'
-            ? (run.error ?? 'Sky could not finish this review.')
-            : run.summary || 'Sky finished reviewing this project.',
-      )
-      if (run.status !== 'failed') {
-        setRequest('')
-        setSavedRequest('')
-        contextOperation.current = null
-      }
+      setRequest('')
+      contextOperation.current = null
+      notice('Note saved to this project.')
     })
   const today = (activity: Activity) =>
     void act(async () => {
@@ -216,13 +181,6 @@ export function WorkstreamDetail({
       )
       onSelect(value.child.id)
     })
-  const reviewActivity = (activity: Activity) =>
-    void act(async () => {
-      const run = await workstreamRequest<WorkstreamRun>(`/${item.id}/run`, 'POST', {
-        request: `Help move forward the activity “${activity.title}”, using its current context and authority.`,
-      })
-      notice(run.error || run.summary || 'Sky is reviewing this activity.')
-    })
   const acceptActivity = (activity: Activity) =>
     void act(async () => {
       await patch(item, {
@@ -236,17 +194,8 @@ export function WorkstreamDetail({
   const activityActions: ActivityActions = {
     accept: acceptActivity,
     reopen: acceptActivity,
-    advance: reviewActivity,
     planToday: today,
     edit: openActivity,
-    chooseDecider: (activity) => {
-      setEditBase(item)
-      setDecisionAuthority(activity)
-    },
-    defineDone: (activity) => {
-      setEditBase(item)
-      setActionCompletion(activity)
-    },
     prepareMessage: openCommunication,
     expand: promote,
     record: openResolution,
@@ -257,7 +206,6 @@ export function WorkstreamDetail({
       value={{
         item,
         all,
-        runs,
         communications,
         busy,
         act,
@@ -288,7 +236,7 @@ export function WorkstreamDetail({
         dialog={dialog}
         title={item.title}
         // Unsent words in the message box would be lost; only the close button dismisses then.
-        dismissable={!request.trim() || request.trim() === savedRequest}
+        dismissable={!request.trim()}
         surface={surface}
         onClose={onClose}
       >
@@ -302,7 +250,7 @@ export function WorkstreamDetail({
           item={item}
           parent={all.find((candidate) => candidate.id === item.parentId)}
           busy={busy}
-          onAsk={ask}
+          onAddNote={focusNote}
           onReopen={onReopen}
           onSelect={onSelect}
           onMenu={onMenu}
@@ -319,13 +267,13 @@ export function WorkstreamDetail({
           <Tabs.List aria-label="Project views" className="sky-workstream-brief-tab-list">
             <Tabs.Tab value="brief">Brief</Tabs.Tab>
             <Tabs.Tab value="work">
-              Work{' '}
+              Actions{' '}
               <span className="sky-workstream-tab-count">
                 {item.activities.filter((activity) => !complete(activity) && activity.kind !== 'decision').length || ''}
               </span>
             </Tabs.Tab>
             <Tabs.Tab value="decisions">
-              Decisions <span className="sky-workstream-tab-count">{openDecisions.length || ''}</span>
+              Decisions <span className="sky-workstream-tab-count">{decisions.length || ''}</span>
             </Tabs.Tab>
             <Tabs.Tab value="collections">Documents</Tabs.Tab>
             <Tabs.Tab value="team">Team</Tabs.Tab>
@@ -333,21 +281,10 @@ export function WorkstreamDetail({
           </Tabs.List>
           <div className="sky-workstream-detail-scroll">
             <Tabs.Panel value="brief">
-              <BriefTab
-                decisions={decisions}
-                request={request}
-                savedRequest={savedRequest}
-                onRequestChange={changeRequest}
-                onReview={review}
-              />
+              <BriefTab decisions={decisions} request={request} onRequestChange={changeRequest} onSaveNote={saveNote} />
             </Tabs.Panel>
             <Tabs.Panel value="work">
-              <WorkTab
-                decisions={decisions}
-                delegatedDecisions={delegatedDecisions}
-                showCompleted={showCompleted}
-                onShowCompletedChange={setShowCompleted}
-              />
+              <WorkTab decisions={decisions} showCompleted={showCompleted} onShowCompletedChange={setShowCompleted} />
             </Tabs.Panel>
             <Tabs.Panel value="decisions">
               <DecisionsTab />
@@ -400,19 +337,6 @@ export function WorkstreamDetail({
             }
           />
         )}
-        {editor === 'sky' && (
-          <SkyEditor
-            item={editBase}
-            busy={busy}
-            onClose={() => setEditor(null)}
-            onSave={(settings) =>
-              void act(async () => {
-                await workstreamRequest(`/${item.id}/sky`, 'POST', { revision: editBase.revision, settings })
-                setEditor(null)
-              })
-            }
-          />
-        )}
         {activityEdit && (
           <ActivityEditor
             activity={activityEdit}
@@ -420,60 +344,6 @@ export function WorkstreamDetail({
             busy={busy}
             onClose={() => setActivityEdit(null)}
             onSave={saveActivity}
-          />
-        )}
-        {decisionAuthority && (
-          <DecisionAuthorityEditor
-            item={editBase}
-            activity={decisionAuthority}
-            policy={editBase.sky.decisionPolicies[decisionAuthority.id]}
-            busy={busy}
-            onClose={() => setDecisionAuthority(null)}
-            onSave={(policy, assumptions) =>
-              void act(async () => {
-                await workstreamRequest(`/${item.id}/activities/${decisionAuthority.id}/decision-policy`, 'POST', {
-                  revision: editBase.revision,
-                  policy,
-                  assumptions,
-                })
-                setDecisionAuthority(null)
-                notice(
-                  policy.mode === 'delegate'
-                    ? 'Decision delegated within the boundaries you set.'
-                    : 'Decision responsibility updated.',
-                )
-                if (item.sky.mode !== 'off')
-                  await workstreamRequest(`/${item.id}/run`, 'POST', {
-                    request: `Review the decision “${decisionAuthority.title}” using its current responsibility and evidence requirements.`,
-                  })
-              })
-            }
-          />
-        )}
-        {actionCompletion && (
-          <ActionCompletionEditor
-            item={editBase}
-            activity={actionCompletion}
-            policy={editBase.sky.actionPolicies[actionCompletion.id]}
-            busy={busy}
-            onClose={() => setActionCompletion(null)}
-            onSave={(policy) =>
-              void act(async () => {
-                const actionPolicies = { ...editBase.sky.actionPolicies }
-                if (policy) actionPolicies[actionCompletion.id] = policy
-                else delete actionPolicies[actionCompletion.id]
-                await workstreamRequest(`/${item.id}/sky`, 'POST', {
-                  revision: editBase.revision,
-                  settings: { ...editBase.sky, actionPolicies },
-                })
-                setActionCompletion(null)
-                notice(
-                  policy
-                    ? 'Sky can verify completion against the agreed deliverable.'
-                    : 'Sky will bring this result to you for review.',
-                )
-              })
-            }
           />
         )}
         <ResolutionDialog
@@ -569,7 +439,7 @@ function DetailHeader({
   item,
   parent,
   busy,
-  onAsk,
+  onAddNote,
   onReopen,
   onSelect,
   onMenu,
@@ -578,7 +448,7 @@ function DetailHeader({
   item: WorkstreamRecord
   parent?: WorkstreamRecord
   busy: boolean
-  onAsk: () => void
+  onAddNote: () => void
   onReopen: () => void
   onSelect: (id: string) => void
   onMenu: (target: WorkstreamMenuTarget) => void
@@ -603,8 +473,8 @@ function DetailHeader({
       </div>
       <div className="sky-workstream-header-actions">
         {statusGroup(item.state) === 'active' ? (
-          <Button onClick={onAsk} size="sm">
-            Ask Sky
+          <Button onClick={onAddNote} size="sm">
+            Add note
           </Button>
         ) : (
           <Button onClick={onReopen} disabled={busy} size="sm">

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentDocument } from '#lib/agents/document.ts'
-import { assignmentLimits, workPolicy } from '#lib/agents/managedGuest.ts'
+import { workPolicy } from '#lib/agents/managedGuest.ts'
 import { migrateBuiltBrief } from '#lib/agents/policyMigration.ts'
 import { hash, readOptional } from '#lib/outbox/files.ts'
 import { assignmentPrefix, draftActivity, repairIncident } from './assignment.ts'
@@ -12,6 +12,7 @@ export const assignmentInstruction =
   'Pursue the outcome independently, verify results, and keep working on other items while a decision is pending.'
 export const assignmentCriteria =
   'Satisfy the entire brief and owner feedback. Support claims with evidence. Confirm external actions with broker receipts. Document local changes, checks and recovery. Honor all review requirements.'
+export const investigationCriteria = 'Diagnose and verify the reported issue within the investigation instructions.'
 export const assignmentOutcome = 'Accomplish the assignment, track progress as needed and provide the verified result.'
 
 export type AssignmentHost = {
@@ -19,7 +20,6 @@ export type AssignmentHost = {
   planDay: (id: string, activityId: string, day: string, revision: string) => Promise<WorkstreamRecord>
   now?: () => string
   identityTime?: () => string
-  setup?: () => Promise<unknown>
 }
 
 export async function agentProfile(store: WorkstreamStore) {
@@ -77,7 +77,6 @@ export async function acceptAssignment(
   const askFirst = existing
     ? !!existing.assignment?.awaitingGoAhead
     : initiative?.askFirst || workPolicy(store.agentConfigFile).checkFirst
-  await host.setup?.()
   const at = (host.now ?? workstreamNow)()
   const task = ActivitySchema.parse({
     id: draftActivity,
@@ -131,15 +130,12 @@ export async function acceptAssignment(
       // Only a monitor-created incident has a service receipt that can close its private report.
       mode:
         investigation && !(repairIncident(work) && workPolicy(store.agentConfigFile).autoComplete) ? 'assist' : 'drive',
-      ...(!investigation && { maxRunsPerDay: assignmentLimits(store.agentConfigFile).runsPerDay }),
       instruction: assignmentInstruction,
       reviewEveryHours: 1,
       actionPolicies: {
         [draftActivity]: {
           mode: 'deliverable',
-          successCriteria: investigation
-            ? 'Diagnose and verify the reported issue within the investigation instructions.'
-            : assignmentCriteria,
+          successCriteria: investigation ? investigationCriteria : assignmentCriteria,
         },
       },
     }),

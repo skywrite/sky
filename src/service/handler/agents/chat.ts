@@ -22,7 +22,7 @@ const Entry = z.strictObject({
   turn: AgentTurn,
   document: agentDocument.optional(),
   pending: ChatHandoff.optional(),
-  // An explicitly discussed project can stay on screen without logging a new handoff.
+  // An explicitly discussed assignment can stay on screen without logging a new handoff.
   discussed: Id.optional(),
   broker: z.literal(true).optional(),
   image: z
@@ -47,9 +47,9 @@ function page(turns: AgentTurn[], before?: string) {
 }
 
 /** One direct conversation in the guest. The guest owns both the session and its action receipts. */
-export function guestChat(projects: WorkstreamsRoutesOptions) {
-  const { store, now = workstreamNow } = projects
-  const work = guestAssignments(projects)
+export function guestChat(host: WorkstreamsRoutesOptions) {
+  const { store, now = workstreamNow } = host
+  const work = guestAssignments(host)
   const file = path.join(store.stateDir, 'agent-chat.json')
 
   async function load() {
@@ -79,7 +79,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
           : 'failed'
       }),
     )
-    // Removing an old project must not make the conversation inaccessible.
+    // Removing an old assignment must not make the conversation inaccessible.
     return {
       ...(await work.report(agent, latest, true)),
       ...current,
@@ -115,7 +115,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
     function steer(reply: string): Entry {
       if (!canSteer || !selected?.steeringRevision)
         throw new AgentError('The project is no longer in progress. Check the latest update in Work before replying.')
-      if (input.document) throw new AgentError('Send feedback as text. The attachment was not added to the project.')
+      if (input.document) throw new AgentError('Send feedback as text. The attachment was not added to the assignment.')
       if (text.length > 4000) throw new AgentError('Shorten your feedback to 4,000 characters and resend.')
       return {
         digest,
@@ -215,11 +215,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
         throw new AgentError('Give the agent a subject and visual direction for the image and try again.')
       if (result.intent === 'edit-image' && !reference)
         throw new AgentError('There is no finished image to edit. Wait for one to finish or request a new image.')
-      const id = await reserveImage(
-        store.contentRoot,
-        result.title,
-        projects.identityTime?.() ?? workstreamIdentityTime(),
-      )
+      const id = await reserveImage(store.contentRoot, result.title, host.identityTime?.() ?? workstreamIdentityTime())
       turn.image = { title: result.title, status: 'creating' }
       return {
         digest,
@@ -244,7 +240,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
       }
     }
 
-    // Copy actual owner messages into the project. Neither the model's paraphrase nor its own
+    // Copy actual owner messages into the assignment. Neither the model's paraphrase nor its own
     // previous answers count as a source, even when the request is just "yes, draft that".
     const sources = recent.filter((_, i) => result.sources.includes(i + 1)).map((item) => item.text)
     const brief = [...sources, text].join('\n\n')
@@ -283,7 +279,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
           entry.turn.documentName = input.document.name
         }
         entries.push(entry)
-        // Save the exact command before changing a project. Retrying a lost reply must not
+        // Save the exact command before changing an assignment. Retrying a lost reply must not
         // reclassify the message, grant fresh authority or launch a second job.
         await atomicWrite(file, JSON.stringify(entries))
         if (entry.broker) {
@@ -314,16 +310,12 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
                 ? 'the whole assignment'
                 : scope === 'preference'
                   ? 'future work'
-                  : 'this project'
+                  : 'this assignment'
           entry.turn.reply = [
             'Feedback saved for ' + target + '.',
             !answered && receipt.selected?.openQuestion ? 'The question remains open.' : '',
             'Next step — ' + next,
-            receipt.selected?.dailyLimit
-              ? receipt.selected.dailyLimit.boostBy
-                ? 'The daily limit is reached. You can add runs in Work or wait for the reset.'
-                : 'Work can resume when the daily limit resets.'
-              : '',
+            receipt.selected?.scheduleNote ?? '',
           ]
             .filter(Boolean)
             .join(' ')

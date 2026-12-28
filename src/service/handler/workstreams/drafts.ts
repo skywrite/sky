@@ -24,7 +24,6 @@ const draft = z.object({
   step: z.enum(['intro', 'conversation', 'review']),
   documents: projectDocuments,
   documentsChanged: z.boolean().optional(),
-  assist: z.boolean(),
   title: z.string().max(160),
   outcome: z.string().max(20000),
   understanding: z.string().max(2400),

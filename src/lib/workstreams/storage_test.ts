@@ -2,15 +2,13 @@ import { access, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } fro
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
-import Automation from '#shared/models/Automation/mod.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { assert, test } from '#test'
 import { resolveWorkstreamFile } from './files.ts'
 import { planWorkstreamPurge, writeWorkstreamPurge } from './purge.ts'
-import { setupWorkstreams, workstreamsCharter } from './setup.ts'
 import { createWorkstreamStorage } from './storage.ts'
 import { WorkstreamStore } from './store.ts'
-import { ActivitySchema, SkySchema } from './types.ts'
+import { ActivitySchema } from './types.ts'
 
 const NOW = '2025-03-15 12:00'
 const exists = (file: string) =>
@@ -80,7 +78,7 @@ async function withContentFixture(
   })
 }
 
-test('workstream storage moves the complete file tree and its charter while retaining logical paths and permissions', () =>
+test('workstream storage moves the complete file tree and leaves retired charters untouched while retaining logical paths and permissions', () =>
   withStorageFixture(async (f) => {
     const work = await f.legacy.create(
       {
@@ -133,7 +131,7 @@ test('workstream storage moves the complete file tree and its charter while reta
         await readFile(path.join(f.storage.stateDir, 'layout.json'), 'utf8'),
         await readFile(path.join(f.storage.stateDir, 'permissions', 'atlas-pilot.json'), 'utf8'),
       ],
-      expected: [before, false, false, true, true, '{"atlas-pilot":{"x":900,"y":200}}', '{"mode":"off"}'],
+      expected: [before, false, true, false, true, '{"atlas-pilot":{"x":900,"y":200}}', '{"mode":"off"}'],
     })
     await createWorkstreamStorage(f.config).initialize()
   }))
@@ -240,7 +238,7 @@ test('migration preserves both files when a canonical decision was relocated out
     })
   }))
 
-test('migration does not silently leave behind duplicate Workstreams automation charters', () =>
+test('duplicate retired project schedules cannot block project storage', () =>
   withStorageFixture(async (f) => {
     const charter = '---\nrun: workstreams:scan\nevery: 5m\n---\nReview work.\n'
     const first = path.join(f.config.DIR_BASE, 'automations', 'workstreams.md')
@@ -249,14 +247,14 @@ test('migration does not silently leave behind duplicate Workstreams automation 
     await atomicWrite(second, charter)
     assert({
       given: 'two Workstreams charters with the same scheduler name',
-      should: 'stop instead of reporting success with owned files still in the notebook',
+      should: 'load the projects and preserve both original files',
       actual: [
         await rejected(() => f.storage.initialize()),
         await exists(first),
         await exists(second),
         await exists(f.storage.automationsDir),
       ],
-      expected: [true, true, true, false],
+      expected: [false, true, true, false],
     })
   }))
 
@@ -290,16 +288,24 @@ test('separate content storage keeps records, canonical decisions, artifacts and
     }
     await f.store.writeArtifact(work.id, artifact, 'Prepared brief.')
     work = await f.store.put({ ...work, artifacts: [artifact] }, work.revision)
-    await f.store.putRun({
-      id: 'review',
-      workstreamId: work.id,
-      status: 'completed',
-      trigger: 'manual',
-      started: NOW,
-      summary: 'Prepared a brief.',
-      artifactIds: [artifact.id],
-    })
-    work = await f.store.configureSky(work.id, SkySchema.parse({ mode: 'assist' }), work.revision)
+    // A receipt from before project execution was retired must survive storage upgrades.
+    const history = path.join(path.join(f.content, path.dirname(work.path)), 'runs')
+    await mkdir(history, { recursive: true })
+    await writeFile(
+      path.join(history, 'review.md'),
+      new Document(
+        {
+          id: 'review',
+          workstreamId: work.id,
+          status: 'completed',
+          trigger: 'manual',
+          started: NOW,
+          summary: 'Prepared a brief.',
+          artifactIds: ['brief'],
+        },
+        'Prepared a brief.',
+      ).toMarkdown(),
+    )
     const restarted = f.restart()
     const saved = (await restarted.get(work.id))!
     assert({
@@ -454,51 +460,5 @@ test('the store initializes storage before entering its own writer lock', () =>
       should: 'complete initialization before writing and keep later reads usable without deadlocking',
       actual: [prepared, work.path, (await store.list()).length, found],
       expected: [true, 'workstreams/atlas/workstream.md', 1, null],
-    })
-  }))
-
-test('workstream setup uses the existing scheduler and preserves an existing pause', () =>
-  withTempDir('sky-workstreams-setup-', async (root) => {
-    const dir = path.join(root, 'automations')
-    const state = path.join(root, 'state')
-    const first = await setupWorkstreams(dir, state, '2025-03-15')
-    const file = path.join(state, 'automations', 'workstreams.md')
-    await writeFile(file, (await readFile(file, 'utf8')).replace('status: active', 'status: paused'))
-    const second = await setupWorkstreams(dir, state, '2025-03-16')
-    const charter = Automation.fromMarkdown(await readFile(file, 'utf8'), 'workstreams')
-    assert({
-      given: 'setup called twice with a user pause in between',
-      should: 'preserve the ordinary system charter and its pause',
-      actual: [
-        first.created,
-        second.created,
-        charter.run,
-        charter.kind,
-        charter.status,
-        charter.unknownKeys,
-        await readOptional(path.join(dir, 'workstreams.md')),
-      ],
-      expected: [true, false, 'workstreams:scan', 'system', 'paused', [], undefined],
-    })
-  }))
-
-test('workstream setup discovers a renamed paused legacy charter during migration without creating another', () =>
-  withTempDir('sky-workstreams-setup-', async (root) => {
-    const dir = path.join(root, 'notebook', 'automations')
-    const state = path.join(root, 'state')
-    await mkdir(path.join(dir, 'system'), { recursive: true })
-    const contents = workstreamsCharter('2025-03-15').replace('status: active', 'status: paused')
-    const file = path.join(dir, 'system', 'review-work.md')
-    await writeFile(file, contents)
-    const result = await setupWorkstreams(dir, state, '2025-03-16')
-    assert({
-      given: 'an existing renamed workstream charter paused in the notebook',
-      should: 'preserve its identity and exact contents instead of enabling a replacement',
-      actual: [
-        result,
-        await readFile(file, 'utf8'),
-        await readOptional(path.join(state, 'automations', 'workstreams.md')),
-      ],
-      expected: [{ created: false, name: 'review-work' }, contents, undefined],
     })
   }))

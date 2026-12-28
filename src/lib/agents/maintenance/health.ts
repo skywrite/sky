@@ -4,11 +4,12 @@ import type { PassSummary } from '#lib/automations/runDue.ts'
 import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import type { JobRecord } from '#lib/jobs/mod.ts'
 import { hash } from '#lib/outbox/files.ts'
+import { retiredProjectCommand } from '#shared/models/Automation/loadAutomationDir.ts'
 import { readDay } from '#shared/nbfs/mod.ts'
 import { epochMillisecondsNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { describeFailure, modelFailure } from '../inference/rejection.ts'
 
-// The service observes scheduled operations. Heartbeat samples durable project runs, even if the
+// The service observes scheduled operations. Heartbeat samples durable assignment attempts, even if the
 // notebook or automation ledger is unwritable. Never put raw errors or charter text in a brief.
 export const failureThreshold = 3
 const file = (local: string) => join(local, 'agent-health.json')
@@ -91,7 +92,7 @@ const failure = z.object({
 })
 type Failure = z.infer<typeof failure>
 // Absence of an alert can mean a pause, rollover or lost state. Only a real successful attempt
-// can issue a receipt. Retain a bounded history for Projects to inspect on a later pass.
+// can issue a receipt. Retain a bounded history for the agent to inspect on a later pass.
 const recovery = failure.extend({ recoveredAt: z.number().int().nonnegative() })
 const state = z.object({
   failures: z.array(failure),
@@ -146,9 +147,9 @@ function describe(item: Failure) {
       : assignment
         ? assignment +
           (problem?.model ? ' ' + describeFailure(problem.model) : '') +
-          ' Check the failed run in Projects.'
+          ' Check the failed assignment in Work.'
         : label + ' failed ' + attempts + ' times in a row' + (code ? ' (' + code + ')' : '') + '. ' + action,
-    href: day ? '/' + day : component === 'assignment' ? '/projects' : '/automations',
+    href: day ? '/' + day : component === 'assignment' ? '/agents/_self/work' : '/automations',
   }
 }
 export type OperationalIssue = ReturnType<typeof describe>
@@ -156,7 +157,7 @@ export type OperationalIssue = ReturnType<typeof describe>
 function actionable(item: Failure) {
   // A hard failure will never get a second attempt without intervention. Stalls are
   // already filtered for repeated observations before they reach this monitor.
-  return item.component === 'assignment' || item.attempts >= failureThreshold
+  return item.component !== 'projects' && (item.component === 'assignment' || item.attempts >= failureThreshold)
 }
 
 function activeIssues(saved: State, today: string) {
@@ -384,8 +385,8 @@ export function operationalMonitor(local: string, now = epochMillisecondsNow) {
           for (const { name, run, outcome, deferred } of pass.ran) {
             // A retry delay or a handoff to a repair job is not evidence of recovery.
             if (deferred && outcome !== 'failed') continue
-            const component =
-              run === 'agent:heartbeat' ? 'heartbeat' : run === 'workstreams:scan' ? 'projects' : 'automation'
+            if (retiredProjectCommand(run)) continue
+            const component = run === 'agent:heartbeat' ? 'heartbeat' : 'automation'
             const source = hash(name)
             observe(s, { component, source, command: hash(run) }, outcome === 'failed', at)
           }

@@ -301,25 +301,7 @@ test('Owner reports and a new saved response advance linked work with distinct e
   }
 })
 
-test('A revoked Sky grant prevents the Outbox queue effect', async () => {
-  const f = await fixture()
-  try {
-    const grant = await f.workstreams.getGrant(f.workstream.id)
-    const failure = await errorOf(() =>
-      f.bridge.prepare({ ...f.input, actor: 'sky', expectedGrantRevision: grant.revision }),
-    )
-    assert({
-      given: 'Sky attempts a proactive communication while standing responsibility is off',
-      should: 'refuse before creating a review item',
-      actual: [failure.includes('responsibility changed'), (await f.store.list()).length],
-      expected: [true, 0],
-    })
-  } finally {
-    await rm(f.root, { recursive: true, force: true })
-  }
-})
-
-test('An original source revision is checked at the agent’s queue boundary', async () => {
+test('An original source revision is checked before queuing a project draft', async () => {
   const f = await fixture()
   try {
     await writeFile(path.join(f.root, 'brief.md'), 'Original launch scope.')
@@ -327,21 +309,17 @@ test('An original source revision is checked at the agent’s queue boundary', a
       { ...f.workstream, sources: [{ id: 'brief', path: 'brief.md', label: 'Launch brief', sensitive: false }] },
       f.workstream.revision,
     )
-    const grant = await f.workstreams.getGrant(work.id)
     await writeFile(path.join(f.root, 'brief.md'), 'The scope changed while Sky was preparing.')
     const failure = await errorOf(() =>
       f.bridge.prepare({
         ...f.input,
         revision: work.revision,
-        actor: 'sky',
-        allowManual: true,
-        expectedGrantRevision: grant.revision,
         sourceIds: ['brief'],
         expectedSourceVersions: { brief: hash('Original launch scope.') },
       }),
     )
     assert({
-      given: 'a selected source changed after the model read it but before local queuing',
+      given: 'a selected source changed after it was opened but before local queuing',
       should: 'discard the obsolete draft before creating an Outbox item',
       actual: [failure.includes('source changed'), (await f.store.list()).length],
       expected: [true, 0],

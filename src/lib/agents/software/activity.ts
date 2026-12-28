@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 
-// Both scheduled and interactive projects run here, sometimes in different guest processes.
+// Assignments run here after a wake or a scheduled check, sometimes in different guest processes.
 // Use a stable, root-owned inode every managed VM already has. Closing stdin (including a
 // crashed worker) releases the shared lock. Only maintenance needs the exclusive lock.
 export async function betweenUpdates<T>(work: () => Promise<T>): Promise<T> {

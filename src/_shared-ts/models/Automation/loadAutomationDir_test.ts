@@ -103,6 +103,35 @@ test('loadAutomationDir - skips a README and ignores non-markdown', async () => 
   }
 })
 
+test('loadAutomationDir - retiring project schedules preserves other automation identities', async () => {
+  const dir = await makeDir({
+    'atlas.md': VALID.replace('google:email:inbox:fetch', 'workstreams:scan'),
+    'weekly.md': BROKEN,
+  })
+  const managed = await makeDir({ 'atlas.md': VALID, 'weekly.md': ALSO_VALID })
+  try {
+    for (const [first, second] of [
+      [dir, managed],
+      [managed, dir],
+    ] as const) {
+      const { byName, errors } = await loadAutomationDir(first, [second])
+      assert({
+        given: 'a retired project schedule and an unreadable schedule with names shared by active jobs',
+        should: 'ignore the retired schedule and keep the conflicting job disabled in either order',
+        actual: [
+          [...byName.keys()],
+          byName.get('atlas')?.automation.run,
+          errors.some((e) => e.error.includes('More than one automation')),
+        ],
+        expected: [['atlas'], 'google:email:inbox:fetch', true],
+      })
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+    await rm(managed, { recursive: true, force: true })
+  }
+})
+
 test('loadAutomationDir - a missing directory means nothing is declared yet', async () => {
   const missing = path.join(tmpdir(), `automation-dir-absent-${process.pid}`)
   const { byName, errors } = await loadAutomationDir(missing)

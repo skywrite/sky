@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { WorkstreamReview } from './ai.ts'
+import type { WorkstreamDraft } from './ai.ts'
 import { Id, RelationshipKind, WorkstreamError, type Workstream } from './types.ts'
 
 export const RelationshipEditSchema = z.object({
@@ -12,7 +12,7 @@ export const RelationshipEditSchema = z.object({
 })
 
 export function relationshipProposal(
-  relation: WorkstreamReview['relationships'][number],
+  relation: WorkstreamDraft['relationships'][number],
 ): Omit<Workstream['proposals'][number], 'id'> {
   return {
     kind: 'relation',

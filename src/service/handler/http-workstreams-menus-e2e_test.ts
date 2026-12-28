@@ -5,7 +5,7 @@ import { serve } from '@hono/node-server'
 import type { Locator, Page } from 'playwright'
 import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
-import { ActivitySchema, SkySchema } from '#lib/workstreams/types.ts'
+import { ActivitySchema } from '#lib/workstreams/types.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -72,10 +72,7 @@ test(
         today: () => NOW.slice(0, 10),
         projectNotebook: { projectsDir, timeDir, when: () => new PlainDateTime(NOW) },
         syncProjects: (place) => syncNotebookProjects({ store, projectsDir, now: () => NOW, place }),
-        setup: unavailable,
-        automation: async () => null,
         draft: unavailable,
-        run: unavailable,
         planDay: unavailable,
       },
     })
@@ -219,7 +216,6 @@ test(
       },
       NOW,
     )
-    target = await store.configureSky(target.id, SkySchema.parse({ mode: 'drive' }), target.revision)
     const anchor = await store.create(
       {
         id: 'atlas',
@@ -238,7 +234,6 @@ test(
       },
       NOW,
     )
-    let setupCalls = 0
     const unavailable = async (): Promise<never> => {
       throw new Error('This fixture has no model or external executor.')
     }
@@ -248,13 +243,7 @@ test(
         store,
         now: () => NOW,
         today: () => NOW.slice(0, 10),
-        setup: async () => {
-          setupCalls++
-          return {}
-        },
-        automation: async () => null,
         draft: unavailable,
-        run: unavailable,
         planDay: unavailable,
       },
     })
@@ -439,7 +428,7 @@ test(
       const restored = (await store.get(target.id))!
       assert({
         given: 'Undo after reload',
-        should: 'restore the same work and relationships while requiring a new decision to resume ongoing Sky help',
+        should: 'restore the same work and relationships without scheduling work',
         actual: [
           restored.id,
           restored.title,
@@ -447,9 +436,8 @@ test(
           (await store.getGrant(target.id)).mode,
           (await store.get(anchor.id))?.relations,
           (await store.get(child.id))?.parentId,
-          setupCalls,
         ],
-        expected: [target.id, target.title, ['brief'], 'off', anchor.relations, target.id, 0],
+        expected: [target.id, target.title, ['brief'], 'off', anchor.relations, target.id],
       })
 
       await card.click({ button: 'right' })
@@ -642,8 +630,8 @@ test(
       assert({
         given: 'desktop and phone deletion, keyboard menus, and Undo',
         should: 'restore all work without browser errors or automatic execution',
-        actual: [(await store.list()).map((work) => work.id).sort(), errors, setupCalls],
-        expected: [['atlas', 'widget', 'z-research'], [], 0],
+        actual: [(await store.list()).map((work) => work.id).sort(), errors],
+        expected: [['atlas', 'widget', 'z-research'], []],
       })
     } catch (error) {
       if (desktop) {
@@ -699,10 +687,7 @@ test(
         store,
         now: () => NOW,
         today: () => NOW.slice(0, 10),
-        setup: unavailable,
-        automation: async () => null,
         draft: unavailable,
-        run: unavailable,
         planDay: unavailable,
       },
     })

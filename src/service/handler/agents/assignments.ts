@@ -13,7 +13,7 @@ import { AgentError } from '#lib/agents/host.ts'
 import { describeFailure } from '#lib/agents/inference/rejection.ts'
 import { addAgentLesson } from '#lib/agents/lessons.ts'
 import { workPolicy } from '#lib/agents/managedGuest.ts'
-import { atomicWrite, hash, withLock } from '#lib/outbox/files.ts'
+import { hash, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
 import {
   assignmentBudget,
@@ -21,6 +21,7 @@ import {
   feedbackPickup,
   ownerFeedback,
   dailyEffortLimit,
+  totalEffortLimit,
   draftActivity,
   isAssignment,
   isHealthInvestigation,
@@ -31,18 +32,17 @@ import {
 import { plannedTodos, readyTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
 import { acceptAssignment, agentProfile, proposedApproach } from '#lib/workstreams/handoff.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
-import { DailyBoost, WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
+import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 
-type Projects = Pick<
+type AssignmentHost = Pick<
   WorkstreamsRoutesOptions,
-  'store' | 'run' | 'setup' | 'automation' | 'planDay' | 'identityTime' | 'now' | 'wakeAssignments'
+  'store' | 'assignmentsActive' | 'planDay' | 'identityTime' | 'now' | 'wakeAssignments'
 >
 const changed = 'The assignment changed. Reload it and review the latest draft before deciding.'
 const maxDraftChars = 24000
-const truncationNotice =
-  '\n\n… (Truncated at 24,000 characters. Open this project in the agent’s notebook to view the full file.)'
+const truncationNotice = '\n\n… (Truncated at 24,000 characters. Open the full file in the agent’s notebook.)'
 
 function clampDraft(text: string): string {
   if (text.length <= maxDraftChars) return text
@@ -115,9 +115,9 @@ export function assignmentHistory(work: Pick<WorkstreamRecord, 'id' | 'title' | 
   return records.reverse()
 }
 
-/** Runs only inside the receiving Sky. Personal Sky never reads this notebook or its project records. */
-export function guestAssignments(projects: Projects) {
-  const { store, now = workstreamNow } = projects
+/** Runs only inside the receiving Sky. Personal Sky never reads this notebook or its assignment records. */
+export function guestAssignments(host: AssignmentHost) {
+  const { store, now = workstreamNow, assignmentsActive = async () => true } = host
   async function describe(
     work: WorkstreamRecord,
     running: boolean,
@@ -125,7 +125,7 @@ export function guestAssignments(projects: Projects) {
     detailed = true,
   ): Promise<AssignmentDetails> {
     const task = work.activities.find((a) => a.id === draftActivity)
-    if (!isAssignment(work) || !task) throw new AgentError('Assignment unavailable. Check the agent’s Projects page.')
+    if (!isAssignment(work) || !task) throw new AgentError('Assignment unavailable. Check Work for this agent.')
     const draftId = task.artifactIds.at(-1)
     const rawDraft = draftId
       ? await store.readArtifact(work, draftId).then(
@@ -149,7 +149,7 @@ export function guestAssignments(projects: Projects) {
       (work.state === 'completed' && Boolean(completed) && !approved)
     const runs = needsRuns ? await store.runs(work) : []
     const pickup = owner && feedbackPickup(work, runs, owner)
-    const budget = assignmentBudget(grant, runs, store.today(), work)
+    const budget = assignmentBudget(grant, runs, store.today(), store)
     const activeRun = runs.find((run) => run.status === 'running')
     const previous = latestFirst(runs).at(0)
     const progress = work.assignment?.progress
@@ -161,10 +161,10 @@ export function guestAssignments(projects: Projects) {
       summary = 'Canceled by the owner.'
     } else if (draftId && !rawDraft.trim()) {
       status = 'paused'
-      summary = 'The latest draft is missing or unreadable. Restore it in the agent’s project before continuing.'
+      summary = 'The latest draft is missing or unreadable. Restore it in the agent’s Work before continuing.'
     } else if (work.state === 'paused' || grant.mode === 'off') {
       status = 'paused'
-      summary = 'The project or Sky’s responsibility is paused. Review it in the agent’s Projects page.'
+      summary = 'The assignment is paused. Review the assignment in Work.'
     } else if (approved && approved === hash(rawDraft) && work.state === 'completed') {
       status = 'approved'
       summary = 'Approved by the owner. Nothing was published.'
@@ -181,10 +181,10 @@ export function guestAssignments(projects: Projects) {
       summary = status === 'review' ? task.actionVerification!.rationale : task.waitingFor || summary
     } else if (work.state !== 'active' || task.state !== 'ready' || task.executor !== 'sky') {
       status = 'paused'
-      summary = 'Review the assignment and Sky’s responsibility in the agent’s Projects page.'
+      summary = 'Review this assignment in Work.'
     } else if (!running) {
       status = 'paused'
-      summary = 'Resume the Projects automation in the agent’s notebook to continue.'
+      summary = 'Resume Heartbeat to continue this assignment.'
     } else if (activeRun) {
       status = 'working'
       summary =
@@ -200,17 +200,17 @@ export function guestAssignments(projects: Projects) {
         previous?.modelFailure && previous.summary === work.sky.error
           ? describeFailure(previous.modelFailure)
           : work.sky.error.includes('Terminal work stopped')
-            ? 'Terminal work stopped. Check the project history and Reasoning model access, then retry to continue where it left off.'
-            : work.sky.error.includes('effort limit')
-              ? 'The project reached its effort limit. Review its limits in Projects.'
+            ? 'Terminal work stopped. Check the assignment history and Reasoning model access, then retry to continue where it left off.'
+            : work.sky.error === totalEffortLimit || work.sky.error.includes('lifetime effort limit')
+              ? totalEffortLimit
               : /times in a row|No model has answered/.test(work.sky.error)
                 ? work.sky.error
-                : 'The assignment stopped. Check the agent’s Reasoning model connection and project history, then retry.'
+                : 'The assignment stopped. Check the agent’s Reasoning model connection and assignment history, then retry.'
     } else if (cutOff(previous)) {
       status = 'queued'
       summary =
         previous!.summary +
-        (previous!.modelAway ? ' Sky continues once it answers again.' : ' Sky continues it at the next project check.')
+        (previous!.modelAway ? ' Sky continues once it answers again.' : ' Sky continues it at the next Heartbeat.')
     } else {
       status = 'queued'
       const last = work.history.at(-1)
@@ -218,7 +218,7 @@ export function guestAssignments(projects: Projects) {
         last?.kind === 'recheck'
           ? last.summary
           : (progress?.summary ??
-            (draft ? 'A revision is queued for the next project check.' : 'Queued in the agent’s notebook.'))
+            (draft ? 'A revision is queued for the next Heartbeat.' : 'Queued in the agent’s notebook.'))
     }
     const active = (status === 'queued' || status === 'working') && !isHealthInvestigation(work)
     const openInvitations =
@@ -242,27 +242,19 @@ export function guestAssignments(projects: Projects) {
       !waitingForAction &&
       previous?.phase !== 'awaiting_recovery' &&
       previous?.phase !== 'checking_repair' &&
-      budget.remaining > 0 &&
-      (budget.used >= budget.limit || budget.reserved)
+      (grant.maxRunsTotal === undefined || budget.total < grant.maxRunsTotal) &&
+      budget.limit !== undefined &&
+      budget.used >= budget.limit
     ) {
-      const { used, limit, remaining, reserved, day } = budget
-      const boostBy =
-        used > limit || grant.mode !== 'drive' || grant.actionPolicies[draftActivity]?.activityTitle !== task.title
-          ? 0
-          : Math.max(0, Math.min(5, 96 - limit, remaining - (limit - used)))
+      const { used, limit, day } = budget
       dailyLimit = {
+        source: limit === grant.maxRunsPerDay ? 'assignment' : 'agent',
         used,
         limit,
-        reserved,
-        boostBy,
         resetOn: new PlainDate(day).addDays(1).ymd,
-        revision: hash(
-          JSON.stringify(['boost', work.id, work.assignment?.requestHash, grant.revision, day, used, limit, boostBy]),
-        ),
+        revision: hash(JSON.stringify([work.id, grant.revision, day, used, limit])),
       }
-      scheduleNote = reserved
-        ? 'Automatic work pauses until tomorrow. One run is reserved for your feedback.'
-        : dailyEffortLimit
+      scheduleNote = dailyEffortLimit
     }
     const invitation =
       sample === 'final'
@@ -272,7 +264,7 @@ export function guestAssignments(projects: Projects) {
       invitation?.preview ?? (active && !invitations.length ? openPreviews(work, runs)[0]?.preview : undefined)
     const policy = detailed && !isHealthInvestigation(work) ? workPolicy(store.agentConfigFile) : undefined
     // A progress checkpoint can land while an owner types. Bind steering to the same assignment and
-    // owner input across checkpoints, never to a waiting question, approval or another project.
+    // owner input across checkpoints, never to a waiting question, approval or another assignment.
     const steeringRevision =
       invitation?.revision ??
       (active
@@ -321,6 +313,7 @@ export function guestAssignments(projects: Projects) {
       summary: summary.slice(0, 2400),
       scheduleNote,
       dailyLimit,
+      canResume: work.state === 'paused' && grant.mode !== 'off' ? true : undefined,
       feedbackStatus:
         owner && !['approved', 'canceled'].includes(status)
           ? {
@@ -381,7 +374,7 @@ export function guestAssignments(projects: Projects) {
   ): Promise<AssignmentReport> {
     const records = (await store.list()).filter(isAssignment).sort((a, b) => b.created.localeCompare(a.created))
     // Chat follows the work attached to its own turns. Independent requests belong in Needs You.
-    const running = records.length > 0 && (await projects.automation())?.status === 'active'
+    const running = records.length > 0 && (await assignmentsActive())
     const items: AssignmentSummary[] = []
     let selected: AssignmentDetails | undefined
     for (const work of records) {
@@ -413,41 +406,6 @@ export function guestAssignments(projects: Projects) {
     return { agent, protocol: 1, items, selected }
   }
 
-  // This owner command is deliberately absent from ChatHandoff. Recompute the exact
-  // offer under both locks so stale tabs and transport retries cannot stack increments.
-  async function boost({ id, revision }: Extract<AssignmentCommand, { action: 'boost' }>) {
-    const stale = 'This daily limit changed. Refresh Work to check the current allowance.'
-    try {
-      return await withLock(
-        path.join(store.stateDir, id + '.run.lock'),
-        () =>
-          withLock(path.join(store.stateDir, 'write.lock'), async () => {
-            const work = await store.get(id)
-            if (!work || !isAssignment(work)) throw new AgentError(stale)
-            const grant = await store.getGrant(id)
-            const day = store.today().slice(0, 10)
-            if (grant.dailyBoost?.day === day && grant.dailyBoost.offer === revision) return { id, wake: false }
-            const current = await describe(work, (await projects.automation())?.status === 'active')
-            const offer = current.dailyLimit
-            if (!offer?.boostBy || offer.revision !== revision || store.today().slice(0, 10) !== day)
-              throw new AgentError(stale)
-            const allowance = DailyBoost.parse({
-              day,
-              grant: grant.revision,
-              offer: revision,
-              limit: offer.limit + offer.boostBy,
-            })
-            await atomicWrite(path.join(store.stateDir, id + '.limit.json'), JSON.stringify(allowance))
-            return { id, wake: true }
-          }),
-        false,
-      )
-    } catch (error) {
-      if (error instanceof OutboxError) throw new AgentError(stale)
-      throw error
-    }
-  }
-
   type Interpretation = Awaited<ReturnType<typeof interpretOwnerFeedback>>
   // Do not hold a notebook lock while waiting for a model. respond rechecks
   // the exact sample or draft revision before saving any interpretation.
@@ -462,14 +420,14 @@ export function guestAssignments(projects: Projects) {
       (turnId && work.history.some((entry) => entry.id === turnId))
     )
       return
-    const current = await describe(work, (await projects.automation())?.status === 'active', input.revision)
+    const current = await describe(work, await assignmentsActive(), input.revision)
     if ((input.action === 'steer' ? current.steeringRevision : current.revision) !== input.revision)
       throw new AgentError(changed)
     return interpretOwnerFeedback(current, input, store.interpretFeedback)
   }
 
   async function respond(
-    input: Exclude<AssignmentCommand | ChatHandoff, { action: 'assign' | 'boost' }>,
+    input: Exclude<AssignmentCommand | ChatHandoff, { action: 'assign' }>,
     plan: Interpretation | undefined,
     turnId?: string,
     retry = true,
@@ -485,11 +443,7 @@ export function guestAssignments(projects: Projects) {
     )
       return { id: work.id, wake: false }
     const sampleCommand = input.action === 'steer' || input.action === 'choose' || input.action === 'dismiss'
-    const current = await describe(
-      work,
-      (await projects.automation())?.status === 'active',
-      sampleCommand ? input.revision : undefined,
-    )
+    const current = await describe(work, await assignmentsActive(), sampleCommand ? input.revision : undefined)
     const expected = sampleCommand ? current.steeringRevision : current.revision
     const invitation = sampleCommand && current.invitations?.some((i) => i.revision === input.revision)
     if (
@@ -503,6 +457,15 @@ export function guestAssignments(projects: Projects) {
     const at = now()
     let summary: string
     let wake = false
+    if (input.action === 'pause' || input.action === 'resume') {
+      const pause = input.action === 'pause'
+      if (work.state !== (pause ? 'active' : 'paused') || (await store.getGrant(work.id)).mode === 'off')
+        throw new AgentError(changed)
+      work.state = pause ? 'paused' : 'active'
+      await store.put({ ...work, updated: at }, work.revision)
+      return { id: work.id, wake: !pause }
+    }
+    if (work.state === 'paused' && input.action !== 'cancel') throw new AgentError(changed)
     if (assignment.progress && input.action !== 'dismiss') delete assignment.progress.waitForAction
     let selection: { index: number; choice: 'research' | 'pass' } | undefined
     let resolved = false
@@ -683,32 +646,26 @@ export function guestAssignments(projects: Projects) {
     },
     report,
     async summaries(records: WorkstreamRecord[]) {
-      const running = records.length > 0 && (await projects.automation())?.status === 'active'
+      const running = records.length > 0 && (await assignmentsActive())
       return Promise.all(records.map((work) => describe(work, running, undefined, false)))
     },
     async details(id: string, sample?: string) {
       const item = await store.get(id)
       if (!item || !isAssignment(item)) return undefined
-      return describe(item, (await projects.automation())?.status === 'active', sample)
+      return describe(item, await assignmentsActive(), sample)
     },
     async submit(agent: string, input: AssignmentCommand | ChatHandoff, turnId?: string) {
       await store.initialize()
       const plan = await interpret(input, turnId)
       const { id, wake } = await withLock(path.join(store.stateDir, 'assignments.lock'), () =>
-        input.action === 'assign'
-          ? acceptAssignment(projects, input)
-          : input.action === 'boost'
-            ? boost(input)
-            : respond(input, plan, turnId),
+        input.action === 'assign' ? acceptAssignment(host, input) : respond(input, plan, turnId),
       )
-      // No request abort signal. The persisted project scan owns recovery after a service restart.
-      if (
-        (wake || input.action === 'approve' || input.action === 'cancel') &&
-        (await projects.automation())?.status === 'active'
-      ) {
-        const pending = projects.wakeAssignments?.() ?? (wake ? projects.run(id, undefined, 'context') : undefined)
+      // No request abort signal. Heartbeat owns recovery after a service restart.
+      if ((wake || input.action === 'approve' || input.action === 'cancel') && (await assignmentsActive())) {
+        // Closing one assignment frees the worker for other eligible work.
+        const pending = host.wakeAssignments?.(wake ? id : undefined)
         void pending?.catch(() => {
-          // The runner records failures on the project; the scheduled scan can retry.
+          // Heartbeat rechecks the saved assignment.
         })
       }
       return report(

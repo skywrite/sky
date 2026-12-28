@@ -211,7 +211,7 @@ export const SkySchema = z
       .string()
       .default('Help clarify the outcome, prepare useful work, and bring me decisions that need my judgment.'),
     reviewEveryHours: z.number().min(0.25).max(720).default(24),
-    maxRunsPerDay: z.number().int().min(1).max(96).default(8),
+    maxRunsPerDay: z.number().int().min(1).max(96).optional(),
     maxRunsTotal: z.number().int().min(1).max(10000).optional(),
     decisionPolicies: z.record(Id, DecisionPolicySchema).default({}),
     actionPolicies: z.record(Id, ActionPolicySchema).default({}),
@@ -252,7 +252,7 @@ export const WorkstreamSchema = z
     created: z.string(),
     updated: z.string(),
     creationOperationId: CreationOperationId.optional(),
-    /** The guest snapshots its role for this assignment. Execution still requires a separate project grant. */
+    /** The guest snapshots its role for this assignment. Execution still requires a separate assignment grant. */
     assignment: z
       .object({
         profile: z.string().max(16_000),
@@ -352,7 +352,7 @@ export const WorkstreamSchema = z
     reporting: z.array(ReportingSchema).default([]),
     artifacts: z.array(ArtifactSchema).default([]),
     history: z.array(HistorySchema).default([]),
-    sky: SkySchema.default(() => SkySchema.parse({})),
+    sky: SkySchema.optional(),
   })
   .passthrough()
 
@@ -414,6 +414,7 @@ export const RunSchema = z
 
 export type Workstream = z.infer<typeof WorkstreamSchema>
 export type WorkstreamRecord = Workstream & { revision: string; path: string }
+export type AssignmentRecord = WorkstreamRecord & Required<Pick<Workstream, 'assignment' | 'sky'>>
 export type WorkstreamDeletionReceipt = { id: string; title: string; revision: string; purging?: boolean }
 export type Activity = z.infer<typeof ActivitySchema>
 export type Participation = z.infer<typeof ParticipationSchema>
@@ -425,22 +426,12 @@ export type SkySettings = z.infer<typeof SkySchema>
 export type SkyGrant = Pick<
   SkySettings,
   'mode' | 'instruction' | 'reviewEveryHours' | 'maxRunsPerDay' | 'maxRunsTotal' | 'decisionPolicies' | 'actionPolicies'
-> & { revision: string; migratedFrom?: string; dailyBoost?: z.infer<typeof DailyBoost> }
-
-// Kept alongside the protected grant. A temporary allowance must not change
-// the permission revision attached to pending actions and recovery evidence.
-export const DailyBoost = z.strictObject({
-  grant: z.string(),
-  day: WorkDate,
-  limit: z.number().int().positive().max(96),
-  offer: z.string(),
-})
+> & { revision: string; migratedFrom?: string }
 
 export type WorkstreamReport = {
   items: WorkstreamRecord[]
   deleted?: WorkstreamDeletionReceipt[]
   errors: { path: string; message: string }[]
-  automation: { name: string; status: 'active' | 'paused' } | null
   today: string
   layout: Record<string, { x: number; y: number; order?: number; color?: WorkstreamColor }>
 }

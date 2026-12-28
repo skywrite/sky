@@ -4,10 +4,10 @@ import * as path from 'node:path'
 import { readOptional } from '#lib/outbox/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { assert, test } from '#test'
+import { prerequisitesMet } from './assignment.ts'
 import { finishWorkstreamPurge, planWorkstreamPurge, readWorkstreamPurges, writeWorkstreamPurge } from './purge.ts'
-import { runWorkstream } from './runner.ts'
 import { WorkstreamStore } from './store.ts'
-import { ActivitySchema, SkySchema, type WorkstreamRecord } from './types.ts'
+import { ActivitySchema, type WorkstreamRecord } from './types.ts'
 
 const NOW = '2025-03-15 12:00'
 
@@ -63,7 +63,6 @@ test('deleting work preserves notebook evidence and restores its identity after 
     const artifact = draftArtifact(work, 'brief', 'Atlas brief')
     await f.store.writeArtifact(work.id, artifact, 'The saved brief.')
     work = await f.store.put({ ...work, artifacts: [artifact] }, work.revision)
-    work = await f.store.configureSky(work.id, SkySchema.parse({ mode: 'assist' }), work.revision)
     const oldGrant = await f.store.getGrant(work.id)
     const layoutFile = path.join(f.store.stateDir, 'layout.json')
     await writeFile(layoutFile, JSON.stringify({ [work.id]: { x: 320, y: -80, order: 2 } }))
@@ -94,7 +93,7 @@ test('deleting work preserves notebook evidence and restores its identity after 
         restored.extra,
         restored.state,
         restored.activities[0].participation,
-        restored.sky.mode,
+        restored.sky,
         (await restarted.getGrant(work.id)).mode,
         (await restarted.getGrant(work.id)).revision !== oldGrant.revision,
         await Promise.all(evidence.map((file) => readFile(file, 'utf8'))),
@@ -107,9 +106,9 @@ test('deleting work preserves notebook evidence and restores its identity after 
         { retained: true },
         'paused',
         work.activities[0].participation,
+        undefined,
         'off',
-        'off',
-        true,
+        false,
         before,
       ],
     })
@@ -156,7 +155,6 @@ test('delete and Undo retries are idempotent while stale tokens cannot affect a 
 test('normal writes and stale execution cannot resurrect a deleted identity even after its folder moves', () =>
   withFixture(async (f) => {
     let work = await f.store.create({ title: 'Atlas' }, NOW)
-    work = await f.store.configureSky(work.id, SkySchema.parse({ mode: 'drive' }), work.revision)
     const grant = await f.store.getGrant(work.id)
     const receipt = await f.store.delete(work.id, work.revision, NOW)
     const artifact = draftArtifact(work, 'late', 'Late proposal')
@@ -178,7 +176,7 @@ test('normal writes and stale execution cannot resurrect a deleted identity even
       f.store.create({ title: 'Another workstream', deletion: forgedDeletion }, NOW),
     )
     const staleAfterUndo = await status(() =>
-      f.store.commitRunEffect(work, work.revision, grant.revision, artifact, 'Obsolete content', true),
+      f.store.commitRunEffect(work, work.revision, grant.revision, artifact, 'Obsolete content'),
     )
     assert({
       given: 'prepared model work, ordinary writes, folder movement and attempts to reuse a deleted identity',
@@ -194,7 +192,7 @@ test('normal writes and stale execution cannot resurrect a deleted identity even
         restored.path,
         (await f.store.list()).length,
       ],
-      expected: [404, 404, undefined, 409, 400, 400, 409, path.join('workstreams', 'moved-atlas', 'workstream.md'), 1],
+      expected: [404, 404, undefined, 409, 400, 400, 404, path.join('workstreams', 'moved-atlas', 'workstream.md'), 1],
     })
   }))
 
@@ -225,33 +223,9 @@ test('deleting a completed prerequisite preserves linked work but makes the depe
       },
       NOW,
     )
-    child = await f.store.configureSky(child.id, SkySchema.parse({ mode: 'assist' }), child.revision)
     await f.store.delete(parent.id, parent.revision, NOW)
     child = await f.store.put({ ...child, notes: 'Waiting for the required work to be restored.' }, child.revision)
-    let eligible: unknown
-    const result = await runWorkstream({
-      store: f.store,
-      id: child.id,
-      now: NOW,
-      propose: async (context) => {
-        eligible = context.eligibleActivityIds
-        return {
-          summary: 'Prepared launch work.',
-          understanding: '',
-          unknowns: [],
-          outcomeSuggestion: '',
-          activities: [],
-          decisions: [],
-          relationships: [],
-          suggestions: [],
-          subworkstreams: [],
-          artifact: { activityId: 'launch', title: 'Launch plan', body: 'Must remain blocked.' },
-          communication: null,
-          waitingFor: '',
-          nextCheckMinutes: 60,
-        }
-      },
-    })
+    const eligible = prerequisitesMet(child.activities[0], await f.store.list())
     const fresh = (await f.store.get(child.id))!
     const newChild = await status(() => f.store.create({ title: 'New child', parentId: parent.id }, NOW))
     assert({
@@ -264,11 +238,10 @@ test('deleting a completed prerequisite preserves linked work but makes the depe
         fresh.relations.length,
         fresh.activities[0].requires.length,
         eligible,
-        result.status,
         fresh.artifacts.length,
         newChild,
       ],
-      expected: [[child.id], parent.id, 1, 1, [], 'failed', 0, 400],
+      expected: [[child.id], parent.id, 1, 1, false, 0, 400],
     })
   }))
 
@@ -312,28 +285,33 @@ test('permanent deletion removes owned content and authority but retains only re
       NOW,
       { operationId },
     )
-    work = await f.store.configureSky(
-      work.id,
-      SkySchema.parse({ mode: 'assist', instruction: 'Prepare the pilot.' }),
-      work.revision,
-    )
     const folder = path.join(f.root, path.dirname(work.path))
     const artifact = draftArtifact(work, 'brief', 'Pilot brief')
     await f.store.writeArtifact(work.id, artifact, 'Prepared brief.')
-    await f.store.putRun({
-      id: 'review',
-      workstreamId: work.id,
-      status: 'completed',
-      trigger: 'manual',
-      started: NOW,
-      summary: 'Prepared a brief.',
-      artifactIds: ['brief'],
-    })
+    // A receipt from before project execution was retired must survive storage upgrades.
+    const history = path.join(folder, 'runs')
+    await mkdir(history, { recursive: true })
+    await writeFile(
+      path.join(history, 'review.md'),
+      new Document(
+        {
+          id: 'review',
+          workstreamId: work.id,
+          status: 'completed',
+          trigger: 'manual',
+          started: NOW,
+          summary: 'Prepared a brief.',
+          artifactIds: ['brief'],
+        },
+        'Prepared a brief.',
+      ).toMarkdown(),
+    )
     await mkdir(path.join(folder, 'deliveries'))
     await writeFile(
       path.join(folder, 'deliveries', 'report.md'),
       new Document({ id: 'report', workstreamId: work.id }, 'Report copy.').toMarkdown(),
     )
+    await mkdir(path.join(f.store.stateDir, 'permissions'), { recursive: true })
     const grantFile = path.join(f.store.stateDir, 'permissions', `report-${work.id}-team.json`)
     await writeFile(
       grantFile,

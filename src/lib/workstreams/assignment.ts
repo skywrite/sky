@@ -1,10 +1,11 @@
 import type { SharedSource } from '#lib/agents/collectionSources.ts'
 import { recentMessages } from '#lib/agents/deliveredMessages.ts'
 import { formatLessonsPrompt, readAgentLessons } from '#lib/agents/lessons.ts'
+import { assignmentLimits } from '#lib/agents/managedGuest.ts'
 import { productReview } from '#lib/agents/productReview.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
-import type { draftAssignment, WorkstreamReview } from './ai.ts'
+import type { draftAssignment } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
 import { plannedTodos, progress, readyTodos, type AssignmentAnswer } from './assignmentProgress.ts'
 import type { WorkstreamStore } from './store.ts'
@@ -17,11 +18,13 @@ import {
   type WorkstreamRun,
 } from './types.ts'
 
-/** Project IDs remain readable. The creation operation identifies a retried handoff from the owner. */
+/** Assignment IDs remain readable. The creation operation identifies a retried handoff from the owner. */
 export const assignmentPrefix = 'agent-assignment:'
 export const draftActivity = 'draft'
-export function isAssignment(work: Workstream) {
-  return Boolean(work.assignment && work.creationOperationId?.startsWith(assignmentPrefix))
+export function isAssignment<T extends Workstream>(
+  work: T,
+): work is T & Required<Pick<Workstream, 'assignment' | 'sky'>> {
+  return Boolean(work.assignment && work.sky && work.creationOperationId?.startsWith(assignmentPrefix))
 }
 
 export function isHealthInvestigation(work: Workstream) {
@@ -113,30 +116,25 @@ export function pendingFeedback(work: Workstream, runs: WorkstreamRun[]) {
   return !!owner && !feedbackPickup(work, runs, owner)
 }
 
-export function assignmentBudget(grant: SkyGrant, runs: WorkstreamRun[], today: string, work?: Workstream) {
+// Agent settings apply on the next attempt, including to accepted work. A stricter
+// owner limit saved with older work stays binding until explicitly released.
+export function assignmentBudget(grant: SkyGrant, runs: WorkstreamRun[], today: string, agent?: WorkstreamStore) {
+  const configured = agent && assignmentLimits(agent.agentConfigFile).runsPerDay
+  const limit = configured === undefined ? grant.maxRunsPerDay : Math.min(configured, grant.maxRunsPerDay ?? Infinity)
   const day = today.slice(0, 10)
   const attempted = runs.filter((run) => run.status !== 'nothing')
   const used = attempted.filter((run) => (run.day ?? run.started.slice(0, 10)) === day).length
-  const limit = grant.dailyBoost?.day === day ? grant.dailyBoost.limit : grant.maxRunsPerDay
-  const remaining = grant.maxRunsTotal === undefined ? Infinity : grant.maxRunsTotal - attempted.length
-  // Keep the initial attempt and single-run grants useful. Only an ongoing
-  // assignment reserves its last slot, inside both owner-configured ceilings.
-  const reserved =
-    !!work?.assignment?.progress &&
-    !isHealthInvestigation(work) &&
-    limit > 1 &&
-    limit === grant.maxRunsPerDay &&
-    used === limit - 1 &&
-    !pendingFeedback(work, runs)
-  return { day, used, limit, remaining, reserved }
+  return { day, used, limit, total: attempted.length }
 }
 
-/** Use the same limits and evidence gates for selection and under the project run lock. */
-export function effortLimit(grant: SkyGrant, runs: WorkstreamRun[], today: string, work?: Workstream) {
-  const { remaining, used, limit, reserved } = assignmentBudget(grant, runs, today, work)
-  if (remaining <= 0)
-    return 'Sky has reached the configured lifetime effort limit. Review its responsibility and limits to continue.'
-  if (reserved || used >= limit) return dailyEffortLimit
+export const totalEffortLimit = 'The owner’s total attempt limit has been reached.'
+
+/** Only explicit limits are binding. Selection and execution recheck the same protected grant. */
+export function effortLimit(grant: SkyGrant, runs: WorkstreamRun[], today: string, agent?: WorkstreamStore) {
+  if (!agent && grant.maxRunsTotal === undefined && grant.maxRunsPerDay === undefined) return
+  const { total, used, limit } = assignmentBudget(grant, runs, today, agent)
+  if (grant.maxRunsTotal !== undefined && total >= grant.maxRunsTotal) return totalEffortLimit
+  if (limit !== undefined && used >= limit) return dailyEffortLimit
 }
 
 /** A crash, a restart, the time limit or a model out of reach ended this attempt. One that failed has an error, which
@@ -228,7 +226,7 @@ export function lastPreview(work: Workstream, runs: WorkstreamRun[]) {
  * Retry, an answer or new feedback starts a new count. */
 const attempts = 4
 export function continueLimit(work: Workstream, runs: WorkstreamRun[]) {
-  // Ordinary assignments use the daily budget and the operational monitor. Keep repair attempts bounded.
+  // The operational monitor watches ordinary work. Avoid recursive repair attempts.
   if (!isHealthInvestigation(work)) return
   const latest = latestFirst(runs).slice(0, attempts)
   const action = lastOwnerAction(work)
@@ -244,7 +242,7 @@ export function continueLimit(work: Workstream, runs: WorkstreamRun[]) {
 }
 
 export function assignmentHold(work: Workstream, draft: Activity | undefined, grant: SkyGrant) {
-  if (grant.mode === 'off' || work.state !== 'active') return 'Paused in Projects.'
+  if (grant.mode === 'off' || work.state !== 'active') return 'Work paused.'
   if (work.assignment?.awaitingGoAhead) return 'Waiting for permission to start.'
   if (draft?.executor !== 'sky') return 'Waiting for the owner.'
   if (draft.state === 'ready') return
@@ -334,7 +332,7 @@ export function assignmentSources(work: Workstream) {
   }))
 }
 
-/** Progress stays in this project. Only a final deliverable goes to the independent checker. */
+/** Progress stays in this assignment. Only a final deliverable goes to the independent checker. */
 export async function assignmentReview(
   work: Workstream,
   previous: { id: string; content: string; error?: string; truncated: boolean } | undefined,
@@ -344,10 +342,7 @@ export async function assignmentReview(
   checks?: AssignmentChecks,
   lessons = '',
   newFeedback = false,
-): Promise<
-  WorkstreamReview &
-    Pick<AssignmentAnswer, 'progress' | 'todos' | 'resource' | 'category' | 'view'> & { preview?: AssignmentPreview }
-> {
+) {
   const activity = work.activities.find((a) => a.id === draftActivity)!
   const last = work.history.at(-1)
   const recheck = last?.kind === 'recheck' && last.actor === 'sky' ? last : undefined
@@ -390,7 +385,7 @@ export async function assignmentReview(
   const { summary } = result
   if (!isHealthInvestigation(work) && readyTodos(work, result.todos, checks?.actions?.pending).length) {
     if (result.question && !result.progress)
-      result.progress = { notes: 'Keep this question open. Continue the ready project to-dos.' }
+      result.progress = { notes: 'Keep this question open. Continue the ready assignment to-dos.' }
     if (result.progress?.waitForAction) {
       delete result.progress.waitForAction
       delete result.progress.resumeInMinutes
@@ -422,19 +417,10 @@ export async function assignmentReview(
     progress: result.progress && progress.parse(result.progress),
     todos: result.todos,
     summary,
-    understanding: summary,
     waitingFor: question,
     category: question ? result.category : undefined,
     resource: question ? result.resource : undefined,
     unknowns: question ? [question.slice(0, 800)] : [],
     artifact: draft ? { title: work.title, body: draft, activityId: draftActivity } : null,
-    communication: null,
-    activities: [],
-    decisions: [],
-    suggestions: [],
-    relationships: [],
-    outcomeSuggestion: '',
-    subworkstreams: [],
-    nextCheckMinutes: 15,
   }
 }

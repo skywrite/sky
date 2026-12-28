@@ -4,7 +4,7 @@ import { cases, score } from '../../test/assignmentCases.ts'
 import { now, withAssignment } from '../../test/assignmentTrial.ts'
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
-import { runWorkstream } from './runner.ts'
+import { runAssignment } from './runner.ts'
 import { assignmentTerminal } from './terminalAssignment.ts'
 
 test('A draft check follows the exact proposed artifact and the current evidence', async () => {
@@ -405,7 +405,7 @@ test('A temporary verification outage resumes the candidate after backoff withou
       let drafts = 0
       let checks = 0
       const run = (at: string) =>
-        runWorkstream({
+        runAssignment({
           store,
           id,
           trigger: 'scheduled',

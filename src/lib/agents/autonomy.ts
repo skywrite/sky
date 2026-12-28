@@ -6,6 +6,7 @@ import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
 import { Initiative, InitiativeResponseError, planInitiative } from '#lib/workstreams/ai.ts'
 import {
+  assignmentEvidence,
   assignmentPrefix,
   awaitingEvidence,
   cutOff,
@@ -16,14 +17,13 @@ import {
   lastOwnerAction,
   latestFirst,
 } from '#lib/workstreams/assignment.ts'
-import { plannedTodos } from '#lib/workstreams/assignmentProgress.ts'
+import { plannedTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { acceptAssignment, agentProfile, type AssignmentHost } from '#lib/workstreams/handoff.ts'
 import { missingModelKey, strandedByRestart } from '#lib/workstreams/modelCheck.ts'
-import { createWorkstreamStore, projectAutomation } from '#lib/workstreams/runtime.ts'
-import { setupWorkstreams } from '#lib/workstreams/setup.ts'
+import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
-import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
+import { WorkstreamError, type AssignmentRecord, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { modelsConnected, sharingModels } from '#shared/ai/sharedInference.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
@@ -31,7 +31,7 @@ import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { requestBroker } from './broker/client.ts'
 import { changedDocuments, digest, type SharedSource } from './collectionSources.ts'
-import { changedMessages, recentMessages, type DeliveredMessage } from './deliveredMessages.ts'
+import { changedMessages, type DeliveredMessage } from './deliveredMessages.ts'
 import { readHeartbeat, type Heartbeat } from './heartbeat.ts'
 import { describeFailure, modelFailure, rejectionFrom, repairableRequest } from './inference/rejection.ts'
 import { openProjects, planningNotes } from './initiativeNotebook.ts'
@@ -91,7 +91,10 @@ const scopeOf = (agent: AgentIdentity, profile: string, heartbeat: Heartbeat, st
   )
 const atLimit = (review: Checkpoint, store: WorkstreamStore) => {
   const { checksPerDay, startsPerDay } = assignmentLimits(store.agentConfigFile)
-  return review.checks >= checksPerDay || review.starts >= startsPerDay
+  return (
+    (checksPerDay !== undefined && review.checks >= checksPerDay) ||
+    (startsPerDay !== undefined && review.starts >= startsPerDay)
+  )
 }
 
 async function checkpoint(dir: string) {
@@ -170,8 +173,8 @@ export type InitiativeHost = AssignmentHost & {
   changes: (seen: Record<string, string>) => Promise<SharedSource[]>
   messages?: (seen: Record<string, string>) => Promise<DeliveredMessage[]>
   lessons?: () => Promise<AgentLesson[]>
-  wakeProjects?: () => Promise<unknown>
-  projectsActive?: () => Promise<boolean>
+  wakeAssignments?: () => Promise<unknown>
+  assignmentsActive?: () => Promise<boolean>
   probeResource?: ResourceProbe
   monitor?: OperationalMonitor
   folders?: (
@@ -182,9 +185,9 @@ export type InitiativeHost = AssignmentHost & {
   plan?: typeof planInitiative
 }
 
-// A project stays active and its draft stays ready even when Projects has stopped retrying it.
+// A failed assignment may still have a ready draft.
 // Give the planner the execution state without forwarding arbitrary tool errors or guest paths.
-async function execution(store: WorkstreamStore, work: WorkstreamRecord, running: boolean) {
+async function execution(store: WorkstreamStore, work: AssignmentRecord, running: boolean) {
   if (work.state !== 'active') return { state: work.state }
   const draft = work.activities.find((a) => a.id === draftActivity)
   if (work.sky.mode === 'off' || (await store.getGrant(work.id)).mode === 'off') return { state: 'paused' }
@@ -198,7 +201,7 @@ async function execution(store: WorkstreamStore, work: WorkstreamRecord, running
     last.ownerAction === lastOwnerAction(work) &&
     !work.history.some((h) => h.actor === 'sky' && h.retryOf === last.id)
   if (current && cutOff(last) && last.modelAway)
-    return { state: 'waiting', reason: 'Projects will resume when the model answers again.' }
+    return { state: 'waiting', reason: 'Work will resume when the model answers again.' }
   if (work.sky.error === dailyEffortLimit) return { state: 'waiting', reason: 'Daily effort limit reached.' }
   if (work.sky.error || (current && last.status === 'failed')) {
     const reason = last?.modelFailure
@@ -215,7 +218,7 @@ async function execution(store: WorkstreamStore, work: WorkstreamRecord, running
 
 async function inventory(host: InitiativeHost, records: WorkstreamRecord[]) {
   const assignments = records.filter(isAssignment).slice(0, 100)
-  const running = !host.projectsActive || !assignments.length || (await host.projectsActive())
+  const running = !host.assignmentsActive || !assignments.length || (await host.assignmentsActive())
   return Promise.all(
     assignments.map(async (work) => {
       const draft = work.activities.find((a) => a.id === draftActivity)
@@ -278,37 +281,28 @@ function sourceNote(source: SharedSource | undefined, quote: string): string | u
   return quote.slice(0, MAX_INITIATIVE_NOTE_CHARS)
 }
 
-async function wakeProjects(host: InitiativeHost) {
+async function wakeAssignments(host: InitiativeHost) {
   try {
-    await host.wakeProjects?.()
+    await host.wakeAssignments?.()
   } catch {
-    // Heartbeat already committed the assignment; a failed wake falls back to Projects' schedule.
+    // The next Heartbeat rechecks accepted work even without new planning input.
   }
 }
 
-async function hasWaitingAssignmentWithNewMessages(store: WorkstreamStore, records: WorkstreamRecord[]) {
-  for (const work of records) {
-    if (!isAssignment(work) || work.state !== 'active' || isHealthInvestigation(work)) continue
-    if (work.assignment?.awaitingGoAhead) continue
+async function hasPendingWork(store: WorkstreamStore, now: string) {
+  for (const work of await store.list()) {
+    if (!isAssignment(work) || work.state !== 'active' || work.sky.mode === 'off') continue
+    if (work.assignment?.awaitingGoAhead || resumeHold(work, now)) continue
     const task = work.activities.find((a) => a.id === draftActivity)
-    if (!task || task.executor !== 'sky' || !awaitingEvidence(task)) continue
-    const preferred = work.assignment?.initiativeSource
-    const messages = await recentMessages(
-      store.notebookRoot,
-      [work.title, work.intent, task.notes, task.waitingFor].filter(Boolean).join(' '),
-      { preferred: preferred?.startsWith('msg-') ? preferred : undefined },
-    )
-    if (messages.some((msg) => work.assignment?.observedSources?.[msg.id] !== msg.version)) return true
+    if (!task || task.executor !== 'sky') continue
+    if (task.state === 'ready') return true
+    if (awaitingEvidence(task)) {
+      // The worker checks permissions and evidence again, and isolates unreadable inputs by assignment.
+      const evidence = await assignmentEvidence(store, work, task).catch(() => undefined)
+      if (!evidence || evidence.changed.length) return true
+    }
   }
   return false
-}
-
-async function wakeWaitingForMessages(host: InitiativeHost, records?: WorkstreamRecord[]) {
-  if (!host.wakeProjects) return false
-  const list = records ?? (await host.store.list())
-  if (!(await hasWaitingAssignmentWithNewMessages(host.store, list))) return false
-  await wakeProjects(host)
-  return true
 }
 
 function beginReview(
@@ -373,7 +367,7 @@ async function unassignedIncident(store: WorkstreamStore, issues: OperationalIss
 }
 
 // An ordinary assignment can itself be waiting on a broken Today write. Keep its reservation and
-// retry time intact while handing the investigation to Projects under the same daily start limit.
+// retry time intact while handing the investigation to the agent separately from ordinary planning.
 async function investigate(
   host: InitiativeHost,
   { profile, heartbeat, review, save }: Omit<ReviewInput, 'documents' | 'clock'>,
@@ -381,7 +375,7 @@ async function investigate(
 ): Promise<HeartbeatResult | undefined> {
   if (
     !host.issues ||
-    (!review.pendingHealth && review.starts >= assignmentLimits(host.store.agentConfigFile).startsPerDay)
+    (!review.pendingHealth && review.starts >= (assignmentLimits(host.store.agentConfigFile).startsPerDay ?? Infinity))
   )
     return
   const issues = await host.issues()
@@ -444,7 +438,7 @@ async function investigate(
     } catch (error) {
       if (error instanceof WorkstreamError && error.status === 409) delete review.pendingHealth
       else review.pendingHealth.retryAt = new PlainDateTime(review.checkedAt).addHours(1).normalize().toString()
-      review.summary = 'Could not finish starting “' + title + '”. Check the assignment in Projects.'
+      review.summary = 'Could not finish starting “' + title + '”. Check the assignment in Work.'
       await save()
       throw new WorkstreamError(review.summary)
     }
@@ -512,7 +506,7 @@ async function applyDecision(
       !duty ||
       source ||
       startReview ||
-      !(await host.projectsActive?.()) ||
+      !(await host.assignmentsActive?.()) ||
       !(await revisitAssignment(store, records, work, review.checkedAt, task.objective, review.folderVersion))
     ) {
       review.reviewedDuties = true
@@ -525,7 +519,7 @@ async function applyDecision(
   }
 
   // Following through on an existing project consumes a check, never a new start.
-  if (!review.pending && review.starts >= assignmentLimits(store.agentConfigFile).startsPerDay) {
+  if (!review.pending && review.starts >= (assignmentLimits(store.agentConfigFile).startsPerDay ?? Infinity)) {
     review.reviewedDuties = true
     review.summary = limitReached
     return
@@ -625,27 +619,24 @@ async function reviewInitiative(
   if (job.status === 'active') {
     const health = await investigate(host, { profile, heartbeat: job.brief, review, save }, current)
     if (health) {
-      if (health.outcome === 'acted') await wakeProjects(host)
+      if (health.outcome === 'acted') await wakeAssignments(host)
       // Starting an investigation must not verify the very failure it is about to inspect.
       return { ...health, deferred: true }
     }
   }
   if (!workPolicy(store.agentConfigFile).initiative) {
-    await wakeWaitingForMessages(host)
     return deferred(waiting)
   }
   if (!invocation?.manual && review.retryAt && review.retryAt > now) {
-    await wakeWaitingForMessages(host)
     const reason = review.modelHold ? describeFailure(review.modelHold) : (review.planRetry?.feedback ?? saved?.summary)
     return deferred('Waiting to retry. ' + reason)
   }
   const { checksPerDay, startsPerDay } = assignmentLimits(store.agentConfigFile)
-  const startsAvailable = review.starts < startsPerDay
+  const startsAvailable = review.starts < (startsPerDay ?? Infinity)
   if (
     !review.pending &&
-    (review.checks >= checksPerDay || (!startsAvailable && !(await store.list()).some(canRevisit)))
+    (review.checks >= (checksPerDay ?? Infinity) || (!startsAvailable && !(await store.list()).some(canRevisit)))
   ) {
-    await wakeWaitingForMessages(host)
     return deferred(limitReached)
   }
   const schedule =
@@ -673,7 +664,7 @@ async function reviewInitiative(
   }
   const recordsBefore = await store.list()
   const projects = openProjects(recordsBefore)
-  // Ordinary progress belongs to Projects. Revisit the wider responsibility when a
+  // The agent worker handles ordinary progress. Revisit the wider responsibility when a
   // project stops, even if a read-only folder's bytes and the Today page never change.
   const assignments = await inventory(host, recordsBefore)
   const stopped = assignments
@@ -711,7 +702,6 @@ async function reviewInitiative(
       review.summary = saved.summary
       await save()
     }
-    await wakeWaitingForMessages(host, recordsBefore)
     return quiet('No changed documents or duties due.')
   }
   if (!(await current())) return deferred('Heartbeat or the agent identity changed. No assignment was started.')
@@ -779,8 +769,7 @@ async function reviewInitiative(
       await save()
       return id ? { outcome: 'acted' as const, message: review.summary, id } : quiet(review.summary)
     })
-    if (outcome.outcome === 'acted') await wakeProjects(host)
-    else if (incomingMessages.length) await wakeWaitingForMessages(host)
+    if (outcome.outcome === 'acted') await wakeAssignments(host)
     return outcome
   } catch (error) {
     const refusal = rejectionFrom(error)
@@ -801,7 +790,7 @@ async function reviewInitiative(
       review.summary = 'Waiting for the shared model connection. Heartbeat will retry shortly.'
     } else {
       review.summary = review.pending
-        ? 'Could not finish starting the assignment. Check Projects and Today in the agent’s notebook.'
+        ? 'Could not finish starting the assignment. Check Work and Today in the agent’s notebook.'
         : 'Could not check for new work. Check the agent’s Reasoning model and shared model limits.'
     }
     // The scheduler owns the cadence. Back off only on new failures, never on a waiting poll.
@@ -834,28 +823,32 @@ export async function scanInitiative(host: InitiativeHost, now: string): Promise
     return await withLock(
       path.join(host.store.stateDir, 'initiative.lock'),
       async () => {
-        // Follow-up on accepted work is independent of permission and budget to start new projects.
+        // Follow-up on accepted work is independent of permission and budget to start new assignments.
         const active = async () => {
           const current = host.identity()
           return (
             current?.name === agent.name &&
             current.role === agent.role &&
             (await host.heartbeat())?.revision === job.revision &&
-            !!(await host.projectsActive?.())
+            !!(await host.assignmentsActive?.())
           )
         }
         // A CLI check can run before the service's first scheduled pass.
         const migrated = await migrateAgentState(host.store).catch(() => undefined)
         const { queued, blocked } =
-          job.status === 'active' && host.projectsActive
+          job.status === 'active' && host.assignmentsActive
             ? await recoverAssignments(host.store, now, active, host.probeResource ?? probeGuestResource, host.monitor)
             : { queued: [], blocked: [] }
-        wake = queued.length > 0
+        // Recovery and continuation run even when planning is disabled, out of quota or fails.
+        wake =
+          job.status === 'active' &&
+          !!host.wakeAssignments &&
+          (queued.length > 0 || (await hasPendingWork(host.store, now)))
         const result = await reviewInitiative(
           {
             ...host,
-            wakeProjects:
-              host.wakeProjects &&
+            wakeAssignments:
+              host.wakeAssignments &&
               (async () => {
                 wake = true
               }),
@@ -866,7 +859,7 @@ export async function scanInitiative(host: InitiativeHost, now: string): Promise
         )
         if (!queued.length && !blocked.length && migrated !== undefined) return result
         const message = [
-          migrated === undefined && 'Could not update all saved assignments. Check Projects. Sky will retry.',
+          migrated === undefined && 'Could not update all saved assignments. Check Work. Sky will retry.',
           ...queued.slice(0, 2),
           queued.length > 2 && 'Also queued ' + (queued.length - 2) + ' more.',
           blocked[0],
@@ -884,17 +877,18 @@ export async function scanInitiative(host: InitiativeHost, now: string): Promise
     if (error instanceof OutboxError && error.status === 409) return deferred('A Heartbeat check is already running.')
     throw error
   } finally {
-    if (wake) await wakeProjects(host)
+    if (wake && job.status === 'active' && (await host.heartbeat())?.revision === job.revision)
+      await wakeAssignments(host)
   }
 }
 
-/** Heartbeat owns discovery. A successful handoff installs Projects if needed and leaves drafting to it. */
+/** Heartbeat owns recovery, accepted work and discovery. Only discovery needs a new plan. */
 export function runHeartbeat(
   config: typeof Config,
   now: string,
   invocation?: AutomationInvocation,
   store = createWorkstreamStore(config),
-  options?: { wakeProjects?: () => Promise<unknown>; probeResource?: ResourceProbe },
+  options?: { wakeAssignments?: () => Promise<unknown>; probeResource?: ResourceProbe },
 ) {
   return scanInitiative(
     {
@@ -910,8 +904,8 @@ export function runHeartbeat(
       changes: (seen) => changedDocuments(config.DIR_BASE, config.DIR_STATE, seen),
       messages: (seen) => changedMessages(config.DIR_BASE, seen),
       lessons: () => readAgentLessons(config.DIR_BASE).catch(() => []),
-      wakeProjects: options?.wakeProjects,
-      projectsActive: async () => (await projectAutomation(config, store))?.status === 'active',
+      wakeAssignments: options?.wakeAssignments,
+      assignmentsActive: async () => (await readHeartbeat(config, invocation?.name))?.status === 'active',
       monitor: config.HEADLESS && terminalGuest() ? operationalMonitor(config.DIR_SKY_LOCAL) : undefined,
       probeResource: options?.probeResource,
       folders: async (monitorFiles) => {
@@ -924,7 +918,6 @@ export function runHeartbeat(
         return version ? { version, counts: result.folderCounts } : undefined
       },
       notes: () => planningNotes(store, config.DIR_TIME, store.today()),
-      setup: () => setupWorkstreams(config.DIR_AUTOMATIONS, store.stateDir, store.today()),
       planDay: (id, activityId, day, revision) =>
         planWorkstreamDay(
           { store, timeDir: config.DIR_TIME, now: () => now, actor: 'sky' },

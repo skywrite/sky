@@ -19,7 +19,7 @@ import { readyTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
 import { strandedByRestart } from '#lib/workstreams/modelCheck.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { assignmentTerminal, unfinishedMission } from '#lib/workstreams/terminalAssignment.ts'
-import type { SkyGrant, WorkstreamRecord, WorkstreamRun } from '#lib/workstreams/types.ts'
+import type { AssignmentRecord, SkyGrant, WorkstreamRecord, WorkstreamRun } from '#lib/workstreams/types.ts'
 import { sharedModelReady } from '#shared/ai/sharedInference.ts'
 import { repairableRequest } from '../inference/rejection.ts'
 import { legacyPublicRead } from '../terminal/jobs.ts'
@@ -31,7 +31,7 @@ import {
 } from './health.ts'
 
 type Candidate = {
-  work: WorkstreamRecord
+  work: AssignmentRecord
   grant: SkyGrant
   runs: WorkstreamRun[]
   sample: AssignmentObservation
@@ -166,7 +166,7 @@ async function queue(
   if (
     (!verifiedRecovery && !work.sky.error) ||
     work.history.some((entry) => entry.recoveryKey === key) ||
-    effortLimit(grant, runs, store.today(), work) ||
+    effortLimit(grant, runs, store.today(), store) ||
     resumeHold(work, now)
   )
     return

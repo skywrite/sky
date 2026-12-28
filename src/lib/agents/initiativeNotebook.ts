@@ -12,7 +12,7 @@ import { dayFile } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import type { SharedSource } from './collectionSources.ts'
 
-// Read the guest's own planning files. Project links already have a scheduler and must never feed
+// Read the guest's own planning files. Existing work links must never feed
 // the resulting assignment back into discovery, even if carried into another list tomorrow.
 export async function planningNotes(store: WorkstreamStore, timeDir: string, today: string) {
   const notes = new Map<string, SharedSource>()
@@ -21,7 +21,7 @@ export async function planningNotes(store: WorkstreamStore, timeDir: string, tod
       DayDocument.isItemDone(raw) ||
       /^\[x\]\s/i.test(raw) ||
       workstreamDayReference(raw) ||
-      /\]\(\/projects\//.test(raw)
+      /\]\(\/(?:projects|agents\/_self\/work)\//.test(raw)
     )
       return
     const content = raw.split('\n')[0].trim().slice(0, 600)

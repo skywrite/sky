@@ -83,7 +83,7 @@ test('An exhausted assignment is visible once and keeps its own unanswered quest
     summary: 'Progress',
     revision: rev,
     status: 'queued' as const,
-    dailyLimit: { used: 4, limit: 4, resetOn: '2026-02-01', boostBy: 5, reserved: false, revision: rev },
+    dailyLimit: { used: 4, limit: 4, resetOn: '2026-02-01', revision: rev },
   }
   const assignments: AssignmentReport = {
     protocol: 1,
@@ -103,12 +103,12 @@ test('An exhausted assignment is visible once and keeps its own unanswered quest
       row.requestState,
       row.requestCategory,
       row.limit?.id,
-      row.limit?.dailyLimit?.boostBy,
+      row.limit?.dailyLimit?.limit,
     ]),
     expected: [
-      ['page', 'blocked', 'problem', 'plain', 5],
-      ['assignment', 'blocked', 'question', 'view', 5],
-      ['page', 'blocked', 'question', 'text', 5],
+      ['page', 'blocked', 'problem', 'plain', 4],
+      ['assignment', 'blocked', 'question', 'view', 4],
+      ['page', 'blocked', 'question', 'text', 4],
     ],
   })
 })

@@ -5,7 +5,7 @@ import { writePlanningChanges, type PlanningChange } from '#lib/nbfs/planningCha
 import { atomicWrite, hash, missing, readOptional, withLock } from '#lib/outbox/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import type { DecisionAssumption } from './decisionPolicy.ts'
+import { isAssignment } from './assignment.ts'
 import { readDecisions, writeDecisions } from './decisions.ts'
 import { resolveWorkstreamFile, workstreamFile, workstreamPathRoot } from './files.ts'
 import { collidingWorkstreamId, readableWorkstreamId, workstreamIdentityTime } from './identities.ts'
@@ -22,7 +22,6 @@ import { finishWorkstreamPurge, planWorkstreamPurge, readWorkstreamPurges, write
 import {
   ArtifactSchema,
   CreationOperationId,
-  DailyBoost,
   Id,
   RunSchema,
   SkySchema,
@@ -42,13 +41,24 @@ export const workstreamNow = (): string => ZonedDateTime.now().toUTC().normalize
 
 export type WorkstreamCreationOptions = { operationId?: string; identityTime?: string; notebook?: ProjectNotebook }
 
+// Legacy settings cannot turn project activities into jobs. Preserve human progress and completed results.
+function retireProjectExecution(work: Pick<Workstream, 'assignment' | 'activities' | 'sky'>) {
+  if (work.assignment) return
+  delete work.sky
+  work.activities = work.activities.map((activity) => {
+    if (activity.executor !== 'sky') return activity
+    return { ...activity, executor: 'human', state: activity.state === 'running' ? 'ready' : activity.state }
+  })
+}
+
 /** Files remain authoritative; discovery also handles folders renamed outside Sky. */
 export class WorkstreamStore {
   agentConfigFile?: string
+  legacyAssignmentsPaused?: () => Promise<boolean>
   interpretFeedback?: import('#lib/agents/feedback.ts').FeedbackInterpreter
   requestReviewer?: import('#lib/agents/requestReview.ts').RequestReviewer
   operationStatus?: (id: string) => Promise<import('#lib/agents/maintenance/health.ts').OperationStatus>
-  /** Owner's private, pinned context for interactive project reviews. */
+  /** Owner's private, pinned project documents. */
   readProjectEvidence?: (id: string) => Promise<
     | {
         sources: PinnedProjectSource[]
@@ -107,7 +117,12 @@ export class WorkstreamStore {
     if (text === undefined) throw new WorkstreamError('This project could not be found.', 404)
     const doc = Document.fromMarkdown(text)
     if (doc.yamlError) throw new WorkstreamError('This project has invalid YAML frontmatter.')
-    const parsed = WorkstreamSchema.parse({ ...doc.yaml, notes: doc.markdown })
+    const parsed = WorkstreamSchema.parse({
+      ...doc.yaml,
+      notes: doc.markdown,
+      sky: doc.yaml.assignment ? (doc.yaml.sky ?? {}) : undefined,
+    })
+    retireProjectExecution(parsed)
     if (new Set(parsed.activities.map((activity) => activity.id)).size !== parsed.activities.length)
       throw new WorkstreamError('This project has duplicate activity identities. Repair them before continuing.', 409)
     // Tombstones retain their last projection. Removed work must remain discoverable even if a linked decision later moves.
@@ -328,6 +343,7 @@ export class WorkstreamStore {
     // Strip transport fields while retaining unknown notebook frontmatter and human prose.
     const document = updateDecisions ? await writeDecisions(this.contentRoot, file, work) : work
     const { notes, revision: _revision, path: _path, ...yaml } = document
+    retireProjectExecution(yaml)
     const after = new Document(yaml, notes).toMarkdown()
     if (changes.length) {
       const before = await readOptional(file)
@@ -390,7 +406,7 @@ export class WorkstreamStore {
         created,
         updated: created,
         creationOperationId: operationId,
-        sky: SkySchema.parse({}),
+        sky: input.assignment ? SkySchema.parse({}) : undefined,
       })
       await this.validate(work, report.items)
       const file = path.join(this.dir, work.id, 'workstream.md')
@@ -501,6 +517,7 @@ export class WorkstreamStore {
   }
 
   private async revokeForRemoval(work: Workstream): Promise<void> {
+    if (!work.assignment) return
     const settings = SkySchema.parse({ ...work.sky, mode: 'off' })
     await atomicWrite(path.join(this.stateDir, 'permissions', `${work.id}.json`), JSON.stringify(settings))
   }
@@ -527,7 +544,7 @@ export class WorkstreamStore {
           ...current,
           deletion,
           updated: now,
-          sky: { ...current.sky, mode: 'off' },
+          sky: current.sky && { ...current.sky, mode: 'off' },
           history: [
             ...current.history,
             {
@@ -566,7 +583,7 @@ export class WorkstreamStore {
         ...work,
         deletion: undefined,
         updated: now,
-        sky: { ...work.sky, mode: 'off' },
+        sky: work.sky && { ...work.sky, mode: 'off' },
         history: [
           ...work.history,
           {
@@ -575,7 +592,7 @@ export class WorkstreamStore {
             actor: 'human',
             kind: 'restored',
             operationId: `restore:${revision}`,
-            summary: 'Restored this project. Ongoing Sky responsibility remains off.',
+            summary: 'Restored this project.',
           },
         ],
       })
@@ -675,8 +692,6 @@ export class WorkstreamStore {
     const raw = await readOptional(path.join(this.stateDir, 'permissions', `${id}.json`))
     const settings = SkySchema.parse(raw ? JSON.parse(raw) : {})
     const revision = hash(raw ?? '')
-    const extra = raw && (await readOptional(path.join(this.stateDir, id + '.limit.json')))
-    const dailyBoost = extra ? DailyBoost.parse(JSON.parse(extra)) : undefined
     return {
       mode: settings.mode,
       instruction: settings.instruction,
@@ -687,7 +702,6 @@ export class WorkstreamStore {
       actionPolicies: settings.actionPolicies,
       ...(typeof settings.migratedFrom === 'string' && { migratedFrom: settings.migratedFrom }),
       revision,
-      ...(dailyBoost?.grant === revision && { dailyBoost }),
     }
   }
 
@@ -696,15 +710,14 @@ export class WorkstreamStore {
     id: string,
     input: SkySettings,
     revision: string,
-    decision?: { activityId: string; assumptions: DecisionAssumption[] },
     migrateFrom?: string,
   ): Promise<WorkstreamRecord> {
     await this.initialize()
     return withLock(path.join(this.stateDir, 'write.lock'), async () => {
-      let current = await this.get(id)
-      if (!current) throw new WorkstreamError('The project could not be found.', 404)
+      const current = await this.get(id)
+      if (!current || !isAssignment(current)) throw new WorkstreamError('Agent assignment not found.', 404)
       if (current.revision !== revision)
-        throw new WorkstreamError('The project changed. Reload before changing Sky’s responsibility.', 409)
+        throw new WorkstreamError('The assignment changed. Reload before changing its permissions.', 409)
       const settings = SkySchema.parse(input)
       const previousGrant = await this.getGrant(id)
       if (
@@ -712,41 +725,6 @@ export class WorkstreamStore {
         (!current.assignment || previousGrant.mode === 'off' || previousGrant.revision !== migrateFrom)
       )
         throw new WorkstreamError('The assignment permissions changed during the update. Sky will retry.', 409)
-      if (decision) {
-        const policy = settings.decisionPolicies[decision.activityId]
-        const activity = current.activities.find((entry) => entry.id === decision.activityId)
-        if (!activity || activity.kind !== 'decision' || !policy)
-          throw new WorkstreamError('Choose an existing decision to configure its responsibility.')
-        const assumptions = structuredClone(decision.assumptions)
-        for (const assumption of assumptions) {
-          if (assumption.status !== 'confirmed') continue
-          const previous = activity.decisionAssumptions?.find((entry) => entry.id === assumption.id)
-          if (previous && JSON.stringify(previous) === JSON.stringify(assumption)) continue
-          assumption.confirmedBy = 'owner'
-          assumption.sourceVersions = {}
-          for (const sourceId of assumption.sourceIds) {
-            const source = current.sources.find((entry) => entry.id === sourceId)
-            if (!source) throw new WorkstreamError('Choose an existing source for this assumption.')
-            const text = await readOptional(await this.resolveFile(source.path))
-            if (text === undefined)
-              throw new WorkstreamError('An assumption source is missing; restore it before confirming.')
-            assumption.sourceVersions[sourceId] = hash(text)
-          }
-        }
-        current = {
-          ...current,
-          activities: current.activities.map((entry) =>
-            entry.id === activity.id
-              ? {
-                  ...entry,
-                  decisionAssumptions: assumptions,
-                  executor: policy.mode === 'delegate' ? 'sky' : 'human',
-                  state: entry.state === 'proposed' ? 'ready' : entry.state,
-                }
-              : entry,
-          ),
-        }
-      }
       for (const [activityId, policy] of Object.entries(settings.actionPolicies)) {
         const activity = current.activities.find((entry) => entry.id === activityId)
         if (!activity || activity.kind !== 'action' || activity.subworkstreamId)
@@ -759,37 +737,10 @@ export class WorkstreamStore {
         )
           policy.activityTitle = activity.title
       }
-      for (const [activityId, policy] of Object.entries(settings.decisionPolicies)) {
-        const activity = current.activities.find((entry) => entry.id === activityId)
-        if (!activity || activity.kind !== 'decision' || activity.subworkstreamId)
-          throw new WorkstreamError('Decision authority must refer to an existing decision.')
-        if (
-          decision?.activityId === activityId ||
-          !policy.activityTitle ||
-          JSON.stringify(policy) !== JSON.stringify(previousGrant.decisionPolicies[activityId])
-        )
-          policy.activityTitle = activity.title
-        if (policy.requiredSourceIds.some((sourceId) => !current.sources.some((source) => source.id === sourceId)))
-          throw new WorkstreamError('Select existing project sources for decision evidence.')
-        if (
-          policy.requiredStakeholderIds.some(
-            (stakeholderId) => !current.stakeholders.some((person) => person.id === stakeholderId),
-          )
-        )
-          throw new WorkstreamError('Select existing project stakeholders for decision input.')
-        if (
-          policy.requiredAssumptionIds.some(
-            (assumptionId) => !activity.decisionAssumptions?.some((assumption) => assumption.id === assumptionId),
-          )
-        )
-          throw new WorkstreamError('Select existing decision assumptions before delegating the choice.')
-      }
       // Revoke before applying owner edits. An upgrade only replaces a generated handoff.
       // Keep the old restrictions in force until the new record and grant are both durable.
       const file = path.join(this.stateDir, 'permissions', `${id}.json`)
       if (!migrateFrom) await atomicWrite(file, JSON.stringify({ ...settings, mode: 'off' }))
-      // Re-enabling the same grant later today must not resurrect an old override.
-      if (previousGrant.dailyBoost) await atomicWrite(path.join(this.stateDir, id + '.limit.json'), '')
       const saved = await this.save(path.join(this.contentRoot, current.path), {
         ...current,
         sky: settings,
@@ -819,7 +770,6 @@ export class WorkstreamStore {
     expectedGrantRevision: string,
     artifact?: Artifact,
     content?: string,
-    allowManual = false,
   ): Promise<WorkstreamRecord> {
     await this.initialize()
     return withLock(path.join(this.stateDir, 'write.lock'), async () => {
@@ -827,13 +777,11 @@ export class WorkstreamStore {
         throw new WorkstreamError('Sky cannot delete a project through an execution update.')
       const current = await this.get(next.id)
       if (!current) throw new WorkstreamError('This project could not be found.', 404)
+      if (!isAssignment(current) || !isAssignment(next)) throw new WorkstreamError('Agent assignment not found.', 404)
       const grant = await this.getGrant(next.id)
-      if (grant.revision !== expectedGrantRevision || (grant.mode === 'off' && !allowManual))
-        throw new WorkstreamError('Sky’s responsibility changed while this work was being prepared.', 409)
-      if (
-        current.revision !== expectedRevision ||
-        (current.state !== 'active' && !(allowManual && current.state === 'proposed'))
-      )
+      if (grant.revision !== expectedGrantRevision || grant.mode === 'off')
+        throw new WorkstreamError('The assignment permissions changed while this work was being prepared.', 409)
+      if (current.revision !== expectedRevision || current.state !== 'active')
         throw new WorkstreamError('This project changed while Sky was preparing its next step.', 409)
       const work = this.syncParticipation(
         WorkstreamSchema.parse({ ...next, creationOperationId: current.creationOperationId }),
@@ -853,7 +801,7 @@ export class WorkstreamStore {
   private async saveRun(input: WorkstreamRun): Promise<void> {
     const run = RunSchema.parse(input)
     const work = await this.get(run.workstreamId)
-    if (!work) throw new WorkstreamError('The project could not be found.', 404)
+    if (!work || !isAssignment(work)) throw new WorkstreamError('Agent assignment not found.', 404)
     const file = await workstreamFile(
       this.contentRoot,
       path.join(this.contentRoot, path.dirname(work.path), 'runs', `${run.id}.md`),

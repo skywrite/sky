@@ -104,7 +104,7 @@ export function createAutomationsHost(
     const rows: ExistingAutomationSummary[] = []
     for (const [name, entry] of byName) {
       try {
-        const automation = Automation.fromMarkdown(await readTextFile(entry.path), name)
+        const { automation } = entry
         rows.push({
           name,
           run: automation.run,
@@ -271,10 +271,7 @@ export function createAutomationsHost(
         const checked = await validateCharter(name, contents, false)
         if (!checked.ok) return { kind: 'invalid', message: checked.message }
 
-        const file = path.join(
-          checked.automation.run === 'workstreams:scan' ? managedDir : config.DIR_AUTOMATIONS,
-          `${name}.md`,
-        )
+        const file = path.join(config.DIR_AUTOMATIONS, `${name}.md`)
         if (await exists(file)) return { kind: 'exists' }
 
         const temp = `${file}.tmp`

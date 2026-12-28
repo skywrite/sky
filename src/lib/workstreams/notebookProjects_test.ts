@@ -179,7 +179,7 @@ test('an open project folder in the notebook becomes work on the page, once, wit
         intent: work?.intent,
         outcome: work?.outcome,
         state: work?.state,
-        sky: work?.sky.mode,
+        sky: work?.sky,
         sources: work?.sources.map((source) => source.path),
       },
       expected: {
@@ -192,7 +192,7 @@ test('an open project folder in the notebook becomes work on the page, once, wit
         intent: 'Launch the Atlas pilot with one partner.',
         outcome: '- The partner has signed the pilot scope.\n- The pilot is live for their team.',
         state: 'active',
-        sky: 'off',
+        sky: undefined,
         sources: ['projects/open/Atlas/_project/overview.md'],
       },
     })

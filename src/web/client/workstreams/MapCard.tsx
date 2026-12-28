@@ -76,18 +76,6 @@ export function MapCard({
             {item.parentId && 'Sub-project · '}
             {summary}
           </span>
-          {item.status === 'active' && (
-            <span
-              className="sky-workstreams-card-assistance"
-              data-assisting={item.assistance !== 'off' && item.assistance !== 'manual'}
-            >
-              {item.assistance === 'off' || item.assistance === 'manual'
-                ? 'You’re leading'
-                : item.assistance === 'drive'
-                  ? 'Sky driving'
-                  : 'Sky assisting'}
-            </span>
-          )}
         </span>
       </button>
       <WorkstreamMenuButton

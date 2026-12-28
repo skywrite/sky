@@ -548,7 +548,7 @@ test(
         should: 'persist the decision basis without granting access or sending a task',
         actual: [
           project.title,
-          project.sky.mode,
+          project.sky,
           project.goals?.[0]?.title,
           project.team?.[0]?.role,
           basis?.rationale,
@@ -558,7 +558,7 @@ test(
         ],
         expected: [
           'Atlas',
-          'off',
+          undefined,
           'The first group completes the route',
           'lead',
           'It meets the time limit.',

@@ -119,10 +119,7 @@ async function fixture() {
       store,
       now: () => now.toString(),
       today: () => now.date,
-      setup: unexpected,
-      automation: async () => ({ name: 'projects', status: 'active' }),
       draft: unexpected,
-      run: unexpected,
       planDay: unexpected,
     },
     automations,
@@ -179,7 +176,7 @@ test('Heartbeat reads real scheduler history and edits only the reviewed charter
     const id = { name: job.name, revision: job.revision }
     assert({
       given: 'a renamed heartbeat and an independent Projects schedule',
-      should: 'show checks and the planner separately without invoking a command',
+      should: 'report agent checks alone without invoking a command',
       actual: [
         job.name,
         job.trigger,
@@ -189,7 +186,7 @@ test('Heartbeat reads real scheduler history and edits only the reviewed charter
         first.planning?.checks,
         calls.length,
       ],
-      expected: ['rounds', 'every 5m', 36, true, 'every 10m', 0, 0],
+      expected: ['rounds', 'every 5m', 36, true, undefined, 0, 0],
     })
     const pause = await post({ ...id, action: 'status', status: 'paused' })
     const paused = heartbeatReport.parse(await pause.json()).heartbeat!
@@ -306,7 +303,7 @@ test('Heartbeat isolates the guest and keeps grouped or older automations read-o
         calls.length,
         (await owner.request('/agents/_api/_self/heartbeat')).status,
       ],
-      expected: [409, true, undefined, 36, 'projects', 409, true, undefined, 409, 0, 404],
+      expected: [409, true, undefined, 36, undefined, 409, true, undefined, 409, 0, 404],
     })
   } finally {
     await close()

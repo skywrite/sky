@@ -13,6 +13,10 @@ export type LoadAutomationDirResult = {
 /** A notebook directory invites a README; it is documentation, not a charter */
 const NOT_CHARTERS = new Set(['readme'])
 
+export function retiredProjectCommand(run: string): boolean {
+  return ['workstreams:scan', 'workstreams:setup', 'workstreams:run'].includes(run)
+}
+
 /**
  * Read every charter in a directory.
  *
@@ -20,7 +24,11 @@ const NOT_CHARTERS = new Set(['readme'])
  * `errors` keyed by path, for `automations:status` to show. A missing directory
  * is not an error — it just means nothing is declared yet.
  */
-export async function loadAutomationDir(dir: string, additionalDirs: string[] = []): Promise<LoadAutomationDirResult> {
+export async function loadAutomationDir(
+  dir: string,
+  additionalDirs: string[] = [],
+  options: { includeRetired?: boolean } = {},
+): Promise<LoadAutomationDirResult> {
   const byName = new Map<string, AutomationFileEntry>()
   const errors: StoreError[] = []
   const names = new Map<string, string>()
@@ -34,6 +42,20 @@ export async function loadAutomationDir(dir: string, additionalDirs: string[] = 
       if (NOT_CHARTERS.has(name.toLowerCase())) continue
       const previous = names.get(name)
       if (previous === entry.path) continue
+      // Ignore obsolete project jobs before checking for duplicate names. A grouped charter can
+      // still contain useful commands, including the agent heartbeat. Leave the source untouched.
+      let automation: Automation | undefined
+      try {
+        automation = Automation.fromMarkdown(await readTextFile(entry.path), name)
+        if (!options.includeRetired) {
+          const active = automation.commands.filter(({ run }) => !retiredProjectCommand(run))
+          if (!active.length) continue
+          automation.commands.splice(0, automation.commands.length, ...active)
+        }
+      } catch (err) {
+        errors.push({ path: entry.path, error: err instanceof Error ? err.message : String(err) })
+        // An unreadable file still claims its name. A second job must not inherit its ledger.
+      }
       if (previous) {
         if (!duplicates.has(name))
           errors.push({
@@ -49,16 +71,7 @@ export async function loadAutomationDir(dir: string, additionalDirs: string[] = 
         continue
       }
       names.set(name, entry.path)
-
-      try {
-        const contents = await readTextFile(entry.path)
-        byName.set(name, { automation: Automation.fromMarkdown(contents, name), path: entry.path })
-      } catch (err) {
-        errors.push({
-          path: entry.path,
-          error: err instanceof Error ? err.message : String(err),
-        })
-      }
+      if (automation) byName.set(name, { automation, path: entry.path })
     }
   }
 

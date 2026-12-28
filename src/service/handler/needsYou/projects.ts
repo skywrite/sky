@@ -15,19 +15,17 @@ export const projectId = ({ project, activity }: ProjectDecision): string => `pr
 const versionOf = ({ activity }: ProjectDecision): string =>
   hash(JSON.stringify([activity.title, activity.notes, activity.recommendation, activity.due ?? null]))
 
-/** The open questions of active projects, without the ones Sky was told to settle itself. */
+/** Open decisions in active projects belong to their owner. */
 export function projectDecisions(projects: WorkstreamRecord[]): ProjectDecision[] {
   return projects.flatMap((project) =>
-    project.state !== 'active'
+    project.assignment || project.state !== 'active'
       ? []
       : project.activities
           .filter(
             (activity) =>
               activity.kind === 'decision' &&
               !activity.subworkstreamId &&
-              !['done', 'canceled'].includes(activity.state) &&
-              (project.sky.decisionPolicies[activity.id]?.mode !== 'delegate' ||
-                activity.decisionAnalysis?.outcome === 'escalated'),
+              !['done', 'canceled'].includes(activity.state),
           )
           .map((activity) => ({ project, activity })),
   )

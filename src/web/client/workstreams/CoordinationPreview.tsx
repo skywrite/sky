@@ -50,9 +50,7 @@ export function CoordinationPreview({ proposal }: { proposal: CoordinationPropos
               </small>
             </p>
           ))}
-          <p className="sky-workstream-hint">
-            After accepting, choose the sources each audience may see and how its report should be delivered.
-          </p>
+          <p className="sky-workstream-hint">Accepting saves these details as notes. Nothing is scheduled or sent.</p>
         </div>
       )}
       {!!proposal.metrics?.length && (

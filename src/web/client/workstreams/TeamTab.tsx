@@ -54,7 +54,7 @@ export function TeamTab({ patch }: { patch: Patch }) {
     <>
       <section className="sky-workstream-section">
         <div className="sky-workstream-section-head">
-          <h3>People &amp; Sky</h3>
+          <h3>People</h3>
           <Button onClick={() => openEditor('details')}>Edit people</Button>
         </div>
         {item.stakeholders.map((p) => (
@@ -62,12 +62,7 @@ export function TeamTab({ patch }: { patch: Patch }) {
             {p.name} {p.role && ' · ' + p.role}
           </p>
         ))}
-        <div className="skc-pair">
-          <span>
-            Sky · {item.sky.mode === 'off' ? 'On request' : item.sky.mode === 'drive' ? 'Driving work' : 'Assisting'}
-          </span>
-          <Button onClick={() => openEditor('sky')}>Responsibility</Button>
-        </div>
+        {!item.stakeholders.length && <p className="sky-workstream-hint">Add the people involved in this project.</p>}
       </section>
       <section className="sky-workstream-section">
         <h3>Agents</h3>
@@ -141,7 +136,7 @@ export function TeamTab({ patch }: { patch: Patch }) {
             <div className="skc-pair">
               <strong>{a.title}</strong>
               <Button disabled={busy} onClick={() => activityActions.edit(a)}>
-                {a.executor === 'sky' ? 'Sky' : a.person || 'You'} · Edit
+                {a.person || 'You'} · Edit
               </Button>
             </div>
             <Assignment
@@ -240,12 +235,8 @@ function Assignment({ activity, patch, team }: { activity: Activity; patch: Patc
   if (task?.workId) return <DelegatedAssignment task={{ ...task, workId: task.workId }} navigate={navigate} />
   if (!review) {
     if (!team.length) return null
-    if (activity.executor === 'sky' || activity.state !== 'ready')
-      return (
-        <p className="sky-workstream-hint">
-          To assign this action, set it to Ready and choose a person as its owner first.
-        </p>
-      )
+    if (activity.state !== 'ready')
+      return <p className="sky-workstream-hint">To assign this action, set it to Ready first.</p>
     return (
       <Button
         disabled={busy}

@@ -107,7 +107,12 @@ export async function planWorkstreamPurge(
   await add('state', path.join(stateDir, `${work.id}.actions.json`))
   const permissions = path.join(stateDir, 'permissions')
   await workstreamFile(stateDir, path.join(permissions, 'probe'))
-  for (const entry of await readdir(permissions, { withFileTypes: true })) {
+  // A project created after retirement of project schedules has no permissions directory.
+  const grants = await readdir(permissions, { withFileTypes: true }).catch((error: unknown) => {
+    if (missing(error)) return []
+    throw error
+  })
+  for (const entry of grants) {
     if (!entry.isFile() || !entry.name.startsWith(`report-${work.id}-`) || !entry.name.endsWith('.json')) continue
     const file = path.join(permissions, entry.name)
     const text = await readOptional(await workstreamFile(stateDir, file))

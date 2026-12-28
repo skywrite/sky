@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { link, lstat, mkdir, open, readFile, readdir, rmdir, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { hash, missing, shouldSyncWrites, withLock } from '#lib/outbox/files.ts'
-import { loadAutomationDir } from '#shared/models/Automation/loadAutomationDir.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { workstreamFile } from './files.ts'
 import { workstreamStoragePaths, type WorkstreamStorageConfig } from './storagePaths.ts'
@@ -14,7 +13,7 @@ export function createWorkstreamStorage(config: WorkstreamStorageConfig) {
   return {
     ...paths,
     initialize: () =>
-      (ready ??= migrate(config, paths).catch((error: unknown) => {
+      (ready ??= migrate(paths).catch((error: unknown) => {
         ready = undefined
         throw error
       })),
@@ -94,7 +93,7 @@ async function publish(root: string, name: string, content: Buffer): Promise<voi
   }
 }
 
-async function migrate(config: WorkstreamStorageConfig, paths: ReturnType<typeof workstreamStoragePaths>) {
+async function migrate(paths: ReturnType<typeof workstreamStoragePaths>) {
   const relative = path.relative(paths.legacyDir, paths.stateDir)
   if (!relative || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative)))
     throw new WorkstreamError('Workstream state cannot live inside the legacy workstream directory.')
@@ -112,22 +111,6 @@ async function migrate(config: WorkstreamStorageConfig, paths: ReturnType<typeof
           target: path.join('content', 'workstreams', name),
           digest: '',
         }))
-        const automationDir = path.join(config.DIR_BASE, 'automations')
-        const { byName, errors } = await loadAutomationDir(automationDir)
-        for (const error of errors) {
-          const file = await workstreamFile(config.DIR_BASE, error.path)
-          const document = Document.fromMarkdown(await readFile(file, 'utf8'))
-          if (document.yaml.run === 'workstreams:scan')
-            throw new WorkstreamError(
-              'Repair conflicting Workstreams automation names before migrating. Originals were kept.',
-              409,
-            )
-        }
-        for (const { automation, path: file } of byName.values()) {
-          if (automation.run !== 'workstreams:scan') continue
-          await workstreamFile(config.DIR_BASE, file)
-          plan.push({ source: file, target: path.join('automations', path.relative(automationDir, file)), digest: '' })
-        }
         // Preflight every conflict before publishing or removing any original.
         for (const entry of plan) {
           const source = await readFile(entry.source)

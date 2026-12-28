@@ -209,7 +209,7 @@ export function ProjectStatusDialog({
               </div>
             )}
             {reopening ? (
-              <Text>Return this project to Active work. Sky will use its existing permissions and schedules.</Text>
+              <Text>Return this project to Active work.</Text>
             ) : (
               <>
                 <Radio.Group
@@ -252,7 +252,7 @@ export function ProjectStatusDialog({
                   disabled={busy}
                 />
                 <Text c="dimmed" size="sm">
-                  Sky stops ongoing work. Documents, decisions and history stay available.
+                  Documents, decisions and history stay available.
                 </Text>
               </>
             )}

@@ -7,25 +7,21 @@ import { ProposalRow } from './ProposalRow.tsx'
 import { Prose } from './Prose.tsx'
 import { RelatedWork } from './RelatedWork.tsx'
 import { relationshipsFor, requiredResultAvailable } from './relationshipModel.ts'
-import { workstreamSkyMessage } from './skyMessage.ts'
 import { complete, moment, useWorkstreamDetail } from './WorkstreamDetailContext.ts'
 
 export function BriefTab({
   decisions,
   request,
-  savedRequest,
   onRequestChange,
-  onReview,
+  onSaveNote,
 }: {
   decisions: Activity[]
   request: string
-  savedRequest: string
   onRequestChange: (text: string) => void
-  onReview: (noteOnly?: boolean) => void
+  onSaveNote: () => void
 }) {
-  const { item, all, runs, communications, busy, onRelate, openEditor, openArtifact, showView } = useWorkstreamDetail()
+  const { item, all, communications, busy, onRelate, openEditor, openArtifact, showView } = useWorkstreamDetail()
   const active = statusGroup(item.state) === 'active'
-  const currentRun = runs.find((run) => run.status === 'running')
   const needsReview = item.activities.find(
     (activity) =>
       !complete(activity) &&
@@ -60,13 +56,6 @@ export function BriefTab({
   const relatedWork = relationshipsFor(item, all)
   const relationProposal = item.proposals?.find((proposal) => proposal.kind === 'relation')
   const latestArtifact = item.artifacts.at(-1)
-  const skyMessage = workstreamSkyMessage(item.sky, runs)
-  const skyActivity = item.activities.find(
-    (activity) =>
-      !complete(activity) &&
-      activity.executor === 'sky' &&
-      (activity.state === 'running' || activity.state === 'waiting'),
-  )
   return (
     <div className="sky-workstream-brief-columns">
       <div className="sky-workstream-brief-main">
@@ -124,9 +113,7 @@ export function BriefTab({
           {item.understanding ? (
             <BriefProse text={item.understanding} />
           ) : !active || latest || planned.length ? null : (
-            <p className="sky-workstream-hint">
-              No update recorded yet. Tell Sky what you know to start shaping the work.
-            </p>
+            <p className="sky-workstream-hint">No update recorded yet. Save a note when something changes.</p>
           )}
         </section>
         {latest && latest.summary && latest.summary !== item.understanding && (
@@ -149,7 +136,7 @@ export function BriefTab({
             <div className="sky-workstream-section-head">
               <h3>Next Steps</h3>
               <Button size="xs" onClick={() => showView('work')}>
-                View all work
+                View all actions
               </Button>
             </div>
             {nextActions.slice(0, 3).map((action) => (
@@ -162,7 +149,7 @@ export function BriefTab({
             <div className="sky-workstream-section-head">
               <h3>Next Move</h3>
               <Button size="xs" onClick={() => showView('work')}>
-                View all work
+                View all actions
               </Button>
             </div>
             <p className="sky-workstream-hint">
@@ -170,40 +157,15 @@ export function BriefTab({
                 ? 'Work is waiting. Open the activities to see the inputs or decisions needed.'
                 : item.activities.length
                   ? 'The recorded activities are finished. Review whether the outcome has been achieved.'
-                  : 'Add one useful action, or ask Sky to help find the next move.'}
+                  : 'Add the next step in Actions.'}
             </p>
           </section>
         )}
       </div>
       <div className="sky-workstream-brief-side">
         {active ? (
-          <section className="sky-workstream-sky sky-workstream-brief-sky">
-            <div className="sky-workstream-section-head">
-              <h3>
-                <span className="sky-workstream-sky-mark">✦</span>
-                {currentRun ? 'Sky is working' : 'Sky'}
-              </h3>
-              <Button size="xs" onClick={() => openEditor('sky')}>
-                {item.sky.mode === 'off' ? 'Give responsibility' : 'Responsibility'}
-              </Button>
-            </div>
-            {currentRun ? (
-              <p>Review started {moment(currentRun.started)}. Results will appear here when it finishes.</p>
-            ) : skyMessage.summary ? (
-              <BriefProse text={skyMessage.summary} />
-            ) : skyMessage.error ? null : skyActivity ? (
-              <p>
-                {skyActivity.state === 'waiting' ? `Waiting for ${skyActivity.waitingFor || 'an input'}` : 'Working on'}
-                : {skyActivity.title}
-              </p>
-            ) : (
-              <p>
-                {item.sky.mode === 'off'
-                  ? 'Ask Sky to help with a next move. Ongoing help is off.'
-                  : 'Ongoing help is enabled. No review result has been recorded yet.'}
-              </p>
-            )}
-            {skyMessage.error && <p className="sky-workstreams-error">{skyMessage.error}</p>}
+          <section className="sky-workstream-section sky-workstream-brief-notes">
+            <h3>Project Notes</h3>
             {latestArtifact && (
               <button
                 className="sky-workstream-artifact"
@@ -220,8 +182,8 @@ export function BriefTab({
               </button>
             )}
             <Textarea
-              aria-label="What changed, or what would you like to move forward?"
-              placeholder="What changed, or what would you like to move forward?"
+              aria-label="Project note"
+              placeholder="What changed?"
               autosize
               minRows={2}
               maxRows={6}
@@ -230,26 +192,16 @@ export function BriefTab({
               disabled={busy}
               onChange={(event) => onRequestChange(event.currentTarget.value)}
             />
-            {savedRequest && request.trim() === savedRequest && (
-              <p className="sky-workstream-hint" role="status">
-                Your note is saved. You can retry asking Sky without saving it again.
-              </p>
-            )}
             <div className="sky-workstream-brief-actions">
-              <Button variant="primary" size="sm" disabled={busy || !!currentRun} onClick={() => onReview()}>
-                {request.trim() ? 'Send to Sky' : 'Review this project'}
-              </Button>
-              <Button size="sm" disabled={busy || !request.trim()} onClick={() => onReview(true)}>
-                Save note only
+              <Button variant="primary" size="sm" disabled={busy || !request.trim()} onClick={onSaveNote}>
+                Save note
               </Button>
             </div>
           </section>
         ) : (
           <section className="sky-workstream-section">
             <h3>{item.state === 'paused' ? 'Paused' : item.state === 'completed' ? 'Completed' : 'Canceled'}</h3>
-            <p className="sky-workstream-hint">
-              Sky has stopped ongoing work. You can still review the project’s documents, decisions and history.
-            </p>
+            <p className="sky-workstream-hint">You can still review the project’s documents, decisions and history.</p>
           </section>
         )}
         <section className="sky-workstream-section sky-workstream-brief-relations">

@@ -163,27 +163,61 @@ test('decision documents are canonical and edits invalidate the workstream revis
     })
   }))
 
-test('editing agent-visible prose cannot grant authority and revocation rejects a prepared effect', () =>
+test('retiring an old project run preserves human progress and prior results', () =>
   withFixture(async (f) => {
-    let work = await f.store.create({ title: 'Atlas', sky: SkySchema.parse({ mode: 'drive' }) }, NOW)
-    const denied = (await f.store.getGrant(work.id)).mode
-    work = await f.store.configureSky(work.id, SkySchema.parse({ mode: 'assist' }), work.revision)
-    const grant = await f.store.getGrant(work.id)
-    const revoked = await f.store.configureSky(work.id, SkySchema.parse({ mode: 'off' }), work.revision)
-    const stale = await failed(() => f.store.commitRunEffect(work, work.revision, grant.revision))
-    const manual = await f.store.commitRunEffect(
-      { ...revoked, understanding: 'Prepared with one-shot permission.' },
-      revoked.revision,
-      (await f.store.getGrant(work.id)).revision,
-      undefined,
-      undefined,
-      true,
-    )
+    const work = await f.store.create({ title: 'Atlas' }, NOW)
+    const file = path.join(f.root, work.path)
+    const doc = Document.fromMarkdown(await readFile(file, 'utf8'))
+    const legacy = new Document(
+      {
+        ...doc.yaml,
+        sky: { mode: 'drive' },
+        activities: [
+          { id: 'draft', title: 'Draft', executor: 'sky', state: 'running' },
+          { id: 'review', title: 'Review', executor: 'human', state: 'running' },
+          { id: 'source', title: 'Source', executor: 'sky', state: 'done', result: 'Found' },
+        ],
+      },
+      doc.markdown,
+    ).toMarkdown()
+    await writeFile(file, legacy)
+    const current = (await f.store.get(work.id))!
+    const untouched = (await readFile(file, 'utf8')) === legacy
+    await f.store.put({ ...current, outcome: 'Updated' }, current.revision)
+    const saved = Document.fromMarkdown(await readFile(file, 'utf8'))
     assert({
-      given: 'agent-visible settings, an explicit grant, revocation and one-shot help',
-      should: 'enforce external authority while allowing explicit manual assistance',
-      actual: [denied, stale, manual.understanding, (await f.store.getGrant(work.id)).mode],
-      expected: ['off', true, 'Prepared with one-shot permission.', 'off'],
+      given: 'a project with a stale run, a manual task and a finished result',
+      should: 'retire the run on read and omit its settings on the next edit',
+      actual: [
+        untouched,
+        current.activities.map(({ executor, state, result }) => [executor, state, result]),
+        'sky' in saved.yaml,
+      ],
+      expected: [
+        true,
+        [
+          ['human', 'ready', ''],
+          ['human', 'running', ''],
+          ['human', 'done', 'Found'],
+        ],
+        false,
+      ],
+    })
+  }))
+
+test('old project settings cannot grant authority or apply a prepared effect', () =>
+  withFixture(async (f) => {
+    const work = await f.store.create({ title: 'Atlas', sky: SkySchema.parse({ mode: 'drive' }) }, NOW)
+    const grant = await f.store.getGrant(work.id)
+    assert({
+      given: 'project settings and a request for one-shot help',
+      should: 'refuse an execution grant or an assignment result',
+      actual: [
+        grant.mode,
+        await failed(() => f.store.configureSky(work.id, SkySchema.parse({ mode: 'assist' }), work.revision)),
+        await failed(() => f.store.commitRunEffect(work, work.revision, grant.revision)),
+      ],
+      expected: ['off', true, true],
     })
   }))
 
@@ -246,7 +280,7 @@ test('symlinked workstream folders cannot redirect local agent effects or artifa
     }
   }))
 
-test('canvas and Sky state changes retain the effective day’s snapshot after midnight', () =>
+test('project updates retain the effective day’s snapshot after midnight', () =>
   withFixture(async (f) => {
     let effectiveDay = '2025-03-15'
     const store = new WorkstreamStore(f.store.dir, f.store.stateDir, f.root, () => effectiveDay)
@@ -290,8 +324,7 @@ test('canvas and Sky state changes retain the effective day’s snapshot after m
       },
       work.revision,
     )
-    const grant = await store.getGrant(work.id)
-    work = await store.commitRunEffect(
+    work = await store.put(
       {
         ...work,
         updated: `${effectiveDay} 09:00`,
@@ -302,10 +335,6 @@ test('canvas and Sky state changes retain the effective day’s snapshot after m
         })),
       },
       work.revision,
-      grant.revision,
-      undefined,
-      undefined,
-      true,
     )
     const row = {
       text: 'Prepare brief',
@@ -315,7 +344,7 @@ test('canvas and Sky state changes retain the effective day’s snapshot after m
     }
     const yesterday = await resolveWorkstreamDayItems(store, '2025-03-15', effectiveDay, [row])
     assert({
-      given: 'a canvas completion yesterday and a Sky result today',
+      given: 'a canvas completion yesterday and a status update today',
       should: 'write the effective day’s state while preserving yesterday’s completion',
       actual: [
         completed.state,

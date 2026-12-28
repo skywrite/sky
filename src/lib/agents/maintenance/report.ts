@@ -89,7 +89,7 @@ export async function guestReport(
         state = 'decision'
       else if (recoveredAt !== undefined) state = 'verified'
       else if (
-        work?.sky.error ||
+        work?.sky?.error ||
         work?.state === 'paused' ||
         work?.state === 'canceled' ||
         elapsed >= (work ? 60 : 15) * minute

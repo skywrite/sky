@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import AutomationsStatusTask from '#commands/all/automations/status.ts'
 import type * as Config from '#config'
 import { readOptional, withLock } from '#lib/outbox/files.ts'
-import { workstreamsCharter } from '#lib/workstreams/setup.ts'
+const charter = '---\nrun: day:start\nevery: 5m\nstatus: active\n---\nStart the day.\n'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import { assert, test } from '#test'
 import { createAutomationsHost } from './createAutomationsHost.ts'
@@ -22,7 +22,7 @@ test('managed charters remain readable, editable and pausable without recreating
     const managed = workstreamStoragePaths(config).automationsDir
     await mkdir(path.join(managed, 'system'), { recursive: true })
     const file = path.join(managed, 'system', 'review-work.md')
-    const contents = workstreamsCharter('2025-03-15')
+    const contents = charter
     await writeFile(file, contents)
     const host = createAutomationsHost(config, {})
     const app = createAutomationRoutes(host)
@@ -60,7 +60,7 @@ test('managed charters remain readable, editable and pausable without recreating
         404,
         404,
         true,
-        'workstreams:scan',
+        'day:start',
         [{ name: 'review-work', managed: true, file: path.join('system', 'review-work.md'), state: 'paused' }],
         { kind: 'saved' },
         paused,
@@ -68,19 +68,18 @@ test('managed charters remain readable, editable and pausable without recreating
         undefined,
       ],
     })
-    const created = await host.create('workstream-review', contents)
-    const ordinary = contents.replace('workstreams:scan', 'day:start')
-    await host.create('morning-start', ordinary)
+    const rejected = await host.create('workstream-review', contents.replace('day:start', 'workstreams:scan'))
+    const ordinary = await host.create('morning-start', contents)
     assert({
-      given: 'new workstream and ordinary automations created through the generic automation UI',
-      should: 'write only the workstream charter to managed state and retain ordinary notebook charters',
+      given: 'a retired project command and an ordinary command',
+      should: 'reject the retired command and save the ordinary charter in the notebook',
       actual: [
-        created,
-        await readFile(path.join(managed, 'workstream-review.md'), 'utf8'),
-        await readOptional(path.join(config.DIR_AUTOMATIONS, 'workstream-review.md')),
+        rejected.kind,
+        ordinary.kind,
+        await readOptional(path.join(managed, 'workstream-review.md')),
         await readFile(path.join(config.DIR_AUTOMATIONS, 'morning-start.md'), 'utf8'),
       ],
-      expected: [{ kind: 'created' }, contents, undefined, ordinary],
+      expected: ['invalid', 'created', undefined, contents],
     })
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -100,7 +99,7 @@ test('an automation edit waits for migration and finds the moved charter before 
     await mkdir(paths.automationsDir, { recursive: true })
     const legacy = path.join(config.DIR_AUTOMATIONS, 'review-work.md')
     const moved = path.join(paths.automationsDir, 'review-work.md')
-    await writeFile(legacy, workstreamsCharter('2025-03-15'))
+    await writeFile(legacy, charter)
     const host = createAutomationsHost(config, {})
     let pause: Promise<boolean> | undefined
     let finished = false

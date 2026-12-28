@@ -4,7 +4,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import * as config from '#config'
+import { runHeartbeat } from '#lib/agents/autonomy.ts'
 import { receivedIndex } from '#lib/agents/collectionSources.ts'
+import { agentHeartbeatSetup } from '#lib/agents/heartbeat.ts'
+import { migrateAgentState } from '#lib/agents/migrations.ts'
+import { runAgentAssignments } from '#lib/agents/worker.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { guestAssignments } from '#service/handler/agents/assignments.ts'
 import { createWorkstreamsHost } from '#service/handler/workstreams/createWorkstreamsHost.ts'
@@ -13,12 +17,11 @@ import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import * as ai from './ai.ts'
-import { effortLimit } from './assignment.ts'
+import { dailyEffortLimit, effortLimit } from './assignment.ts'
 import { planWorkstreamDay, resolveWorkstreamDayItems } from './day.ts'
 import { acceptAssignment } from './handoff.ts'
-import { runWorkstream, scanWorkstreams, type RunWorkstreamOptions } from './runner.ts'
+import { runAssignment, type RunAssignmentOptions } from './runner.ts'
 import { createWorkstreamsRuntime } from './runtime.ts'
-import { setupWorkstreams } from './setup.ts'
 import { ActivitySchema } from './types.ts'
 import type { Candidate } from './workloadPriority.ts'
 
@@ -49,6 +52,7 @@ async function fixture() {
   const settings = path.join(local.DIR_SKY_LOCAL, 'config.jsonc')
   await put(settings, JSON.stringify({ agent: { name: 'Atlas', role: 'Press relations' } }))
   await put(path.join(book, 'me/about.md'), profile)
+  await agentHeartbeatSetup(local, () => ({ name: 'Atlas', role: 'Press relations' }))()
   let date = today
   const now = () => date + ' 08:00'
   const runtime = () => {
@@ -65,7 +69,6 @@ async function fixture() {
         store,
         now,
         identityTime: now,
-        setup: () => setupWorkstreams(local.DIR_AUTOMATIONS, store.stateDir, date),
         planDay: (id, activityId, day, revision) =>
           planWorkstreamDay({ store, now, timeDir: local.DIR_TIME }, id, activityId, day, revision),
       },
@@ -92,7 +95,7 @@ async function fixture() {
       return { answers }
     },
   } as unknown as DecisionModel
-  const execution: Pick<RunWorkstreamOptions, 'verifyAction' | 'draft'> = {
+  const execution: Pick<RunAssignmentOptions, 'verifyAction' | 'draft'> = {
     draft: async (input) => {
       calls.push(String(input.title))
       plans.push(await plan())
@@ -111,7 +114,7 @@ async function fixture() {
   }
   const scan = async (limit?: number, decision = model) => {
     const run = runtime()
-    return scanWorkstreams({
+    return runAgentAssignments({
       ...run,
       ...execution,
       agentWorkload: () => ({ ...run.agentWorkload()!, model: () => decision }),
@@ -160,6 +163,207 @@ async function fixture() {
   }
 }
 
+test('Heartbeat carries accepted work past 32 attempts when discovery fails, without a Projects schedule', async () => {
+  const f = await fixture()
+  const planner = spyOn(ai, 'planInitiative').mockRejectedValue(new Error('Planner unavailable'))
+  try {
+    const id = await f.assign(second)
+    let steps = 0
+    f.execution.draft = async () =>
+      ++steps < 36
+        ? {
+            draft: '',
+            question: '',
+            summary: 'Checked item ' + steps,
+            progress: { notes: 'Continue with item ' + (steps + 1) },
+          }
+        : { draft: 'Ready for review.', summary: 'Prepared.', question: '' }
+    const initial = await f.scan(32)
+    const prior = (await f.store.get(id))!
+    const result = await runHeartbeat(f.local, today + ' 08:05', undefined, f.runtime().store, {
+      wakeAssignments: () => f.scan(),
+    }).then(
+      () => 'success',
+      () => 'unavailable',
+    )
+    const current = (await f.store.get(id))!
+    assert({
+      given: '32 successful checkpoints, a fresh runtime, a planner error and no Projects automation',
+      should: 'continue from the last checkpoint and reach review with the same grant',
+      actual: [
+        initial.reviewed,
+        prior.assignment?.progress?.notes,
+        result,
+        planner.mock.calls.length,
+        steps,
+        current.activities[0].state,
+        (await f.store.getGrant(id)).maxRunsPerDay,
+      ],
+      expected: [32, 'Continue with item 33', 'unavailable', 1, 36, 'waiting', undefined],
+    })
+  } finally {
+    planner.mockRestore()
+    await f.close()
+  }
+})
+
+test('The upgrade releases a generated ceiling without losing progress or explicit limits', async () => {
+  const f = await fixture()
+  try {
+    const id = await f.assign(first)
+    const other = await f.assign(second)
+    const custom = await f.assign(third)
+    for (const key of [id, other, custom]) {
+      const work = (await f.store.get(key))!
+      await f.store.configureSky(
+        key,
+        {
+          ...work.sky!,
+          maxRunsPerDay: key === other ? 8 : 32,
+          ...(key === custom && { instruction: 'Use only the approved quote.' }),
+          lastSummary: dailyEffortLimit,
+          error: dailyEffortLimit,
+        },
+        work.revision,
+      )
+    }
+    const grant = await f.store.getGrant(id)
+    for (let i = 0; i < 32; i++)
+      await f.store.putRun({
+        id: 'attempt-' + i,
+        workstreamId: id,
+        status: 'completed',
+        trigger: 'scheduled',
+        started: today + ' 08:00',
+        sequence: i + 1,
+        grantRevision: grant.revision,
+        summary: 'Chapter checked',
+        artifactIds: [],
+      })
+    await f.put(path.join(f.store.stateDir, 'agent-migrations.json'), JSON.stringify({ version: 4 }))
+    const changed = await migrateAgentState(f.store)
+    const again = await migrateAgentState(f.runtime().store)
+    const saved = (await f.store.get(id))!
+    const next = await f.store.getGrant(id)
+    const run = await runAssignment({ ...f.runtime(), ...f.execution, id, now: today + ' 09:00', trigger: 'scheduled' })
+    assert({
+      given: 'an exhausted old handoff and two owner-configured assignments',
+      should: 'clear only the generated limit, keep authority and attempt history, and resume on the same day',
+      actual: [
+        changed,
+        again,
+        saved.sky!.error,
+        next.maxRunsPerDay,
+        next.migratedFrom === grant.revision,
+        next.actionPolicies,
+        (await f.store.getGrant(other)).maxRunsPerDay,
+        (await f.store.getGrant(custom)).maxRunsPerDay,
+        (await f.store.runs(id)).length,
+        run.status,
+      ],
+      expected: [1, 0, undefined, undefined, true, grant.actionPolicies, 8, 32, 33, 'completed'],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('An interrupted upgrade holds only the affected assignment until the next successful check', async () => {
+  const f = await fixture()
+  try {
+    const id = await f.assign(first)
+    const work = (await f.store.get(id))!
+    await f.store.configureSky(id, { ...work.sky!, maxRunsPerDay: 32 }, work.revision)
+    await f.assign(second)
+    const version = path.join(f.store.stateDir, 'agent-migrations.json')
+    await f.put(version, JSON.stringify({ version: 4 }))
+    const runtime = f.runtime()
+    const blocked = spyOn(runtime.store, 'configureSky').mockRejectedValueOnce(new Error('Interrupted'))
+    const partial = await runAgentAssignments({ ...runtime, ...f.execution, now: today + ' 08:00' })
+    blocked.mockRestore()
+    const before = JSON.parse(await readFile(version, 'utf8')).version
+    const held = await f.store.getGrant(id)
+    const retry = await f.scan()
+    assert({
+      given: 'one update failed while another assignment was ready',
+      should: 'finish the healthy task, retry the upgrade after restart and execute the other assignment exactly once',
+      actual: [
+        partial.failed,
+        partial.reviewed,
+        before,
+        held.maxRunsPerDay,
+        retry.reviewed,
+        f.calls,
+        (await f.store.getGrant(id)).maxRunsPerDay,
+      ],
+      expected: [1, 1, 4, 32, 1, [second, first], undefined],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('A legacy pause transfers once to existing Work and never binds new assignments', async () => {
+  const f = await fixture()
+  try {
+    const existing = await f.assign(first)
+    const work = (await f.store.get(existing))!
+    await f.store.configureSky(existing, { ...work.sky!, maxRunsPerDay: 32 }, work.revision)
+    await f.put(path.join(f.store.stateDir, 'agent-migrations.json'), JSON.stringify({ version: 4 }))
+    f.store.legacyAssignmentsPaused = async () => true
+    const fresh = await f.assign(second)
+    await migrateAgentState(f.store)
+    await f.scan()
+    assert({
+      given: 'Projects was paused before upgrading and the owner added a task before the first check',
+      should: 'keep the earlier assignment paused and work on the new one independently',
+      actual: [
+        (await f.store.get(existing))?.state,
+        (await f.store.getGrant(existing)).maxRunsPerDay,
+        (await f.store.get(fresh))?.state,
+        f.calls,
+        await migrateAgentState(f.store),
+      ],
+      expected: ['paused', undefined, 'active', [second], 0],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Changing an explicit agent limit applies to accepted work without rewriting its grant', async () => {
+  const f = await fixture()
+  try {
+    const id = await f.assign(second)
+    const grant = await f.store.getGrant(id)
+    const settings = (runsPerDay?: number) =>
+      f.put(
+        f.settings,
+        JSON.stringify({
+          agent: { name: 'Atlas', role: 'Writer', work: { minutes: 15, missions: 2, runsPerDay } },
+        }),
+      )
+    let calls = 0
+    f.execution.draft = async () =>
+      ++calls === 1
+        ? { summary: 'Started.', draft: '', question: '', progress: { notes: 'Continue with section two.' } }
+        : { summary: 'Finished.', draft: 'Ready for review.', question: '' }
+    await settings(1)
+    const first = await f.scan()
+    const stopped = await runAssignment({ ...f.runtime(), ...f.execution, id, now: today + ' 09:00' })
+    await settings()
+    const secondPass = await f.scan()
+    assert({
+      given: 'the owner sets then clears a daily limit after accepting work',
+      should: 'enforce it under the run lock and continue the same day with no change to authority',
+      actual: [first.reviewed, stopped.summary, secondPass.reviewed, calls, (await f.store.getGrant(id)).revision],
+      expected: [1, dailyEffortLimit, 1, 2, grant.revision],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
 test('An agent checkpoints its own work and continues on schedule across a restart and a new day', async () => {
   const f = await fixture()
   const title = 'Compare the catalog'
@@ -170,7 +374,7 @@ test('An agent checkpoints its own work and continues on schedule across a resta
   try {
     const id = await f.assign(title)
     const scan = (time: string) =>
-      scanWorkstreams({
+      runAgentAssignments({
         ...f.runtime(),
         now: time,
         draft: async (input) => {
@@ -208,12 +412,7 @@ test('An agent checkpoints its own work and continues on schedule across a resta
       store: f.store,
       now: () => '2026-01-13 00:31',
       wakeAssignments: async () => {},
-      setup: async () => {},
       planDay: async () => before,
-      run: async () => {
-        throw new Error('Unexpected run')
-      },
-      automation: async () => ({ name: 'workstreams', status: 'active' }),
     })
     const selected = await report.details(id)
     f.changeDay('2026-01-13')
@@ -314,13 +513,8 @@ test('the active scheduler picks up feedback that arrives after a long checkpoin
     const report = guestAssignments({
       store: f.store,
       now: () => today + ' 08:05',
-      setup: async () => {},
-      automation: async () => ({ name: 'workstreams', status: 'active' }),
       wakeAssignments: async () => {},
       planDay: async () => (await f.store.get(id))!,
-      run: async () => {
-        throw new Error('The scheduler owns the run')
-      },
     })
     async function guide(text: string) {
       const revision = (await report.details(id))!.steeringRevision!
@@ -543,7 +737,7 @@ test('failed attempts and missing decision keys cannot make the queue spin or st
     assert({
       given: 'an unavailable decision model, one failed draft, a limited pass and two restarts',
       should: 'use the earlier deadline, record the failure, reuse scores and finish the other work once',
-      actual: [limited.failed, rest.reviewed, Boolean(failed.sky.error), failures, decisions, f.calls],
+      actual: [limited.failed, rest.reviewed, Boolean(failed.sky!.error), failures, decisions, f.calls],
       expected: [1, 1, true, 1, 1, [second]],
     })
   } finally {
@@ -592,7 +786,7 @@ test('work that is cut off continues by itself, keeps retrying within the daily 
     scans.push(await f.scan())
     const unattended = f.calls.filter((title) => title === third).length
     const plan = await f.plan()
-    const byHand = await runWorkstream({ ...f.runtime(), ...f.execution, id, now: '2026-01-13 09:00' })
+    const byHand = await runAssignment({ ...f.runtime(), ...f.execution, id, now: '2026-01-13 09:00' })
     long = false
     await host.wakeAssignments!()
     await pass
@@ -713,7 +907,7 @@ test('rejected drafts receive a bounded immediate correction and then wait for h
         attempts,
         work.artifacts.length,
         work.activities[0].state,
-        work.sky.lastSummary?.includes('Check the totals.'),
+        work.sky!.lastSummary?.includes('Check the totals.'),
         f.requests.length,
       ],
       expected: [2, 2, 2, 'waiting', true, 0],
@@ -736,7 +930,7 @@ test('concurrent wakes, dependencies and revoked grants never bypass the project
     const model = {
       ask: async (request: DecisionRequest) => {
         const prior = (await f.store.get(revoked))!
-        await f.store.configureSky(revoked, { ...prior.sky, mode: 'off' }, prior.revision)
+        await f.store.configureSky(revoked, { ...prior.sky!, mode: 'off' }, prior.revision)
         overlap = (await f.scan()).reviewed
         return f.model.ask(request)
       },
@@ -815,7 +1009,7 @@ test('an owner handoff immediately wakes the same supervised queue without waiti
   }
 })
 
-test('Projects drains ready work fairly without a timer, honors a daily budget and resumes after reset', async () => {
+test('The agent drains ready work fairly without a timer, honors a daily budget and resumes after reset', async () => {
   const f = await fixture()
   try {
     await f.put(path.join(f.book, 'me/about.md'), profile)
@@ -828,7 +1022,7 @@ test('Projects drains ready work fairly without a timer, honors a daily budget a
     let items = 0
     f.execution.draft = async (input) => {
       f.calls.push(String(input.title))
-      if (input.title === second && ++items < 3)
+      if (input.title === second && ++items < 4)
         return {
           draft: '',
           question: '',
@@ -848,14 +1042,19 @@ test('Projects drains ready work fairly without a timer, honors a daily budget a
       given: 'two ready assignments, one with more items than the daily budget',
       should: 'give both a turn, continue immediately, hold only until reset and resume without an owner retry',
       actual: [grant.maxRunsPerDay, held?.assignment?.progress?.notes, beforeReset, f.calls],
-      expected: [3, 'Continue with item 3', [second, first, second], [second, first, second, second]],
+      expected: [
+        undefined,
+        'Continue with item 4',
+        [second, first, second, second],
+        [second, first, second, second, second],
+      ],
     })
   } finally {
     await f.close()
   }
 })
 
-test('An owner correction gets the reserved run before urgent background work without bypassing the daily cap', async () => {
+test('An owner correction goes before urgent background work without bypassing the daily cap', async () => {
   const f = await fixture()
   try {
     await f.put(
@@ -866,13 +1065,8 @@ test('An owner correction gets the reserved run before urgent background work wi
     const report = guestAssignments({
       store: f.store,
       now: () => today + ' 08:00',
-      setup: async () => {},
-      automation: async () => ({ name: 'workstreams', status: 'active' }),
       wakeAssignments: async () => {},
       planDay: async () => (await f.store.get(id))!,
-      run: async () => {
-        throw new Error('The scheduler owns the run')
-      },
     })
     const inputs: ai.WorkstreamAIContext[] = []
     f.execution.draft = async (context) => {
@@ -885,7 +1079,7 @@ test('An owner correction gets the reserved run before urgent background work wi
         progress: { notes: 'Continue at the following section.' },
       }
     }
-    await f.scan()
+    await f.scan(1)
     const initial = (await report.details(id))!
     await f.assign(second, today)
     const feedback = 'Revisit every section and include its sources.'
@@ -901,7 +1095,7 @@ test('An owner correction gets the reserved run before urgent background work wi
       given: 'a project with one run left, a higher scoring project due today and new owner guidance',
       should: 'read the feedback first without scoring, then return to ordinary work at the hard ceiling',
       actual: [
-        initial.dailyLimit?.reserved,
+        initial.dailyLimit,
         saved.dailyLimit,
         saved.feedbackStatus?.status,
         scoring,
@@ -911,10 +1105,9 @@ test('An owner correction gets the reserved run before urgent background work wi
         inputs.map((input) => input.newFeedback),
         after.feedbackStatus?.status,
         after.dailyLimit?.used,
-        after.dailyLimit?.reserved,
       ],
       expected: [
-        true,
+        undefined,
         undefined,
         'saved',
         0,
@@ -924,7 +1117,6 @@ test('An owner correction gets the reserved run before urgent background work wi
         [false, true, false],
         'received',
         2,
-        false,
       ],
     })
   } finally {
@@ -958,7 +1150,7 @@ test('Bounded scans yield after their limit or time budget while preserving roun
     // Also verify time-slice budget stops a pass after one slow attempt even when limit allows two.
     let elapsed = 0
     const run = f.runtime()
-    const sliced = await scanWorkstreams({
+    const sliced = await runAgentAssignments({
       ...run,
       ...f.execution,
       draft: async (input) => {
@@ -1050,7 +1242,7 @@ test('Unrelated peer churn does not abort assignments, and a relevant mid-run 40
         scan1ArtifactsB: afterScan1B.artifacts.length,
         scan1RunStatusB: runsB1[0]?.status,
         scan1RunErrorB: runsB1[0]?.error,
-        scan1SkyErrorB: afterScan1B.sky.error,
+        scan1SkyErrorB: afterScan1B.sky!.error,
         scan2Failed: scan2.failed,
         scan2Reviewed: scan2.reviewed,
         scan2ArtifactsB: afterScan2B.artifacts.length,

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { hash } from '#lib/outbox/files.ts'
 import { continueLimit, lastOwnerAction } from '#lib/workstreams/assignment.ts'
 import { acceptAssignment } from '#lib/workstreams/handoff.ts'
-import { runWorkstream } from '#lib/workstreams/runner.ts'
+import { runAssignment } from '#lib/workstreams/runner.ts'
 import type { WorkstreamRun } from '#lib/workstreams/types.ts'
 import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
 import * as shared from '#shared/ai/sharedInference.ts'
@@ -97,7 +97,7 @@ test('A tested repair rechecks a stalled project once even when it has no error 
     const check = async () =>
       (await checkAssignments(store, await store.list(), monitor, now, async () => true)).queued.length
     const run = (done: boolean, notes = 'Compare the results.') =>
-      runWorkstream({
+      runAssignment({
         store,
         id,
         trigger: 'scheduled',
@@ -280,7 +280,7 @@ test('A positive host probe cannot release a start hold, pending action, disable
       modelFailure: failure('daily_requests', 'request', 429),
     }
     try {
-      work.sky.error = 'Limit'
+      work.sky!.error = 'Limit'
       const saved = await store.put(work, work.revision)
       await store.putRun(last)
       const check = async (snapshot = saved, active = true) =>
@@ -327,7 +327,7 @@ test('A guest key error requires evidence of a lost shared connection before any
     const monitor = operationalMonitor(store.stateDir)
     const work = (await store.get(id))!
     const grant = await store.getGrant(id)
-    work.sky.error = MISSING_ANTHROPIC_KEY
+    work.sky!.error = MISSING_ANTHROPIC_KEY
     const saved = await store.put(work, work.revision)
     const last = {
       id: 'second',

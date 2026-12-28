@@ -46,11 +46,7 @@ export async function withAssignment<T>(
       now: () => now,
       identityTime: () => now,
       planDay: async (key) => (await store.get(key))!,
-      setup: async () => {},
-      automation: async () => null,
-      run: async () => {
-        throw new Error('The trial starts the project explicitly.')
-      },
+      assignmentsActive: async () => false,
     })
     const { selected } = await host.submit('atlas', {
       action: 'assign',

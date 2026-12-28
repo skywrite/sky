@@ -19,7 +19,7 @@ import './Conversation.css'
 type Activity = Extract<ChatProgress, { type: 'activity' }>['activity']
 const status: Record<Activity, string> = {
   reading: 'Reading current work…',
-  work: 'Checking project records…',
+  work: 'Checking saved work…',
   folders: 'Checking linked folders…',
   history: 'Checking earlier messages…',
   workspace: 'Checking saved files…',

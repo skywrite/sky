@@ -215,7 +215,7 @@ function Configure({
       </div>
       <p>
         {mode === 'every'
-          ? 'Checks for changes and upcoming duties. A shorter interval won’t speed up work already in Projects.'
+          ? 'Rechecks unfinished work, looks for blockers and reviews upcoming duties.'
           : mode === 'daily'
             ? 'Reviews responsibilities each day at the selected time.'
             : cadence(job)}
@@ -317,8 +317,9 @@ export function AgentHeartbeat({ agent, navigate, notebook, items }: Props) {
 
   const job = report?.heartbeat
   const planning = report?.planning
-  const projects = report?.projects
-  const limit = planning && (planning.checks >= planning.checkLimit || planning.starts >= planning.startLimit)
+  const limit =
+    planning &&
+    (planning.checks >= (planning.checkLimit ?? Infinity) || planning.starts >= (planning.startLimit ?? Infinity))
   const link = (href: string, label: string) => (
     <a href={href} onClick={(e) => inPlace(e, () => navigate(href))}>
       {label}
@@ -333,7 +334,6 @@ export function AgentHeartbeat({ agent, navigate, notebook, items }: Props) {
     (item) => item.status === 'waiting' || item.status === 'failed' || item.status === 'paused',
   )
   const reason = waiting && plainText(lexInline(waiting.summary)).trim()
-  const latest = projects?.runs[0]
   const writable =
     job?.revision && job.state !== 'expired' && !loadError ? { name: job.name, revision: job.revision } : undefined
 
@@ -468,13 +468,15 @@ export function AgentHeartbeat({ agent, navigate, notebook, items }: Props) {
                   <span>
                     Reviews today{' '}
                     <strong>
-                      {planning.checks} / {planning.checkLimit}
+                      {planning.checks}
+                      {planning.checkLimit !== undefined && ' / ' + planning.checkLimit}
                     </strong>
                   </span>
                   <span>
                     Starts today{' '}
                     <strong>
-                      {planning.starts} / {planning.startLimit}
+                      {planning.starts}
+                      {planning.startLimit !== undefined && ' / ' + planning.startLimit}
                     </strong>
                   </span>
                   {link(agentSettingsHref(agent.key, 'machine'), 'Work limits')}
@@ -497,23 +499,11 @@ export function AgentHeartbeat({ agent, navigate, notebook, items }: Props) {
               <h3>Existing Work</h3>
               {link(agentWorkHref(agent.key), 'View work')}
             </header>
-            <p>Projects checks existing assignments separately from Heartbeat.</p>
-            {projects ? (
-              <div className="sky-heartbeat-times">
-                <span>{cadence(projects)}</span>
-                {latest && (
-                  <span>
-                    Last check <strong>{local(latest.utc)}</strong>
-                  </span>
-                )}
-                <span>
-                  Next check <strong>{next(projects)}</strong>
-                </span>
-              </div>
-            ) : (
-              <p>No Projects schedule found.</p>
-            )}
-            {latest && <p data-outcome={latest.outcome}>{latest.message || outcomes[latest.outcome]}</p>}
+            <p>
+              {job.state === 'active'
+                ? 'Heartbeat resumes unfinished work and checks for blockers. Feedback can start work immediately.'
+                : 'Scheduled work and recovery wait until Heartbeat resumes.'}
+            </p>
             {waiting && (
               <div className="sky-heartbeat-blocked">
                 <p>

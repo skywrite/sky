@@ -94,7 +94,7 @@ export function ProjectCollections({ project, name }: { project: string; name: s
       <h2>Project Documents</h2>
       <p>
         {primary
-          ? 'Add individual files or include other collections. Pin the versions you want Sky to use when you ask for a project review.'
+          ? 'Add individual files or include other collections. Pin the versions you want to keep with this project.'
           : 'Keep the documents for this project together. You can also link a collection with its own review history.'}
       </p>
       {issue && (

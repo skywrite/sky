@@ -1,15 +1,27 @@
 import * as path from 'node:path'
 import { z } from 'zod'
 import { atomicWrite, readOptional, withLock } from '#lib/outbox/files.ts'
-import { awaitingEvidence, draftActivity, isAssignment, isHealthInvestigation } from '#lib/workstreams/assignment.ts'
+import {
+  dailyEffortLimit,
+  awaitingEvidence,
+  draftActivity,
+  isAssignment,
+  isHealthInvestigation,
+} from '#lib/workstreams/assignment.ts'
 import {
   assignmentCriteria,
   assignmentInstruction,
   assignmentOutcome,
+  investigationCriteria,
   proposedApproach,
 } from '#lib/workstreams/handoff.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
-import { WorkstreamError, type AssignmentResource, type WorkstreamRecord } from '#lib/workstreams/types.ts'
+import {
+  WorkstreamError,
+  type AssignmentResource,
+  type AssignmentRecord,
+  type WorkstreamRecord,
+} from '#lib/workstreams/types.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { setConfigValues } from '#shared/config/write.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
@@ -38,7 +50,7 @@ function legacyResource(question: string): AssignmentResource | undefined {
 
 // Version 1 froze a policy snapshot. Version 3 removes that snapshot, including when
 // upgrading directly from an unversioned store. Version 2 identified resource waits.
-const currentVersion = 4
+const currentVersion = 5
 const generatedInstructions = new Set([
   'Work within this assignment. Prepare a private draft or ask the owner for missing facts. Stop for review.',
   'Work within this assignment. Return a private draft or verified work report. Ask for any missing facts.',
@@ -82,7 +94,7 @@ function classifyWait(work: WorkstreamRecord) {
   return true
 }
 
-async function upgradeAssignment(store: WorkstreamStore, work: WorkstreamRecord, from: number, checkFirst: boolean) {
+async function upgradeAssignment(store: WorkstreamStore, work: AssignmentRecord, from: number, checkFirst: boolean) {
   const assignment = work.assignment!
   const task = work.activities.find((a) => a.id === draftActivity)
   const grant = await store.getGrant(work.id)
@@ -156,19 +168,81 @@ async function upgradeAssignment(store: WorkstreamStore, work: WorkstreamRecord,
         ...settings,
         mode: 'drive',
         instruction: assignmentInstruction,
-        maxRunsPerDay:
-          grant.maxRunsPerDay === 8 ? assignmentLimits(store.agentConfigFile).runsPerDay : grant.maxRunsPerDay,
+        maxRunsPerDay: grant.maxRunsPerDay === 8 ? undefined : grant.maxRunsPerDay,
         actionPolicies: {
           ...grant.actionPolicies,
           [draftActivity]: { ...policy, successCriteria: assignmentCriteria },
         },
       },
       saved.revision,
-      undefined,
       revision,
     )
   }
   return changed || inherited
+}
+
+// Version 5 separates the scheduler from Projects. A number alone cannot distinguish
+// a generated limit from an owner edit. Match the protected handoff, including its policy.
+async function migrateExecution(store: WorkstreamStore, work: AssignmentRecord, paused: boolean) {
+  const grant = await store.getGrant(work.id)
+  const task = work.activities.find((a) => a.id === draftActivity)
+  const policy = grant.actionPolicies[draftActivity]
+  const investigation = isHealthInvestigation(work)
+  const inherited =
+    grant.maxRunsPerDay === (investigation ? 8 : 32) &&
+    grant.maxRunsPerDay !== assignmentLimits(store.agentConfigFile).runsPerDay &&
+    (grant.mode === 'drive' || (grant.mode === 'assist' && investigation)) &&
+    work.sky.mode === grant.mode &&
+    work.sky.instruction === grant.instruction &&
+    grant.instruction === assignmentInstruction &&
+    grant.reviewEveryHours === 1 &&
+    grant.maxRunsTotal === undefined &&
+    task &&
+    policy?.activityTitle === task.title &&
+    policy.mode === 'deliverable' &&
+    policy.successCriteria === (investigation ? investigationCriteria : assignmentCriteria) &&
+    Object.keys(grant.actionPolicies).length === 1 &&
+    !Object.keys(grant.decisionPolicies).length &&
+    (work.sky.maxRunsPerDay === grant.maxRunsPerDay || work.sky.maxRunsPerDay === undefined)
+  let changed = false
+  const brief = work.assignment?.heartbeat
+  if (brief && currentHeartbeatBrief(brief) !== brief) {
+    work.assignment!.heartbeat = currentHeartbeatBrief(brief)
+    changed = true
+  }
+  if (paused && work.state === 'active') {
+    work.state = 'paused'
+    changed = true
+  }
+  if (inherited || grant.maxRunsPerDay === undefined) {
+    if (work.sky.error === dailyEffortLimit) {
+      delete work.sky.error
+      changed = true
+    }
+    if (work.sky.lastSummary === dailyEffortLimit) {
+      work.sky.lastSummary = work.assignment?.progress?.summary
+      changed = true
+    }
+  }
+  if (inherited) {
+    const { revision, ...settings } = grant
+    const saved = changed ? await store.put(work, work.revision) : work
+    await store.configureSky(work.id, { ...saved.sky, ...settings, maxRunsPerDay: undefined }, saved.revision, revision)
+    return true
+  }
+  if (changed) await store.put(work, work.revision)
+  return changed
+}
+
+// Allow a worker to continue only the records that completed a partial upgrade.
+// The service still retries migration and leaves the version checkpoint untouched.
+export class PartialAgentUpgrade extends WorkstreamError {
+  constructor(
+    readonly ready: ReadonlySet<string>,
+    count: number,
+  ) {
+    super('Could not update ' + count + ' records. Check Work. The agent update will retry.')
+  }
 }
 
 const checkpoint = z.object({ version: z.number().int().nonnegative() })
@@ -187,24 +261,33 @@ export async function migrateAgentState(store: WorkstreamStore) {
     const { items, errors } = await store.report()
     let updated = 0
     let failed = errors.length
+    const ready = new Set<string>()
+    const paused = (await store.legacyAssignmentsPaused?.()) ?? false
     const policy = from < 3 ? await migratePreferences(store) : undefined
     for (const work of items) {
       if (!isAssignment(work) || !['active', 'paused', 'completed'].includes(work.state)) continue
       try {
+        // Older handoffs stored a cap. A new assignment arriving before the first
+        // scheduled check must not inherit a pause from an unrelated automation.
+        const transferPause = paused && work.sky.maxRunsPerDay !== undefined
+        let changed = false
         if (policy && work.state !== 'completed' && !isHealthInvestigation(work)) {
-          if (await upgradeAssignment(store, work, from, policy.checkFirst)) updated++
+          changed = !!(await upgradeAssignment(store, work, from, policy.checkFirst))
         } else if (classifyWait(work)) {
           await store.put(work, work.revision)
-          updated++
+          changed = true
         }
+        if (work.state !== 'completed') {
+          const item = changed ? await store.get(work.id) : work
+          if (item && isAssignment(item) && (await migrateExecution(store, item, transferPause))) changed = true
+        }
+        ready.add(work.id)
+        if (changed) updated++
       } catch {
         failed++
       }
     }
-    if (failed)
-      throw new WorkstreamError(
-        'Could not update ' + failed + ' project records. Check Projects. The agent update will retry.',
-      )
+    if (failed) throw new PartialAgentUpgrade(ready, failed)
     await atomicWrite(file, JSON.stringify({ version: currentVersion, from, updated }))
     return updated
   })

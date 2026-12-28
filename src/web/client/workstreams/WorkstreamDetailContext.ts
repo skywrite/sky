@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { Activity, Artifact, WorkstreamRecord, WorkstreamRun } from '#lib/workstreams/types.ts'
+import type { Activity, Artifact, WorkstreamRecord } from '#lib/workstreams/types.ts'
 import type { CanvasRelationship } from './WorkstreamsCanvas.tsx'
 
 export type WorkstreamCommunication = {
@@ -13,11 +13,8 @@ export type WorkstreamCommunication = {
 export type ActivityActions = {
   accept: (activity: Activity) => void
   reopen: (activity: Activity) => void
-  advance: (activity: Activity) => void
   planToday: (activity: Activity) => void
   edit: (activity: Activity) => void
-  chooseDecider: (activity: Activity) => void
-  defineDone: (activity: Activity) => void
   prepareMessage: (activity: Activity) => void
   expand: (activity: Activity) => void
   record: (activity: Activity) => void
@@ -27,7 +24,6 @@ export type ActivityActions = {
 export type WorkstreamDetailState = {
   item: WorkstreamRecord
   all: WorkstreamRecord[]
-  runs: WorkstreamRun[]
   communications: WorkstreamCommunication[]
   busy: boolean
   act: (action: () => Promise<void>) => Promise<void>
@@ -37,7 +33,7 @@ export type WorkstreamDetailState = {
   onSubstream: () => void
   onInspectRelationship: (relationship: CanvasRelationship) => void
   onReviewRelationship: (id: string, proposalId: string) => void
-  openEditor: (editor: 'overview' | 'details' | 'sky') => void
+  openEditor: (editor: 'overview' | 'details') => void
   openArtifact: (artifact: Artifact) => void
   showView: (view: 'brief' | 'work' | 'details' | 'history') => void
   /** The project is open in the wide dialog, which has room to show long text whole. */

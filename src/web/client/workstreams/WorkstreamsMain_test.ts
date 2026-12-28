@@ -6,7 +6,7 @@ test({ name: 'workstream capture - proposed decisions remain decisions and relat
     title: 'Launch Atlas',
     outcome: 'Validate the pilot with customers.',
     unknowns: ['Which customer group should participate?'],
-    activities: [{ title: 'Review the supplied feedback', executor: 'sky', description: 'Prepare a useful summary.' }],
+    activities: [{ title: 'Review the supplied feedback', description: 'Prepare a useful summary.' }],
     decisions: [
       { question: 'Choose the first customer group', context: 'Use the feedback.', recommendation: 'Start small.' },
     ],
@@ -29,7 +29,7 @@ test({ name: 'workstream capture - proposed decisions remain decisions and relat
     },
     expected: {
       kinds: ['action', 'decision'],
-      executors: ['sky', 'human'],
+      executors: ['human', 'human'],
       states: ['proposed', 'proposed'],
       requires: [],
       recommendation: 'Start small.',

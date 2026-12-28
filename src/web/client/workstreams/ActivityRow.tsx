@@ -24,7 +24,6 @@ export function ActivityRow({ activity }: { activity: Activity }) {
   const {
     item,
     all,
-    runs,
     communications,
     busy,
     navigate,
@@ -34,7 +33,6 @@ export function ActivityRow({ activity }: { activity: Activity }) {
     highlightedActivity,
     activityActions: actions,
   } = useWorkstreamDetail()
-  const currentRun = runs.find((run) => run.status === 'running')
   const expanded = expandedActivity === activity.id
   const missingResults = activity.requires.filter((requirement) => !requiredResultAvailable(requirement, all))
   const communication = activity.outboxId ? communications.find((value) => value.id === activity.outboxId) : undefined
@@ -62,15 +60,7 @@ export function ActivityRow({ activity }: { activity: Activity }) {
         >
           {activity.title}
         </button>
-        <span className="sky-workstream-activity-owner">
-          {activity.kind === 'decision'
-            ? item.sky.decisionPolicies[activity.id]?.mode === 'delegate'
-              ? 'Sky'
-              : activity.person || 'You'
-            : activity.executor === 'sky'
-              ? 'Sky'
-              : activity.person || 'You'}
-        </span>
+        <span className="sky-workstream-activity-owner">{activity.person || 'You'}</span>
       </div>
       {!expanded && waitingFor && <p className="sky-workstream-hint">Waiting for {waitingFor}</p>}
       {!expanded && (
@@ -96,15 +86,6 @@ export function ActivityRow({ activity }: { activity: Activity }) {
             <Button size="xs" variant="primary-quiet" disabled={busy} onClick={() => expandActivity(activity.id)}>
               Review decision
             </Button>
-          ) : activity.executor === 'sky' ? (
-            <Button
-              size="xs"
-              variant="primary-quiet"
-              disabled={busy || !!currentRun}
-              onClick={() => actions.advance(activity)}
-            >
-              Ask Sky to advance
-            </Button>
           ) : (
             <Button size="xs" variant="primary-quiet" onClick={() => actions.planToday(activity)} disabled={busy}>
               {activity.participation.some((entry) => !entry.removed) ? 'Plan for today' : 'Today'}
@@ -122,8 +103,8 @@ export function ActivityRow({ activity }: { activity: Activity }) {
         {activity.inputs?.map((basis, i) => (
           <DecisionSources key={i} value={basis} input />
         ))}
-        <ResumeAction activity={activity} />
         {activity.decisionBasis && <DecisionSources value={activity.decisionBasis} />}
+        <ResumeAction activity={activity} />
         {activity.agentTask?.workId && (
           <Button
             size="xs"
@@ -191,16 +172,6 @@ export function ActivityRow({ activity }: { activity: Activity }) {
                 }
               >
                 Reconsider
-              </Button>
-            )}
-            {activity.kind === 'decision' && !complete(activity) && (
-              <Button size="xs" onClick={() => actions.chooseDecider(activity)}>
-                Who decides
-              </Button>
-            )}
-            {activity.kind !== 'decision' && activity.executor === 'sky' && !complete(activity) && (
-              <Button size="xs" onClick={() => actions.defineDone(activity)}>
-                {item.sky.actionPolicies[activity.id] ? 'Completion rule' : 'Define done'}
               </Button>
             )}
             {activity.state === 'proposed' && (

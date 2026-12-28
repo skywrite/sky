@@ -115,9 +115,9 @@ test('review brief includes a pending answer and selected collections', () => {
       input.finish,
       input.answers[0]?.answer,
       input.documents?.children,
-      projectInput(manualBrief(request)).sky.mode,
+      'sky' in projectInput(manualBrief(request)),
     ],
-    expected: [true, 'The route is ready.', ['atlas'], 'off'],
+    expected: [true, 'The route is ready.', ['atlas'], false],
   })
 })
 test('changing the request removes old conclusions and preserves direct inputs', () => {

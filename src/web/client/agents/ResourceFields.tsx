@@ -104,14 +104,15 @@ export function ResourceFields({
             min={1}
             max={max}
             allowDecimal={false}
-            value={work[key] ?? value}
-            onChange={(v) => change({ ...plan, work: { ...work, [key]: Number(v) } })}
+            placeholder={value === undefined ? 'Unlimited' : undefined}
+            value={work[key] ?? value ?? ''}
+            onChange={(v) => change({ ...plan, work: { ...work, [key]: v === '' ? undefined : Number(v) } })}
           />
         ))}
       </SimpleGrid>
       <Text size="sm" c="dimmed">
-        Projects saves progress between attempts. Each terminal mission handles one objective. Limits on model requests
-        still apply.
+        The agent saves progress between attempts. Leave daily limits blank for unlimited use. Each terminal mission
+        handles one objective. Limits on model requests still apply.
       </Text>
     </Stack>
   )

@@ -10,7 +10,7 @@ import type {
 } from '#lib/agents/assignments.ts'
 import type { ChatObserver } from '#lib/agents/chatStream.ts'
 import { asksForProductChoices, asksForWebAccess, productReport, productReview } from '#lib/agents/productReview.ts'
-import { policySummary, selfKey, type AgentSummary } from '#lib/agents/types.ts'
+import { policySummary, selfKey, type AgentSummary, type NotebookAgent } from '#lib/agents/types.ts'
 import type { ViewDraftAnswer } from '#lib/views/schema.ts'
 import { epochMillisecondsNow, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { sharing } from '../collections/api.ts'
@@ -56,9 +56,7 @@ function Status({ item }: { item: AssignmentSummary }) {
   return (
     <span className="sky-assignment-state" data-state={item.status}>
       {item.dailyLimit || item.scheduleNote
-        ? item.dailyLimit?.reserved
-          ? 'One run reserved'
-          : 'At daily limit'
+        ? 'At daily limit'
         : item.waitingForAction
           ? 'Waiting for a result'
           : item.status === 'queued' && item.resumeAt
@@ -92,19 +90,17 @@ type Submit = (command: AssignmentCommand | AgentMessage) => Promise<boolean>
 
 function Review({
   item,
-  agentName,
   submit,
   busy,
-  notebook,
   compact,
+  readOnly,
   workHref,
   openWork,
 }: {
   item: AssignmentDetails
-  agentName: string
   submit: Submit
   busy: boolean
-  notebook?: string
+  readOnly?: boolean
   compact?: boolean
   workHref?: (id: string) => string
   openWork?: (id: string) => void
@@ -115,7 +111,8 @@ function Review({
   const attempt = useRef<AgentMessage | null>(null)
   const [canceling, setCanceling] = useState(false)
   const { id, revision, status } = item
-  const decision = (action: 'cancel' | 'retry' | 'approve' | 'approveApproach') => submit({ id, revision, action })
+  const decision = (action: 'cancel' | 'retry' | 'approve' | 'approveApproach' | 'pause' | 'resume') =>
+    submit({ id, revision, action })
   const inline = !!openWork && !!item.draft && ['review', 'completed', 'approved'].includes(status)
   const canRespond =
     !openWork && (status === 'review' || status === 'waiting' || (status === 'completed' && revising) || !!guiding)
@@ -269,139 +266,146 @@ function Review({
       ) : (
         report
       )}
-      {canRespond && (
-        <Textarea
-          label={
-            guiding ? 'Feedback for the next step' : status === 'waiting' ? 'Your answer' : 'Feedback for a revision'
-          }
-          autosize
-          minRows={2}
-          maxRows={10}
-          maxLength={4000}
-          disabled={busy}
-          value={feedback}
-          onChange={(event) => setFeedback(event.currentTarget.value)}
-        />
-      )}
-      {stale && (
-        <div role="alert">
-          The project changed while you were writing. Check the new result before sending.
-          <Button variant="subtle" onClick={() => setGuiding(item.steeringRevision)}>
-            Use latest version
-          </Button>
-        </div>
-      )}
-      <div className="sky-agent-buttons">
-        {!openWork && item.steeringRevision && !guiding && (
-          <Button
-            disabled={busy}
-            onClick={() => {
-              setRevising(false)
-              setGuiding(item.steeringRevision)
-            }}
-          >
-            Give feedback
-          </Button>
-        )}
-        {!openWork && status === 'completed' && !revising && !guiding && (
-          <Button disabled={busy} onClick={() => setRevising(true)}>
-            Ask for changes
-          </Button>
-        )}
-        {item.awaitingGoAhead && status === 'waiting' && (
-          <Button
-            variant="primary"
-            disabled={busy || !!feedback.trim()}
-            onClick={() => void decision('approveApproach')}
-          >
-            Approve approach
-          </Button>
-        )}
-        {status === 'review' && (
-          <Button variant="primary" disabled={busy || !!feedback.trim()} onClick={() => void decision('approve')}>
-            Approve draft
-          </Button>
-        )}
-        {canRespond && (
-          <>
-            <Button
-              variant={status === 'waiting' ? 'primary' : 'default'}
-              disabled={busy || stale || !feedback.trim()}
-              onClick={() => void respond()}
-            >
-              {guiding
-                ? 'Send feedback'
-                : item.awaitingGoAhead
-                  ? 'Revise approach'
+      {!readOnly && (
+        <>
+          {canRespond && (
+            <Textarea
+              label={
+                guiding
+                  ? 'Feedback for the next step'
                   : status === 'waiting'
-                    ? 'Continue with answer'
-                    : 'Request changes'}
-            </Button>
-            {status === 'completed' && revising && !guiding && (
+                    ? 'Your answer'
+                    : 'Feedback for a revision'
+              }
+              autosize
+              minRows={2}
+              maxRows={10}
+              maxLength={4000}
+              disabled={busy}
+              value={feedback}
+              onChange={(event) => setFeedback(event.currentTarget.value)}
+            />
+          )}
+          {stale && (
+            <div role="alert">
+              The assignment changed while you were writing. Check the new result before sending.
+              <Button variant="subtle" onClick={() => setGuiding(item.steeringRevision)}>
+                Use latest version
+              </Button>
+            </div>
+          )}
+          <div className="sky-agent-buttons">
+            {!openWork && item.steeringRevision && !guiding && (
               <Button
-                variant="subtle"
                 disabled={busy}
                 onClick={() => {
                   setRevising(false)
-                  setFeedback('')
+                  setGuiding(item.steeringRevision)
                 }}
               >
-                Cancel
+                Give feedback
               </Button>
             )}
-          </>
-        )}
-        {status === 'failed' && (
-          <Button disabled={busy} onClick={() => void decision('retry')}>
-            Retry drafting
-          </Button>
-        )}
-        {notebook && (
-          <a href={notebook + 'projects/' + encodeURIComponent(id)} target="_blank" rel="noopener noreferrer">
-            View project ↗
-          </a>
-        )}
-        {!openWork && !['completed', 'approved', 'canceled'].includes(status) && !canceling && (
-          <Button variant="subtle" disabled={busy} onClick={() => setCanceling(true)}>
-            Cancel assignment
-          </Button>
-        )}
-        {canceling && (
-          <>
-            <Button disabled={busy} onClick={() => setCanceling(false)}>
-              Keep working
-            </Button>
-            <Button
-              disabled={busy}
-              color="red"
-              onClick={async () => {
-                if (await decision('cancel')) setCanceling(false)
-              }}
-            >
-              Confirm cancellation
-            </Button>
-          </>
-        )}
-      </div>
-      {status === 'review' && (
-        <p>
-          {inline
-            ? 'Only this draft. Nothing will be sent.'
-            : 'Approves this version only. Nothing will be sent or published.'}
-        </p>
-      )}
-      {!openWork && !notebook && (
-        <p className="sky-assignment-remote-hint">
-          Direct links to {agentName}’s notebook require local access on the host Mac. Full progress, verification
-          details and draft controls remain available here.
-        </p>
+            {!openWork && status === 'completed' && !revising && !guiding && (
+              <Button disabled={busy} onClick={() => setRevising(true)}>
+                Ask for changes
+              </Button>
+            )}
+            {item.awaitingGoAhead && status === 'waiting' && (
+              <Button
+                variant="primary"
+                disabled={busy || !!feedback.trim()}
+                onClick={() => void decision('approveApproach')}
+              >
+                Approve approach
+              </Button>
+            )}
+            {status === 'review' && (
+              <Button variant="primary" disabled={busy || !!feedback.trim()} onClick={() => void decision('approve')}>
+                Approve draft
+              </Button>
+            )}
+            {canRespond && (
+              <>
+                <Button
+                  variant={status === 'waiting' ? 'primary' : 'default'}
+                  disabled={busy || stale || !feedback.trim()}
+                  onClick={() => void respond()}
+                >
+                  {guiding
+                    ? 'Send feedback'
+                    : item.awaitingGoAhead
+                      ? 'Revise approach'
+                      : status === 'waiting'
+                        ? 'Continue with answer'
+                        : 'Request changes'}
+                </Button>
+                {status === 'completed' && revising && !guiding && (
+                  <Button
+                    variant="subtle"
+                    disabled={busy}
+                    onClick={() => {
+                      setRevising(false)
+                      setFeedback('')
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                )}
+              </>
+            )}
+            {status === 'failed' && (
+              <Button disabled={busy} onClick={() => void decision('retry')}>
+                Retry drafting
+              </Button>
+            )}
+            {!openWork && item.canResume && (
+              <Button disabled={busy} onClick={() => void decision('resume')}>
+                Resume work
+              </Button>
+            )}
+            {!openWork && ['queued', 'working', 'waiting', 'failed'].includes(status) && (
+              <Button variant="subtle" disabled={busy} onClick={() => void decision('pause')}>
+                Pause work
+              </Button>
+            )}
+            {!openWork && !['completed', 'approved', 'canceled'].includes(status) && !canceling && (
+              <Button variant="subtle" disabled={busy} onClick={() => setCanceling(true)}>
+                Cancel assignment
+              </Button>
+            )}
+            {canceling && (
+              <>
+                <Button disabled={busy} onClick={() => setCanceling(false)}>
+                  Keep working
+                </Button>
+                <Button
+                  disabled={busy}
+                  color="red"
+                  onClick={async () => {
+                    if (await decision('cancel')) setCanceling(false)
+                  }}
+                >
+                  Confirm cancellation
+                </Button>
+              </>
+            )}
+          </div>
+          {status === 'review' && (
+            <p>
+              {inline
+                ? 'Only this draft. Nothing will be sent.'
+                : 'Approves this version only. Nothing will be sent or published.'}
+            </p>
+          )}
+        </>
       )}
     </article>
   )
 }
 
 interface Props {
-  agent: AgentSummary
+  agent: AgentSummary | NotebookAgent
   children?: ReactNode
   requestCount?: number
   onRequestsChanged?: () => void
@@ -577,18 +581,9 @@ export function Assignments({
   }
   const disabled = busy || !ready || !!loadError
   const limitNotice = (item: AssignmentSummary, title?: string) => (
-    <AssignmentLimit
-      key={'limit-' + item.id}
-      agent={agent.key}
-      item={item}
-      title={title}
-      disabled={disabled}
-      refresh={() => {
-        refreshNow((n) => n + 1)
-        onRequestsChanged?.()
-      }}
-    />
+    <AssignmentLimit key={'limit-' + item.id} agent={agent.key} navigate={navigate} item={item} title={title} />
   )
+  const guest = !('registration' in agent)
   const webAccess = !photoReport?.preview && active?.status === 'waiting' && asksForWebAccess(active.summary)
   const choosing =
     (!photoReport?.preview && active?.status === 'review') ||
@@ -597,15 +592,7 @@ export function Assignments({
   const compact =
     !!products && !choosing && !webAccess && active?.status !== 'approved' && active?.status !== 'completed'
   const review = active && (
-    <Review
-      key={active.id}
-      item={active}
-      agentName={agent.name}
-      submit={submit}
-      busy={disabled}
-      notebook={notebook}
-      compact={compact}
-    />
+    <Review key={active.id} item={active} submit={submit} busy={disabled} compact={compact} readOnly={guest} />
   )
   const lastPicture = chat?.turns.findLast((turn) => turn.image?.status === 'ready')
   const image = lastPicture?.image
@@ -624,7 +611,7 @@ export function Assignments({
         </div>
       )}
       {view === 'Heartbeat' && ready && report?.items.map((item) => limitNotice(item, item.title))}
-      {view === 'Heartbeat' && ready && (
+      {!guest && view === 'Heartbeat' && ready && (
         <AgentHeartbeat
           key={agent.registration}
           agent={agent}
@@ -654,7 +641,6 @@ export function Assignments({
               <Review
                 key={chat.selected.id}
                 item={chat.selected}
-                agentName={agent.name}
                 workHref={workHref}
                 openWork={open}
                 submit={submit}
@@ -664,7 +650,7 @@ export function Assignments({
           )}
         </Conversation>
       )}
-      {view === 'Work' && !selected && (report?.initiative || report?.heartbeat) && (
+      {!guest && view === 'Work' && !selected && (report?.initiative || report?.heartbeat) && (
         <p role="status">
           {report.initiative}{' '}
           <a
@@ -686,7 +672,7 @@ export function Assignments({
               ‹ All work
             </a>
             {active && limitNotice(active)}
-            {active?.invitations && (
+            {!guest && active?.invitations && (
               <div className="sky-agent-buttons">
                 <select
                   aria-label="Work updates"
@@ -763,7 +749,7 @@ export function Assignments({
                   {review}
                 </details>
               </>
-            ) : active && products ? (
+            ) : !guest && active && products ? (
               <>
                 <Status item={active} />
                 {photoReport?.preview && choosing && (
@@ -801,6 +787,8 @@ export function Assignments({
           </>
         ) : !report ? (
           !loadError && <p role="status">Loading work…</p>
+        ) : !report.items.length && guest ? (
+          <p>Assignments appear here when Heartbeat starts work or the owner sends a task.</p>
         ) : !report.items.length ? (
           <p>
             Give {agent.name} a task in{' '}
@@ -848,6 +836,17 @@ export function Assignments({
       {error && <div role="alert">{error}</div>}
     </section>
   )
+  if (guest)
+    return (
+      <main className="sky-main">
+        <div className="sky-scroll sky-agents">
+          <div className="sky-agents-inner">
+            <h1>Work</h1>
+            {content}
+          </div>
+        </div>
+      </main>
+    )
   return (
     <>
       <nav className="sky-agent-tabs" aria-label={agent.name}>

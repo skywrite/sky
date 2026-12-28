@@ -1,11 +1,9 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
-import { hash } from '#lib/outbox/files.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
 import {
   ActivitySchema,
-  SkySchema,
   type Workstream,
   WorkstreamError,
   type WorkstreamRecord,
@@ -21,7 +19,6 @@ async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-workstream-lifecycle-route-'))
   let now = NOW
   let local = LOCAL
-  let setupCalls = 0
   const store = new WorkstreamStore(path.join(root, 'workstreams'), path.join(root, 'state'), root, () =>
     now.slice(0, 10),
   )
@@ -30,21 +27,7 @@ async function fixture() {
     now: () => now,
     identityTime: () => local,
     today: () => now.slice(0, 10),
-    automation: async () => null,
-    setup: async () => {
-      setupCalls++
-      return {}
-    },
     draft: async () => ({}),
-    run: async (id) => ({
-      id: 'run',
-      workstreamId: id,
-      status: 'nothing',
-      trigger: 'manual',
-      started: now,
-      summary: '',
-      artifactIds: [],
-    }),
     planDay: async (id) => (await store.get(id))!,
   })
   const send = (url: string, body: unknown, method = 'POST') =>
@@ -59,7 +42,6 @@ async function fixture() {
     store,
     send,
     report,
-    setupCalls: () => setupCalls,
     advance: () => {
       now = '2025-03-16 15:20'
       local = '2025-03-16 10:20:31'
@@ -93,7 +75,7 @@ test('create assigns readable local-time ids and stays idempotent across concurr
     const created = (await r1.json()) as WorkstreamRecord
     const dup = (await r2.json()) as WorkstreamRecord
     const renamed = await f.store.put({ ...created, title: 'A revised pilot outcome' }, created.revision)
-    const current = await f.store.configureSky(renamed.id, SkySchema.parse({ mode: 'off' }), renamed.revision)
+    const current = renamed
     f.advance()
     const retry = await f.send('/create', body)
     const replay = (await retry.json()) as WorkstreamRecord
@@ -101,18 +83,17 @@ test('create assigns readable local-time ids and stays idempotent across concurr
     const deletedRetry = await f.send('/create', body)
 
     assert({
-      given: 'concurrent captures, a later rename + Sky revoke + clock advance, and a retry after delete',
+      given: 'concurrent captures, a later rename and clock advance, and a retry after delete',
       should:
-        'create one readable workstream with one setup call, replay current state, and refuse recreation after delete',
+        'create one readable workstream with no execution settings, replay current state, and refuse recreation after delete',
       actual: [
         [r1.status, r2.status].sort(),
         created.id,
         dup.id === created.id,
         retry.status,
         replay.id === created.id && replay.title === 'A revised pilot outcome' && replay.revision === current.revision,
-        replay.sky.mode,
+        replay.sky,
         deletedRetry.status,
-        f.setupCalls(),
         (await f.store.list()).length,
       ],
       expected: [
@@ -121,9 +102,8 @@ test('create assigns readable local-time ids and stays idempotent across concurr
         true,
         200,
         true,
-        'off',
+        undefined,
         409,
-        1,
         0,
       ],
     })
@@ -214,106 +194,29 @@ test('activity promotion and sub-workstream acceptance recover readable children
   }
 })
 
-test('decision policy route atomically assigns Sky with real source hashes, guards stale/missing inputs, and revokes cleanly', async () => {
+test('projects have no executable endpoints or scheduler state', async () => {
   const f = await fixture()
   try {
-    const content = 'The pilot team can support the invited cohort.'
-    await writeFile(path.join(f.root, 'feedback.md'), content)
-    const work = await f.store.create(
-      {
-        title: 'Atlas pilot',
-        sources: [
-          { id: 'brief', path: 'feedback.md', label: 'Pilot input', sensitive: false, stakeholderIds: ['reviewer'] },
-        ],
-        stakeholders: [{ id: 'reviewer', name: 'Jane Doe', role: 'Contributor', contact: '' }],
-        activities: [
-          ActivitySchema.parse({ id: 'choose', title: 'Choose the pilot cohort', kind: 'decision', state: 'proposed' }),
-        ],
-      },
-      NOW,
-    )
-    const url = `/${work.id}/activities/choose/decision-policy`
-    const payload = (revision: string) => ({
-      revision,
-      policy: {
-        mode: 'delegate',
-        instruction: 'Choose the supported cohort.',
-        activityTitle: 'Forged title',
-        options: [{ id: 'invited', label: 'Invited cohort' }],
-        requiredSourceIds: ['brief'],
-        requiredStakeholderIds: ['reviewer'],
-        requiredAssumptionIds: ['capacity'],
-      },
-      assumptions: [
-        {
-          id: 'capacity',
-          statement: 'The team has capacity.',
-          status: 'confirmed',
-          sourceIds: ['brief'],
-          sourceVersions: { brief: 'forged-version' },
-          confirmedBy: 'forged-agent',
-        },
-      ],
-    })
-
-    // Stale revision rejected without mutating grant
-    const edited = await f.store.put({ ...work, notes: 'Reconsidering scope.' }, work.revision)
-    const staleResp = await f.send(url, payload(work.revision))
-
-    // Valid delegation captures real hash and owner attribution
-    const delegateResp = await f.send(url, payload(edited.revision))
-    const delegated = (await delegateResp.json()) as WorkstreamRecord
-    const grantAfterDelegate = await f.store.getGrant(work.id)
-
-    // Revoke returns control to human preserving evidence
-    const revokeResp = await f.send(url, {
-      revision: delegated.revision,
-      policy: { mode: 'human' },
-      assumptions: delegated.activities[0].decisionAssumptions,
-    })
-    const revoked = (await revokeResp.json()) as WorkstreamRecord
-    const grantAfterRevoke = await f.store.getGrant(work.id)
-
-    // Missing source file fails atomically with 400
-    await rm(path.join(f.root, 'feedback.md'))
-    const missingResp = await f.send(url, payload(revoked.revision))
-
+    const work = await f.store.create({ title: 'Atlas' }, '2025-03-15 12:00')
+    const paths = [
+      'run',
+      'sky',
+      'reporting/team/prepare',
+      'reporting/team/delivery',
+      'deliveries/reconcile',
+      'deliveries/update/send',
+      'activities/action/decision-policy',
+    ]
+    const responses = await Promise.all(paths.map((p) => f.send('/' + work.id + '/' + p, { revision: work.revision })))
     assert({
-      given: 'stale, valid, revoke, and missing-source decision policy updates',
-      should:
-        'reject stale (409) and missing source (400), stamp real source hashes and owner attribution, and preserve evidence on revoke',
+      given: 'old project actions on a valid project',
+      should: 'leave the project untouched and advertise no scheduler',
       actual: [
-        staleResp.status,
-        delegateResp.status,
-        delegated.activities[0].executor,
-        delegated.activities[0].decisionAssumptions?.[0].confirmedBy,
-        delegated.activities[0].decisionAssumptions?.[0].sourceVersions.brief,
-        grantAfterDelegate.decisionPolicies.choose.activityTitle,
-        grantAfterDelegate.mode,
-        revokeResp.status,
-        revoked.activities[0].executor,
-        grantAfterRevoke.decisionPolicies.choose.mode,
-        revoked.activities[0].decisionAssumptions?.[0].sourceVersions.brief,
-        missingResp.status,
-        (await f.store.get(work.id))!.revision === revoked.revision,
-        f.setupCalls(),
+        responses.map((r) => r.status),
+        'automation' in (await f.report()),
+        (await f.store.get(work.id))?.revision,
       ],
-      expected: [
-        409,
-        200,
-        'sky',
-        'owner',
-        hash(content),
-        'Choose the pilot cohort',
-        'off',
-        200,
-        'human',
-        'human',
-        hash(content),
-        400,
-        true,
-        0,
-      ],
+      expected: [paths.map(() => 404), false, work.revision],
     })
   } finally {
     await f.clean()

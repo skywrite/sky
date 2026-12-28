@@ -303,7 +303,7 @@ export async function changedMessages(
   return changed
 }
 
-/** Return recent delivered messages, optionally ranked and excerpted around a search query for reuse in Projects. */
+/** Return recent delivered messages, optionally ranked and excerpted around a search query for agent research. */
 export async function recentMessages(
   baseDir: string,
   query?: string,

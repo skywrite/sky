@@ -34,7 +34,6 @@ export interface CanvasWorkstream {
   title: string
   outcome: string
   status: string
-  assistance: string
   attention: string
   needsAttention: boolean
   position?: Point

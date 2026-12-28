@@ -4,7 +4,11 @@ import type * as Config from '#config'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
-import { loadAutomationDir, type AutomationFileEntry } from '#shared/models/Automation/loadAutomationDir.ts'
+import {
+  loadAutomationDir,
+  retiredProjectCommand,
+  type AutomationFileEntry,
+} from '#shared/models/Automation/loadAutomationDir.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { heartbeatBrief, currentHeartbeatBrief } from './heartbeatBrief.ts'
 
@@ -38,6 +42,11 @@ export interface Heartbeat {
 }
 
 /** A renamed or grouped charter keeps its own instructions, schedule and pause switch. */
+export function heartbeatRevision(automation: AutomationFileEntry['automation']) {
+  const commands = automation.commands.filter(({ run }) => !retiredProjectCommand(run))
+  return hash(JSON.stringify({ ...automation, commands }))
+}
+
 export async function readHeartbeat(config: Paths, name?: string): Promise<Heartbeat | undefined> {
   const { byName } = await loadAutomationDir(config.DIR_AUTOMATIONS, [workstreamStoragePaths(config).automationsDir])
   const entry = name ? byName.get(name) : [...byName.values()].find(containsHeartbeat)
@@ -48,7 +57,7 @@ export async function readHeartbeat(config: Paths, name?: string): Promise<Heart
     brief: currentHeartbeatBrief(automation.brief),
     timeZone: automation.trigger.kind === 'at' ? (automation.trigger.zone ?? 'local') : undefined,
     status: automation.isRunnable(PlainDate.today()) ? 'active' : automation.status === 'paused' ? 'paused' : 'expired',
-    revision: hash(JSON.stringify(automation)),
+    revision: heartbeatRevision(automation),
   }
 }
 

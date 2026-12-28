@@ -36,7 +36,7 @@ const action = z.strictObject({
 })
 
 const capability =
-  'You have a virtual machine. For delegated work including public browser research, code, tests and multi-step requests use Projects, which can delegate_to_terminal_agent. ' +
+  'You have a virtual machine. For new work such as public browser research, code, tests or multi-step requests, use the assign intent to start an assignment in Work. The assignment can call delegate_to_terminal_agent. ' +
   'The broker intent is available for explicit one-step account, messaging or host browser requests. Only the current message goes to the broker for independent authorization.'
 
 // Explicit disputes get a second look even if the answering model thinks its previous answer was correct.

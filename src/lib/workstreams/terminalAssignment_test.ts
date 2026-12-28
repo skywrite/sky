@@ -23,7 +23,7 @@ import { now, withAssignment } from '../../test/assignmentTrial.ts'
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
 import { updateProjectTodos } from './assignmentProgress.ts'
-import { runWorkstream } from './runner.ts'
+import { runAssignment } from './runner.ts'
 import type { WorkstreamStore } from './store.ts'
 import { assignmentTerminal, unfinishedMission } from './terminalAssignment.ts'
 import type { WorkstreamRecord, WorkstreamRun } from './types.ts'
@@ -155,7 +155,7 @@ test('An interrupted terminal job survives a conflicting objective, a saved corr
       const paused = await check(false)
       const first = await check(true)
       const second = await check(true)
-      const resumed = await runWorkstream({ store, id: work.id, now, trigger: 'scheduled' })
+      const resumed = await runAssignment({ store, id: work.id, now, trigger: 'scheduled' })
       const saved = (await store.get(work.id))!
       assert({
         given: 'a previous supervisor failed before continuing an unfinished job and owner guidance arrived',
@@ -249,7 +249,7 @@ test('The supervisor keeps private findings across an interruption before its fi
     })
     let review: unknown
     const run = (at: string) =>
-      runWorkstream({
+      runAssignment({
         store,
         id: work.id,
         now: at,
@@ -355,7 +355,7 @@ test('An item question keeps the project ready for the next scheduled attempt wi
       report: 'Website denied the lookup.',
     })
     const reads = spyOn(broker, 'requestBroker').mockResolvedValue({ ok: true, message: 'Desk photo.' })
-    const run = (at: string) => runWorkstream({ store, id: work.id, now: at, trigger: 'scheduled' })
+    const run = (at: string) => runAssignment({ store, id: work.id, now: at, trigger: 'scheduled' })
     try {
       const initial = await run(now)
       const project = (await store.get(work.id))!
@@ -455,7 +455,7 @@ test('The supervisor can save work, let a tested local change reload, and verify
     const select = spyOn(models, 'aiModel').mockReturnValue({ model })
     let reviews = 0
     const run = (at: string) =>
-      runWorkstream({
+      runAssignment({
         store,
         id: work.id,
         now: at,
@@ -540,7 +540,7 @@ test('The guest supervisor receives failed verification, commissions new work an
     const select = spyOn(models, 'aiModel').mockReturnValue({ model })
     try {
       let checks = 0
-      const result = await runWorkstream({
+      const result = await runAssignment({
         store,
         id: work.id,
         now,
@@ -764,7 +764,7 @@ test('An unattended run continues a mission that was cut off, but not one that f
           }),
         })
         try {
-          const result = await runWorkstream({ store, id: work.id, now, trigger: 'scheduled' })
+          const result = await runAssignment({ store, id: work.id, now, trigger: 'scheduled' })
           outcomes[name] = [result.status, started.length === 2 && started[0] === started[1]]
         } finally {
           select.mockRestore()
@@ -878,9 +878,9 @@ test('A model out of reach cuts an attempt off, and anything else that goes wron
         }),
       ]
       try {
-        const { status, summary } = await runWorkstream({ store, id: work.id, now, trigger: 'scheduled' })
+        const { status, summary } = await runAssignment({ store, id: work.id, now, trigger: 'scheduled' })
         const { sky } = (await store.get(work.id))!
-        outcomes[name] = [status, summary.includes('temporarily unavailable'), Boolean(sky.error)]
+        outcomes[name] = [status, summary.includes('temporarily unavailable'), Boolean(sky?.error)]
       } finally {
         for (const mock of mocks) mock.mockRestore()
       }
@@ -972,21 +972,16 @@ async function outage(
       now: () => now,
       identityTime: () => now,
       planDay: async (key) => (await store.get(key))!,
-      setup: async () => {},
-      automation: async () => ({ name: 'projects', status: 'active' }),
-      run: async () => {
-        throw new Error('The test starts the project itself.')
-      },
     })
     const details = async () => (await owner.details(work.id))!
     try {
       await check({
         scan: async (minutes, trigger = 'scheduled') =>
-          (await runWorkstream({ store, id: work.id, now: at(minutes), trigger })).status,
+          (await runAssignment({ store, id: work.id, now: at(minutes), trigger })).status,
         model,
         connection,
         jobs,
-        notice: async () => (await store.get(work.id))!.sky.error,
+        notice: async () => (await store.get(work.id))!.sky?.error,
         attempts: async () => (await store.runs(work)).length,
         summary: async () => (await details()).summary,
         retry: async () =>
@@ -1108,7 +1103,7 @@ test('Heartbeat work uses the supervisor and can research shared facts without t
     const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
     const select = spyOn(models, 'aiModel').mockReturnValue({ model })
     try {
-      const result = await runWorkstream({
+      const result = await runAssignment({
         store,
         id: work.id,
         now,
@@ -1170,7 +1165,7 @@ test('A blocked mission permits independent checks but cannot be silently accept
     })
     const select = spyOn(models, 'aiModel').mockReturnValue({ model })
     try {
-      await runWorkstream({
+      await runAssignment({
         store,
         id: work.id,
         now,
@@ -1254,11 +1249,6 @@ const workDetails = (store: WorkstreamStore, id: string) =>
     store,
     now: () => now,
     planDay: async (key) => (await store.get(key))!,
-    automation: async () => ({ name: 'projects', status: 'active' }),
-    run: async () => {
-      throw new Error('Unexpected run')
-    },
-    setup: async () => {},
   }).details(id)
 
 test('Verified completion is distinct from owner approval and binds the exact artifact', async () => {
@@ -1271,7 +1261,7 @@ test('Verified completion is distinct from owner approval and binds the exact ar
     await withAssignment(
       'Check compatibility.',
       async (store, id) => {
-        const run = await runWorkstream({
+        const run = await runAssignment({
           store,
           id,
           now,
@@ -1292,7 +1282,7 @@ test('Verified completion is distinct from owner approval and binds the exact ar
         assert({
           given: 'a verified result with final review determined by the brief and the independent checker',
           should: 'complete only with explicit policy and verification, without inventing an owner approval',
-          actual: [run.status, project.sky.mode, project.state, details?.status, project.assignment?.approvedDigest],
+          actual: [run.status, project.sky!.mode, project.state, details?.status, project.assignment?.approvedDigest],
           expected: ['completed', 'drive', status === 'completed' ? 'completed' : 'active', status, undefined],
         })
         if (status === 'completed') {
@@ -1332,7 +1322,7 @@ test('Every tool offered to a managed assignment has an object schema', async ()
     await withAssignment(
       'Review the catalog.',
       async (store, id) => {
-        const { status } = await runWorkstream({ store, id, now, trigger: 'scheduled', verifyAction: unexpected })
+        const { status } = await runAssignment({ store, id, now, trigger: 'scheduled', verifyAction: unexpected })
         const offered = (model.doStreamCalls[0]?.tools ?? []).filter((item) => item.type === 'function')
         assert({
           given: 'the first model request of an assignment that buys nothing',
@@ -1417,7 +1407,7 @@ test('A denied lookup and an order awaiting approval leave the next item runnabl
       'Review all items. Request approval before buying a lamp.',
       async (store, id) => {
         const run = () =>
-          runWorkstream({
+          runAssignment({
             store,
             id,
             now,
@@ -1570,17 +1560,12 @@ test('Earlier review cards stay answerable across checkpoints and verified compl
         store,
         now: () => now,
         planDay: async (key) => (await store.get(key))!,
-        setup: async () => {},
-        automation: async () => ({ name: 'projects', status: 'active' }),
-        run: async () => {
-          throw new Error('Manual test worker')
-        },
       })
       const post = async (index: number) => {
         const summary = 'Checked group ' + index
         const draft =
           '| Product | Seller | Photo |\n|---|---|---|\n| Lamp ' + index + ' | Example | Lamp-' + index + '.png |'
-        await runWorkstream({
+        await runAssignment({
           store,
           id,
           now,
@@ -1597,7 +1582,7 @@ test('Earlier review cards stay answerable across checkpoints and verified compl
       const first = await post(1)
       const repeated = await post(1)
       const second = await post(2)
-      await runWorkstream({
+      await runAssignment({
         store,
         id,
         now,
@@ -1653,11 +1638,6 @@ test('The next attempt reads current settings without changing the project grant
       store,
       now: () => now,
       planDay: async (key) => (await store.get(key))!,
-      setup: async () => {},
-      automation: async () => ({ name: 'projects', status: 'active' }),
-      run: async () => {
-        throw new Error('Manual test worker')
-      },
     })
     const before = (await owner.details(id))!
     const grant = await store.getGrant(id)
@@ -1708,7 +1688,7 @@ test('A wait on one action observes the other outstanding references and does no
         )
       const waiting = await actions.stillWaiting('First', signal)
       const task = { title: 'Inspect next item', done: false }
-      await runWorkstream({
+      await runAssignment({
         store,
         id,
         now,
@@ -1721,7 +1701,7 @@ test('A wait on one action observes the other outstanding references and does no
         }),
       })
       const active = await store.get(id)
-      await runWorkstream({
+      await runAssignment({
         store,
         id,
         now,
@@ -1891,7 +1871,7 @@ test('Live Pi progress callbacks update run.summary cleanly without disrupting c
       return done
     })
     try {
-      const result = await runWorkstream({
+      const result = await runAssignment({
         store,
         id: work.id,
         now,
@@ -1933,7 +1913,7 @@ test('Dual tool calls preserve tool #1 answer and transient read-only tool error
     const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
     const select = spyOn(models, 'aiModel').mockReturnValue({ model })
     try {
-      const result = await runWorkstream({
+      const result = await runAssignment({
         store,
         id: work.id,
         now,
@@ -1977,7 +1957,7 @@ test('Dual tool calls preserve tool #1 answer and transient read-only tool error
     const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
     const select = spyOn(models, 'aiModel').mockReturnValue({ model })
     try {
-      const result = await runWorkstream({
+      const result = await runAssignment({
         store,
         id: work.id,
         now,
@@ -2016,7 +1996,7 @@ test('Dual tool calls preserve tool #1 answer and transient read-only tool error
     const select = spyOn(models, 'aiModel').mockReturnValue({ model })
     const delegate = spyOn(terminal, 'delegateToTerminalAgent').mockRejectedValue(new Error('Fatal terminal error'))
     try {
-      const result = await runWorkstream({
+      const result = await runAssignment({
         store,
         id: work.id,
         now,
@@ -2058,7 +2038,7 @@ test('A refused model input stops that mission and leaves unrelated items action
         const work = (await store.get(id))!
         updateProjectTodos(work, [{ title: 'Check available folders', done: false }])
         await store.put(work, work.revision)
-        const result = await runWorkstream({ store, id, now, trigger: 'scheduled' })
+        const result = await runAssignment({ store, id, now, trigger: 'scheduled' })
         const saved = (await store.get(id))!
         const journal = await assignmentTerminal(
           store,

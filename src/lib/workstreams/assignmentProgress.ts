@@ -84,7 +84,7 @@ export function projectTodos(work: Workstream) {
       !a.artifactIds.length &&
       !a.participation.length &&
       !a.actionVerification &&
-      !work.sky.actionPolicies[a.id] &&
+      !work.sky?.actionPolicies[a.id] &&
       (a.state === 'ready' || a.state === 'done'),
   )
 }

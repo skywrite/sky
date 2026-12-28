@@ -127,11 +127,7 @@ function AgentPage({
                 href={limitHref}
                 onClick={(event) => inPlace(event, () => navigate(limitHref))}
               >
-                {limited.length > 1
-                  ? limited.length + ' assignments at limit'
-                  : limited[0].dailyLimit?.reserved
-                    ? 'One run reserved'
-                    : 'Assignment at daily limit'}
+                {limited.length > 1 ? limited.length + ' assignments at limit' : 'Assignment at daily limit'}
               </a>
             )}
             {needsHelp(a) && ready && !(view === 'Settings' && section === 'software') && (

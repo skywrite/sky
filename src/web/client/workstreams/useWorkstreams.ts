@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { WorkstreamRecord, WorkstreamReport, WorkstreamRun } from '#lib/workstreams/types.ts'
+import type { WorkstreamRecord, WorkstreamReport } from '#lib/workstreams/types.ts'
 import { workstreamRequest } from './request.ts'
 import { projectRoutes } from './routes.ts'
 import type { WorkstreamCommunication } from './WorkstreamDetailContext.ts'
@@ -8,11 +8,10 @@ function withRoutes(report: WorkstreamReport | null) {
   return { report, routes: projectRoutes(report?.items ?? [], report?.deleted) }
 }
 
-// The workstreams page's data: the status report, the open workstream's runs and communications, and the
+// The workstreams page's data: the status report, the open workstream's communications, and the
 // busy/error/notice state of actions run against them. Reads repeat every ten seconds and on focus.
 export function useWorkstreams(projectName: string | null) {
   const [{ report, routes }, setData] = useState(() => withRoutes(null))
-  const [runs, setRuns] = useState<WorkstreamRun[]>([])
   const [communications, setCommunications] = useState<WorkstreamCommunication[]>([])
   const readSequence = useRef(0)
   const [error, setError] = useState('')
@@ -28,14 +27,11 @@ export function useWorkstreams(projectName: string | null) {
     if (id && next.items.some((item) => item.id === id)) {
       const detail = await workstreamRequest<{
         workstream: WorkstreamRecord
-        runs: WorkstreamRun[]
         communications?: WorkstreamCommunication[]
       }>(`/${encodeURIComponent(id)}`)
       if (sequence !== readSequence.current) return
-      setRuns(detail.runs)
       setCommunications(detail.communications ?? [])
     } else {
-      setRuns([])
       setCommunications([])
     }
   }, [projectName])
@@ -80,5 +76,5 @@ export function useWorkstreams(projectName: string | null) {
     ++readSequence.current
     setData((current) => withRoutes(update(current.report)))
   }
-  return { report, routes, runs, communications, error, notice, busy, setError, setNotice, refresh, act, replaceReport }
+  return { report, routes, communications, error, notice, busy, setError, setNotice, refresh, act, replaceReport }
 }

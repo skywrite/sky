@@ -1,3 +1,4 @@
+import { retiredProjectCommand } from '#shared/models/Automation/loadAutomationDir.ts'
 import Automation from '#shared/models/Automation/mod.ts'
 import { argumentKey, type AutomationCapabilityGap, type AutomationCommand } from './setupTypes.ts'
 import { AI_TASK_COMMAND, validateAiTaskArgs } from './sources.ts'
@@ -103,7 +104,7 @@ export async function validateAutomationCharter(
   const gaps: AutomationCapabilityGap[] = []
 
   for (const step of automation.commands) {
-    const command = byName.get(step.run)
+    const command = retiredProjectCommand(step.run) ? undefined : byName.get(step.run)
     if (!command) {
       const message = `run: ${step.run} is not a command in the catalog`
       gaps.push({
