@@ -4,6 +4,7 @@ import {
   type ReviewStep,
   type ReviewView,
 } from '../../../../service/handler/day/review/types.ts'
+import { ReviewIcon } from './ReviewIcon.tsx'
 
 export const steps: Record<ReviewStep, { label: string; title: string; description: string; empty: string }> = {
   important: {
@@ -78,20 +79,24 @@ export function ReviewSteps({
               : step === 'chat'
                 ? !view.chats.length || view.step === 'summary'
                 : pending === 0
+          const current = view.step === step
           return (
-            <li key={step}>
+            <li key={step} data-complete={complete || undefined} data-current={current || undefined}>
               <button
                 type="button"
-                aria-current={view.step === step ? 'step' : undefined}
+                aria-current={current ? 'step' : undefined}
                 aria-label={`${steps[step].label}${complete ? ', complete' : pending ? `, ${pending} remaining` : ''}`}
                 data-complete={complete || undefined}
                 disabled={busy}
                 onClick={() => goTo(step)}
               >
                 <span className="sky-review-step-number" aria-hidden="true">
-                  {complete ? '✓' : index + 1}
+                  {complete ? <ReviewIcon name="check" size={14} /> : index + 1}
+                  {pending > 0 && !complete && !current && (
+                    <span className="sky-review-step-badge">{pending > 9 ? '9+' : pending}</span>
+                  )}
                 </span>
-                <span>{steps[step].label}</span>
+                <span className="sky-review-step-label">{steps[step].label}</span>
               </button>
             </li>
           )

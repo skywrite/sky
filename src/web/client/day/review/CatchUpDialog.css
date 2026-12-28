@@ -191,6 +191,12 @@
   color: var(--sky-dim);
 }
 
+.sky-catchup-meetings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .sky-catchup-meeting-day {
   display: inline-block;
   font-size: 12px;

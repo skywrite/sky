@@ -1,5 +1,5 @@
 import './dayReview.css'
-import { Button, Drawer, Modal, TextInput } from '@mantine/core'
+import { Button, Drawer, Loader, Modal, TextInput } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -17,6 +17,8 @@ import type { MeetingImport } from '../../import/import.tsx'
 import { useDialogTitle } from '../../lib/useDialogTitle.ts'
 import { SunIcon } from '../dayStart.tsx'
 import { MostImportantReviewItem } from './MostImportantReviewItem.tsx'
+import { reviewHeadingDate, reviewShortDate, reviewWeekdayDate } from './reviewDate.ts'
+import { ReviewIcon } from './ReviewIcon.tsx'
 import { ReviewSteps, steps } from './reviewSteps.tsx'
 
 const api = '/day-review/_api'
@@ -84,6 +86,22 @@ const JOB_LABELS: Partial<Record<ReviewJob['status'], string>> = {
   skipped: 'Skipped',
 }
 
+function JobStatusMark({ status }: { status: ReviewJob['status'] }) {
+  return (
+    <span className="sky-review-job-mark" data-status={status} aria-hidden="true">
+      {status === 'done' ? (
+        <ReviewIcon name="check" size={14} />
+      ) : status === 'running' ? (
+        <Loader size={13} color="var(--sky-accent)" />
+      ) : status === 'error' ? (
+        <ReviewIcon name="alert" size={14} />
+      ) : (
+        <span className="sky-review-job-dot" />
+      )}
+    </span>
+  )
+}
+
 function Job({
   job,
   retry,
@@ -99,9 +117,9 @@ function Job({
   busy: boolean
 }) {
   return (
-    <div className="sky-review-job">
-      <span aria-hidden="true">{job.status === 'done' ? '✓' : job.status === 'error' ? '!' : '·'}</span>
-      <div>
+    <div className="sky-review-job" data-status={job.status}>
+      <JobStatusMark status={job.status} />
+      <div className="sky-review-job-copy">
         <strong>{job.title}</strong>
         <span className="sky-review-detail">
           {job.status === 'running'
@@ -112,17 +130,29 @@ function Job({
         </span>
       </div>
       {job.status === 'running' && stop && (
-        <Button size="compact-sm" loading={busy} onClick={stop}>
+        <Button size="compact-sm" className="sky-review-btn-soft" loading={busy} onClick={stop}>
           Stop
         </Button>
       )}
       {(job.status === 'error' || job.status === 'stopped' || job.status === 'missing' || job.status === 'skipped') && (
-        <Button size="compact-sm" loading={busy} onClick={retry}>
+        <Button
+          size="compact-sm"
+          variant={job.status === 'error' ? 'primary' : 'secondary'}
+          className={job.status === 'error' ? undefined : 'sky-review-btn-soft'}
+          loading={busy}
+          onClick={retry}
+        >
           {job.status === 'stopped' ? 'Start again' : job.status === 'error' ? 'Retry' : 'Run'}
         </Button>
       )}
       {job.status === 'done' && rerun && (
-        <Button size="compact-sm" disabled={busy} aria-label={`Rerun ${job.title}`} onClick={rerun}>
+        <Button
+          size="compact-sm"
+          className="sky-review-btn-soft"
+          disabled={busy}
+          aria-label={`Rerun ${job.title}`}
+          onClick={rerun}
+        >
           Rerun
         </Button>
       )}
@@ -135,16 +165,22 @@ function StartLine({ start, busy, retry }: { start: ReviewStart; busy: boolean; 
   if (start.status === 'error')
     return (
       <div className="sky-review-error" role="alert">
-        Sky couldn’t start {start.weekday}: {start.message ?? 'day:start did not finish.'}
-        <Button size="compact-sm" loading={busy} onClick={retry}>
+        <div className="sky-review-error-body">
+          <ReviewIcon name="alert" size={18} />
+          <div>
+            <strong>Sky couldn’t start {start.weekday}</strong>
+            <p>{start.message ?? 'day:start did not finish.'}</p>
+          </div>
+        </div>
+        <Button size="compact-sm" className="sky-review-btn-soft" loading={busy} onClick={retry}>
           Try again
         </Button>
       </div>
     )
   return (
-    <p className="sky-review-start" role="status">
-      <SunIcon size={15} />
-      {start.status === 'running' ? `Starting ${start.weekday}…` : `${start.weekday} has started.`}
+    <p className="sky-review-start" data-status={start.status} role="status">
+      <SunIcon size={14} />
+      <span>{start.status === 'running' ? `Starting ${start.weekday}…` : `${start.weekday} has started.`}</span>
     </p>
   )
 }
@@ -166,6 +202,7 @@ function TrackingAnswers({
 }) {
   const [values, setValues] = useState(initial)
   const [error, setError] = useState<string | null>(null)
+  const hasValue = (item.tracker?.columns ?? []).some((column) => (values[column.name] ?? '').trim() !== '')
   const edit = (name: string, value: string) => {
     const next = { ...values, [name]: value }
     setValues(next)
@@ -175,21 +212,40 @@ function TrackingAnswers({
     )
   }
   return (
-    <div className="sky-review-fields">
-      {item.tracker?.columns.map((column) => (
-        <TextInput
-          key={column.name}
-          label={`${column.name}${column.unit ? ` (${column.unit})` : ''}`}
-          value={values[column.name] ?? ''}
-          disabled={busy || Boolean(item.blocked)}
-          onChange={(event) => edit(column.name, event.currentTarget.value)}
-        />
-      ))}
-      {error && <p role="alert">{error}</p>}
-      <Button variant="secondary" loading={busy} disabled={Boolean(item.blocked)} onClick={() => onSave(values)}>
+    <form
+      className="sky-review-fields"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!busy && !item.blocked) onSave(values)
+      }}
+    >
+      <div className="sky-review-field-grid">
+        {item.tracker?.columns.map((column) => (
+          <TextInput
+            key={column.name}
+            label={`${column.name}${column.unit ? ` (${column.unit})` : ''}`}
+            value={values[column.name] ?? ''}
+            disabled={busy || Boolean(item.blocked)}
+            onChange={(event) => edit(column.name, event.currentTarget.value)}
+          />
+        ))}
+      </div>
+      {error && (
+        <p className="sky-review-field-error" role="alert">
+          {error}
+        </p>
+      )}
+      <Button
+        type="submit"
+        size="sm"
+        variant={hasValue ? 'primary' : 'secondary'}
+        className={hasValue ? undefined : 'sky-review-btn-soft'}
+        loading={busy}
+        disabled={Boolean(item.blocked)}
+      >
         Save for {day}
       </Button>
-    </div>
+    </form>
   )
 }
 
@@ -223,6 +279,7 @@ export function DayReviewDialog({
   const generation = useRef(0)
   const working = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
+  const bodyScroll = useRef<HTMLDivElement>(null)
   const drafts = useRef<Record<string, Record<string, string>>>({})
   const draftWrites = useRef(Promise.resolve())
   const pendingDrafts = useRef(0)
@@ -240,6 +297,7 @@ export function DayReviewDialog({
   const stepIndex = Math.max(0, visibleSteps.indexOf(step))
   useDialogTitle(view ? `sky · Review ${day} · ${steps[step].label}` : `sky · Review ${day}`)
   useEffect(() => {
+    if (bodyScroll.current) bodyScroll.current.scrollTop = 0
     if (view?.step) heading.current?.focus()
   }, [view?.step])
   useEffect(() => {
@@ -349,6 +407,7 @@ export function DayReviewDialog({
   const completed = step === 'important' ? (view?.completedMostImportant ?? []) : []
   const pending = view?.items.length ?? 0
   const recapsDone = view?.recaps.filter((job) => job.status === 'done').length ?? 0
+  const recapsTotal = view?.recaps.length ?? 0
   const recapFailed = view?.recaps.some((job) => job.status === 'error') ?? false
   // What holds the summary back until the person runs or skips it.
   const recapsHolding = view?.recaps.filter((job) => job.status === 'missing' || job.status === 'error') ?? []
@@ -358,6 +417,32 @@ export function DayReviewDialog({
     void run('step', () =>
       reviewRequest(`${day}/step`, { step: next, ...(skip ? { skipIds: items.map((item) => item.id) } : {}) }),
     )
+  const headingDate = reviewHeadingDate(day, view?.today)
+  const startBanner = view?.start && view.start.status !== 'error' ? view.start : null
+  const startError = view?.start && view.start.status === 'error' ? view.start : null
+  const saveTone = busy || savingDraft ? 'saving' : failedDrafts.current.size ? 'error' : 'saved'
+  const recapTone = recapFailed ? 'error' : recapsTotal > 0 && recapsDone === recapsTotal ? 'done' : 'pending'
+  const summaryState = view?.summaryHref
+    ? 'ready'
+    : view?.summary.status === 'running'
+      ? 'running'
+      : view?.summary.status === 'error' || view?.summary.status === 'stopped'
+        ? 'error'
+        : 'waiting'
+  const stepBadge =
+    step === 'summary'
+      ? view?.summaryHref
+        ? { label: 'Ready', tone: 'done' as const }
+        : view?.summary.status === 'running'
+          ? { label: 'Writing…', tone: 'live' as const }
+          : null
+      : step === 'chat'
+        ? view?.chats.length
+          ? { label: `${view.chats.length} open`, tone: 'neutral' as const }
+          : { label: 'None open', tone: 'done' as const }
+        : items.length > 0
+          ? { label: `${items.length} left`, tone: 'live' as const }
+          : { label: 'All clear', tone: 'done' as const }
   const importantRow = (item: ReviewItem, done: boolean) => (
     <MostImportantReviewItem
       key={item.id}
@@ -391,32 +476,49 @@ export function DayReviewDialog({
             })
         }}
       />
+      {startBanner && (
+        <div className="sky-review-start-row">
+          <StartLine
+            start={startBanner}
+            busy={busy === 'start'}
+            retry={() => void run('start', () => reviewRequest(`${day}/start`, {}))}
+          />
+        </div>
+      )}
       {view?.hasDay && <ReviewSteps view={view} busy={Boolean(busy)} goTo={goTo} />}
-      <div className="sky-review-body">
+      <div className="sky-review-body" ref={bodyScroll}>
         {!!view?.decisionsToConfirm && (
-          <a
-            className="sky-review-link sky-review-decisions"
-            href="/future/decisions"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Review {view.decisionsToConfirm} {view.decisionsToConfirm === 1 ? 'decision' : 'decisions'} from your recent
-            notes
-            <span aria-hidden="true"> ↗</span>
+          <a className="sky-review-decisions" href="/future/decisions" target="_blank" rel="noopener noreferrer">
+            <span className="sky-review-decisions-icon" aria-hidden="true">
+              <ReviewIcon name="compass" size={17} />
+            </span>
+            <span className="sky-review-decisions-text">
+              Review {view.decisionsToConfirm} {view.decisionsToConfirm === 1 ? 'decision' : 'decisions'} from your
+              recent notes
+            </span>
+            <span className="sky-review-decisions-arrow" aria-hidden="true">
+              <ReviewIcon name="arrow-up-right" size={16} />
+            </span>
           </a>
         )}
-        {view?.start && (
+        {startError && (
           <StartLine
-            start={view.start}
+            start={startError}
             busy={busy === 'start'}
             retry={() => void run('start', () => reviewRequest(`${day}/start`, {}))}
           />
         )}
         {error && (
           <div className="sky-review-error" role="alert">
-            {error}
+            <div className="sky-review-error-body">
+              <ReviewIcon name="alert" size={18} />
+              <div>
+                <p>{error}</p>
+              </div>
+            </div>
             <Button
               size="compact-sm"
+              className="sky-review-btn-soft"
               disabled={Boolean(busy)}
               onClick={() => void run('refresh', () => reviewRequest(`${day}/refresh`, {}))}
             >
@@ -425,42 +527,65 @@ export function DayReviewDialog({
           </div>
         )}
         {!view ? (
-          <p role="status">Loading review…</p>
+          <div className="sky-review-loading" role="status">
+            <Loader size="sm" color="var(--sky-accent)" />
+            <span>Loading review…</span>
+          </div>
         ) : !view.hasDay ? (
           <section className="sky-review-section">
-            <h3>No day record for {day}</h3>
-            <p>There is nothing to carry over or summarize. You can start a day from Today when you’re ready.</p>
+            <div className="sky-review-empty">
+              <div className="sky-review-empty-copy">
+                <h3>No day record for {day}</h3>
+                <p>There is nothing to carry over or summarize. You can start a day from Today when you’re ready.</p>
+              </div>
+            </div>
           </section>
         ) : (
-          <>
+          <div className="sky-review-stage" key={step}>
             <header className="sky-review-step-head">
-              <p className="sky-review-eyebrow">
-                Step {stepIndex + 1} of {visibleSteps.length}
-              </p>
+              <div className="sky-review-eyebrow-row">
+                <p className="sky-review-eyebrow">
+                  <span>
+                    Step {stepIndex + 1} of {visibleSteps.length}
+                  </span>
+                  <span className="sky-review-eyebrow-step">{steps[step].label}</span>
+                </p>
+                {stepBadge && (
+                  <span className="sky-review-pill" data-tone={stepBadge.tone}>
+                    {stepBadge.tone === 'done' && <ReviewIcon name="check" size={12} />}
+                    {stepBadge.label}
+                  </span>
+                )}
+              </div>
               <h2 ref={heading} tabIndex={-1}>
                 {steps[step].title}
               </h2>
-              <p>{steps[step].description}</p>
+              <p className="sky-review-step-desc">{steps[step].description}</p>
             </header>
             {step === 'chat' ? (
               <section className="sky-review-section" aria-label="Continuing chats">
                 {view.chats.length ? (
                   view.chats.map((chat) => (
-                    <div className="sky-review-item" key={chat.id}>
-                      <div className="sky-review-copy">
-                        <strong>{chat.title}</strong>
-                        <p>
-                          Started {chat.started}
-                          {chat.lastActive ? ` · Last active ${chat.lastActive}` : ''}
-                        </p>
-                        <p>
-                          {chat.saves
-                            ? 'Stays open in Today. This day’s messages can be included in its summary.'
-                            : 'Temporary chat · Not included in the saved summary.'}
-                        </p>
+                    <div className="sky-review-item" data-kind="chat" key={chat.id}>
+                      <div className="sky-review-item-main">
+                        <span className="sky-review-lead" data-tone="chat" aria-hidden="true">
+                          <ReviewIcon name="chat" size={16} />
+                        </span>
+                        <div className="sky-review-copy">
+                          <strong>{chat.title}</strong>
+                          <p className="sky-review-meta">
+                            Started {reviewShortDate(chat.started)}
+                            {chat.lastActive ? ` · Last active ${reviewShortDate(chat.lastActive)}` : ''}
+                          </p>
+                          <span className="sky-review-pill" data-tone={chat.saves ? 'neutral' : 'warn'}>
+                            {chat.saves ? 'Stays open in Today' : 'Temporary · not in summary'}
+                          </span>
+                        </div>
                       </div>
-                      <div className="sky-review-actions">
+                      <div className="sky-review-actions sky-review-chat-actions sky-review-sub-indent">
                         <Button
+                          size="sm"
+                          className="sky-review-btn-soft"
                           disabled={Boolean(busy)}
                           onClick={() =>
                             openSource(
@@ -472,6 +597,8 @@ export function DayReviewDialog({
                         </Button>
                         {chat.saves && (
                           <Button
+                            size="sm"
+                            className="sky-review-btn-soft"
                             disabled={Boolean(busy) || chat.busy}
                             loading={busy === chat.id}
                             onClick={() => void run(chat.id, () => reviewRequest(`${day}/chat/close`, { id: chat.id }))}
@@ -484,87 +611,121 @@ export function DayReviewDialog({
                   ))
                 ) : (
                   <div className="sky-review-empty">
-                    <span aria-hidden="true">✓</span>
-                    <p>{steps.chat.empty}</p>
+                    <span className="sky-review-empty-mark" aria-hidden="true">
+                      <ReviewIcon name="check" size={18} />
+                    </span>
+                    <div className="sky-review-empty-copy">
+                      <h3>All clear</h3>
+                      <p>{steps.chat.empty}</p>
+                    </div>
                   </div>
                 )}
                 <p className="sky-review-hint">
-                  Open chats carry forward automatically. They don’t hold up your daily summary.
+                  <ReviewIcon name="info" size={15} />
+                  <span>Open chats carry forward automatically. They don’t hold up your daily summary.</span>
                 </p>
               </section>
             ) : step === 'summary' ? (
               <>
-                <section className="sky-review-summary" aria-label="Daily Summary">
+                <section className="sky-review-summary" data-state={summaryState} aria-label="Daily Summary">
                   {view.summaryHref ? (
-                    <>
-                      <h3>Your summary is ready</h3>
-                      <p>Your review is saved. Open the summary whenever you’re ready.</p>
-                      <Button variant="primary" onClick={() => openSource(view.summaryHref!)} disabled={Boolean(busy)}>
-                        Read summary
-                      </Button>
-                    </>
-                  ) : view.summary.status === 'waiting' ? (
-                    <>
-                      <h3>
-                        {pending
-                          ? 'A few things still need a decision'
-                          : recapsHolding.length
-                            ? 'Some recaps aren’t ready'
-                            : 'Bringing your day together'}
-                      </h3>
-                      <p>
-                        {pending
-                          ? 'Handle or skip the remaining items, and Sky will generate your summary automatically.'
-                          : recapsHolding.length
-                            ? 'Run them so your summary includes them, or write the summary without them.'
-                            : 'Your summary will start automatically as soon as the running recaps finish.'}
-                      </p>
-                      {!pending && recapsHolding.length > 0 && (
+                    <div className="sky-review-summary-ready">
+                      <span className="sky-review-summary-emblem" data-tone="done" aria-hidden="true">
+                        <ReviewIcon name="check" size={20} />
+                      </span>
+                      <div className="sky-review-summary-copy">
+                        <h3>Your summary is ready</h3>
+                        <p>Your review is saved. Open the summary whenever you’re ready.</p>
                         <div className="sky-review-actions">
                           <Button
                             variant="primary"
+                            rightSection={<ReviewIcon name="arrow-right" size={15} />}
+                            onClick={() => openSource(view.summaryHref!)}
                             disabled={Boolean(busy)}
-                            loading={busy === 'recaps-run'}
-                            onClick={() =>
-                              runRecaps(
-                                'run',
-                                recapsHolding.map((job) => job.id),
-                              )
-                            }
                           >
-                            Run missing recaps ({recapsHolding.length})
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            disabled={Boolean(busy)}
-                            loading={busy === 'recaps-skip'}
-                            onClick={() =>
-                              runRecaps(
-                                'skip',
-                                recapsHolding.map((job) => job.id),
-                              )
-                            }
-                          >
-                            Write summary without them
+                            Read summary
                           </Button>
                         </div>
-                      )}
-                      {pending > 0 && (
-                        <Button
-                          variant="primary"
-                          disabled={Boolean(busy)}
-                          onClick={() =>
-                            goTo(
-                              visibleSteps.find((candidate) =>
-                                view.items.some((item) => reviewItemStep(item) === candidate),
-                              ) ?? reviewItemStep(view.items[0]),
-                            )
-                          }
-                        >
-                          Review remaining items ({pending})
-                        </Button>
-                      )}
-                    </>
+                      </div>
+                    </div>
+                  ) : view.summary.status === 'waiting' ? (
+                    <div className="sky-review-summary-ready">
+                      <span
+                        className="sky-review-summary-emblem"
+                        data-tone={pending || recapsHolding.length ? 'waiting' : 'live'}
+                        aria-hidden="true"
+                      >
+                        {pending || recapsHolding.length ? (
+                          <ReviewIcon name="sparkle" size={19} />
+                        ) : (
+                          <Loader size={18} color="var(--sky-accent)" />
+                        )}
+                      </span>
+                      <div className="sky-review-summary-copy">
+                        <h3>
+                          {pending
+                            ? 'A few things still need a decision'
+                            : recapsHolding.length
+                              ? 'Some recaps aren’t ready'
+                              : 'Bringing your day together'}
+                        </h3>
+                        <p>
+                          {pending
+                            ? 'Handle or skip the remaining items, and Sky will generate your summary automatically.'
+                            : recapsHolding.length
+                              ? 'Run them so your summary includes them, or write the summary without them.'
+                              : 'Your summary will start automatically as soon as the running recaps finish.'}
+                        </p>
+                        {!pending && recapsHolding.length > 0 && (
+                          <div className="sky-review-actions">
+                            <Button
+                              variant="primary"
+                              disabled={Boolean(busy)}
+                              loading={busy === 'recaps-run'}
+                              onClick={() =>
+                                runRecaps(
+                                  'run',
+                                  recapsHolding.map((job) => job.id),
+                                )
+                              }
+                            >
+                              Run missing recaps ({recapsHolding.length})
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              className="sky-review-btn-soft"
+                              disabled={Boolean(busy)}
+                              loading={busy === 'recaps-skip'}
+                              onClick={() =>
+                                runRecaps(
+                                  'skip',
+                                  recapsHolding.map((job) => job.id),
+                                )
+                              }
+                            >
+                              Write summary without them
+                            </Button>
+                          </div>
+                        )}
+                        {pending > 0 && (
+                          <div className="sky-review-actions">
+                            <Button
+                              variant="primary"
+                              disabled={Boolean(busy)}
+                              onClick={() =>
+                                goTo(
+                                  visibleSteps.find((candidate) =>
+                                    view.items.some((item) => reviewItemStep(item) === candidate),
+                                  ) ?? reviewItemStep(view.items[0]),
+                                )
+                              }
+                            >
+                              Review remaining items ({pending})
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   ) : (
                     <Job
                       job={view.summary}
@@ -575,21 +736,28 @@ export function DayReviewDialog({
                   )}
                 </section>
                 <section className="sky-review-recaps" aria-label="Activity Recaps">
-                  <h3>
-                    Activity Recaps{' '}
-                    <span>
-                      {recapsDone} of {view.recaps.length} ready
+                  <div className="sky-review-recaps-head">
+                    <h3>Activity Recaps</h3>
+                    <span
+                      className="sky-review-pill"
+                      data-tone={
+                        recapFailed ? 'error' : recapsTotal > 0 && recapsDone === recapsTotal ? 'done' : 'neutral'
+                      }
+                    >
+                      {recapsDone} of {recapsTotal} ready
                     </span>
-                  </h3>
-                  {view.recaps.map((job) => (
-                    <Job
-                      key={job.id}
-                      job={job}
-                      busy={Boolean(busy)}
-                      retry={() => runRecaps('run', [job.id])}
-                      rerun={() => runRecaps('rerun', [job.id])}
-                    />
-                  ))}
+                  </div>
+                  <div className="sky-review-jobs">
+                    {view.recaps.map((job) => (
+                      <Job
+                        key={job.id}
+                        job={job}
+                        busy={Boolean(busy)}
+                        retry={() => runRecaps('run', [job.id])}
+                        rerun={() => runRecaps('rerun', [job.id])}
+                      />
+                    ))}
+                  </div>
                 </section>
               </>
             ) : (
@@ -598,11 +766,12 @@ export function DayReviewDialog({
                   <div className="sky-review-carry">
                     <span>
                       {carrying === 'copy'
-                        ? `Copying to ${view.today} keeps them on this day, not completed.`
-                        : `Moving to ${view.today} takes them off this day.`}
+                        ? `Copying to ${reviewWeekdayDate(view.today)} keeps them on this day, not completed.`
+                        : `Moving to ${reviewWeekdayDate(view.today)} takes them off this day.`}
                     </span>
                     <Button
                       variant="primary"
+                      size="sm"
                       disabled={Boolean(busy) || !ready.length}
                       loading={busy === carrying}
                       onClick={() =>
@@ -618,8 +787,10 @@ export function DayReviewDialog({
                 <section className="sky-review-section" aria-label={steps[step].label}>
                   {!items.length && !completed.length && (
                     <div className="sky-review-empty" role="status">
-                      <span aria-hidden="true">✓</span>
-                      <div>
+                      <span className="sky-review-empty-mark" aria-hidden="true">
+                        <ReviewIcon name="check" size={18} />
+                      </span>
+                      <div className="sky-review-empty-copy">
                         <h3>{history.length ? 'All set here' : 'Nothing to catch up on'}</h3>
                         <p>
                           {history.length
@@ -630,120 +801,178 @@ export function DayReviewDialog({
                     </div>
                   )}
                   {step === 'important' && items.map((item) => importantRow(item, false))}
-                  {standardItems.map((item) => (
-                    <div className="sky-review-item" key={item.id}>
-                      <div className="sky-review-row">
-                        <div className="sky-review-copy">
-                          <strong>{item.title}</strong>
-                          {item.detail && !isReminder(item) && <p>{item.detail}</p>}
-                          {item.blocked && <p>{item.blocked} You can skip it here.</p>}
-                        </div>
-                        <div className="sky-review-actions">
-                          {(item.kind === 'streak' || item.kind === 'carry') && (
+                  {standardItems.map((item) => {
+                    const leadIcon =
+                      item.kind === 'streak'
+                        ? { name: 'streak' as const, tone: 'streak' }
+                        : item.kind === 'meeting'
+                          ? { name: 'meeting' as const, tone: 'meeting' }
+                          : item.kind === 'check'
+                            ? { name: 'alert' as const, tone: 'warn' }
+                            : null
+                    return (
+                      <div
+                        className="sky-review-item"
+                        data-kind={item.kind}
+                        data-blocked={Boolean(item.blocked) || undefined}
+                        key={item.id}
+                      >
+                        <div className="sky-review-row">
+                          <div className="sky-review-item-main">
+                            {leadIcon && (
+                              <span className="sky-review-lead" data-tone={leadIcon.tone} aria-hidden="true">
+                                <ReviewIcon name={leadIcon.name} size={16} />
+                              </span>
+                            )}
+                            <div className="sky-review-copy">
+                              <strong>{item.title}</strong>
+                              {item.detail &&
+                                !isReminder(item) &&
+                                (item.kind === 'carry' ? (
+                                  <span className="sky-review-list-tag">{item.detail}</span>
+                                ) : (
+                                  <p>{item.detail}</p>
+                                ))}
+                              {item.blocked && (
+                                <p className="sky-review-blocked">
+                                  <ReviewIcon name="alert" size={14} />
+                                  <span>{item.blocked} You can skip it here.</span>
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <div className="sky-review-actions">
+                            {(item.kind === 'streak' || item.kind === 'carry') && (
+                              <Button
+                                variant={item.kind === 'carry' ? 'secondary' : 'primary'}
+                                className={
+                                  item.kind === 'carry' ? 'sky-review-btn-soft sky-review-btn-done' : undefined
+                                }
+                                leftSection={<ReviewIcon name="check" size={14} />}
+                                size="sm"
+                                disabled={Boolean(busy) || Boolean(item.blocked)}
+                                onClick={() => void answer(item, 'apply')}
+                              >
+                                Done
+                              </Button>
+                            )}
+                            {item.kind === 'meeting' && item.meeting && (
+                              <Button
+                                variant="primary"
+                                leftSection={<ReviewIcon name="upload" size={14} />}
+                                size="sm"
+                                disabled={Boolean(busy)}
+                                onClick={() => {
+                                  importMeeting.current = item.meeting
+                                  fileInput.current?.click()
+                                }}
+                              >
+                                Import notes
+                              </Button>
+                            )}
                             <Button
-                              variant={item.kind === 'carry' ? 'primary-quiet' : 'primary'}
                               size="sm"
-                              disabled={Boolean(busy) || Boolean(item.blocked)}
-                              onClick={() => void answer(item, 'apply')}
-                            >
-                              Done
-                            </Button>
-                          )}
-                          {item.kind === 'meeting' && item.meeting && (
-                            <Button
-                              variant="primary"
-                              size="sm"
+                              className="sky-review-btn-quiet"
                               disabled={Boolean(busy)}
-                              onClick={() => {
-                                importMeeting.current = item.meeting
-                                fileInput.current?.click()
-                              }}
+                              onClick={() => void answer(item, 'skip')}
                             >
-                              Import notes
+                              Skip
                             </Button>
-                          )}
-                          <Button size="sm" disabled={Boolean(busy)} onClick={() => void answer(item, 'skip')}>
-                            Skip
-                          </Button>
+                          </div>
                         </div>
+                        {item.href && (item.kind === 'meeting' || item.kind === 'check' || item.blocked) && (
+                          <div
+                            className={
+                              leadIcon ? 'sky-review-sub-action sky-review-sub-indent' : 'sky-review-sub-action'
+                            }
+                          >
+                            <button
+                              type="button"
+                              className="sky-review-link"
+                              disabled={Boolean(busy)}
+                              onClick={() => openSource(item.href!)}
+                            >
+                              <span>Open {item.kind === 'check' ? 'source' : 'record'}</span>
+                              <ReviewIcon name="arrow-right" size={14} />
+                            </button>
+                          </div>
+                        )}
+                        {item.kind === 'tracking' && !item.blocked && (
+                          <TrackingAnswers
+                            key={item.id}
+                            item={item}
+                            day={day}
+                            initial={drafts.current[item.id] ?? view.drafts[item.id] ?? {}}
+                            onDraft={(values) => saveDraft(item.id, values)}
+                            busy={Boolean(busy)}
+                            onSave={(values) => void answer(item, 'apply', values)}
+                          />
+                        )}
                       </div>
-                      {item.href && (item.kind === 'meeting' || item.kind === 'check' || item.blocked) && (
-                        <button
-                          type="button"
-                          className="sky-review-link"
-                          disabled={Boolean(busy)}
-                          onClick={() => openSource(item.href!)}
-                        >
-                          Open {item.kind === 'check' ? 'source' : 'record'} →
-                        </button>
-                      )}
-                      {item.kind === 'tracking' && !item.blocked && (
-                        <TrackingAnswers
-                          key={item.id}
-                          item={item}
-                          day={day}
-                          initial={drafts.current[item.id] ?? view.drafts[item.id] ?? {}}
-                          onDraft={(values) => saveDraft(item.id, values)}
-                          busy={Boolean(busy)}
-                          onSave={(values) => void answer(item, 'apply', values)}
-                        />
-                      )}
-                    </div>
-                  ))}
+                    )
+                  })}
                   {completed.map((item) => importantRow(item, true))}
                 </section>
                 {step === 'streak' && items.length > 0 && (
                   <p className="sky-review-hint">
-                    Skip leaves the streak unchanged. An uncompleted past day still counts as missed.
+                    <ReviewIcon name="info" size={15} />
+                    <span>Skip leaves the streak unchanged. An uncompleted past day still counts as missed.</span>
                   </p>
                 )}
                 {history.length > 0 && (
                   <details className="sky-review-history" key={step} open={step === 'important' || undefined}>
-                    <summary>{history.length} handled or skipped</summary>
-                    {history.map(([id, answer]) => (
-                      <div className="sky-review-row" key={id}>
-                        <span>
-                          {answer.item.title}
-                          <small>
-                            {answer.result === 'moved' ? (
-                              `Moved to ${answer.target}`
-                            ) : answer.result === 'copied' ? (
-                              <a href={`/${answer.target}?view=record`}>Copied to {answer.target}</a>
-                            ) : answer.result === 'skipped' ? (
-                              answer.item.kind === 'important' ? (
-                                'Left on this day'
+                    <summary>
+                      <ReviewIcon name="chevron-down" size={15} />
+                      <span>{history.length} handled or skipped</span>
+                    </summary>
+                    <div className="sky-review-history-list">
+                      {history.map(([id, answer]) => (
+                        <div className="sky-review-history-row" key={id}>
+                          <div className="sky-review-history-copy">
+                            <span>{answer.item.title}</span>
+                            <small className="sky-review-history-outcome" data-result={answer.result}>
+                              {answer.result === 'moved' ? (
+                                `Moved to ${answer.target}`
+                              ) : answer.result === 'copied' ? (
+                                <a href={`/${answer.target}?view=record`}>Copied to {answer.target}</a>
+                              ) : answer.result === 'skipped' ? (
+                                answer.item.kind === 'important' ? (
+                                  'Left on this day'
+                                ) : (
+                                  'Skipped'
+                                )
                               ) : (
-                                'Skipped'
-                              )
-                            ) : (
-                              'Done'
-                            )}
-                          </small>
-                        </span>
-                        {answer.result === 'skipped' && (
-                          <Button
-                            size="compact-sm"
-                            disabled={Boolean(busy)}
-                            onClick={() =>
-                              void run(id, () => reviewRequest(`${day}/answer`, { id, action: 'restore' }))
-                            }
-                          >
-                            Review again
-                          </Button>
-                        )}
-                      </div>
-                    ))}
+                                'Done'
+                              )}
+                            </small>
+                          </div>
+                          {answer.result === 'skipped' && (
+                            <Button
+                              size="compact-sm"
+                              className="sky-review-btn-soft"
+                              disabled={Boolean(busy)}
+                              onClick={() =>
+                                void run(id, () => reviewRequest(`${day}/answer`, { id, action: 'restore' }))
+                              }
+                            >
+                              Review again
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </details>
                 )}
               </>
             )}
-          </>
+          </div>
         )}
       </div>
       <footer className="sky-review-footer">
         {view?.hasDay && (
           <div className="sky-review-status">
-            <span role="status">
+            <span className="sky-review-save-state" data-tone={saveTone} role="status">
+              <span className="sky-review-status-dot" aria-hidden="true" />
               {busy || savingDraft
                 ? 'Saving…'
                 : failedDrafts.current.size
@@ -753,16 +982,20 @@ export function DayReviewDialog({
             {step !== 'summary' && (
               <button
                 type="button"
-                className="sky-review-link"
+                className="sky-review-recap-pill"
+                data-tone={recapTone}
                 disabled={Boolean(busy)}
                 onClick={() => goTo('summary')}
               >
-                {recapFailed
-                  ? 'Recap needs attention'
-                  : recapsDone === view.recaps.length
-                    ? 'Recaps ready'
-                    : `Recaps · ${recapsDone} of ${view.recaps.length} ready`}{' '}
-                →
+                <span className="sky-review-status-dot" aria-hidden="true" />
+                <span>
+                  {recapFailed
+                    ? 'Recap needs attention'
+                    : recapsDone === recapsTotal
+                      ? 'Recaps ready'
+                      : `Recaps · ${recapsDone} of ${recapsTotal} ready`}
+                </span>
+                <ReviewIcon name="arrow-right" size={13} />
               </button>
             )}
           </div>
@@ -774,16 +1007,21 @@ export function DayReviewDialog({
           {view?.hasDay && (
             <div className="sky-review-navigation">
               {stepIndex > 0 && (
-                <Button disabled={Boolean(busy)} onClick={() => goTo(visibleSteps[stepIndex - 1])}>
+                <Button
+                  className="sky-review-btn-soft"
+                  disabled={Boolean(busy)}
+                  onClick={() => goTo(visibleSteps[stepIndex - 1])}
+                >
                   Back
                 </Button>
               )}
               {step !== 'summary' && (
                 <Button
                   variant={items.length ? 'secondary' : 'primary'}
+                  className={items.length ? 'sky-review-btn-soft' : undefined}
                   disabled={Boolean(busy)}
                   loading={busy === 'step'}
-                  rightSection={<span aria-hidden="true">→</span>}
+                  rightSection={<ReviewIcon name="arrow-right" size={15} />}
                   onClick={() => goTo(visibleSteps[stepIndex + 1], items.length > 0)}
                 >
                   {items.length ? (history.length ? 'Skip remaining' : 'Skip this step') : 'Continue'}
@@ -798,16 +1036,28 @@ export function DayReviewDialog({
   const dialogProps = {
     opened: true,
     onClose: () => void close(),
-    title: `Review ${day}`,
-    classNames: { content: 'sky-review-dialog-content', body: 'sky-review-dialog-body' },
+    title: (
+      <span className="sky-review-title-wrap">
+        <span className="sky-review-title-kicker">
+          <span>Day Review</span> <span className="sky-review-title-ymd">{day}</span>
+          {headingDate.relative && <span className="sky-review-title-rel">{headingDate.relative}</span>}
+        </span>
+        <span className="sky-review-title-main">{headingDate.full}</span>
+      </span>
+    ),
+    classNames: {
+      content: 'sky-review-dialog-content',
+      header: 'sky-review-dialog-header',
+      body: 'sky-review-dialog-body',
+    },
     closeButtonProps: { 'aria-label': 'Close review and save your place', disabled: Boolean(busy) },
   }
   return phone ? (
-    <Drawer {...dialogProps} position="bottom" size="100%">
+    <Drawer {...dialogProps} position="bottom" size="94%">
       {content}
     </Drawer>
   ) : (
-    <Modal {...dialogProps} size={740} centered>
+    <Modal {...dialogProps} size={780} centered>
       {content}
     </Modal>
   )

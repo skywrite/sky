@@ -1,29 +1,147 @@
 .sky-review-dialog-content {
+  --review-surface: var(--sky-side);
+  --review-surface-raised: var(--sky-card);
   display: flex;
   flex-direction: column;
   max-height: var(--sky-dialog-max-height);
+  background:
+    radial-gradient(
+      ellipse 70% 34% at 88% 0%,
+      color-mix(in srgb, var(--sky-accent-soft) 65%, transparent),
+      transparent 74%
+    ),
+    var(--sky-dialog-bg);
 }
+
+[data-mantine-color-scheme='dark'] .sky-review-dialog-content {
+  --review-surface: var(--mantine-color-dark-6);
+  --review-surface-raised: var(--mantine-color-dark-5);
+  background:
+    radial-gradient(ellipse 68% 34% at 88% 0%, color-mix(in srgb, var(--sky-accent) 9%, transparent), transparent 74%),
+    var(--sky-dialog-bg);
+}
+
 .sky-review-dialog-content .sky-dialog-header {
   flex-shrink: 0;
+  background: transparent;
 }
+
+.sky-review-dialog-header {
+  padding-bottom: 14px;
+}
+
 .sky-review-dialog-body {
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
 }
+
+.sky-review-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sky-review-title-kicker {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
+  color: var(--sky-dim);
+}
+
+.sky-review-title-ymd {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-review-title-ymd::before {
+  content: '';
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--sky-dim) 65%, transparent);
+}
+
+.sky-review-title-rel {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--review-surface);
+  border: 1px solid var(--sky-border-soft);
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--sky-text-2);
+}
+
+.sky-review-title-main {
+  font-size: var(--sky-dialog-title-size);
+  font-weight: var(--sky-dialog-title-weight);
+  letter-spacing: -0.028em;
+  line-height: 1.22;
+  color: var(--sky-text);
+}
+
 .sky-review {
   display: flex;
   flex-direction: column;
-  height: min(700px, calc(85dvh - 150px));
+  height: min(720px, calc(86dvh - 150px));
   min-height: 0;
-  font-size: 18px;
+  font-size: 17px;
   line-height: 1.55;
 }
+
+.sky-review-icon {
+  flex-shrink: 0;
+  display: block;
+}
+
+.sky-review-start-row {
+  flex-shrink: 0;
+  margin-bottom: 12px;
+}
+
+.sky-review-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 4px 12px 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sky-workstream-yellow-fill) 65%, var(--review-surface));
+  border: 1px solid color-mix(in srgb, var(--sky-workstream-yellow-border) 70%, transparent);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--sky-workstream-yellow-ink);
+}
+
+.sky-review-start svg {
+  flex-shrink: 0;
+}
+
+.sky-review-start[data-status='running'] svg {
+  animation: sky-review-spin 5s linear infinite;
+}
+
+/* Step progress rail */
 .sky-review-steps {
   flex-shrink: 0;
-  padding: 4px 0 24px;
+  margin-bottom: 18px;
+  padding: 11px 8px 9px;
+  border-radius: 16px;
+  background: var(--review-surface);
+  border: 1px solid color-mix(in srgb, var(--sky-border-soft) 80%, transparent);
 }
+
 .sky-review-steps ol {
   display: grid;
   grid-auto-flow: column;
@@ -32,292 +150,1037 @@
   padding: 0;
   margin: 0;
 }
+
 .sky-review-steps li {
   position: relative;
 }
+
+.sky-review-steps li:not(:first-child)::before,
 .sky-review-steps li:not(:last-child)::after {
   content: '';
   position: absolute;
-  top: 16px;
-  left: calc(50% + 23px);
-  width: calc(100% - 46px);
-  height: 1px;
+  top: 17px;
+  height: 1.5px;
   background: var(--sky-border-soft);
+  transition: background-color 180ms ease;
 }
+
+.sky-review-steps li:not(:first-child)::before {
+  left: 0;
+  right: calc(50% + 19px);
+}
+
+.sky-review-steps li:not(:last-child)::after {
+  left: calc(50% + 19px);
+  right: 0;
+}
+
+.sky-review-steps li[data-complete]::before,
+.sky-review-steps li[data-complete]::after {
+  background: color-mix(in srgb, var(--sky-green) 42%, var(--sky-border-soft));
+}
+
 .sky-review-steps button {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   width: 100%;
   border: 0;
-  border-radius: 10px;
-  padding: 0 2px 5px;
+  border-radius: 11px;
+  padding: 2px 3px 4px;
   background: none;
   color: var(--sky-dim);
   font: inherit;
-  font-size: 15px;
+  font-size: 13px;
+  line-height: 1.25;
   cursor: pointer;
+  transition:
+    color 140ms ease,
+    background-color 140ms ease;
 }
+
 .sky-review-steps button:hover:not(:disabled) {
   color: var(--sky-text);
+  background: color-mix(in srgb, var(--review-surface-raised) 78%, transparent);
 }
+
 .sky-review-steps button:focus-visible,
-.sky-review-link:focus-visible {
+.sky-review-link:focus-visible,
+.sky-review-priority-title:focus-visible,
+.sky-review-decisions:focus-visible,
+.sky-review-recap-pill:focus-visible,
+.sky-review-history summary:focus-visible {
   outline: 2px solid var(--sky-action-focus);
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
+
 .sky-review-step-number {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--sky-border-soft);
+  width: 30px;
+  height: 30px;
+  border: 1.5px solid var(--sky-border-soft);
   border-radius: 50%;
-  font-size: 14px;
+  background: var(--sky-dialog-bg);
+  font-size: 13px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease;
 }
+
+.sky-review-step-badge {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--sky-s2);
+  border: 1px solid var(--sky-border-soft);
+  box-shadow: 0 0 0 2px var(--review-surface);
+  color: var(--sky-text-2);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .sky-review-steps [data-complete] .sky-review-step-number {
   color: var(--sky-green);
-  background: var(--sky-side);
-  border-color: transparent;
+  background: var(--sky-workstream-green-fill);
+  border-color: color-mix(in srgb, var(--sky-green) 32%, transparent);
 }
+
 .sky-review-steps [aria-current='step'] {
   color: var(--sky-text);
   font-weight: 600;
 }
+
 .sky-review-steps [aria-current='step'] .sky-review-step-number {
   background: var(--sky-action-primary);
   color: var(--sky-action-primary-text);
   border-color: transparent;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--sky-action-primary) 18%, transparent);
 }
+
+.sky-review-steps [aria-current='step'] .sky-review-step-badge {
+  background: var(--sky-dialog-bg);
+  border-color: color-mix(in srgb, var(--sky-action-primary) 40%, var(--sky-border-soft));
+  color: var(--sky-action-primary);
+}
+
+.sky-review-step-label {
+  max-width: 100%;
+  overflow-wrap: break-word;
+  text-align: center;
+}
+
+/* Scrollable main stage */
 .sky-review-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  padding: 4px 4px 20px;
+  padding: 2px 4px 26px;
 }
+
+.sky-review-stage {
+  animation: sky-review-enter 120ms ease-out;
+}
+
+.sky-review-loading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 28px 4px;
+  color: var(--sky-dim);
+  font-size: 16px;
+}
+
 .sky-review-step-head {
-  margin-bottom: 26px;
+  margin-bottom: 20px;
 }
-.sky-review-step-head h2 {
-  margin: 6px 0 10px;
-  font-size: 28px;
-  line-height: 1.25;
+
+.sky-review-eyebrow-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sky-review-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--sky-dim);
+  font-size: 13.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-review-eyebrow-step {
+  display: none;
+  color: var(--sky-text-2);
   font-weight: 600;
-  letter-spacing: -0.025em;
 }
+
+.sky-review-eyebrow-step::before {
+  content: '·';
+  margin-right: 8px;
+  color: var(--sky-dim);
+  font-weight: 400;
+}
+
+.sky-review-step-head h2 {
+  margin: 6px 0 6px;
+  font-size: 25px;
+  line-height: 1.24;
+  font-weight: 620;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+  color: var(--sky-text);
+}
+
 .sky-review-step-head h2:focus {
   outline: none;
 }
-.sky-review-step-head p {
+
+.sky-review-step-desc {
   margin: 0;
+  max-width: 58ch;
+  font-size: 16px;
+  line-height: 1.55;
   color: var(--sky-text-2);
 }
-.sky-review-step-head .sky-review-eyebrow {
-  color: var(--sky-dim);
-  font-size: 14px;
+
+/* Shared pills & soft buttons */
+.sky-review-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.4;
+  color: var(--sky-text-2);
+  background: var(--review-surface);
+  border: 1px solid var(--sky-border-soft);
+  white-space: nowrap;
 }
+
+.sky-review-pill[data-tone='done'] {
+  color: var(--sky-workstream-green-ink);
+  background: var(--sky-workstream-green-fill);
+  border-color: color-mix(in srgb, var(--sky-workstream-green-border) 75%, transparent);
+}
+
+.sky-review-pill[data-tone='live'] {
+  color: var(--sky-workstream-blue-ink);
+  background: var(--sky-workstream-blue-fill);
+  border-color: color-mix(in srgb, var(--sky-workstream-blue-border) 75%, transparent);
+}
+
+.sky-review-pill[data-tone='warn'] {
+  color: var(--sky-workstream-orange-ink);
+  background: var(--sky-workstream-orange-fill);
+  border-color: color-mix(in srgb, var(--sky-workstream-orange-border) 75%, transparent);
+}
+
+.sky-review-pill[data-tone='error'] {
+  color: var(--sky-workstream-red-ink);
+  background: var(--sky-workstream-red-fill);
+  border-color: color-mix(in srgb, var(--sky-workstream-red-border) 75%, transparent);
+}
+
+.sky-button.sky-review-btn-soft {
+  background: var(--review-surface-raised);
+  border: 1px solid var(--sky-border-soft);
+  color: var(--sky-text-2);
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+.sky-button.sky-review-btn-soft:hover:not(:disabled) {
+  background: var(--sky-hover);
+  border-color: color-mix(in srgb, var(--sky-dim) 34%, var(--sky-border-soft));
+  color: var(--sky-text);
+}
+
+.sky-button.sky-review-btn-done:hover:not(:disabled) {
+  background: var(--sky-workstream-green-fill);
+  border-color: var(--sky-workstream-green-border);
+  color: var(--sky-workstream-green-ink);
+}
+
+.sky-button.sky-review-btn-quiet {
+  color: var(--sky-dim);
+  border-radius: 999px;
+}
+
+.sky-button.sky-review-btn-quiet:hover:not(:disabled) {
+  color: var(--sky-text);
+}
+
+/* Decisions callout */
+.sky-review-decisions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sky-accent-soft) 72%, var(--sky-dialog-bg));
+  border: 1px solid color-mix(in srgb, var(--sky-accent) 26%, var(--sky-border-soft));
+  color: var(--sky-text);
+  font-size: 15.5px;
+  font-weight: 550;
+  text-decoration: none;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.sky-review-decisions:hover {
+  border-color: color-mix(in srgb, var(--sky-accent) 48%, var(--sky-border-soft));
+  background: color-mix(in srgb, var(--sky-accent-soft) 92%, var(--sky-dialog-bg));
+}
+
+.sky-review-decisions-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--sky-dialog-bg);
+  color: var(--sky-accent);
+  flex-shrink: 0;
+}
+
+.sky-review-decisions-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.sky-review-decisions-arrow {
+  color: var(--sky-accent);
+  flex-shrink: 0;
+  transition: transform 140ms ease;
+}
+
+.sky-review-decisions:hover .sky-review-decisions-arrow {
+  transform: translate(1.5px, -1.5px);
+}
+
+/* Item sections & cards */
+.sky-review-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .sky-review-section h3,
 .sky-review-summary h3,
 .sky-review-recaps h3 {
-  margin: 0 0 8px;
-  font-size: 20px;
+  margin: 0 0 6px;
+  font-size: 19px;
   font-weight: 600;
+  letter-spacing: -0.015em;
 }
+
 .sky-review-section p,
 .sky-review-summary p {
-  margin: 6px 0 14px;
+  margin: 4px 0 0;
 }
-.sky-review-item {
-  padding: 18px 0;
-}
-.sky-review-item + .sky-review-item {
-  border-top: 1px solid var(--sky-border-soft);
-}
-.sky-review-row,
+
 .sky-review-carry {
   display: flex;
   justify-content: space-between;
-  align-items: start;
-  gap: 18px;
-}
-.sky-review-carry {
   align-items: center;
-  padding-bottom: 12px;
+  gap: 16px;
+  margin-bottom: 14px;
+  padding: 13px 16px;
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--sky-accent-soft) 55%, var(--review-surface));
+  border: 1px solid color-mix(in srgb, var(--sky-accent) 22%, var(--sky-border-soft));
 }
+
 .sky-review-carry > span {
-  font-size: 15px;
-  color: var(--sky-dim);
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--sky-text-2);
 }
+
+.sky-review-carry > button {
+  flex-shrink: 0;
+}
+
+.sky-review-item {
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: var(--review-surface);
+  border: 1px solid color-mix(in srgb, var(--sky-border-soft) 80%, transparent);
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.sky-review-item:hover {
+  border-color: color-mix(in srgb, var(--sky-accent) 26%, var(--sky-border-soft));
+}
+
+.sky-review-item[data-kind='important'] {
+  background: color-mix(in srgb, var(--sky-accent-soft) 45%, var(--review-surface));
+  border-color: color-mix(in srgb, var(--sky-accent) 22%, var(--sky-border-soft));
+}
+
+.sky-review-item[data-kind='important'][data-completed] {
+  background: color-mix(in srgb, var(--sky-workstream-green-fill) 36%, var(--review-surface));
+  border-color: color-mix(in srgb, var(--sky-workstream-green-border) 70%, transparent);
+}
+
+.sky-review-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.sky-review-item-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  flex: 1;
+  min-width: 0;
+}
+
+.sky-review-lead {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-top: 1px;
+  border-radius: 11px;
+  flex-shrink: 0;
+  background: var(--review-surface-raised);
+  color: var(--sky-text-2);
+}
+
+.sky-review-lead[data-tone='streak'] {
+  background: var(--sky-workstream-mint-fill);
+  color: var(--sky-workstream-mint-ink);
+}
+
+.sky-review-lead[data-tone='meeting'] {
+  background: var(--sky-workstream-blue-fill);
+  color: var(--sky-workstream-blue-ink);
+}
+
+.sky-review-lead[data-tone='chat'] {
+  background: var(--sky-workstream-violet-fill);
+  color: var(--sky-workstream-violet-ink);
+}
+
+.sky-review-lead[data-tone='warn'] {
+  background: var(--sky-workstream-orange-fill);
+  color: var(--sky-workstream-orange-ink);
+}
+
 .sky-review-copy {
+  flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
 .sky-review-copy strong {
-  font-weight: 550;
+  display: block;
+  font-size: 17px;
+  font-weight: 570;
+  line-height: 1.4;
+  color: var(--sky-text);
 }
+
+.sky-review-copy p {
+  margin: 4px 0 0;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--sky-dim);
+  white-space: pre-wrap;
+}
+
+.sky-review-meta {
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-review-copy .sky-review-pill {
+  margin-top: 8px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.sky-review-list-tag {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--review-surface-raised);
+  border: 1px solid var(--sky-border-soft);
+  font-size: 12.5px;
+  color: var(--sky-dim);
+  line-height: 1.4;
+}
+
+.sky-review-mi-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
 .sky-review-priority-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border: 0;
+  border-radius: 6px;
   padding: 0;
   background: none;
-  color: inherit;
+  color: var(--sky-text);
   font: inherit;
-  font-weight: 550;
+  font-size: 17.5px;
+  font-weight: 600;
+  line-height: 1.38;
   text-align: left;
   cursor: pointer;
 }
-.sky-review-priority-title:hover {
+
+.sky-review-priority-title:hover span {
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
-.sky-review-priority-title span {
+
+.sky-review-priority-title svg {
   color: var(--sky-dim);
-  font-size: 0.8em;
+  transition:
+    color 140ms ease,
+    transform 140ms ease;
 }
-.sky-review-item > .sky-review-copy + .sky-review-actions {
-  margin-top: 8px;
+
+.sky-review-priority-title:hover svg {
+  color: var(--sky-accent);
+  transform: translate(1px, -1px);
 }
-.sky-review-copy p,
-.sky-review-detail,
-.sky-review-hint,
-.sky-review-history small {
+
+.sky-review-copy p.sky-review-note {
+  margin-top: 10px;
+  padding: 9px 13px;
+  border-left: 2.5px solid var(--sky-accent);
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--sky-dialog-bg) 78%, transparent);
+  color: var(--sky-text-2);
   font-size: 15px;
-  color: var(--sky-dim);
+  line-height: 1.5;
 }
-.sky-review-copy p {
-  margin: 5px 0;
-  white-space: pre-wrap;
+
+.sky-review-copy p.sky-review-blocked {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 8px;
+  color: var(--sky-amber);
+  font-size: 14px;
 }
+
+.sky-review-copy p.sky-review-blocked svg {
+  margin-top: 3px;
+}
+
 .sky-review-actions,
 .sky-review-navigation {
   display: flex;
   flex-shrink: 0;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
 }
+
+.sky-review-mi-actions,
+.sky-review-chat-actions {
+  margin-top: 14px;
+}
+
+.sky-review-mi-actions .sky-review-btn-quiet {
+  margin-left: auto;
+}
+
+.sky-review-sub-action {
+  margin-top: 10px;
+}
+
+.sky-review-sub-indent {
+  padding-left: 47px;
+}
+
+/* Forms inside cards (tracking & outcome) */
 .sky-review-fields {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, var(--sky-border-soft) 75%, transparent);
+}
+
+.sky-review-field-grid {
   display: grid;
-  gap: 14px;
-  padding: 16px 0 4px;
-  max-width: 420px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  width: 100%;
+  max-width: 440px;
 }
-.sky-review-fields button {
-  justify-self: start;
+
+.sky-review-outcome-form {
+  max-width: 100%;
 }
+
+.sky-review-outcome-form .mantine-TextInput-root {
+  width: 100%;
+}
+
+.sky-review-fields .mantine-TextInput-input {
+  background: var(--review-surface-raised);
+  border-color: var(--sky-border-soft);
+}
+
+.sky-review-fields .mantine-TextInput-label {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--sky-text-2);
+  margin-bottom: 5px;
+}
+
+.sky-review-field-error {
+  margin: 0;
+  font-size: 14px;
+  color: var(--sky-action-danger);
+}
+
 .sky-review-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   background: none;
   border: none;
-  color: var(--sky-text-2);
-  padding: 6px 0;
+  border-radius: 6px;
+  color: var(--sky-accent);
+  padding: 2px 0;
   cursor: pointer;
   font: inherit;
-  font-size: 15px;
+  font-size: 14.5px;
+  font-weight: 500;
   text-align: left;
 }
+
 .sky-review-link:hover {
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
-.sky-review-decisions {
-  display: block;
-  margin-bottom: 18px;
-  padding: 12px 16px;
-  border-radius: 12px;
-  background: var(--sky-accent-soft);
-  color: var(--sky-text);
-  font-size: 16px;
-  font-weight: 550;
-  text-decoration: none;
+
+/* Info hints scoped to Day Review so CodeReviewDialog keeps its own rule */
+.sky-review .sky-review-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0 2px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--sky-dim);
 }
+
+.sky-review .sky-review-hint svg {
+  margin-top: 3px;
+  opacity: 0.85;
+}
+
+/* Empty & all-set states */
 .sky-review-empty {
   display: flex;
-  gap: 16px;
-  align-items: baseline;
-  padding: 22px 0;
+  gap: 15px;
+  align-items: flex-start;
+  padding: 20px 20px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--sky-workstream-green-fill) 42%, var(--review-surface));
+  border: 1px solid color-mix(in srgb, var(--sky-workstream-green-border) 70%, transparent);
 }
+
+.sky-review-empty-mark,
 .sky-review-empty > span {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--sky-workstream-green-fill);
   color: var(--sky-green);
-  font-size: 24px;
+  font-size: 20px;
+  flex-shrink: 0;
 }
+
+.sky-review-empty-copy,
+.sky-review-empty > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.sky-review-empty h3 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--sky-text);
+}
+
 .sky-review-empty p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
   color: var(--sky-text-2);
 }
+
+/* Summary hero & Activity Recaps */
 .sky-review-summary {
-  background: var(--sky-side);
-  border-radius: var(--sky-card-radius);
-  padding: 24px;
+  position: relative;
+  overflow: hidden;
+  background: var(--review-surface);
+  border: 1px solid color-mix(in srgb, var(--sky-border-soft) 85%, transparent);
+  border-radius: 20px;
+  padding: 22px 24px;
 }
+
+.sky-review-summary[data-state='ready'] {
+  background:
+    radial-gradient(
+      ellipse 70% 80% at 95% 10%,
+      color-mix(in srgb, var(--sky-workstream-mint-fill) 70%, transparent),
+      transparent 72%
+    ),
+    var(--review-surface);
+  border-color: color-mix(in srgb, var(--sky-workstream-green-border) 75%, var(--sky-border-soft));
+}
+
+.sky-review-summary[data-state='error'] {
+  border-color: color-mix(in srgb, var(--sky-action-danger) 34%, var(--sky-border-soft));
+}
+
+.sky-review-summary-ready {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.sky-review-summary-emblem {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  flex-shrink: 0;
+  background: var(--review-surface-raised);
+  color: var(--sky-accent);
+}
+
+.sky-review-summary-emblem[data-tone='done'] {
+  background: var(--sky-workstream-green-fill);
+  color: var(--sky-green);
+}
+
+.sky-review-summary-emblem[data-tone='waiting'] {
+  background: var(--sky-workstream-blue-fill);
+  color: var(--sky-workstream-blue-ink);
+}
+
+.sky-review-summary-emblem[data-tone='live'] {
+  background: var(--sky-accent-soft);
+}
+
+.sky-review-summary-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.sky-review-summary-copy p {
+  color: var(--sky-text-2);
+  font-size: 15.5px;
+  line-height: 1.55;
+  margin-bottom: 16px;
+}
+
+.sky-review-summary .sky-review-job {
+  padding: 0;
+}
+
 .sky-review-recaps {
-  margin-top: 26px;
+  margin-top: 24px;
 }
-.sky-review-recaps h3 span {
-  display: inline-block;
-  color: var(--sky-dim);
-  font-size: 14px;
-  font-weight: 400;
-  margin-left: 8px;
+
+.sky-review-recaps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
 }
+
+.sky-review-recaps-head h3 {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 600;
+  color: var(--sky-text);
+}
+
+.sky-review-jobs {
+  border-radius: 16px;
+  background: var(--review-surface);
+  border: 1px solid color-mix(in srgb, var(--sky-border-soft) 80%, transparent);
+  overflow: hidden;
+}
+
 .sky-review-job {
   display: flex;
   gap: 12px;
-  align-items: baseline;
-  margin: 16px 0;
+  align-items: center;
+  padding: 13px 16px;
 }
+
+.sky-review-jobs .sky-review-job + .sky-review-job {
+  border-top: 1px solid color-mix(in srgb, var(--sky-border-soft) 75%, transparent);
+}
+
+.sky-review-job-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--review-surface-raised);
+  border: 1px solid var(--sky-border-soft);
+  color: var(--sky-dim);
+}
+
+.sky-review-job-mark[data-status='done'] {
+  background: var(--sky-workstream-green-fill);
+  border-color: transparent;
+  color: var(--sky-green);
+}
+
+.sky-review-job-mark[data-status='running'] {
+  background: var(--sky-accent-soft);
+  border-color: transparent;
+}
+
+.sky-review-job-mark[data-status='error'] {
+  background: var(--sky-workstream-red-fill);
+  border-color: transparent;
+  color: var(--sky-action-danger);
+}
+
+.sky-review-job-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sky-dim);
+  opacity: 0.65;
+}
+
+.sky-review-job-mark[data-status='waiting'] .sky-review-job-dot {
+  background: var(--sky-accent);
+  opacity: 0.85;
+}
+
+.sky-review-job-copy,
 .sky-review-job > div {
   flex: 1;
   min-width: 0;
 }
+
 .sky-review-job strong {
-  font-weight: 500;
+  display: block;
+  font-size: 15.5px;
+  font-weight: 550;
+  line-height: 1.35;
+  color: var(--sky-text);
 }
+
 .sky-review-detail {
   display: block;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--sky-dim);
   overflow-wrap: anywhere;
 }
-.sky-review-history {
-  padding: 18px 0 0;
-  border-top: 1px solid var(--sky-border-soft);
-  font-size: 16px;
+
+.sky-review-job[data-status='error'] .sky-review-detail {
+  color: var(--sky-action-danger);
 }
+
+/* Handled / skipped disclosure */
+.sky-review-history {
+  margin-top: 20px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--review-surface) 60%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sky-border-soft) 75%, transparent);
+  font-size: 15px;
+}
+
 .sky-review-history summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 15px;
+  list-style: none;
   cursor: pointer;
+  font-size: 14.5px;
+  font-weight: 520;
+  color: var(--sky-text-2);
+  border-radius: 14px;
+}
+
+.sky-review-history summary::-webkit-details-marker {
+  display: none;
+}
+
+.sky-review-history summary svg {
+  color: var(--sky-dim);
+  transition: transform 160ms ease;
+}
+
+.sky-review-history[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.sky-review-history-list {
+  padding: 0 15px 6px;
+}
+
+.sky-review-history-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid color-mix(in srgb, var(--sky-border-soft) 70%, transparent);
+  overflow-wrap: anywhere;
+}
+
+.sky-review-history-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sky-review-history-copy > span {
+  font-size: 15px;
   color: var(--sky-text-2);
 }
-.sky-review-history .sky-review-row {
-  margin-top: 16px;
-  overflow-wrap: anywhere;
-}
-.sky-review-history small {
-  display: block;
-}
-.sky-review-start {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 0 0 18px;
-  font-size: 15px;
+
+.sky-review-history-outcome {
+  font-size: 13px;
   color: var(--sky-dim);
 }
-/* Level with the first line when the words wrap on a phone. */
-.sky-review-start svg {
-  flex-shrink: 0;
-  margin-top: 4px;
+
+.sky-review-history-outcome[data-result='done'] {
+  color: var(--sky-green);
 }
+
+.sky-review-history-outcome a {
+  color: var(--sky-accent);
+  text-decoration: none;
+}
+
+.sky-review-history-outcome a:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Error banners */
 .sky-review-error {
-  padding: 15px;
-  border: 1px solid var(--sky-border-soft);
-  border-radius: 12px;
-  margin: 0 0 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--sky-action-danger) 30%, var(--sky-border-soft));
+  background: var(--sky-action-danger-soft);
+  border-radius: 14px;
+  margin: 0 0 18px;
+  font-size: 15px;
+  color: var(--sky-text);
 }
-.sky-review-error button {
+
+.sky-review-error-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sky-review-error-body svg {
+  color: var(--sky-action-danger);
+  margin-top: 3px;
+}
+
+.sky-review-error-body strong {
   display: block;
-  margin-top: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--sky-action-danger);
+  margin-bottom: 2px;
 }
+
+.sky-review-error-body p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--sky-text-2);
+}
+
+/* Fixed footer with soft scroll dissolution */
 .sky-review-footer {
+  position: relative;
   flex-shrink: 0;
-  padding-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, var(--sky-border-soft) 75%, transparent);
   background: var(--sky-dialog-bg);
 }
+
+.sky-review-footer::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -19px;
+  height: 18px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--sky-dialog-bg));
+}
+
 .sky-review-status,
 .sky-review-footer-actions {
   display: flex;
@@ -325,81 +1188,308 @@
   align-items: center;
   gap: 12px;
 }
+
 .sky-review-status {
   color: var(--sky-dim);
-  font-size: 14px;
-  margin-bottom: 10px;
+  font-size: 13.5px;
+  margin-bottom: 12px;
 }
-.sky-review-status .sky-review-link {
-  font-size: 14px;
+
+.sky-review-save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
+
+.sky-review-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--sky-dim);
+}
+
+.sky-review-save-state[data-tone='saved'] .sky-review-status-dot {
+  background: var(--sky-green);
+}
+
+.sky-review-save-state[data-tone='saving'] .sky-review-status-dot {
+  background: var(--sky-accent);
+  animation: sky-review-pulse 1.2s ease-in-out infinite;
+}
+
+.sky-review-save-state[data-tone='error'] {
+  color: var(--sky-action-danger);
+}
+
+.sky-review-save-state[data-tone='error'] .sky-review-status-dot {
+  background: var(--sky-action-danger);
+}
+
+.sky-review-recap-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--review-surface);
+  color: var(--sky-text-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.sky-review-recap-pill:hover:not(:disabled) {
+  background: var(--sky-hover);
+  color: var(--sky-text);
+}
+
+.sky-review-recap-pill[data-tone='done'] .sky-review-status-dot {
+  background: var(--sky-green);
+}
+
+.sky-review-recap-pill[data-tone='error'] {
+  border-color: color-mix(in srgb, var(--sky-action-danger) 35%, var(--sky-border-soft));
+  background: var(--sky-action-danger-soft);
+  color: var(--sky-action-danger);
+}
+
+.sky-review-recap-pill[data-tone='error'] .sky-review-status-dot {
+  background: var(--sky-action-danger);
+}
+
 .sky-dialog-sheet .sky-review-dialog-body,
 .sky-dialog-sheet .sky-review {
   flex: 1;
 }
+
 .sky-dialog-sheet .sky-review {
   height: auto;
 }
+
+@keyframes sky-review-enter {
+  from {
+    opacity: 0.72;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes sky-review-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes sky-review-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media (max-width: 600px) {
+  .sky-review-dialog-header {
+    padding-bottom: 8px;
+  }
+
+  .sky-review-start-row {
+    margin-bottom: 8px;
+  }
+
   .sky-review-steps {
-    padding-bottom: 20px;
+    margin-bottom: 12px;
+    padding: 8px 6px;
+    border-radius: 14px;
   }
-  .sky-review-steps button {
-    font-size: 13px;
-    gap: 6px;
-  }
+
   .sky-review-steps ol {
     display: flex;
   }
+
   .sky-review-steps li {
     flex: 1;
     min-width: 0;
   }
-  .sky-review-steps li:has([aria-current='step']) {
-    flex: 1.8;
+
+  .sky-review-steps li:not(:first-child)::before,
+  .sky-review-steps li:not(:last-child)::after {
+    top: 16px;
   }
-  /* Only the current step needs its label below the numbered controls on a phone. */
-  .sky-review-steps button:not([aria-current='step']) > span:last-child {
-    display: none;
+
+  .sky-review-steps li:not(:first-child)::before {
+    right: calc(50% + 16px);
   }
-  .sky-review-step-head h2 {
-    font-size: 26px;
+
+  .sky-review-steps li:not(:last-child)::after {
+    left: calc(50% + 16px);
   }
-  .sky-review-carry {
-    flex-direction: column;
-    gap: 10px;
-  }
-  .sky-review-carry {
-    align-items: start;
-  }
-  .sky-review-actions {
-    align-self: flex-start;
-  }
-  .sky-review-row {
-    gap: 12px;
-  }
-  .sky-review-item:first-child {
-    padding-top: 8px;
-  }
-  .sky-review-status {
-    flex-wrap: wrap;
+
+  .sky-review-steps button {
+    padding: 2px 0;
     gap: 0;
   }
+
+  .sky-review-step-number {
+    width: 28px;
+    height: 28px;
+    font-size: 12.5px;
+  }
+
+  .sky-review-step-badge {
+    min-width: 15px;
+    height: 15px;
+    font-size: 9.5px;
+    line-height: 13px;
+    top: -6px;
+    right: -7px;
+  }
+
+  /* On a phone the active step name moves cleanly into the eyebrow below the rail. */
+  .sky-review-step-label {
+    display: none;
+  }
+
+  .sky-review-eyebrow-step {
+    display: inline;
+  }
+
+  .sky-review-step-head {
+    margin-bottom: 14px;
+  }
+
+  .sky-review-step-head h2 {
+    font-size: 22px;
+  }
+
+  .sky-review-step-desc {
+    font-size: 15px;
+  }
+
+  .sky-review-carry {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 13px 14px;
+  }
+
+  .sky-review-item {
+    padding: 14px 15px;
+    border-radius: 15px;
+  }
+
+  .sky-review-row {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* Tracking cards only put a compact Skip beside the question, so keeping one row saves room for inputs. */
+  .sky-review-item[data-kind='tracking'] .sky-review-row {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .sky-review-item[data-kind='tracking'] .sky-review-actions {
+    width: auto;
+  }
+
+  .sky-review-actions {
+    width: 100%;
+  }
+
+  .sky-review-mi-actions .sky-review-btn-quiet {
+    margin-left: 0;
+  }
+
+  .sky-review-sub-indent {
+    padding-left: 0;
+  }
+
+  .sky-review-summary {
+    padding: 18px 16px;
+  }
+
+  .sky-review-summary-ready {
+    gap: 12px;
+  }
+
+  .sky-review-summary-emblem {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+  }
+
+  .sky-review-job {
+    padding: 12px 13px;
+  }
+
+  .sky-review-status {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin-bottom: 10px;
+    font-size: 12.5px;
+  }
+
+  .sky-review-recap-pill {
+    padding: 2px 8px 2px 7px;
+    font-size: 12px;
+  }
+
+  .sky-review-footer {
+    padding-top: 10px;
+  }
+
   .sky-review-footer-actions {
     flex-direction: column-reverse;
     align-items: stretch;
-    gap: 8px;
+    gap: 6px;
   }
+
   .sky-review-navigation {
     justify-content: space-between;
   }
+
   .sky-review-navigation > :last-child {
     margin-left: auto;
   }
+
   .sky-review-footer-actions > button {
     align-self: center;
   }
-  .sky-review-job {
-    font-size: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-review-stage,
+  .sky-review-start[data-status='running'] svg,
+  .sky-review-save-state[data-tone='saving'] .sky-review-status-dot {
+    animation: none;
+  }
+
+  .sky-review-steps li::before,
+  .sky-review-steps li::after,
+  .sky-review-steps button,
+  .sky-review-step-number,
+  .sky-review-item,
+  .sky-review-decisions,
+  .sky-review-decisions-arrow,
+  .sky-review-priority-title svg,
+  .sky-review-history summary svg,
+  .sky-review-recap-pill {
+    transition: none;
   }
 }
