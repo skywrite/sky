@@ -529,6 +529,7 @@ test('A proposing agent answers the reviewer with the selected model and the too
     files: [],
     blocked: false,
   }
+  const corrected = { ...recorded, title: 'Wait for readiness', problem: 'The service started too soon.' }
   const network = (async (url: RequestInfo | URL, init?: RequestInit) => {
     const body = await new Request(url, init).text()
     const input = JSON.parse(body)
@@ -538,7 +539,7 @@ test('A proposing agent answers the reviewer with the selected model and the too
     seen.push({ model: input.model, tools: tools.sort(), body })
     return seen.length % 2
       ? call('toolu_1', 'read', { path: 'start.ts' }, input.model)
-      : call('toolu_2', 'reply_to_reviewer', recorded, input.model)
+      : call('toolu_2', 'reply_to_reviewer', seen.length === 2 ? recorded : corrected, input.model)
   }) as typeof fetch
   const relay = spyOn(shared, 'modelTransport').mockReturnValue(network)
   try {
@@ -563,7 +564,7 @@ test('A proposing agent answers the reviewer with the selected model and the too
       ],
       expected: [
         recorded,
-        recorded,
+        corrected,
         4,
         'claude-haiku-5-5',
         models.getProfile(models.roleProfile('reasoning')).model,

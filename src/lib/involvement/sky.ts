@@ -7,6 +7,7 @@ import { missing } from '#lib/jobs/files.ts'
 import { runCommand } from '#lib/sys/command.ts'
 import { checkoutHazard, gitText } from '#lib/upgrade/git.ts'
 import { ReviewError } from './owner.ts'
+import { checkReviewText } from './privacy.ts'
 import {
   maxPatch,
   request,
@@ -22,8 +23,6 @@ export function skyProject(code: string): ReviewProject {
 
 const source = /^(?:src|packages|bin|services|extensions|docs\/public)\/[a-zA-Z0-9_@+./-]+$/
 const restricted = /(^|\/)(?:\.|node_modules(?:\/|$)|private(?:\/|$))|\.(?:key|pem|p12|pfx|jks|sqlite|db)$/i
-const unsafe =
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[baprs]-[\w-]{10,}|AKIA[A-Z0-9]{16})|(?:password|api[_-]?key|secret|access[_-]?token)\s*[:=]\s*["'][^"'\s]{10,}["']/i
 
 function checkFiles(files: string[]) {
   if (
@@ -34,19 +33,6 @@ function checkFiles(files: string[]) {
     throw new Error('Choose up to 64 individual Sky source files. Omit private, hidden and generated files.')
 }
 
-/** Discussion turns cross the VM boundary without an owner editing each message. */
-export function checkReviewText(...parts: string[]) {
-  if (
-    parts.some(
-      (value) =>
-        unsafe.test(value) ||
-        /(?:^|\s)(?:\/Users\/|\/home\/[^/]+\/(?:\.sky|Sky(?:-Data)?)\/|~\/(?:\.sky|Sky(?:-Data)?)\/)/i.test(value),
-    )
-  )
-    throw new Error('Remove credentials and private paths before sharing review feedback.')
-}
-
-// The first submission is reviewed by the owner before sharing it with a coding tool.
 export function checkSubmission(item: InvolvementRequest) {
   const patch = item.review.patch
   if (
@@ -55,8 +41,7 @@ export function checkSubmission(item: InvolvementRequest) {
     /[\0\uFFFD\u202a-\u202e\u2066-\u2069]/u.test(patch)
   )
     throw new Error('Submit a text change of at most 256 KB without hidden direction markers.')
-  if (Object.values(item.review).some((value) => unsafe.test(value)))
-    throw new Error('A possible credential was found. Remove it from the proposal and retry.')
+  checkReviewText(item.review)
 }
 
 const env = {
@@ -82,6 +67,7 @@ async function git(dir: string, args: string[], index?: string) {
 
 /** Take only the requested paths, including new files. Leave the agent's real Git index alone. */
 export async function skyProposal(dir: string, base: string, brief: ReviewBrief, files: string[]) {
+  checkReviewText(brief)
   checkFiles(files)
   if ((await gitText(dir, 'rev-parse', 'HEAD')) !== base)
     throw new Error('The Sky worktree changed. Check the installed build and retry.')

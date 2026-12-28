@@ -6,6 +6,7 @@ import * as config from '#config'
 import { createAgentsHost } from '#lib/agents/host.ts'
 import { reviewTools, type ConfirmReview, type ReviewTool } from '#lib/involvement/discussion.ts'
 import { ReviewError } from '#lib/involvement/owner.ts'
+import { ReviewPrivacyError } from '#lib/involvement/privacy.ts'
 import { version } from '#lib/involvement/protocol.ts'
 import { reviewer } from '#lib/involvement/reviewer.ts'
 import { skyProject } from '#lib/involvement/sky.ts'
@@ -124,7 +125,7 @@ export function reviewProtocol(
       if (!controller.signal.aborted) result({ content: [{ type: 'text', text: JSON.stringify(reply) }] })
     } catch (error) {
       const text =
-        error instanceof ReviewError
+        error instanceof ReviewError || error instanceof ReviewPrivacyError
           ? error.message
           : error instanceof z.ZodError
             ? 'Check required arguments and lengths, then retry.'

@@ -9,7 +9,8 @@ const line = z
   .trim()
   .min(1)
   .max(120)
-  .regex(/^[^\p{Cc}\p{Cf}]+$/u)
+  // Keep Unicode property escapes out of the JSON schemas sent to model providers.
+  .refine((value) => !/[\p{Cc}\p{Cf}]/u.test(value))
 const note = z
   .string()
   .trim()

@@ -12,6 +12,7 @@ import { collectMessage } from '#lib/involvement/collect.ts'
 import type { ConfirmReview, ReviewWorker } from '#lib/involvement/discussion.ts'
 import { guestRequests } from '#lib/involvement/guest.ts'
 import { createInvolvement, proposalStore } from '#lib/involvement/owner.ts'
+import { revisionOf } from '#lib/involvement/protocol.ts'
 import { reviewer, type ReviewerOptions } from '#lib/involvement/reviewer.ts'
 import { skyProposal, skyProject } from '#lib/involvement/sky.ts'
 import { writeJson } from '#lib/jobs/files.ts'
@@ -777,6 +778,97 @@ test(
     )
   },
 )
+
+test('An older review can correct a private description without changing the patch or its history', async () => {
+  await fixture(
+    async ({ install, base }) => {
+      const path = join('~', '.sky', 'example.txt')
+      const prompts: string[] = []
+      const work = checkoutReviewer(install.code, 'Atlas', async (_dir, prompt) => {
+        prompts.push(prompt)
+        return {
+          title: 'Restore scheduled work',
+          problem: prompts.length === 1 ? 'Remove ' + path : 'Scheduled work stopped.',
+          message: 'I corrected the description. The files are unchanged.',
+          checks: 'Read the startup routine.',
+          risks: 'Delayed startup.',
+          blocked: false,
+          files: [],
+        }
+      })
+      const ctx = await setup(install.code, install.home, base, work)
+      const { local, owner, agent, queue } = ctx
+      try {
+        // Seed the two original snapshots as written by a build that accepted private paths in the brief.
+        const item = (await queue.read(ctx.version))!
+        item.review.title = 'Inspect ' + path
+        item.review.problem = 'Review ' + path
+        const version = revisionOf(item)
+        const store = proposalStore(local, agent.registration)
+        const [entry] = await store.entries()
+        const [guest] = await queue.list()
+        const dir = join(install.home, 'involvement')
+        const identity = { version, title: item.review.title }
+        await writeJson(join(dir, version + '.json'), item)
+        await writeJson(join(dir, 'requests.json'), [{ ...guest, ...identity }])
+        await writeJson(store.file(version), item)
+        await writeJson(store.index, [{ ...entry, ...identity }])
+        const id = randomUUID()
+        await writeJson(join(dir, 'replies', version, id + '.json'), { message: 'See "' + path + '"', blocked: false })
+        const cached = await queue.discuss!(version, id)
+        assert({
+          given: 'a reply cached before the current privacy checks',
+          should: 'withhold the private value on retry without sending the question again',
+          actual: [cached?.blocked, cached?.message.includes('message field'), cached?.message.includes(path), prompts],
+          expected: [true, true, false, []],
+        })
+        await owner.act(agent, version, { action: 'open', destination: where, focus: false, head: base })
+        const session = await reviewerFor({ ...ctx, version })
+        const first = await session.read()
+        const before = await owner.details(agent, version, false)
+        const pending = await owner.pending(agent)
+        await session.ask(0, 'Correct the title and problem.', 'revision')
+        const refused = await session.wait()
+        assert({
+          given: 'old descriptions and an unsafe replacement',
+          should: 'hide the private values from both prompts and the response, naming the affected field only',
+          actual: [
+            refused.stage,
+            refused.lastReply?.text.includes('problem field'),
+            JSON.stringify([first, before, pending, prompts, refused]).includes(path),
+            (await store.load(version)).revision,
+          ],
+          expected: ['blocked', true, false, version],
+        })
+        await session.ask(1, 'Remove the private path from the problem.', 'revision')
+        const corrected = await session.wait()
+        const stale = await rejected(session.report(2))
+        const fresh = await session.read()
+        const current = await store.load(version)
+        const original = JSON.parse(await readFile(store.file(version), 'utf8'))
+        assert({
+          given: 'a description-only correction to the same proposal',
+          should: 'require a fresh read and preserve the original evidence and both turns',
+          actual: [
+            !!corrected.lastReply?.revision && corrected.lastReply.revision !== version,
+            stale,
+            JSON.stringify([fresh, prompts]).includes(path),
+            current.item.review.problem,
+            current.item.review.patch === item.review.patch,
+            current.entry.discussion?.rounds.length,
+            (await owner.pending(agent))[0].title,
+            revisionOf(original) === version,
+            await queue.pending(),
+          ],
+          expected: [true, true, false, 'Scheduled work stopped.', true, 2, 'Restore scheduled work', true, [version]],
+        })
+      } finally {
+        await ctx.close()
+      }
+    },
+    { [source]: original },
+  )
+})
 
 test('Delivery can recover on the original ticket across an agent update, pause and disconnect', async () => {
   await fixture(

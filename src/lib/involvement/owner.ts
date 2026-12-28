@@ -13,6 +13,7 @@ import { hash } from '#lib/outbox/files.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import { wasApplied } from './application.ts'
 import { latestRevision, reviewStage, type Discussion } from './discussion.ts'
+import { discussionCopy, displayTitle } from './privacy.ts'
 import {
   decision,
   maxOpen,
@@ -195,7 +196,9 @@ export function createInvolvement(options: {
     },
     async resolved(agent) {
       return (await store(agent).entries()).flatMap(({ title, decision, decidedAt }) =>
-        decision && decidedAt !== undefined ? [{ title, action: decision.action, at: decidedAt }] : [],
+        decision && decidedAt !== undefined
+          ? [{ title: displayTitle(title), action: decision.action, at: decidedAt }]
+          : [],
       )
     },
     async pending(agent) {
@@ -204,7 +207,7 @@ export function createInvolvement(options: {
         .filter((e) => !e.decision)
         .map((entry) => ({
           version: entry.version,
-          title: entry.title,
+          title: displayTitle(entry.title),
           kind: entry.kind,
           project: entry.project,
           projectName: options.projects[entry.project].name,
@@ -220,7 +223,8 @@ export function createInvolvement(options: {
       return { seen: snapshot(entry), discussion: entry.discussion }
     },
     async details(agent, key, desktop) {
-      const { entry, item, project } = await load(agent, key)
+      const { entry, item: saved, project } = await load(agent, key)
+      const { item } = discussionCopy(saved)
       const { patch, ...brief } = item.review
       const details: ReviewDetails = {
         brief,
@@ -275,7 +279,8 @@ export function createInvolvement(options: {
         return { closed: true }
       }
       if (input.action === 'continue') throw new ReviewError('This review session has ended. Reopen the proposal.')
-      const assessment = await project.assess(item)
+      const { item: visible, withheld } = discussionCopy(item)
+      const assessment = await project.assess(visible)
       if (assessment.head !== input.head)
         throw new ReviewError(
           project.name + ' changed since you opened this review. Refresh the proposal before starting.',
@@ -284,6 +289,8 @@ export function createInvolvement(options: {
         input.destination.harness === 'codex' && !wasApplied(entry.discussion?.application)
           ? { agent: agent.key, registration: agent.registration, version: key, launch: randomUUID() }
           : undefined
+      if (withheld.length && !discussion)
+        throw new ReviewError('The saved proposal contains private paths. Request a corrected description in Codex.')
       const session = await desktop.open(
         input.destination,
         {
@@ -291,7 +298,7 @@ export function createInvolvement(options: {
           name:
             agent.name +
             ' · ' +
-            entry.title.slice(0, 80) +
+            displayTitle(entry.title).slice(0, 80) +
             ' · ' +
             key.slice(0, 8) +
             (discussion ? ' · Review & Approval' : ''),

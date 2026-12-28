@@ -1,8 +1,9 @@
 import { join } from 'node:path'
 import { readJson, withProcessLockAt, writeJson } from '#lib/jobs/files.ts'
 import { discussionKey, response, reviewMessage, type ReviewReply, type ReviewWorker } from './discussion.ts'
+import { checkReviewText, discussionCopy, ReviewPrivacyError } from './privacy.ts'
 import { request, revisionOf, version } from './protocol.ts'
-import { checkReviewText, checkSubmission } from './sky.ts'
+import { checkSubmission } from './sky.ts'
 
 export interface Respondent {
   collect: (original: string, id: string) => Promise<unknown>
@@ -12,6 +13,19 @@ export interface Respondent {
 }
 
 export class ReviewUnavailable extends Error {}
+
+// A retry may read a receipt saved before the current privacy rules took effect.
+function checkedReply(value: unknown): ReviewReply {
+  const reply = response.parse(value)
+  try {
+    checkReviewText({ message: reply.message })
+    if (reply.revision) checkSubmission(reply.revision)
+    return reply
+  } catch (error) {
+    if (error instanceof ReviewPrivacyError) return { blocked: true, message: error.message }
+    throw error
+  }
+}
 
 export async function collectFromOwner(local: string, original: string, id: string) {
   const options = {
@@ -39,7 +53,7 @@ export function reviewReplies(dir: string, isOpen: (version: string) => Promise<
     const root = join(dir, 'replies', original)
     const file = join(root, id + '.json')
     const saved = await readJson(file)
-    if (saved) return response.parse(saved)
+    if (saved) return checkedReply(saved)
     if (running.has(original)) return
     const previous = failed.get(original)
     failed.delete(original)
@@ -59,26 +73,30 @@ export function reviewReplies(dir: string, isOpen: (version: string) => Promise<
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(agent.timeoutMs())])
       let reply: ReviewReply
       try {
-        const item = request.parse(await readJson(evidence(turn.against)))
-        if (revisionOf(item) !== turn.against) throw new Error('The proposed files changed.')
+        const savedItem = request.parse(await readJson(evidence(turn.against)))
+        if (revisionOf(savedItem) !== turn.against) throw new Error('The proposed files changed.')
+        const { item, withheld } = discussionCopy(savedItem)
         checkSubmission(item)
-        reply = response.parse(await agent.work(turn, item, signal))
+        reply = checkedReply(await agent.work(turn, item, signal, withheld))
         signal.throwIfAborted()
-        checkReviewText(reply.message)
         if (reply.revision) {
           if (turn.kind !== 'revision' || reply.blocked || reply.revision.review.base !== item.review.base)
             throw new Error('Unexpected revision.')
-          checkReviewText(...Object.values(reply.revision.review))
-          checkSubmission(reply.revision)
+          for (const field of withheld) {
+            if (reply.revision.review[field] === item.review[field])
+              throw new ReviewPrivacyError(field, 'a private path')
+          }
           await writeJson(evidence(revisionOf(reply.revision)), reply.revision)
         }
-      } catch {
+      } catch (error) {
         // Never send model exceptions, command output or file paths to the reviewer.
         reply = {
           blocked: true,
           message: signal.aborted
             ? 'The agent reached its time limit. Ask for a smaller check.'
-            : 'The agent could not verify a reply. Check the agent’s review model and private checkout before retrying.',
+            : error instanceof ReviewPrivacyError
+              ? error.message
+              : 'The agent could not verify a reply. Check the agent’s review model and private checkout before retrying.',
         }
       }
       if (!controller.signal.aborted && (await isOpen(original))) await writeJson(file, reply)

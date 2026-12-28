@@ -18,8 +18,9 @@ import {
   type ReviewTool,
 } from './discussion.ts'
 import { proposalStore, ReviewError } from './owner.ts'
+import { checkReviewText, discussionCopy, ReviewPrivacyError } from './privacy.ts'
 import { revisionOf, type ReviewProject } from './protocol.ts'
-import { checkReviewText, reviewCheckout } from './sky.ts'
+import { reviewCheckout } from './sky.ts'
 
 export type ReviewLink = NonNullable<Handoff['discussion']>
 
@@ -124,21 +125,24 @@ export function reviewer({ host, local, link, project, check, trash, exchange, w
         if (reply && typeof reply !== 'string') {
           try {
             const { revision, message, blocked } = response.parse(reply)
-            checkReviewText(message)
+            checkReviewText({ message })
             let digest: string | undefined
             if (revision) {
               if (last.kind !== 'revision' || blocked || revision.review.base !== current.item.review.base)
                 throw new Error('Unexpected revision.')
-              checkReviewText(...Object.values(revision.review))
               project.validate(revision)
               await project.assess(revision)
               digest = revisionOf(revision)
               await writeJson(store.file(digest), revision)
+              current.entry.title = revision.review.title
             }
             last.answer = { text: message, blocked, revision: digest }
-          } catch {
+          } catch (error) {
             last.answer = {
-              text: 'Sky rejected a reply or diff that could not be verified. Request corrected evidence.',
+              text:
+                error instanceof ReviewPrivacyError
+                  ? error.message
+                  : 'Sky rejected a reply or diff that could not be verified. Request corrected evidence.',
               blocked: true,
             }
           }
@@ -252,7 +256,7 @@ export function reviewer({ host, local, link, project, check, trash, exchange, w
   }
   async function blocked(state: State, thread: Discussion, head: string, error: unknown) {
     const detail =
-      error instanceof ReviewError
+      error instanceof ReviewError || error instanceof ReviewPrivacyError
         ? error.message
         : 'Could not verify the checkout. Inspect the current revision and local edits before retrying.'
     const result: Application = { head, revision: state.revision, status: 'blocked', detail }
@@ -277,7 +281,8 @@ export function reviewer({ host, local, link, project, check, trash, exchange, w
     }
     if (tool === 'read_proposal') {
       const { offset = 0 } = reviewTools.read_proposal.parse(args)
-      return locked(async ({ item, revision }, thread, proposer) => {
+      return locked(async ({ item: saved, revision }, thread, proposer) => {
+        const { item, withheld } = discussionCopy(saved)
         const { patch, ...brief } = item.review
         const end = offset + 16_000
         const assessment = await project.assess(item)
@@ -294,6 +299,7 @@ export function reviewer({ host, local, link, project, check, trash, exchange, w
           assessment,
           revision,
           brief,
+          ...(withheld.length && { withheld }),
           nextOffset: end < patch.length ? end : null,
           patch: patch.slice(offset, end),
           history:
@@ -305,7 +311,7 @@ export function reviewer({ host, local, link, project, check, trash, exchange, w
     }
     if (tool === 'propose_final_fixes') {
       const final = reviewTools.propose_final_fixes.parse(args)
-      checkReviewText(final.summary, final.fixes, final.checks, final.risks)
+      checkReviewText(final)
       return locked(async (current, thread) => {
         const { item, save, revision } = current
         if (JSON.stringify(final) === JSON.stringify(thread.final))
@@ -340,7 +346,7 @@ export function reviewer({ host, local, link, project, check, trash, exchange, w
     }
     if (tool === 'discuss_with_agent') {
       const input = reviewTools.discuss_with_agent.parse(args)
-      checkReviewText(input.message)
+      checkReviewText(input)
       await locked(async (current, thread) => {
         const { revision, save } = current
         const last = thread.rounds.at(-1)

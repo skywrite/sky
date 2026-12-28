@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { Application } from './application.ts'
-import { request, version, type InvolvementRequest } from './protocol.ts'
+import { request, version, type InvolvementRequest, type ReviewBrief } from './protocol.ts'
 
 // The original evidence digest stays the thread identity. A round always refers to one
 // particular revision, even if that revision is subsequently superseded.
@@ -91,4 +91,5 @@ export type ReviewWorker = (
   message: ReviewMessage,
   evidence: InvolvementRequest,
   signal: AbortSignal,
+  withheld?: readonly (keyof ReviewBrief)[],
 ) => Promise<ReviewReply>

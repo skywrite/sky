@@ -139,6 +139,40 @@ test('An agent can submit selected worktree edits for private review, even while
   )
 })
 
+test('A new Sky proposal checks every field before queuing it and only identifies the field on failure', async () => {
+  await fixture(async ({ install, base }) => {
+    const { code, home } = install
+    const queue = guestRequests(home)
+    const path = join('/Users', 'sample', 'draft.txt')
+    await note(code, file, 'export {}\n')
+    const item = await skyProposal(code, base, brief, [file])
+    const project = skyProject(code)
+    const cases = ['title', 'problem', 'change', 'checks', 'risks', 'patch'] as const
+    const results: boolean[] = []
+    for (const field of cases) {
+      const invalid = { ...item, review: { ...item.review, [field]: 'See "' + path + '"' } }
+      const rejected = await problem(queue.submit(invalid))
+      const host = await problem(Promise.resolve().then(() => project.validate(invalid)))
+      results.push(rejected.includes(field + ' field') && !rejected.includes(path) && rejected === host)
+    }
+    const secret = '-----BEGIN ' + 'PRIVATE KEY-----'
+    const blocked = await problem(skyProposal(code, base, { ...brief, checks: secret }, [file]))
+    await note(code, file, path + '\n')
+    const patch = await problem(skyProposal(code, base, brief, [file]))
+    assert({
+      given: 'a quoted private path in each field, a possible credential and a path after a diff marker',
+      should: 'reject before storage, give safe field-specific guidance and retain no pending request',
+      actual: [
+        results.every(Boolean),
+        blocked.includes('checks field') && !blocked.includes(secret),
+        patch.includes('patch field') && !patch.includes(path),
+        await queue.pending(),
+      ],
+      expected: [true, true, true, []],
+    })
+  }, files)
+})
+
 test('Review accepts only bounded text from the named source files and a known base', async () => {
   await fixture(async ({ install, base }) => {
     const dir = install.code
