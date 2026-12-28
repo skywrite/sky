@@ -46,7 +46,8 @@ export function ReviewPreview({ need }: { need: DialogProps<'assignment'>['need'
         setPreview({
           title: view.title,
           count: itemCount(view.data),
-          photo: view.photos?.length ? '/agents/_api' + path + '/photo?' + query : undefined,
+          photo:
+            view.photos?.length || view.workspacePhotos?.length ? '/agents/_api' + path + '/photo?' + query : undefined,
         })
       })
       .catch(() => {

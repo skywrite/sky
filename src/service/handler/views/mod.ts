@@ -15,6 +15,7 @@ import {
 import { AssignmentView } from '#lib/views/schema.ts'
 import { getThemeAsset } from '../../../web/bundle.ts'
 import { agentApp, agentApps } from '../agents/bridge.ts'
+import { workspacePreviews } from '../agents/workspacePhotos.ts'
 import { trashFile } from '../attachments/keep.ts'
 
 export interface ViewsRoutesOptions {
@@ -105,7 +106,7 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
       if (!parsed.success) return c.json({ message: 'Check the app title and code before saving.' }, 400)
       try {
         const saved = await apps.save(parsed.data)
-        const { code: _c, data: _d, photos: _p, dataset: _dataset, ...summary } = saved
+        const { code: _c, data: _d, photos: _p, work: _work, dataset: _dataset, ...summary } = saved
         return c.json({ app: { ...summary, origin: 'kept' } }, 201)
       } catch (error) {
         return c.json({ message: error instanceof Error ? error.message : 'Could not save app.' }, 422)
@@ -119,7 +120,7 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
     if (!slug.success) return c.json({ message: 'App not found.' }, 404)
     const record = await apps.get(slug.data)
     if (!record) return c.json({ message: 'App not found.' }, 404)
-    const { code: _c, data: _d, photos: _p, dataset: _dataset, ...summary } = record
+    const { code: _c, data: _d, photos: _p, work: _work, dataset: _dataset, ...summary } = record
     return c.json({ app: { ...summary, origin: 'kept' } })
   })
 
@@ -163,9 +164,30 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
     if (!slug.success) return c.json({ message: 'App not found.' }, 404)
     const detail = await agentApp(agents, key, slug.data).catch(() => null)
     if (!detail) return c.json({ message: 'App not found.' }, 404)
-    const { code: _c, data: _d, photos: _p, dataset: _dataset, ...summary } = detail.app
+    const { code: _c, data: _d, photos: _p, work: _work, dataset: _dataset, ...summary } = detail.app
     return c.json({ app: { ...summary, ownerKey: key, origin: 'agent' } })
   })
+
+  async function compileAgentApp(host: AgentsHost, key: string, slug: string) {
+    // Bind the exact VM before reading a publication. The frame receives only data and images.
+    const registration = await host.withAgent?.(key, async (record) => record.registration).catch(() => undefined)
+    const detail = await agentApp(host, key, slug, registration).catch(() => null)
+    if (!detail) return
+    const { app: record } = detail
+    const compiled = await compileAppPayload(
+      record,
+      host.workspace ? (folder, file) => host.workspace!.reportPhoto(key, folder, file) : undefined,
+      registration && host.broker ? (query) => host.broker!.datasetView(key, registration, query) : undefined,
+    )
+    if (!compiled.ok) return compiled
+    const revision = record.revision
+    if (record.work?.workspacePhotos?.length)
+      Object.assign(
+        compiled.payload.photos,
+        await workspacePreviews(host, key, { slug, revision }, record.work.workspacePhotos, registration),
+      )
+    return compiled
+  }
 
   app.get('/agent/:key/:slug/view', async (c) => {
     c.header('Cache-Control', 'private, no-store')
@@ -174,20 +196,8 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
     const key = c.req.param('key')
     const slug = AppSlug.safeParse(c.req.param('slug'))
     if (!slug.success) return c.json({ message: 'App not found.' }, 404)
-    // Bind before contacting the guest. A replacement VM cannot inherit this request.
-    const registration = agents.broker
-      ? await agents.withAgent(key, async (record) => record.registration).catch(() => null)
-      : null
-    const detail = await agentApp(agents, key, slug.data).catch(() => null)
-    if (!detail) return c.json({ message: 'App not found.' }, 404)
-    const resolvePhoto = agents.workspace
-      ? (folder: string, photoPath: string) => agents.workspace!.reportPhoto(key, folder, photoPath)
-      : undefined
-    const compiled = await compileAppPayload(
-      detail.app,
-      resolvePhoto,
-      registration && agents.broker ? (query) => agents.broker!.datasetView(key, registration, query) : undefined,
-    )
+    const compiled = await compileAgentApp(agents, key, slug.data)
+    if (!compiled) return c.json({ message: 'App not found.' }, 404)
     if (!compiled.ok) return c.json({ message: compiled.error }, 422)
     return c.json(compiled.payload)
   })
@@ -279,19 +289,8 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
       if (!slug.success) return c.json({ message: 'App not found.' }, 404)
       const opts = PdfOptionsInput.safeParse((await c.req.json().catch(() => ({}))) ?? {})
       if (!opts.success) return c.json({ message: 'Invalid PDF export options.' }, 400)
-      const registration = agents.broker
-        ? await agents.withAgent(key, async (record) => record.registration).catch(() => null)
-        : null
-      const detail = await agentApp(agents, key, slug.data).catch(() => null)
-      if (!detail) return c.json({ message: 'App not found.' }, 404)
-      const resolvePhoto = agents.workspace
-        ? (folder: string, photoPath: string) => agents.workspace!.reportPhoto(key, folder, photoPath)
-        : undefined
-      const compiled = await compileAppPayload(
-        detail.app,
-        resolvePhoto,
-        registration && agents.broker ? (query) => agents.broker!.datasetView(key, registration, query) : undefined,
-      )
+      const compiled = await compileAgentApp(agents, key, slug.data)
+      if (!compiled) return c.json({ message: 'App not found.' }, 404)
       if (!compiled.ok) return c.json({ message: compiled.error }, 422)
       try {
         const runtime = await loadViewRuntime()

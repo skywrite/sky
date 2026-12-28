@@ -1,10 +1,12 @@
 import { tool } from 'ai'
 import { z } from 'zod'
 import { viewQuery, type ViewQuery } from '#lib/datasets/protocol.ts'
+import type { AssignmentWorkspace } from '#lib/workstreams/assignmentWorkspace.ts'
 import { AppSlug, type AppsStore, SkyAppInput } from './apps.ts'
 import { compileView } from './compile.ts'
 import { viewData, type ViewLookup } from './dataset.ts'
-import { AssignmentView } from './schema.ts'
+import { AssignmentView, distinctPhotos, photoRule, workspacePhotos } from './schema.ts'
+import { pinWorkspacePhotos } from './workspacePhotos.ts'
 
 export const CHAT_VIEW_INSTRUCTIONS = `## Interactive Views (\`render_view\`)
 
@@ -185,24 +187,28 @@ export function createRenderViewTool(
   })
 }
 
-const SaveAppToolInput = z.strictObject({
-  slug: AppSlug,
-  title: SkyAppInput.shape.title,
-  summary: SkyAppInput.shape.summary,
-  code: AssignmentView.shape.code,
-  data: AssignmentView.shape.data,
-  dataset: viewQuery
-    .optional()
-    .describe(
-      'Optional query or aggregate. Use data.dataset.rows (plain values), matched and next. Apps refresh on open. Omit revision for live data.',
-    ),
-  photos: AssignmentView.shape.photos,
-})
+const SaveAppToolInput = z
+  .strictObject({
+    slug: AppSlug,
+    title: SkyAppInput.shape.title,
+    summary: SkyAppInput.shape.summary,
+    code: AssignmentView.shape.code,
+    data: AssignmentView.shape.data,
+    dataset: viewQuery
+      .optional()
+      .describe(
+        'Optional query or aggregate. Use data.dataset.rows (plain values), matched and next. Apps refresh on open. Omit revision for live data.',
+      ),
+    photos: AssignmentView.shape.photos,
+    workspacePhotos,
+  })
+  .refine(distinctPhotos, photoRule)
 
 export function createSaveAppTool(
   apps: AppsStore,
   owner: { key: string; name: string },
   onSaved?: (slug: string, title: string) => void,
+  work?: { id: string; workspace?: AssignmentWorkspace },
 ) {
   return tool({
     description:
@@ -216,12 +222,24 @@ export function createSaveAppTool(
           error: `App view failed to compile: ${compiled.error} Fix the TSX and retry.`,
         }
       }
-      const saved = await apps.save({
-        ...input,
-        ownerKey: owner.key,
-        ownerName: owner.name,
-        source: 'agent',
-      })
+      const { workspacePhotos: refs, ...fields } = input
+      const error = await pinWorkspacePhotos(refs, work?.workspace)
+      if (error) return { ok: false as const, error }
+      const existing = await apps.get(input.slug)
+      if (existing?.work && existing.work.id !== work?.id)
+        return {
+          ok: false as const,
+          error: 'This app belongs to another assignment. Refresh it there or choose a different slug.',
+        }
+      const saved = await apps.save(
+        {
+          ...fields,
+          ownerKey: owner.key,
+          ownerName: owner.name,
+          source: 'agent',
+        },
+        work && { id: work.id, workspacePhotos: refs },
+      )
       onSaved?.(saved.slug, saved.title)
       return {
         ok: true as const,

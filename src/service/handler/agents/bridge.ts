@@ -180,7 +180,8 @@ async function exchange<T extends AssignmentReport>(
   let finish: ((reported: boolean, selected?: string) => Promise<void>) | undefined
   try {
     const get = (suffix: string) => fetch(url + suffix, options).then((response) => readReport(response, key, schema))
-    const features = 'completion=1&decisions=1&visibility=1&categories=1&schedule=1&views=1&capacity=1&requestTimes=1'
+    const features =
+      'completion=1&decisions=1&visibility=1&categories=1&schedule=1&views=1&capacity=1&requestTimes=1&workspacePhotos=1'
     if (!input) return await get(query + '&' + features)
     // Verify the protocol and recipient before handing any owner text to a running guest.
     const attached = channel === 'chat' && 'document' in input && input.document
@@ -259,17 +260,19 @@ export async function agentApps(host: AgentsHost, key: string) {
 }
 
 /** Fetch one living app record from a running agent VM for host-side compilation and photo proxying. */
-export async function agentApp(host: AgentsHost, key: string, slug: string) {
-  const port = await host.assignmentPort(key)
+export async function agentApp(host: AgentsHost, key: string, slug: string, registration?: string) {
+  const port = await host.assignmentPort(key, registration)
   const response = await fetch(
-    'http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/apps/' + encodeURIComponent(slug),
+    'http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/apps/' + encodeURIComponent(slug) + '?workspacePhotos=1',
     {
       redirect: 'error',
       signal: AbortSignal.timeout(4000),
     },
   )
   if (response.status === 404) return null
-  return readReport(response, key, AgentAppDetail, 256_000)
+  const detail = await readReport(response, key, AgentAppDetail, 256_000)
+  if (detail.app.slug !== slug || detail.app.ownerKey !== key || detail.app.source !== 'agent') return null
+  return detail
 }
 
 const ChatViewReport = z.strictObject({

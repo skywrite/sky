@@ -51,9 +51,14 @@ import { heartbeatRoutes } from './heartbeat.ts'
 import { trashAgent } from './remove.ts'
 import { requestRoutes } from './requests.ts'
 import { builderSessions } from './sessions.ts'
+import { guestWorkspacePhotos, publishedView, workspacePreviews } from './workspacePhotos.ts'
 
 // Older owner installations validate a strict protocol. Only include live feedback controls when requested.
 export function compatibleProgress(report: AssignmentReport, query: Record<string, string>) {
+  if (query.workspacePhotos !== '1') {
+    if (report.selected?.view) delete report.selected.view.workspacePhotos
+    if (report.selected?.preview?.view) delete report.selected.preview.view.workspacePhotos
+  }
   if (query.requestTimes !== '1') {
     for (const item of report.items) delete item.requestAtUTC
     if (report.selected) delete report.selected.requestAtUTC
@@ -498,6 +503,13 @@ export function createAgentRoutes(
     if (!compiled.ok) return c.json({ message: compiled.error }, 422)
     return c.json(compiled.payload)
   })
+  app.get('/_self/workspace-photos', async (c) => {
+    const identity = host.identity()
+    if (!identity || !projects) return c.notFound()
+    c.header('Cache-Control', 'private, no-store')
+    const result = await guestWorkspacePhotos(projects, identity.folder ?? agentKey(identity.name), c.req.query())
+    return result ? c.json(result) : c.notFound()
+  })
   app.get('/_self/apps', async (c) => {
     const identity = host.identity()
     if (!identity || !projects) return c.notFound()
@@ -517,6 +529,7 @@ export function createAgentRoutes(
     const apps = createAppsStore(path.join(projects.store.stateDir, 'apps'))
     const record = await apps.get(slug.data)
     if (!record) return c.notFound()
+    if (c.req.query('workspacePhotos') !== '1') delete record.work
     return c.json(AgentAppDetail.parse({ protocol: 1, agent, app: record }))
   })
   app.get('/_self/maintenance', async (c) => {
@@ -565,19 +578,21 @@ export function createAgentRoutes(
         source: z.literal('view').optional(),
       })
       .safeParse(c.req.query())
-    if (!host.workspace || key === selfKey || !query.success) return c.notFound()
+    if (key === selfKey || !query.success) return c.notFound()
     const { id, revision, index } = query.data
     const { selected } = await agentRequest(host, key, undefined, id, revision)
     if (selected?.id !== id) return c.notFound()
     let photo: { folder: string; path: string } | undefined
     if (query.data.source === 'view') {
-      const view =
-        selected.steeringRevision === revision
-          ? selected.preview?.view
-          : selected.revision === revision
-            ? selected.view
-            : undefined
+      const view = publishedView(selected, revision)
       photo = view?.photos?.[Number(index)]
+      const ref = view?.workspacePhotos?.[Number(index) - (view.photos?.length ?? 0)]
+      if (!photo && ref) {
+        const result = await workspacePreviews(host, key, { id, revision, photo: ref.id }, [ref])
+        const src = result[ref.id]?.src
+        if (!src) return c.notFound()
+        return c.body(Buffer.from(src.slice(src.indexOf(',') + 1), 'base64'), 200, { 'Content-Type': 'image/jpeg' })
+      }
     } else {
       const report = productReport(selected.revision === revision ? { ...selected, preview: undefined } : selected)
       if (report.revision !== revision) return c.notFound()
@@ -586,12 +601,12 @@ export function createAgentRoutes(
       ]
       if (product?.photo) photo = { folder: product.folder, path: product.photo }
     }
-    if (!photo) return c.notFound()
+    if (!photo || !host.workspace) return c.notFound()
     const bytes = await host.workspace.reportPhoto(key, photo.folder, photo.path).catch(() => undefined)
     if (!bytes) return c.notFound()
     return c.body(bytes, 200, { 'Content-Type': 'image/jpeg' })
   })
-  // Compile an assignment's interactive React view on the host and attach only validated linked-folder photos.
+  // Compile an assignment's interactive React view on the host and attach only validated photos.
   app.get('/:key/assignments/view', ownerOnly, async (c) => {
     c.header('Cache-Control', 'private, no-store')
     c.header('Cross-Origin-Resource-Policy', 'same-origin')
@@ -602,12 +617,7 @@ export function createAgentRoutes(
     const { id, revision } = query.data
     const { selected } = await agentRequest(host, key, undefined, id, revision)
     if (selected?.id !== id) return c.notFound()
-    const view =
-      selected.steeringRevision === revision && selected.preview?.view
-        ? selected.preview.view
-        : selected.revision === revision && selected.view
-          ? selected.view
-          : undefined
+    const view = publishedView(selected, revision)
     if (!view) return c.notFound()
     const compiled = await compileView(view.code)
     if (!compiled.ok) return c.json({ message: compiled.error }, 422)
@@ -624,7 +634,7 @@ export function createAgentRoutes(
         return c.json({ message: 'View data is not valid JSON.' }, 422)
       }
     }
-    const photos: Record<string, { src: string; alt?: string }> = {}
+    const photos = await workspacePreviews(host, key, { id, revision }, view.workspacePhotos)
     if (view.photos?.length && host.workspace) {
       await Promise.all(
         view.photos.map(async (ref) => {

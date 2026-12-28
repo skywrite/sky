@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { MockLanguageModelV4 } from 'ai/test'
+import sharp from 'sharp'
 import { AssignmentReport, ChatHandoff, AssignmentCommand } from '#lib/agents/assignments.ts'
 import { chatEvidence } from '#lib/agents/chatEvidence.ts'
 import type { ChatProgress } from '#lib/agents/chatStream.ts'
@@ -13,6 +14,10 @@ import * as terminal from '#lib/agents/terminal/mod.ts'
 import * as harness from '#lib/agents/terminal/pi.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
+import { createAppsStore } from '#lib/views/apps.ts'
+import { createSaveAppTool } from '#lib/views/chatTool.ts'
+import { AssignmentView } from '#lib/views/schema.ts'
+import { pinWorkspacePhotos } from '#lib/views/workspacePhotos.ts'
 import * as ai from '#lib/workstreams/ai.ts'
 import {
   assignmentBudget,
@@ -31,6 +36,7 @@ import { assert, test } from '#test'
 import { chatStep } from '#test/agentChatModel.ts'
 import { guestAssignments } from './assignments.ts'
 import { guestChat } from './chat.ts'
+import { guestWorkspacePhotos } from './workspacePhotos.ts'
 
 const today = '2026-01-13'
 const now = `${today} 09:00`
@@ -1155,5 +1161,96 @@ test('Only inherited start holds are released, with real limits and custom grant
         0,
       ],
     })
+  })
+})
+
+const appInput = {
+  slug: 'atlas-gallery',
+  title: 'Atlas Gallery',
+  code: 'export default function View() { return <div>Atlas</div> }',
+  ownerKey: 'atlas',
+  ownerName: 'Atlas',
+  source: 'agent' as const,
+}
+
+test('An app or review can show only its exact published workspace photos under the current grant', async () => {
+  await withGuest(async ({ root, store, assign, guest }) => {
+    const id = await assign()
+    store.agentConfigFile = path.join(root, 'config.jsonc')
+    const work = (await store.get(id))!
+    const workspace = assignmentWorkspace(root, id, work.assignment!.requestHash)
+    await workspace.saveNote('Atlas Gallery')
+    const file = path.join(workspace.directory, 'map.png')
+    const bytes = await sharp({ create: { width: 16, height: 24, channels: 3, background: '#88bbee' } })
+      .png()
+      .toBuffer()
+    await writeFile(file, bytes)
+    const apps = createAppsStore(path.join(store.stateDir, 'apps'))
+    const save = createSaveAppTool(apps, { key: 'atlas', name: 'Atlas' }, undefined, { id, workspace })
+    const { slug, title, code } = appInput
+    const refs = [{ id: 'map', path: 'map.png', version: '1'.repeat(64) }]
+    await save.execute!(
+      { slug, title, code, workspacePhotos: refs },
+      { messages: [], context: {}, toolCallId: 'publish' },
+    )
+    const app = (await apps.get(slug))!
+    const projects = {
+      store,
+      now: () => now,
+      planDay: async (id: string) => (await store.get(id))!,
+      draft: async () => {
+        throw new Error('unexpected draft')
+      },
+    }
+    const request = { slug, revision: app.revision }
+    const managed = spyOn(terminal, 'terminalGuest').mockReturnValue(false)
+    try {
+      const outside = await guestWorkspacePhotos(projects, 'atlas', request)
+      managed.mockReturnValue(true)
+      const read = () => guestWorkspacePhotos(projects, 'atlas', request)
+      const published = await read()
+      const view = AssignmentView.parse({ code, title, workspacePhotos: refs })
+      await store.putRun({
+        id: 'example',
+        workstreamId: id,
+        status: 'completed',
+        trigger: 'context',
+        started: now,
+        summary: 'Map',
+        artifactIds: [],
+        preview: { summary: 'Atlas', question: 'Keep this?', report: 'Map', view },
+      })
+      const revision = (await guest.details(id))!.steeringRevision!
+      const cover = await guestWorkspacePhotos(projects, 'atlas', { id, revision, photo: 'map' })
+      const wrong = await guestWorkspacePhotos(projects, 'atlas', { ...request, revision: '2'.repeat(64) })
+      const arbitrary = await guestWorkspacePhotos(projects, 'atlas', { ...request, path: 'other.png' })
+      await writeFile(file, '<svg/>')
+      const changed = await read()
+      const invalid = await pinWorkspacePhotos(refs, workspace)
+      await writeFile(file, bytes)
+      const current = (await store.get(id))!
+      await store.configureSky(id, { ...current.sky!, mode: 'off' }, current.revision)
+      const revoked = await read()
+      assert({
+        given: 'a claimed version, an app, a shared view, a replaced file and a withdrawn grant',
+        should:
+          'pin the actual bytes, strip file paths, and refuse unpublished, changed, invalid or unauthorized images',
+        actual: [
+          app.work?.workspacePhotos?.[0]?.version,
+          'work' in (await apps.list())[0],
+          outside,
+          published?.photos[0]?.jpeg.startsWith('/9j/'),
+          cover?.photos[0]?.id,
+          wrong,
+          arbitrary,
+          changed?.photos.length,
+          invalid?.includes('map'),
+          revoked,
+        ],
+        expected: [hash(bytes), false, undefined, true, 'map', undefined, undefined, 0, true, undefined],
+      })
+    } finally {
+      managed.mockRestore()
+    }
   })
 })

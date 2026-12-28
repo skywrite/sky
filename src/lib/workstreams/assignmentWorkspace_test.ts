@@ -195,3 +195,27 @@ test('Workspace tool schemas have strict object roots', async () => {
     expected: [true, false, false],
   })
 })
+
+test('Workspace photos cannot cross the assignment directory or follow links', async () => {
+  await fixture(async (files, local) => {
+    await files.saveNote('Atlas')
+    await writeFile(join(local, 'outside.jpg'), 'outside')
+    await symlink(join(local, 'outside.jpg'), join(files.directory, 'linked.jpg'))
+    await symlink(local, join(files.directory, 'parent'))
+    await link(join(local, 'outside.jpg'), join(files.directory, 'hard.jpg'))
+    const names = [
+      '../outside.jpg',
+      'linked.jpg',
+      'parent/outside.jpg',
+      'hard.jpg',
+      'notes.md',
+      'https://example.com/map.png',
+    ]
+    assert({
+      given: 'a path escape, linked files, notes and an external URL',
+      should: 'read none of them',
+      actual: await Promise.all(names.map((name) => files.photo(name))),
+      expected: names.map(() => undefined),
+    })
+  })
+})

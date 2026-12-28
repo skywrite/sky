@@ -18,7 +18,8 @@ import { calendarTools } from '#lib/calendar/tools.ts'
 import { datasetTools, modelResult } from '#lib/datasets/tools.ts'
 import { createSaveAppTool, SAVE_APP_INSTRUCTIONS } from '#lib/views/chatTool.ts'
 import { compileView } from '#lib/views/compile.ts'
-import { AssignmentView } from '#lib/views/schema.ts'
+import { AppSlug, AssignmentView } from '#lib/views/schema.ts'
+import { pinWorkspacePhotos } from '#lib/views/workspacePhotos.ts'
 import { LINKED_FOLDER_IMAGE_LIMIT } from '#shared/models/Chat/ChatEngine/attachmentContext.ts'
 import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
 import { agentTaskModel, type WorkstreamAIContext } from './ai.ts'
@@ -130,6 +131,12 @@ export async function superviseAssignment(
 ): Promise<AssignmentAnswer> {
   const { terminal, actions } = checks
   const workspace = context.initiativeSource !== 'health' && terminalGuest() ? checks.workspace : undefined
+  async function viewIssue(candidate?: AssignmentView) {
+    if (!candidate) return
+    const compiled = await compileView(candidate.code)
+    if (!compiled.ok) return `View failed to compile: ${compiled.error} Fix the TSX or omit view.`
+    return pinWorkspacePhotos(candidate.workspacePhotos, workspace)
+  }
   if (workspace) {
     signal.throwIfAborted()
     await checks.checkCurrent?.()
@@ -214,14 +221,8 @@ export async function superviseAssignment(
       inputSchema: finish,
       execute: (input) =>
         once(async () => {
-          if (input.view) {
-            const compiled = await compileView(input.view.code)
-            if (!compiled.ok)
-              return {
-                accepted: false,
-                feedback: `View failed to compile: ${compiled.error} Fix the TSX or omit view.`,
-              }
-          }
+          const issue = await viewIssue(input.view)
+          if (issue) return { accepted: false, feedback: issue }
           const review = await evaluate(input.draft, input)
           if (review.accepted) answer = { ...input, question: '' }
           return review
@@ -233,10 +234,8 @@ export async function superviseAssignment(
       inputSchema: ask,
       execute: (input) =>
         once(async () => {
-          if (input.view) {
-            const compiled = await compileView(input.view.code)
-            if (!compiled.ok) return { error: `View failed to compile: ${compiled.error} Fix the TSX or omit view.` }
-          }
+          const error = await viewIssue(input.view)
+          if (error) return { error }
           const { scope, reason, ...result } = input
           if (scope === 'item' || checks.hasReady(result.todos)) {
             if (context.initiativeSource === 'health')
@@ -261,10 +260,8 @@ export async function superviseAssignment(
           once(async () => {
             if (preview.question && !preview.category)
               return { error: 'Choose question, decision or problem for this request.' }
-            if (preview.view) {
-              const compiled = await compileView(preview.view.code)
-              if (!compiled.ok) return { error: `View failed to compile: ${compiled.error} Fix the TSX or omit view.` }
-            }
+            const error = await viewIssue(preview.view)
+            if (error) return { error }
             const key = JSON.stringify(preview)
             if (shared.has(key))
               return { error: 'This update is already visible. Continue working or save your progress.' }
@@ -294,7 +291,43 @@ export async function superviseAssignment(
         }),
     })
     if (checks.apps && checks.agentOwner) {
-      const saveApp = createSaveAppTool(checks.apps, checks.agentOwner)
+      const { apps, agentOwner } = checks
+      const saveApp = createSaveAppTool(apps, agentOwner, undefined, workspace && { id: checks.workId, workspace })
+      if (workspace)
+        tools.read_app = tool({
+          description:
+            'Inspect a saved app before updating it. Omit slug to list your apps. Read source, data or photo references separately.',
+          inputSchema: z.strictObject({
+            slug: AppSlug.optional(),
+            section: z.enum(['code', 'data', 'photos']).optional(),
+          }),
+          execute: (input) =>
+            once(async () => {
+              const { slug, section } = input
+              if (!slug)
+                return (await apps.list(agentOwner.key)).map(({ slug, title, summary, updatedAt }) => ({
+                  slug,
+                  title,
+                  summary,
+                  updatedAt,
+                }))
+              const app = await apps.get(slug)
+              if (
+                !app ||
+                app.ownerKey !== agentOwner.key ||
+                app.source !== 'agent' ||
+                (app.work && app.work.id !== checks.workId)
+              )
+                return { error: 'No app with this slug is available to this assignment.' }
+              if (section === 'photos')
+                return {
+                  photos: app.photos,
+                  workspacePhotos: app.work?.workspacePhotos?.map(({ version: _version, ...ref }) => ref),
+                }
+              if (section === 'data') return { data: app.data, dataset: app.dataset }
+              return { title: app.title, summary: app.summary, code: app.code }
+            }, true),
+        })
       tools.save_app = tool({
         description: saveApp.description,
         inputSchema: saveApp.inputSchema,

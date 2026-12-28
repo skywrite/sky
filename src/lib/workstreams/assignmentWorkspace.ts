@@ -5,7 +5,7 @@ import { mkdir, open, readdir, realpath, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import process from 'node:process'
 import { z } from 'zod'
-import { validName } from '#lib/agents/folders/protocol.ts'
+import { photoPath, validName } from '#lib/agents/folders/protocol.ts'
 import { hash, missing } from '#lib/outbox/files.ts'
 
 const relative = z
@@ -246,6 +246,36 @@ export function assignmentWorkspace(local: string, id: string, requestHash: stri
 
   return {
     directory: join(local, 'workspaces', key),
+    async photo(path: string) {
+      if (!photoPath(path)) return
+      const parts = path.split('/')
+      const name = parts.pop()!
+      return inDirectory(
+        local,
+        key,
+        parts,
+        async (dir) => {
+          const handle = await open(join(dir.path, name), constants.O_RDONLY | constants.O_NONBLOCK | noLinks)
+          try {
+            const before = await handle.stat()
+            if (!before.isFile() || before.nlink !== 1 || !before.size || before.size > 12 * 1024 * 1024) return
+            const data = Buffer.alloc(before.size)
+            let offset = 0
+            while (offset < data.length) {
+              const { bytesRead } = await handle.read(data, offset, data.length - offset, offset)
+              if (!bytesRead) return
+              offset += bytesRead
+            }
+            const after = await handle.stat()
+            if (after.size !== before.size || after.nlink !== 1 || after.ctimeMs !== before.ctimeMs) return
+            return data
+          } finally {
+            await handle.close()
+          }
+        },
+        false,
+      ).catch(() => undefined)
+    },
     request: (input: Request) => request(input),
     // A status check must not create a workspace, even when there are no notes yet.
     inspect: (path?: string, offset = 0) =>

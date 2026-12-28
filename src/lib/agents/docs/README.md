@@ -903,6 +903,15 @@ Shared model limits, device resources, approvals and broker policies still apply
 The journal retains evidence across attempts and restarts. The supervisor sees the latest eight terminal reports
 and can read earlier reports by their stable IDs.
 
+### Reviews in Apps
+
+A published app belongs to the assignment that called `save_app`. Sky supplies that link outside the model's input.
+
+Views and apps can reference linked folders and private workspace images using separate lists of photo IDs.
+The guest pins each workspace file at publication. When the owner opens a review, the guest resolves that publication,
+checks the current assignment grant and file digest, and returns only raster previews. The host checks the response
+and re-encodes the images before passing them to the sandbox. Replacing a file requires publishing again.
+
 ### Acting through the host
 
 For owner assignments and verified standing duties the agent can request account and host browser

@@ -186,9 +186,9 @@ test(
                   },
                 ],
               }),
-              photos: [
-                { id: 'p1', folder: 'Saved-Shots', path: 'balcony-1.jpg', alt: 'Solstice table' },
-                { id: 'p2', folder: 'Saved-Shots', path: 'balcony-2.jpg', alt: 'Kova shelf' },
+              workspacePhotos: [
+                { id: 'p1', path: 'atlas-1.jpg', version: 'a'.repeat(64), alt: 'Solstice table' },
+                { id: 'p2', path: 'atlas-2.jpg', version: 'b'.repeat(64), alt: 'Kova shelf' },
               ],
             },
           },
@@ -232,6 +232,16 @@ test(
     }
 
     const guestApp = new Hono()
+    guestApp.get('/agents/_api/_self/workspace-photos', (c) => {
+      const { id, revision, photo } = c.req.query()
+      if (id !== 'photo-batch-1' || revision !== steerDeck || c.req.query('path')) return c.notFound()
+      return c.json({
+        protocol: 1,
+        agent: 'atlas',
+        revision,
+        photos: (photo ? [photo] : ['p1', 'p2']).map((id) => ({ id, jpeg: sampleJpeg.toString('base64') })),
+      })
+    })
     guestApp.get('/agents/_api/_self/assignments', (c) => {
       if (c.req.query('check') === '1') return c.json({ protocol: 1, agent: 'atlas', items: [] })
       if (c.req.query('history') === '1') return c.json({ protocol: 1, agent: 'atlas', items: [], requestHistory: [] })
@@ -326,7 +336,7 @@ test(
       await page.setViewportSize({ width: 390, height: 844 })
       await maybeScreenshot(page, 'agent-review-mobile.png', { animations: 'disabled' })
       assert({
-        given: 'two interactive requests with linked images and only one list of items',
+        given: 'two interactive requests with linked and workspace images and only one list of items',
         should:
           'show the item count and the matching photo without running the view or accepting a stale revision or a path',
         actual: [

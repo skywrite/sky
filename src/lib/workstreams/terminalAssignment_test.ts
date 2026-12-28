@@ -13,6 +13,7 @@ import * as jobs from '#lib/agents/terminal/jobs.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
+import { createAppsStore } from '#lib/views/apps.ts'
 import { guestAssignments } from '#service/handler/agents/assignments.ts'
 import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
 import * as models from '#shared/ai/models.ts'
@@ -1126,7 +1127,7 @@ test('Heartbeat work uses the supervisor and can research shared facts without t
         }),
       })
       const task = (await store.get(work.id))!.activities[0]
-      const tools = JSON.stringify(model.doStreamCalls[0].tools)
+      const tools = (model.doStreamCalls[0].tools ?? []).map((tool) => tool.name)
       assert({
         given: 'a shared document triggers an assigned review with another authorized source',
         should: 'search, recheck fresh evidence and await owner review without exposing terminal or delivery tools',
@@ -1138,10 +1139,11 @@ test('Heartbeat work uses the supervisor and can research shared facts without t
           tools.includes('send_email'),
           tools.includes('save_note'),
           tools.includes('workspace'),
+          tools.includes('read_app'),
           task.state,
           task.actionVerification?.outcome,
         ],
-        expected: ['completed', 2, false, false, false, false, false, 'waiting', 'accepted'],
+        expected: ['completed', 2, false, false, false, false, false, false, 'waiting', 'accepted'],
       })
     } finally {
       select.mockRestore()
@@ -2087,4 +2089,47 @@ test('A refused model input stops that mission and leaves unrelated items action
     lock.mockRestore()
     guest.mockRestore()
   }
+})
+
+test('A new attempt can read and republish the same assignment app', async () => {
+  await fixture(async (store, work) => {
+    const apps = createAppsStore(join(store.stateDir, 'apps'))
+    const slug = 'atlas-gallery'
+    const code = 'export default function View({data}) { return <div>{data.name}</div> }'
+    const app = { slug, title: 'Gallery', code, data: '{"name":"Alder"}' }
+    const next = [
+      step('first', 'save_app', app),
+      step('handoff', 'save_progress', { summary: 'Shared the first result.', notes: 'Refresh the gallery.' }),
+      step('find', 'read_app', {}),
+      step('inspect', 'read_app', { slug, section: 'data' }),
+      step('next', 'save_app', { ...app, data: '{"name":"Birch"}' }),
+      step('handoff2', 'save_progress', { summary: 'Updated the gallery.', notes: 'Check the remaining references.' }),
+    ]
+    const model = new MockLanguageModelV4({ doStream: next })
+    const managed = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    try {
+      const run = (at: string) => runAssignment({ store, id: work.id, now: at, trigger: 'scheduled' })
+      await run(now)
+      const first = await apps.get(slug)
+      await run('2025-06-01 12:05')
+      const latest = await apps.get(slug)
+      assert({
+        given: 'an app published before a handoff',
+        should: 'recover prior data in a fresh turn and refresh one app linked to the same assignment',
+        actual: [
+          first?.work?.id,
+          first?.data,
+          JSON.stringify(model.doStreamCalls[4]?.prompt).includes('Alder'),
+          latest?.data,
+          latest?.work?.id,
+          (await apps.list()).length,
+        ],
+        expected: [work.id, app.data, true, '{"name":"Birch"}', work.id, 1],
+      })
+    } finally {
+      managed.mockRestore()
+      select.mockRestore()
+    }
+  })
 })

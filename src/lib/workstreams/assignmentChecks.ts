@@ -93,6 +93,7 @@ export function assignmentChecks(options: {
     hash(JSON.stringify([content, todos, summary, sources()]))
   return {
     terminal,
+    workId: work.id,
     workspace: options.workspace,
     apps: options.apps,
     agentOwner: options.agentOwner,

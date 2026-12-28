@@ -6,6 +6,11 @@ export const VIEW_MAX_DATA_CHARS = 64_000
 export const VIEW_MAX_PHOTOS = 24
 export const VIEW_MAX_COMPILED_BYTES = 128_000
 
+export const AppSlug = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'Use lowercase letters, numbers, and hyphens (1-64 chars).')
+  .refine((slug) => slug !== '_api' && slug !== 'new', 'Reserved app slug.')
+
 const photoId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/)
 
 function isValidJson(text: string): boolean {
@@ -25,18 +30,49 @@ export const ViewPhotoRef = z.strictObject({
 })
 export type ViewPhotoRef = z.infer<typeof ViewPhotoRef>
 
+export const WorkspacePhotoRef = ViewPhotoRef.omit({ folder: true }).extend({
+  path: z
+    .string()
+    .refine(
+      (path) => photoPath(path) && /\.(?:jpe?g|png|webp)$/i.test(path),
+      'Use a JPEG, PNG or WebP path relative to this assignment’s workspace.',
+    ),
+  version: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional()
+    .describe('Leave out. Sky pins the image when publishing.'),
+})
+export type WorkspacePhotoRef = z.infer<typeof WorkspacePhotoRef>
+export const workspacePhotos = z.array(WorkspacePhotoRef).max(VIEW_MAX_PHOTOS).optional()
+
+export function distinctPhotos({
+  photos = [],
+  workspacePhotos = [],
+}: {
+  photos?: ViewPhotoRef[]
+  workspacePhotos?: WorkspacePhotoRef[]
+}) {
+  const refs = [...photos, ...workspacePhotos]
+  return refs.length <= VIEW_MAX_PHOTOS && new Set(refs.map((ref) => ref.id)).size === refs.length
+}
+export const photoRule = 'Use distinct photo IDs and at most 24 photos across linked folders and the workspace.'
+
 /**
  * Bounded, untrusted interactive React view attached to an agent assignment or progress update.
  *
  * Host Sky compiles `code` in memory against a strict import allowlist (`react` and `@sky/view`)
  * and mounts it inside an opaque-origin sandboxed iframe with `connect-src 'none'`.
  */
-export const AssignmentView = z.strictObject({
-  title: z.string().trim().min(1).max(160).optional(),
-  code: z.string().trim().min(1).max(VIEW_MAX_CODE_CHARS),
-  data: z.string().max(VIEW_MAX_DATA_CHARS).refine(isValidJson, 'View data must be valid JSON.').optional(),
-  photos: z.array(ViewPhotoRef).max(VIEW_MAX_PHOTOS).optional(),
-})
+export const AssignmentView = z
+  .strictObject({
+    title: z.string().trim().min(1).max(160).optional(),
+    code: z.string().trim().min(1).max(VIEW_MAX_CODE_CHARS),
+    data: z.string().max(VIEW_MAX_DATA_CHARS).refine(isValidJson, 'View data must be valid JSON.').optional(),
+    photos: z.array(ViewPhotoRef).max(VIEW_MAX_PHOTOS).optional(),
+    workspacePhotos,
+  })
+  .refine(distinctPhotos, photoRule)
 export type AssignmentView = z.infer<typeof AssignmentView>
 
 export const ViewInspectorDetail = z.strictObject({

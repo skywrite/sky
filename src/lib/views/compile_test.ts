@@ -106,6 +106,21 @@ test({ name: 'AssignmentView schema validates JSON data and relative photo paths
   })
 })
 
+test('View photo IDs and the preview budget span both photo sources', () => {
+  const check = (ids: string[]) =>
+    AssignmentView.safeParse({
+      code: 'export default () => null',
+      photos: [{ id: 'first', folder: 'workspace', path: 'atlas.png' }],
+      workspacePhotos: ids.map((id) => ({ id, path: 'atlas.png' })),
+    }).success
+  assert({
+    given: 'a real linked folder named workspace and private image references',
+    should: 'keep the sources distinct and reject duplicate IDs and excess images',
+    actual: [check(['second']), check(['first']), check(Array.from({ length: 24 }, (_, i) => String(i)))],
+    expected: [true, false, false],
+  })
+})
+
 test({ name: 'escapeInlineScript neutralizes closing script tags and HTML comment openers' }, () => {
   assert({
     given: 'compiled JS containing </script> and <!--',
