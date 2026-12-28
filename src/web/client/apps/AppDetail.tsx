@@ -1,9 +1,12 @@
-import { Badge, Button } from '@mantine/core'
-import { useEffect, useState } from 'react'
+import { Badge, Button, useComputedColorScheme } from '@mantine/core'
+import { useCallback, useEffect, useState } from 'react'
 import type { SkyAppSummary } from '#lib/views/apps.ts'
 import { inPlace } from '../shell/inPlace.ts'
+import { openChromelessStage, triggerBlobDownload } from '../views/deckSync.ts'
+import type { DeckReport, DeckTheme } from '../views/kit/context.ts'
 import { ViewFrame } from '../views/ViewFrame.tsx'
-import { formatAppUpdated } from './routes.ts'
+import { PresenterConsole } from './PresenterConsole.tsx'
+import { formatAppUpdated, presentationSessionKey } from './routes.ts'
 import './AppDetail.css'
 
 export interface AppDetailProps {
@@ -20,6 +23,7 @@ export interface AppDetailProps {
 interface LoadedApp {
   summary: SkyAppSummary
   viewEndpoint: string
+  pdfEndpoint: string
 }
 
 async function fetchAppSummary(url: string, signal: AbortSignal): Promise<SkyAppSummary | null> {
@@ -40,19 +44,30 @@ export function AppDetail({
   navigate,
   onTitleChange,
 }: AppDetailProps) {
+  const colorScheme = useComputedColorScheme('light', { getInitialValueInEffect: true })
   const [loaded, setLoaded] = useState<LoadedApp | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [actionError, setActionError] = useState('')
   const [refreshTick, setRefreshTick] = useState(0)
   const [confirmTrash, setConfirmTrash] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [deckInfo, setDeckInfo] = useState<DeckReport | null>(null)
+  const [sharedState, setSharedState] = useState<Record<string, unknown>>({})
+  const [presenting, setPresenting] = useState(false)
+  const [stageStatus, setStageStatus] = useState('Stage window live')
+  const [exportingPdf, setExportingPdf] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
     setError('')
+    setActionError('')
     setLoaded(null)
     setConfirmTrash(false)
+    setDeckInfo(null)
+    setSharedState({})
+    setPresenting(false)
 
     async function load() {
       try {
@@ -61,7 +76,7 @@ export function AppDetail({
           const live = await fetchAppSummary(agentUrl, controller.signal).catch(() => null)
           if (controller.signal.aborted) return
           if (live) {
-            setLoaded({ summary: live, viewEndpoint: `${agentUrl}/view` })
+            setLoaded({ summary: live, viewEndpoint: `${agentUrl}/view`, pdfEndpoint: `${agentUrl}/pdf` })
             onTitleChange?.(live.title)
             setLoading(false)
             return
@@ -71,7 +86,7 @@ export function AppDetail({
         const kept = await fetchAppSummary(keptUrl, controller.signal)
         if (controller.signal.aborted) return
         if (kept) {
-          setLoaded({ summary: kept, viewEndpoint: `${keptUrl}/view` })
+          setLoaded({ summary: kept, viewEndpoint: `${keptUrl}/view`, pdfEndpoint: `${keptUrl}/pdf` })
           onTitleChange?.(kept.title)
           setLoading(false)
           return
@@ -108,6 +123,77 @@ export function AppDetail({
     }
   }
 
+  const sessionOwner = loaded?.summary.origin === 'agent' ? ownerKey : undefined
+  const sessionKey = presentationSessionKey(slug, sessionOwner)
+
+  const launchStageWindow = useCallback(async () => {
+    setActionError('')
+    const result = await openChromelessStage({ slug, ownerKey: sessionOwner })
+    if (result.ok) {
+      setStageStatus(result.browser ? `Audience stage live (${result.browser})` : 'Audience stage live')
+      return
+    }
+    const stagePath =
+      result.stagePath ??
+      (sessionOwner
+        ? `/agents/${encodeURIComponent(sessionOwner)}/apps/${encodeURIComponent(slug)}/stage`
+        : `/apps/${encodeURIComponent(slug)}/stage`)
+    const popup = window.open(stagePath, `sky-stage:${sessionKey}`, 'popup,width=1280,height=740')
+    if (popup) {
+      setStageStatus('Audience popup live')
+    } else {
+      setStageStatus('Stage ready — open link if popup was blocked')
+    }
+  }, [slug, sessionOwner, sessionKey])
+
+  const startPresentation = async () => {
+    if (!deckInfo) return
+    await fetch(`/apps/_api/present/${encodeURIComponent(sessionKey)}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'state',
+        state: { index: deckInfo.index, theme: deckInfo.theme, sharedState },
+      }),
+    }).catch(() => {})
+    setPresenting(true)
+    void launchStageWindow()
+  }
+
+  const handleExportPdf = useCallback(
+    async (themeOverride?: DeckTheme, stateOverride?: Record<string, unknown>) => {
+      if (!loaded || exportingPdf) return
+      setExportingPdf(true)
+      setActionError('')
+      try {
+        const res = await fetch(loaded.pdfEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            theme: themeOverride ?? deckInfo?.theme,
+            sharedState: stateOverride ?? sharedState,
+            colorScheme,
+          }),
+        })
+        if (!res.ok) {
+          const json = (await res.json().catch(() => null)) as { message?: string } | null
+          throw new Error(json?.message || 'Could not export PDF.')
+        }
+        const blob = await res.blob()
+        triggerBlobDownload(`${slug}.pdf`, blob)
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Could not export PDF.')
+      } finally {
+        setExportingPdf(false)
+      }
+    },
+    [loaded, exportingPdf, deckInfo?.theme, sharedState, colorScheme, slug],
+  )
+
+  const handleSharedStateChange = useCallback((key: string, value: unknown) => {
+    setSharedState((prev) => ({ ...prev, [key]: value }))
+  }, [])
+
   const isLive = loaded?.summary.origin === 'agent'
 
   return (
@@ -134,6 +220,11 @@ export function AppDetail({
                 <Badge variant="light" color={isLive ? 'teal' : 'gray'} size="sm">
                   {isLive ? 'Living App' : 'Kept from Chat'}
                 </Badge>
+                {deckInfo && (
+                  <Badge variant="light" color="blue" size="sm">
+                    {deckInfo.slideCount} {deckInfo.slideCount === 1 ? 'slide' : 'slides'}
+                  </Badge>
+                )}
                 {(ownerName || loaded.summary.ownerName) && <span>{ownerName ?? loaded.summary.ownerName}</span>}
                 <span>·</span>
                 <span>{formatAppUpdated(loaded.summary.updatedAt)}</span>
@@ -142,46 +233,81 @@ export function AppDetail({
               {loaded.summary.summary && <p className="sky-app-detail-summary">{loaded.summary.summary}</p>}
             </div>
 
-            <div className="sky-app-detail-actions">
-              {chatHref && (
-                <Button
-                  component="a"
-                  variant="secondary"
-                  size="xs"
-                  href={chatHref}
-                  onClick={(event) => inPlace(event, () => navigate(chatHref))}
-                >
-                  Discuss in Chat
-                </Button>
-              )}
-              <Button variant="subtle" size="xs" onClick={() => setRefreshTick((n) => n + 1)}>
-                Refresh
-              </Button>
-              {loaded.summary.origin === 'kept' &&
-                (confirmTrash ? (
+            {!presenting && (
+              <div className="sky-app-detail-actions">
+                {deckInfo && (
                   <>
-                    <Button variant="subtle" size="xs" disabled={removing} onClick={() => setConfirmTrash(false)}>
-                      Cancel
+                    <Button variant="primary" size="xs" onClick={() => void startPresentation()}>
+                      Present
                     </Button>
-                    <Button color="red" size="xs" loading={removing} onClick={() => void moveToTrash()}>
-                      Confirm move to Trash
+                    <Button variant="secondary" size="xs" loading={exportingPdf} onClick={() => void handleExportPdf()}>
+                      Export PDF
                     </Button>
                   </>
-                ) : (
-                  <Button variant="subtle" color="red" size="xs" onClick={() => setConfirmTrash(true)}>
-                    Move to Trash
+                )}
+                {chatHref && (
+                  <Button
+                    component="a"
+                    variant="secondary"
+                    size="xs"
+                    href={chatHref}
+                    onClick={(event) => inPlace(event, () => navigate(chatHref))}
+                  >
+                    Discuss in Chat
                   </Button>
-                ))}
-            </div>
+                )}
+                <Button variant="subtle" size="xs" onClick={() => setRefreshTick((n) => n + 1)}>
+                  Refresh
+                </Button>
+                {loaded.summary.origin === 'kept' &&
+                  (confirmTrash ? (
+                    <>
+                      <Button variant="subtle" size="xs" disabled={removing} onClick={() => setConfirmTrash(false)}>
+                        Cancel
+                      </Button>
+                      <Button color="red" size="xs" loading={removing} onClick={() => void moveToTrash()}>
+                        Confirm move to Trash
+                      </Button>
+                    </>
+                  ) : (
+                    <Button variant="subtle" color="red" size="xs" onClick={() => setConfirmTrash(true)}>
+                      Move to Trash
+                    </Button>
+                  ))}
+              </div>
+            )}
           </header>
 
-          <div className="sky-app-detail-stage">
-            <ViewFrame
-              key={`${loaded.viewEndpoint}:${refreshTick}`}
-              endpoint={loaded.viewEndpoint}
+          {actionError && (
+            <p className="sky-inline-view-error" role="alert">
+              {actionError}
+            </p>
+          )}
+
+          {presenting && deckInfo ? (
+            <PresenterConsole
               title={loaded.summary.title}
+              sessionKey={sessionKey}
+              viewEndpoint={loaded.viewEndpoint}
+              initialDeck={deckInfo}
+              initialSharedState={sharedState}
+              stageStatus={stageStatus}
+              exportingPdf={exportingPdf}
+              onReopenStage={() => void launchStageWindow()}
+              onExportPdf={(t, s) => void handleExportPdf(t, s)}
+              onEnd={() => setPresenting(false)}
             />
-          </div>
+          ) : (
+            <div className="sky-app-detail-stage">
+              <ViewFrame
+                key={`${loaded.viewEndpoint}:${refreshTick}`}
+                endpoint={loaded.viewEndpoint}
+                title={loaded.summary.title}
+                onDeckChange={setDeckInfo}
+                onSharedStateChange={handleSharedStateChange}
+              />
+            </div>
+          )}
         </>
       )}
     </section>

@@ -44,6 +44,7 @@ export type AgentRoute =
       tab: AgentTab
       assignment: string | null
       app: string | null
+      stage?: boolean
       section: AgentSettingsSection | null
     }
 
@@ -109,7 +110,16 @@ export function agentRouteOf(pathname: string): AgentRoute | null {
   if (second === 'apps') {
     const rawApp = decode(segments[2])
     const app = rawApp && rawApp !== '_api' ? rawApp : null
-    return { kind: 'agent', key: first, tab: 'apps', assignment: null, app, section: null }
+    const stage = app !== null && decode(segments[3]) === 'stage'
+    return {
+      kind: 'agent',
+      key: first,
+      tab: 'apps',
+      assignment: null,
+      app,
+      ...(stage && { stage: true }),
+      section: null,
+    }
   }
   if (second === 'needs-you' || second === 'activity' || second === 'heartbeat') {
     return { kind: 'agent', key: first, tab: second, assignment: null, app: null, section: null }
@@ -139,6 +149,10 @@ export function agentWorkHref(key: string, assignment?: string | null): string {
 export function agentAppHref(key: string, slug?: string | null): string {
   const base = agentHref(key, 'apps')
   return slug ? `${base}/${encodeURIComponent(slug)}` : base
+}
+
+export function agentAppStageHref(key: string, slug: string): string {
+  return `${agentAppHref(key, slug)}/stage`
 }
 
 export function agentSettingsHref(key: string, section?: AgentSettingsSection | null): string {

@@ -6,6 +6,24 @@
   margin-top: 12px;
 }
 
+.sky-view-frame-wrap[data-presenter='true'] {
+  margin-top: 0;
+}
+
+.sky-view-frame-wrap[data-stage='true'] {
+  margin-top: 0;
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.sky-view-frame-wrap[data-stage='true'] .sky-view-iframe {
+  width: 100%;
+  height: 100%;
+}
+
 .sky-view-iframe {
   width: 100%;
   border: 0;

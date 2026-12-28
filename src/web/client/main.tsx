@@ -14,6 +14,7 @@ import { Assignments } from './agents/Assignments.tsx'
 import { agentRouteOf, agentWorkHref, legacyAgentPath } from './agents/routes.ts'
 import { AppsMain } from './apps/AppsMain.tsx'
 import { appsRouteOf } from './apps/routes.ts'
+import { SlideStagePage } from './apps/SlideStagePage.tsx'
 import { type Kept, undoKeep } from './attachments/files.tsx'
 import { AutomationDetail, AutomationsMain, AutomationsSideNav, NewAutomation } from './automations/automations.tsx'
 import { automationDetailHref, automationRouteOf, automationsHref, newAutomationHref } from './automations/routes.ts'
@@ -808,6 +809,17 @@ function Canvas() {
       onClose={closeMore}
     />
   )
+
+  const stageTarget = !agent
+    ? appsRoute?.kind === 'kept-stage'
+      ? { slug: appsRoute.slug }
+      : agentRoute?.kind === 'agent' && agentRoute.tab === 'apps' && agentRoute.app && agentRoute.stage
+        ? { slug: agentRoute.app, ownerKey: agentRoute.key }
+        : null
+    : null
+  if (stageTarget) {
+    return <SlideStagePage slug={stageTarget.slug} ownerKey={stageTarget.ownerKey} navigate={navigate} />
+  }
 
   return (
     <div className="sky-app" onClick={onLinkClick} {...drop.handlers}>

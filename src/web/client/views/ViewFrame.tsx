@@ -1,6 +1,8 @@
 import { useComputedColorScheme } from '@mantine/core'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ViewDraftAnswer, ViewInspectorDetail } from '#lib/views/schema.ts'
+import { triggerBlobDownload } from './deckSync.ts'
+import type { DeckReport, DeckTheme, ViewRenderMode } from './kit/context.ts'
 import { ViewInspectorDrawer } from './ViewInspectorDrawer.tsx'
 import './ViewFrame.css'
 
@@ -71,28 +73,83 @@ export interface ViewFrameProps {
   /** Inline Chat view payload compiled via `POST /apps/_api/compile`. */
   compileInput?: { title?: string; code: string; data?: string }
   title?: string
+  renderMode?: ViewRenderMode
+  deckSync?: {
+    index?: number
+    theme?: DeckTheme
+    sharedState?: Record<string, unknown>
+  }
   onAnswerChange?: (answer: ViewDraftAnswer | null) => void
+  onDeckChange?: (report: DeckReport) => void
+  onSharedStateChange?: (key: string, value: unknown) => void
+  onCloseStage?: () => void
   onUnavailable?: (reason: string) => void
+}
+
+function parseDeckReport(raw: unknown): DeckReport | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  if (typeof r.index !== 'number' || typeof r.slideCount !== 'number') return null
+  if (r.theme !== 'keynote' && r.theme !== 'editorial' && r.theme !== 'sky') return null
+  const slides = Array.isArray(r.slides)
+    ? r.slides
+        .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+        .map((s) => ({
+          ...(typeof s.kicker === 'string' && { kicker: s.kicker }),
+          ...(typeof s.title === 'string' && { title: s.title }),
+          notes: Array.isArray(s.notes) ? s.notes.filter((n): n is string => typeof n === 'string') : [],
+        }))
+    : []
+  return {
+    ...(typeof r.title === 'string' && { title: r.title }),
+    index: r.index,
+    slideCount: r.slideCount,
+    theme: r.theme,
+    slides,
+    ...(typeof r.userAction === 'boolean' && { userAction: r.userAction }),
+  }
 }
 
 /**
  * Renders a compiled agent React view inside an opaque-origin sandboxed `<iframe>` (`sandbox="allow-scripts"`).
  *
  * The iframe cannot access Sky's DOM, cookies, storage, or HTTP endpoints, and cannot issue outbound network
- * requests. It communicates solely via validated `postMessage` events (`answer`, `inspect`, `resize`).
+ * requests. It communicates solely via validated `postMessage` events (`answer`, `inspect`, `resize`, `deck`).
  */
-export function ViewFrame({ endpoint, compileInput, title, onAnswerChange, onUnavailable }: ViewFrameProps) {
+export function ViewFrame({
+  endpoint,
+  compileInput,
+  title,
+  renderMode = 'interactive',
+  deckSync,
+  onAnswerChange,
+  onDeckChange,
+  onSharedStateChange,
+  onCloseStage,
+  onUnavailable,
+}: ViewFrameProps) {
   const colorScheme = useComputedColorScheme('light', { getInitialValueInEffect: true })
   const [bundle, setBundle] = useState<{ runtime: RuntimeBundle; payload: CompiledViewPayload } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [height, setHeight] = useState<number>(280)
+  const [height, setHeight] = useState<number>(renderMode === 'presenter-next' ? 200 : 280)
   const [inspector, setInspector] = useState<ViewInspectorDetail | null>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const iframeReadyRef = useRef(false)
   const initialSchemeRef = useRef(colorScheme)
   const schemeRef = useRef(colorScheme)
   schemeRef.current = colorScheme
+  const renderModeRef = useRef(renderMode)
+  renderModeRef.current = renderMode
+  const deckSyncRef = useRef(deckSync)
+  deckSyncRef.current = deckSync
   const onAnswerChangeRef = useRef(onAnswerChange)
   onAnswerChangeRef.current = onAnswerChange
+  const onDeckChangeRef = useRef(onDeckChange)
+  onDeckChangeRef.current = onDeckChange
+  const onSharedStateChangeRef = useRef(onSharedStateChange)
+  onSharedStateChangeRef.current = onSharedStateChange
+  const onCloseStageRef = useRef(onCloseStage)
+  onCloseStageRef.current = onCloseStage
   const onUnavailableRef = useRef(onUnavailable)
   onUnavailableRef.current = onUnavailable
   const compileKey = compileInput
@@ -101,6 +158,7 @@ export function ViewFrame({ endpoint, compileInput, title, onAnswerChange, onUna
 
   useEffect(() => {
     let active = true
+    iframeReadyRef.current = false
     setBundle(null)
     setError(null)
     onAnswerChangeRef.current?.(null)
@@ -166,19 +224,24 @@ export function ViewFrame({ endpoint, compileInput, title, onAnswerChange, onUna
       if (!msg || typeof msg !== 'object') return
 
       if (msg.type === 'sky-view:ready') {
+        iframeReadyRef.current = true
         frameWindow.postMessage(
           {
             type: 'sky-view:init',
             colorScheme: schemeRef.current,
             data: bundle.payload.data ?? {},
             photos: bundle.payload.photos ?? {},
+            renderMode: renderModeRef.current,
+            ...(deckSyncRef.current?.index !== undefined && { deckIndex: deckSyncRef.current.index }),
+            ...(deckSyncRef.current?.theme !== undefined && { deckTheme: deckSyncRef.current.theme }),
+            ...(deckSyncRef.current?.sharedState && { sharedState: deckSyncRef.current.sharedState }),
           },
           '*',
         )
         return
       }
       if (msg.type === 'sky-view:resize' && typeof msg.height === 'number' && Number.isFinite(msg.height)) {
-        setHeight(Math.max(120, Math.min(2400, Math.ceil(msg.height))))
+        setHeight(Math.max(120, Math.min(2800, Math.ceil(msg.height))))
         return
       }
       if (msg.type === 'sky-view:answer') {
@@ -195,6 +258,24 @@ export function ViewFrame({ endpoint, compileInput, title, onAnswerChange, onUna
         if (parsed.success) setInspector(parsed.data)
         return
       }
+      if (msg.type === 'sky-view:deck') {
+        const parsed = parseDeckReport(msg.report)
+        if (parsed) onDeckChangeRef.current?.(parsed)
+        return
+      }
+      if (msg.type === 'sky-view:shared-state' && typeof msg.key === 'string') {
+        onSharedStateChangeRef.current?.(msg.key, msg.value)
+        return
+      }
+      if (msg.type === 'sky-view:download-svg' && typeof msg.svg === 'string' && typeof msg.filename === 'string') {
+        const name = msg.filename.endsWith('.svg') ? msg.filename : `${msg.filename}.svg`
+        triggerBlobDownload(name, new Blob([msg.svg], { type: 'image/svg+xml;charset=utf-8' }))
+        return
+      }
+      if (msg.type === 'sky-view:close-stage') {
+        onCloseStageRef.current?.()
+        return
+      }
       if (msg.type === 'sky-view:error' && typeof msg.message === 'string') {
         setError(msg.message)
         onUnavailableRef.current?.(msg.message)
@@ -208,6 +289,24 @@ export function ViewFrame({ endpoint, compileInput, title, onAnswerChange, onUna
     iframeRef.current?.contentWindow?.postMessage({ type: 'sky-view:theme', colorScheme }, '*')
   }, [colorScheme])
 
+  const deckSyncKey = deckSync
+    ? JSON.stringify([renderMode, deckSync.index, deckSync.theme, deckSync.sharedState ?? {}])
+    : renderMode
+
+  useEffect(() => {
+    if (!iframeReadyRef.current) return
+    iframeRef.current?.contentWindow?.postMessage(
+      {
+        type: 'sky-view:deck-sync',
+        renderMode,
+        ...(deckSync?.index !== undefined && { index: deckSync.index }),
+        ...(deckSync?.theme !== undefined && { theme: deckSync.theme }),
+        ...(deckSync?.sharedState && { sharedState: deckSync.sharedState }),
+      },
+      '*',
+    )
+  }, [deckSyncKey])
+
   if (error) {
     return (
       <p className="sky-view-fallback" role="status">
@@ -216,8 +315,11 @@ export function ViewFrame({ endpoint, compileInput, title, onAnswerChange, onUna
     )
   }
 
+  const isStage = renderMode === 'stage'
+  const isPresenter = renderMode === 'presenter-current' || renderMode === 'presenter-next'
+
   return (
-    <div className="sky-view-frame-wrap">
+    <div className="sky-view-frame-wrap" data-stage={isStage || undefined} data-presenter={isPresenter || undefined}>
       {!bundle && (
         <div className="sky-view-loading" role="status">
           Loading interactive view…
@@ -229,11 +331,12 @@ export function ViewFrame({ endpoint, compileInput, title, onAnswerChange, onUna
           className="sky-view-iframe"
           title={title || bundle?.payload.title || 'Interactive agent view'}
           sandbox="allow-scripts"
+          allow={isStage ? 'fullscreen' : undefined}
           srcDoc={srcDoc}
-          style={{ height }}
+          style={isStage ? undefined : { height }}
         />
       )}
-      <ViewInspectorDrawer detail={inspector} onClose={() => setInspector(null)} />
+      {!isStage && <ViewInspectorDrawer detail={inspector} onClose={() => setInspector(null)} />}
     </div>
   )
 }

@@ -6,10 +6,11 @@ import { agentAppHref } from '../agents/routes.ts'
  * URL routing for Apps:
  * - `/apps` — global shelf across Sky and running agents
  * - `/apps/<slug>` — detail view for a kept Sky App
+ * - `/apps/<slug>/stage` — full-bleed audience presentation stage for a kept Sky App
  */
 export const APPS_HREF = '/apps'
 
-export type AppRoute = { kind: 'shelf' } | { kind: 'kept'; slug: string }
+export type AppRoute = { kind: 'shelf' } | { kind: 'kept'; slug: string } | { kind: 'kept-stage'; slug: string }
 
 function decode(segment: string | undefined): string | null {
   if (!segment) return null
@@ -27,11 +28,21 @@ export function appsRouteOf(pathname: string): AppRoute | null {
   const segments = rest.split('/')
   const first = decode(segments[0])
   if (!first || first === '_api') return null
+  const second = decode(segments[1])
+  if (second === 'stage') return { kind: 'kept-stage', slug: first }
   return { kind: 'kept', slug: first }
 }
 
 export function appHref(slug?: string | null): string {
   return slug ? `${APPS_HREF}/${encodeURIComponent(slug)}` : APPS_HREF
+}
+
+export function appStageHref(slug: string): string {
+  return `${APPS_HREF}/${encodeURIComponent(slug)}/stage`
+}
+
+export function presentationSessionKey(slug: string, ownerKey?: string): string {
+  return ownerKey ? `agent:${ownerKey}:${slug}` : `kept:${slug}`
 }
 
 export function appTargetHref(app: Pick<SkyAppSummary, 'slug' | 'ownerKey'>): string {

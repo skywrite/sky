@@ -1,5 +1,13 @@
 import { assert, test } from '#test'
-import { appHref, APPS_HREF, appsRouteOf, appTargetHref, formatAppUpdated } from './routes.ts'
+import {
+  appHref,
+  APPS_HREF,
+  appsRouteOf,
+  appStageHref,
+  appTargetHref,
+  formatAppUpdated,
+  presentationSessionKey,
+} from './routes.ts'
 
 test('appsRouteOf parses shelf, kept app slugs, trailing slashes, and rejects _api or unrelated paths', () => {
   assert({
@@ -10,6 +18,7 @@ test('appsRouteOf parses shelf, kept app slugs, trailing slashes, and rejects _a
       '/apps/',
       '/apps/weekly-cut',
       '/apps/weekly-cut/',
+      '/apps/weekly-cut/stage',
       '/apps/_api',
       '/apps/_api/kept/weekly-cut',
       '/apps/%E0%A4%A',
@@ -21,6 +30,7 @@ test('appsRouteOf parses shelf, kept app slugs, trailing slashes, and rejects _a
       { kind: 'shelf' },
       { kind: 'kept', slug: 'weekly-cut' },
       { kind: 'kept', slug: 'weekly-cut' },
+      { kind: 'kept-stage', slug: 'weekly-cut' },
       null,
       null,
       null,
@@ -37,10 +47,21 @@ test('appHref and appTargetHref build canonical paths for Sky and Agent apps', (
     actual: [
       appHref(),
       appHref('cash-runway'),
+      appStageHref('cash-runway'),
       appTargetHref({ slug: 'cash-runway' }),
       appTargetHref({ slug: 'weekly-cut', ownerKey: 'atlas' }),
+      presentationSessionKey('cash-runway'),
+      presentationSessionKey('weekly-cut', 'atlas'),
     ],
-    expected: ['/apps', '/apps/cash-runway', '/apps/cash-runway', '/agents/atlas/apps/weekly-cut'],
+    expected: [
+      '/apps',
+      '/apps/cash-runway',
+      '/apps/cash-runway/stage',
+      '/apps/cash-runway',
+      '/agents/atlas/apps/weekly-cut',
+      'kept:cash-runway',
+      'agent:atlas:weekly-cut',
+    ],
   })
 })
 
