@@ -158,21 +158,29 @@ test(
       await capture('desktop-more')
       if (screenshots) await side.screenshot({ path: path.join(screenshots, 'desktop-sidebar.png') })
       const desktopRows = await panel.getByRole('link').allTextContents()
+      const notebookLinks = [
+        'Projects',
+        'Agents',
+        'Apps',
+        'Money',
+        'Collections',
+        'People',
+        'Organizations',
+        'Groups',
+        'Places',
+      ]
+      const defaultShortcuts = ['Whiteboard', 'Automations', 'Explorer']
+      const desktopLinks = [...notebookLinks, 'Recurring']
       assert({
         given: 'More at the foot of the desktop sidebar',
         should: 'keep Money in More, leave the primary sidebar and shortcuts clear of it and put Settings last',
         actual: [
           await side.locator('.sky-side-scroll').getByText('Money', { exact: true }).count(),
           await pins(),
-          desktopRows.slice(0, 9),
+          desktopRows.slice(0, desktopLinks.length),
           desktopRows.at(-1),
         ],
-        expected: [
-          0,
-          ['Whiteboard', 'Automations', 'Explorer'],
-          ['Projects', 'Agents', 'Money', 'Collections', 'People', 'Organizations', 'Groups', 'Places', 'Recurring'],
-          'Settings',
-        ],
+        expected: [0, defaultShortcuts, desktopLinks, 'Settings'],
       })
       await panel.getByRole('link', { name: 'Projects' }).click()
       await page.getByRole('heading', { name: 'What do you want to get done?' }).waitFor()
@@ -288,28 +296,12 @@ test(
       await panel.waitFor()
       await capture('more')
       const rows = await panel.locator('.sky-list-label').allInnerTexts()
+      const phoneLinks = [...notebookLinks, ...defaultShortcuts, 'Recurring']
       assert({
         given: 'More tapped',
         should: 'open the panel with the tools and the records the drawer held',
-        actual: [await more.getAttribute('aria-expanded'), rows.slice(0, 12), rows.at(-1)],
-        expected: [
-          'true',
-          [
-            'Projects',
-            'Agents',
-            'Money',
-            'Collections',
-            'People',
-            'Organizations',
-            'Groups',
-            'Places',
-            'Whiteboard',
-            'Automations',
-            'Explorer',
-            'Recurring',
-          ],
-          'Settings',
-        ],
+        actual: [await more.getAttribute('aria-expanded'), rows.slice(0, phoneLinks.length), rows.at(-1)],
+        expected: ['true', phoneLinks, 'Settings'],
       })
       await page.mouse.click(195, 60)
       await panel.waitFor({ state: 'hidden' })
