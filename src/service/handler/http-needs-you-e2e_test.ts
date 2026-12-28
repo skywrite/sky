@@ -84,6 +84,7 @@ test(
               await row('Jane Doe').getByRole('button').allInnerTexts(),
               await button('Two more can wait.').getAttribute('aria-expanded'),
               await row('Jane Doe').getByRole('link').getAttribute('href'),
+              await row('Jane Doe').locator('.sky-ny-request-time').innerText(),
             ],
             expected: [
               'sky · Needs You',
@@ -92,6 +93,7 @@ test(
               ['Yes', 'By email'],
               'false',
               '/people/jane-doe',
+              'Received ' + replyDay.ymd + ' 10:04',
             ],
           })
 
@@ -164,7 +166,17 @@ test(
               kept,
               await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
             ],
-            expected: [1, ['Alex Chen has two questions.', 'comes back tomorrow', 'Bring back'], ['Alex Chen'], true],
+            expected: [
+              1,
+              [
+                'Received ' + replyDay.ymd + ' 10:04',
+                'Alex Chen has two questions.',
+                'comes back tomorrow',
+                'Bring back',
+              ],
+              ['Alex Chen'],
+              true,
+            ],
           })
           await button('Bring back').click()
           await row('two questions').waitFor()

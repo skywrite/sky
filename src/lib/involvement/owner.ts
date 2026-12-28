@@ -56,7 +56,7 @@ export interface ReviewDetails {
   discussion?: Discussion
   seen?: string
 }
-interface Stored extends Omit<PendingRequest, 'projectName' | 'reviewing' | 'stage' | 'outcome'> {
+interface Stored extends Omit<PendingRequest, 'projectName' | 'reviewing' | 'stage' | 'outcome' | 'recommendation'> {
   decision?: Decision
   decidedAt?: number
   receivedAt: number
@@ -212,6 +212,8 @@ export function createInvolvement(options: {
           project: entry.project,
           projectName: options.projects[entry.project].name,
           reviewing: !!entry.session,
+          receivedAt: entry.receivedAt,
+          recommendation: entry.discussion?.final?.recommendation,
           stage: entry.discussion && reviewStage(entry.discussion, !!entry.launch),
           outcome: entry.discussion?.final && snapshot(entry),
         }))

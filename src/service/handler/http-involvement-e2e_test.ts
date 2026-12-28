@@ -1169,7 +1169,16 @@ test(
           await inbox.click()
           await page.waitForFunction(() => document.title === 'sky · Needs You · Atlas · Agents')
           await requests.getByRole('heading', { name: /Improvements/ }).waitFor()
-          await requests.getByText('Finished', { exact: true }).waitFor()
+          await requests.getByText(/Code review for Sky/).waitFor()
+          assert({
+            given: 'an agent has submitted a patch for review',
+            should: 'show its arrival time without implying the patch has landed',
+            actual: [
+              await requests.getByText('Finished', { exact: true }).count(),
+              await requests.locator('.sky-ny-request-time time').isVisible(),
+            ],
+            expected: [0, true],
+          })
           await maybeScreenshot(page, 'agent-requests-tab.png', { animations: 'disabled' })
           const review = requests.getByRole('button', { name: 'Review', exact: true })
           await review.click()

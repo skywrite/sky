@@ -1,10 +1,30 @@
 import { assert, test } from '#test'
 import { dueOf } from '#universal/dates/dueOf.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { daytime, sayDue } from './when.ts'
+import { daytime, requestTime, sayDue, workCreated } from './when.ts'
 
 // A Tuesday
 const now = new ZonedDateTime('2026-01-13 09:41', 'America/Chicago')
+
+test('Request times use the notebook zone at the time of the event', () => {
+  const utc = '2026-07-13 03:10'
+  const epoch = new ZonedDateTime(utc, 'UTC').epochMilliseconds
+  const local = { label: 'Requested', at: '2026-07-12 22:10' }
+  assert({
+    given: 'timestamps from multiple sources, a legacy work ID and invalid inputs',
+    should: 'convert across midnight, keep local creation times distinct and skip unusable times',
+    actual: [
+      requestTime('Requested', utc, now),
+      requestTime('Requested', '2026-07-13T03:10:01.123Z', now),
+      requestTime('Requested', epoch, now),
+      workCreated('2026-01-12_14-05-10_Atlas'),
+      requestTime('Requested', 'unavailable', now),
+      workCreated('2026-02-31_99-20-10_Atlas'),
+      workCreated('atlas'),
+    ],
+    expected: [local, local, local, { label: 'Work created', at: '2026-01-12 14:05' }, undefined, undefined, undefined],
+  })
+})
 
 test('dueOf()', () => {
   const cases: [string, string | null | undefined, string | null][] = [

@@ -406,7 +406,9 @@ export const RunSchema = z
       .string()
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
-    samples: z.array(z.object({ preview: AssignmentPreview, products: ProductList.optional() })).optional(),
+    samples: z
+      .array(z.object({ preview: AssignmentPreview, products: ProductList.optional(), at: z.string().optional() }))
+      .optional(),
     error: z.string().optional(),
     artifactIds: z.array(Id).default([]),
   })

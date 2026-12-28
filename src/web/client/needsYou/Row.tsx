@@ -8,6 +8,7 @@ import { Due } from './Due.tsx'
 import { Names } from './Names.tsx'
 import { Quiet } from './Quiet.tsx'
 import { QuietLink } from './QuietLink.tsx'
+import { RequestTime } from './RequestTime.tsx'
 import { ReviewPreview } from './ReviewPreview.tsx'
 import { SettledRow } from './SettledRow.tsx'
 import { ViaMark } from './ViaMark.tsx'
@@ -66,7 +67,7 @@ export function Row({
   const review = inAgent && interactiveReview(need) ? need : null
   const category =
     (!inAgent || need.requestCategory === 'decision') && need.requestCategory && requestLabels[need.requestCategory]
-  const state = need.requestState
+  const state = need.type === 'code-review' && need.requestState === 'finished' ? undefined : need.requestState
   const page = need.type === 'page' ? need.href : null
   const answers = answersOf(need)
   const source = need.line.names[0]
@@ -100,7 +101,7 @@ export function Row({
           </span>
         )}
         <span className="sky-ny-row-line">
-          {(category || state || need.prompt) && (
+          {(category || state || need.prompt || need.time) && (
             <span className="sky-ny-context">
               {need.prompt && !inAgent && source && (
                 <>
@@ -113,6 +114,12 @@ export function Row({
               {state && need.urgent && !need.due && <span className="sky-ny-urgent"> · Urgent</span>}
               {!review && (category || state) && need.prompt && ' · '}
               {!review && need.prompt?.context}
+              {need.time && (
+                <>
+                  {(category || state || (!review && need.prompt)) && ' · '}
+                  <RequestTime time={need.time} />
+                </>
+              )}
             </span>
           )}
           {review && <ReviewPreview key={review.registration + ':' + review.version} need={review} />}

@@ -1,10 +1,12 @@
 import { formatMinor } from '#lib/money/format.ts'
 import type { MoneyStore } from '#lib/money/store.ts'
+import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { sentence } from './rows.ts'
 import type { Need } from './types.ts'
+import { requestTime } from './when.ts'
 
 /** Decisions in Money that only the owner can settle — opens the exact record and clears once resolved. */
-export async function moneyRows(store: MoneyStore): Promise<Need[]> {
+export async function moneyRows(store: MoneyStore, now = ZonedDateTime.now()): Promise<Need[]> {
   const rows: Need[] = []
   const state = await store.read((s) => s)
 
@@ -35,6 +37,7 @@ export async function moneyRows(store: MoneyStore): Promise<Need[]> {
       version: `${order.revision}:${order.state}`,
       kind: isUncertain ? 'direction' : isPriceChange ? 'decision' : 'review',
       via: 'Money',
+      time: requestTime('Updated', order.updatedAt, now),
       ...(order.source.kind === 'agent' &&
         !order.source.retired && {
           agent: order.source.agentKey,

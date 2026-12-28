@@ -84,6 +84,7 @@ export function messageRow(
     via: item.source,
     type: 'message' as const,
     message: item,
+    time: { label: 'Received', at: item.requestLocal ?? item.receivedLocal },
     ...(repeats.length ? { repeats: repeats.map(({ item: { id, version } }) => ({ id, version })) } : {}),
   }
   if (!reading || reading.kind === 'none') {

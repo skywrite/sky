@@ -13,6 +13,7 @@ const Entry = z.object({
   /** The first day it may come back by itself; null keeps it away until it changes */
   until: z.string().nullable(),
   since: z.string(),
+  time: z.object({ label: z.string(), at: z.string() }).optional(),
   line: z.object({ text: z.string(), names: z.array(z.object({ name: z.string(), href: z.string() })) }),
   /** The to-do it became, for `today` */
   todo: z.string().optional(),
@@ -77,7 +78,7 @@ export function createAside({ file, timeDir, today }: { file: string; timeDir: s
       const recent = today().addDays(-7).ymd
       return {
         needs: needs.filter((_, at) => !off[at]),
-        aside: Object.entries(aside).flatMap(([id, { how, line, since }]): OffPage[] => {
+        aside: Object.entries(aside).flatMap(([id, { how, line, since, time }]): OffPage[] => {
           // A message cleared from the page has also left the waiting list, so its own row is gone.
           const gone = how === 'not-mine' && since >= recent && !listed.has(id)
           const need = hidden.get(id)
@@ -86,7 +87,7 @@ export function createAside({ file, timeDir, today }: { file: string; timeDir: s
             need && 'agent' in need && need.agent && need.registration
               ? { agent: need.agent, registration: need.registration }
               : {}
-          return [{ id, line, why: WHY[how], ...scope }]
+          return [{ id, line, why: WHY[how], time: need?.time ?? time ?? { label: 'Set aside', at: since }, ...scope }]
         }),
       }
     },
@@ -98,6 +99,7 @@ export function createAside({ file, timeDir, today }: { file: string; timeDir: s
           since: today().ymd,
           until: how === 'later' || how === 'today' ? today().addDays(1).ymd : null,
           line: need.line,
+          time: need.time,
           ...(how === 'today' && need.type === 'promise' ? { todo: need.todo } : {}),
         }
         delete state.wanted[need.id]

@@ -145,8 +145,8 @@ export const latestFirst = (runs: WorkstreamRun[]) =>
 export const lastOwnerAction = (work: Workstream) => work.history.findLast((entry) => entry.actor === 'human')?.id
 
 // Freeze the row-to-photo mapping once. Future Markdown changes cannot reorder saved decisions.
-export function snapshotPreview(preview: AssignmentPreview) {
-  return { preview, products: preview.report ? productReview(preview.report) : undefined }
+export function snapshotPreview(preview: AssignmentPreview, at?: string) {
+  return { preview, products: preview.report ? productReview(preview.report) : undefined, at }
 }
 
 // Older steering notes could be attached to a question without saying whether the owner answered it.
@@ -164,7 +164,7 @@ export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
     if (entry.kind === 'steer') answered.add(entry.invitation)
     else if (!entry.selection || entry.resolved) resolved.add(entry.invitation)
   }
-  const unique = new Set<string>()
+  const unique = new Map<string, { revision: string; at: string }>()
   const lastReset = work.history.findLast(
     (h) => h.actor === 'human' && !h.invitation && !h.feedback && ['revise', 'steer'].includes(h.kind),
   )
@@ -178,7 +178,7 @@ export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
     { summary, question, report, view }: AssignmentPreview,
     products?: ReturnType<typeof productReview>,
   ) => hash(JSON.stringify([work.id, work.assignment?.requestHash, { summary, question, report, view }, products]))
-  const invitation = (revision: string, original: AssignmentPreview, origin: string) => {
+  const invitation = (revision: string, original: AssignmentPreview, origin: string, at: string) => {
     let preview = original
     for (const entry of changes) {
       const change = entry.requestChange!
@@ -190,9 +190,10 @@ export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
         preview = { ...preview, question: change.question, category: change.category }
         revision = hash(JSON.stringify([revision, entry.id]))
         origin = entry.id
+        at = entry.at
       }
     }
-    return { revision, preview, origin }
+    return { revision, preview, origin, at }
   }
   const held = work.history
     .flatMap((entry) => {
@@ -203,17 +204,17 @@ export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
         category: entry.heldCategory,
       }
       const revision = sampleId(preview)
-      return [{ ...invitation(revision, preview, entry.id), products: undefined }]
+      return [{ ...invitation(revision, preview, entry.id, entry.at), products: undefined }]
     })
     .reverse()
   return latestFirst(runs)
     .flatMap((run) => {
       if (!run.samples && lastReset && !owners.has(String(run.ownerAction))) return []
       return (run.samples ?? (run.preview ? [snapshotPreview(run.preview)] : []))
-        .map(({ preview, products }) => {
+        .map(({ preview, products, at }) => {
           // An identical update after a restart still owns the original decisions.
           const revision = sampleId(preview, products)
-          const item = invitation(revision, preview, run.id)
+          const item = invitation(revision, preview, run.id, at ?? run.started)
           // Answering the accompanying question never decides the individual rows.
           if (products?.length && answered.has(item.revision))
             item.preview = { ...item.preview, question: undefined, category: undefined }
@@ -222,10 +223,16 @@ export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
         .reverse()
     })
     .concat(held)
-    .filter(({ revision, preview, products }) => {
+    .filter((item) => {
+      const { revision, preview, products } = item
       const digest = hash(JSON.stringify([preview.summary, preview.question, preview.report, preview.view]))
-      if (unique.has(digest)) return false
-      unique.add(digest)
+      const previous = unique.get(digest)
+      if (previous) {
+        // Retries keep the newest version of the card and the time it first asked the owner.
+        if (previous.revision === revision && item.at < previous.at) previous.at = item.at
+        return false
+      }
+      unique.set(digest, item)
       return !resolved.has(revision) && (!answered.has(revision) || !!products?.length)
     })
 }

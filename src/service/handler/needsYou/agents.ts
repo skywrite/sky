@@ -5,13 +5,14 @@ import type { AgentsHost } from '#lib/agents/host.ts'
 import { pendingReviews, type Entry as SoftwareEntry } from '#lib/agents/software/policy.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import { changeDetails as datasetDetails, mutationLabel } from '#lib/datasets/protocol.ts'
-import { applicationLabel } from '#lib/involvement/application.ts'
+import { applicationLabel, recommendationLabel } from '#lib/involvement/application.ts'
 import type { ReviewStage } from '#lib/involvement/discussion.ts'
 import type { PendingRequest } from '#lib/involvement/protocol.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { agentRequest } from '../agents/bridge.ts'
 import { dueFields, pressing, sentence } from './rows.ts'
 import type { Need, NeedsYouReport } from './types.ts'
+import { requestTime, workCreated } from './when.ts'
 
 export interface AgentWork {
   assignments: AssignmentReport | null
@@ -216,11 +217,17 @@ export function agentRows(
   }
   const rows: Need[] = []
   for (const request of requests) {
-    const label = request.stage ? reviewLabel[request.stage] : 'Code review for ' + request.projectName
+    const label =
+      request.stage === 'final' && request.recommendation
+        ? recommendationLabel[request.recommendation]
+        : request.stage
+          ? reviewLabel[request.stage]
+          : 'Code review for ' + request.projectName
     rows.push({
       ...own,
       kind: 'review',
       type: request.kind,
+      time: requestTime('Received', request.receivedAt, now),
       requestCategory: 'improvement',
       requestState: reviewState(request),
       projectName: request.projectName,
@@ -237,9 +244,10 @@ export function agentRows(
       }),
     })
   }
-  for (const { id, request, sender, folderScope, datasetBefore } of work?.pending ?? []) {
+  for (const { id, request, sender, folderScope, datasetBefore, at } of work?.pending ?? []) {
     const shared = {
       ...own,
+      time: requestTime('Requested', at, now),
       requestCategory: 'approval' as const,
       requestState: continuing.has(id) ? ('continuing' as const) : ('blocked' as const),
       id: `send:${key}:${id}`,
@@ -314,6 +322,12 @@ export function agentRows(
   const assignments = work?.assignments?.items ?? []
   for (const item of assignments) {
     const { id, revision, status, title, due, awaitingGoAhead, hasOpenInvitation, hasView } = item
+    const time =
+      requestTime(
+        status === 'review' ? 'Ready for review' : status === 'failed' ? 'Failed' : 'Requested',
+        item.requestAtUTC,
+        now,
+      ) ?? workCreated(id)
     const href = `/agents/${key}/work/${encodeURIComponent(id)}`
     const limit =
       item.scheduleNote || item.dailyLimit
@@ -324,6 +338,7 @@ export function agentRows(
       const failure = status === 'failed' && excerpt(item.summary)
       rows.push({
         ...own,
+        time,
         id: `assignment:${key}:${id}`,
         requestState: status === 'review' ? 'finished' : 'blocked',
         requestCategory:
@@ -355,6 +370,7 @@ export function agentRows(
         hasView
           ? {
               ...own,
+              time,
               id: `invitation:${key}:${id}`,
               version: revision,
               kind: 'direction',
@@ -372,6 +388,7 @@ export function agentRows(
             }
           : {
               ...own,
+              time,
               id: `invitation:${key}:${id}`,
               version: revision,
               kind: 'direction',
@@ -389,6 +406,7 @@ export function agentRows(
     } else if (limit && status === 'queued') {
       rows.push({
         ...own,
+        time,
         id: `limit:${key}:${id}`,
         version: item.dailyLimit?.revision ?? revision,
         kind: 'direction',
@@ -414,6 +432,7 @@ export function agentRows(
           : 'install security updates'
     rows.push({
       ...own,
+      time: requestTime('Requested', item.at, now),
       id: `software:${key}:${item.id}`,
       version: item.id,
       requestCategory: 'approval',
@@ -438,6 +457,7 @@ export function agentRows(
       continue
     rows.push({
       ...own,
+      time: requestTime('Reported', update.at, now),
       id: `update:${key}:${update.id}`,
       version: update.state === 'decision' ? update.id : `${update.id}:blocked`,
       kind: 'direction',

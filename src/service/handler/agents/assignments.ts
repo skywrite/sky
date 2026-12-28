@@ -300,6 +300,16 @@ export function guestAssignments(host: AssignmentHost) {
           ...(blockedBy && { blockedBy: blockedBy.slice(0, 160) }),
         }))
       : []
+    // A migration, a classification or unrelated progress can change work.updated while the same ask stays open.
+    const requestAtUTC =
+      status === 'waiting' || status === 'review'
+        ? (work.history.findLast((entry) => entry.operationId || entry.requestChange?.action === 'revise')?.at ??
+          work.sky.lastReviewedAt ??
+          work.created)
+        : (question?.at ??
+          (status === 'failed' || dailyLimit
+            ? (previous?.finished ?? work.sky.lastReviewedAt ?? work.updated)
+            : undefined))
     const attemptedCount = detailed ? runs.filter((run) => run.status !== 'nothing').length : 0
     const verificationReasons =
       detailed && task.actionVerification?.reasons.length
@@ -312,6 +322,7 @@ export function guestAssignments(host: AssignmentHost) {
       revision,
       status,
       summary: summary.slice(0, 2400),
+      requestAtUTC,
       scheduleNote,
       dailyLimit,
       canResume: work.state === 'paused' && grant.mode !== 'off' ? true : undefined,

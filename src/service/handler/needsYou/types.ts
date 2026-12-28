@@ -135,7 +135,14 @@ export type NeedWork =
       action?: 'Answer' | 'Review'
     }
 
+/** Notebook-local time of the source event. A day-only source has no invented clock time. */
+export interface NeedTime {
+  at: string
+  label: string
+}
+
 export type Need = {
+  time?: NeedTime
   limit?: Pick<AssignmentSummary, 'id' | 'scheduleNote' | 'dailyLimit' | 'feedbackStatus'>
   requestCategory?: RequestCategory
   /** Progress of this piece of work, independent of deadlines and other assignments. */
@@ -160,6 +167,7 @@ export type AsideReason = (typeof ASIDE_REASONS)[number]
 
 /** Something that is not on the page, with the reason and a way back. */
 export interface OffPage {
+  time?: NeedTime
   agent?: string
   registration?: string
   id: string

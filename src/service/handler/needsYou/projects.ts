@@ -4,6 +4,7 @@ import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { Ask, Reading } from './readings.ts'
 import { dueFields, type LinkOf, pressing, sentence } from './rows.ts'
 import type { Need } from './types.ts'
+import { requestTime } from './when.ts'
 
 type Activity = WorkstreamRecord['activities'][number]
 export interface ProjectDecision {
@@ -58,6 +59,7 @@ export function projectRow(
     kind: 'decision',
     line: sentence(line ?? activity.title, { also: line ? reading?.people : [], linkOf }),
     via: 'projects',
+    time: requestTime('Project updated', project.updated, now),
     ...dueFields(due, now),
     urgent: pressing(due, now),
     type: 'project',

@@ -27,6 +27,50 @@ function sampleAgent(overrides: Partial<AgentSummary> = {}): AgentSummary {
   }
 }
 
+test('Agent requests show when they arrived and what happened to a proposed change', () => {
+  const common = {
+    projectName: 'Sky',
+    project: 'sky',
+    kind: 'code-review',
+    title: 'Fix a bug',
+    reviewing: true,
+    receivedAt: NOW.epochMilliseconds,
+  } as const
+  const assignments: AssignmentReport = {
+    protocol: 1,
+    agent: 'atlas',
+    items: [
+      {
+        id: 'answer',
+        revision: rev,
+        title: 'Question',
+        status: 'waiting',
+        summary: 'Which chart?',
+        requestAtUTC: '2026-01-13 03:16',
+      },
+      { id: '2026-01-11_11-25-30_Atlas', revision: rev, title: 'Draft', status: 'review', summary: 'Prepared' },
+    ],
+  }
+  const rows = agentRows(sampleAgent(), { assignments, pending: [] }, NOW, [
+    { ...common, version: 'p1', stage: 'final', recommendation: 'blocked' },
+    { ...common, version: 'p2', stage: 'verified', recommendation: 'ready' },
+  ])
+  assert({
+    given: 'a blocked recommendation, a verified application and two generations of guest questions',
+    should: 'show the outcome, date the requests independently and identify a creation-time fallback',
+    actual: [rows.slice(0, 2).map((row) => row.prompt?.context), rows.map((row) => row.time)],
+    expected: [
+      ['Codex review blocked · no changes applied', 'Applied locally · checks passed'],
+      [
+        { label: 'Received', at: '2026-01-13 09:41' },
+        { label: 'Received', at: '2026-01-13 09:41' },
+        { label: 'Requested', at: '2026-01-12 21:16' },
+        { label: 'Work created', at: '2026-01-11 11:25' },
+      ],
+    ],
+  })
+})
+
 test('Agent categories and maintenance refer to the decision the owner can actually make', () => {
   const agent = sampleAgent({
     maintenance: [{ id: 'notice', workId: 'repair', at: 1, state: 'decision', message: 'Inspect a setting.' }],

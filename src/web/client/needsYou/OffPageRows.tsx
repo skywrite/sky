@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { OffPage } from '../../../service/handler/needsYou/types.ts'
 import { Names } from './Names.tsx'
 import { Quiet } from './Quiet.tsx'
+import { RequestTime } from './RequestTime.tsx'
 
 /** Things that are not on the page: each with the reason, and a button that puts it there. */
 export function OffPageRows({
@@ -25,9 +26,14 @@ export function OffPageRows({
           {problem}
         </p>
       )}
-      {rows.map(({ id, line, why }) => (
+      {rows.map(({ id, line, why, time }) => (
         <div className="sky-ny-log" key={id}>
           <p>
+            {time && (
+              <span className="sky-ny-context">
+                <RequestTime time={time} />
+              </span>
+            )}
             <Names line={line} navigate={navigate} />
           </p>
           <span className="sky-ny-log-rule">{why}</span>

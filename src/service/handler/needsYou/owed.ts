@@ -40,6 +40,7 @@ export function promiseRows(promises: OpenPromise[], { now, linkOf }: { now: Zon
         version: id,
         kind: 'followthrough',
         via: 'promises',
+        time: { label: 'Promised', at: commitment.day },
         line: sentence(line, { fill: { to }, also: people, linkOf }),
         ...dueFields(due, now),
         urgent: pressing(due, now),

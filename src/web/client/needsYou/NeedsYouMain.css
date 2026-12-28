@@ -150,6 +150,10 @@
 .sky-ny-context [data-progress] {
   font-weight: 600;
 }
+.sky-ny-request-time time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .sky-ny-context [data-progress='blocked'],
 .sky-ny-context .sky-ny-urgent {
   color: var(--sky-amber);
@@ -1019,8 +1023,15 @@
     column-gap: 12px;
     padding: 8px 0;
   }
-  .sky-ny-log time {
-    display: none;
+  .sky-ny-log[data-timed] > time {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .sky-ny-log[data-timed] p {
+    grid-row: 2;
+  }
+  .sky-ny-log[data-timed] .sky-ny-log-rule {
+    grid-row: 3;
   }
   .sky-ny-log-rule {
     grid-column: 1;

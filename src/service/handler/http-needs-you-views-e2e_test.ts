@@ -143,6 +143,7 @@ test(
     const deckDetails = (): AssignmentDetails => ({
       id: 'photo-batch-1',
       title: 'Saved Balcony Screenshots',
+      requestAtUTC: '2026-04-01 08:43',
       status: 'working',
       revision: revDeck,
       steeringRevision: steerDeck,
@@ -347,6 +348,15 @@ test(
       await panel.locator('iframe.sky-view-iframe').waitFor()
       const opened = page.url()
       const openedTitle = await page.title()
+      assert({
+        given: 'an open question on a review that is still in progress',
+        should: 'keep the time visible in the agent list and in the review',
+        actual: [
+          await sample.locator('time').getAttribute('datetime'),
+          await panel.locator('.sky-ny-request-time').innerText(),
+        ],
+        expected: ['2026-04-01T08:43', 'Requested 2026-04-01 08:43'],
+      })
       await page.goBack()
       await panel.waitFor({ state: 'hidden' })
       const closedTitle = await page.title()

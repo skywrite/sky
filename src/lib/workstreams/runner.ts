@@ -82,6 +82,8 @@ export type RunAssignmentOptions = {
   store: WorkstreamStore
   id: string
   now: string
+  /** Publication can be minutes after the scheduling clock was read. */
+  reportTime?: () => string
   trigger?: WorkstreamRun['trigger']
   selection?: Selection
   draft?: typeof draftAssignment
@@ -349,6 +351,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Workstr
   await store.initialize()
   const trigger = options.trigger ?? 'manual'
   const now = stamp(options.now)
+  const reportTime = options.reportTime ?? (() => now)
   return withLock(
     path.join(store.stateDir, `${id}.run.lock`),
     async () => {
@@ -608,7 +611,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Workstr
               share: async (preview) => {
                 // The run owns interim results. Publishing one must not change the project revision
                 // that guards this turn, its terminal session and the independently verified draft.
-                run = { ...run, preview, samples: [...(run.samples ?? []), snapshotPreview(preview)] }
+                run = { ...run, preview, samples: [...(run.samples ?? []), snapshotPreview(preview, reportTime())] }
                 await store.putRun(run)
               },
               probe: status ? () => checkRecovery(status) : undefined,
@@ -716,7 +719,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Workstr
               run = {
                 ...run,
                 preview: assignment.preview,
-                samples: [...(run.samples ?? []), snapshotPreview(assignment.preview)],
+                samples: [...(run.samples ?? []), snapshotPreview(assignment.preview, reportTime())],
               }
             const activity = next.activities.find((a) => a.id === draftActivity)!
             activity.state = 'ready'
@@ -738,7 +741,8 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Workstr
                   assignment.summary,
                   assignment.progress.notes,
                   projectTodos(next).map((todo) => [todo.title, todo.state, todo.assignmentWait]),
-                  run.samples,
+                  // Reposting the same result later is not new progress.
+                  run.samples?.map(({ preview, products }) => ({ preview, products })),
                   sharedVersions,
                 ]),
               )
@@ -910,7 +914,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Workstr
           })
         next.history.push({
           id: randomUUID(),
-          at: now,
+          at: reportTime(),
           actor: 'sky',
           kind: continuing ? 'progress' : artifact ? 'prepared' : 'reviewed',
           summary,

@@ -435,6 +435,7 @@ test('The supervisor can save work, let a tested local change reload, and verify
     }
     const notes = 'After reload, compare the running reader against the saved timings.'
     const title = 'Measure the updated reader'
+    const published = '2025-06-01 12:03'
     const model = new MockLanguageModelV4({
       doStream: [
         step('a', 'delegate_to_terminal_agent', mission),
@@ -459,6 +460,7 @@ test('The supervisor can save work, let a tested local change reload, and verify
         store,
         id: work.id,
         now: at,
+        reportTime: () => (at === now ? published : at),
         trigger: 'scheduled',
         verifyAction: async () => {
           reviews++
@@ -479,6 +481,12 @@ test('The supervisor can save work, let a tested local change reload, and verify
       const saved = await run(now)
       const early = await run('2025-06-01 12:04')
       const first = await store.get(work.id)
+      assert({
+        given: 'an owner question posted several minutes into the assignment',
+        should: 'preserve its publication time through a later wake',
+        actual: [saved.samples?.[0]?.at, (await workDetails(store, work.id))?.requestAtUTC],
+        expected: [published, published],
+      })
       assert({
         given: 'a continuing tool turn and an early wake',
         should: 'save the agent’s notes with no draft, review, question or further model call',
@@ -1561,7 +1569,7 @@ test('Earlier review cards stay answerable across checkpoints and verified compl
         now: () => now,
         planDay: async (key) => (await store.get(key))!,
       })
-      const post = async (index: number) => {
+      const post = async (index: number, published: string) => {
         const summary = 'Checked group ' + index
         const draft =
           '| Product | Seller | Photo |\n|---|---|---|\n| Lamp ' + index + ' | Example | Lamp-' + index + '.png |'
@@ -1569,6 +1577,7 @@ test('Earlier review cards stay answerable across checkpoints and verified compl
           store,
           id,
           now,
+          reportTime: () => published,
           trigger: 'manual',
           draft: async () => ({
             summary,
@@ -1579,9 +1588,15 @@ test('Earlier review cards stay answerable across checkpoints and verified compl
         })
         return (await owner.details(id))!
       }
-      const first = await post(1)
-      const repeated = await post(1)
-      const second = await post(2)
+      const first = await post(1, '2025-06-01 12:01')
+      const repeated = await post(1, '2025-06-01 12:03')
+      const second = await post(2, '2025-06-01 12:04')
+      assert({
+        given: 'a card repeated on a retry, then a new question',
+        should: 'retain the original request time until the next distinct card',
+        actual: [first.requestAtUTC, repeated.requestAtUTC, second.requestAtUTC],
+        expected: ['2025-06-01 12:01', '2025-06-01 12:01', '2025-06-01 12:04'],
+      })
       await runAssignment({
         store,
         id,

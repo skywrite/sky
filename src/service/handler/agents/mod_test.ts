@@ -12,6 +12,27 @@ const rev = 'a'.repeat(64)
 const steerRev = 'b'.repeat(64)
 const sampleRev = 'c'.repeat(64)
 
+test('Guest request times require a host that can read them', () => {
+  const at = '2026-01-13 07:10'
+  function times(query: Record<string, string>) {
+    const raw = fullReport()
+    raw.items[0].requestAtUTC = at
+    raw.selected!.requestAtUTC = at
+    compatibleProgress(raw, query)
+    const parsed = AssignmentReport.parse(raw)
+    return [parsed.items[0].requestAtUTC, parsed.selected?.requestAtUTC]
+  }
+  assert({
+    given: 'a legacy host and an updated host asking the same guest for open requests',
+    should: 'send the time only to the host that requested it',
+    actual: [times({}), times({ requestTimes: '1' })],
+    expected: [
+      [undefined, undefined],
+      [at, at],
+    ],
+  })
+})
+
 test('Only a host requesting categories receives them on the list, details and saved sample', () => {
   const categories = (flag?: string) => {
     const raw = fullReport()

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { hash } from '#lib/outbox/files.ts'
-import type { ReviewStage } from './discussion.ts'
+import type { Findings, ReviewStage } from './discussion.ts'
 
 // A request describes the work and the decision. A destination (machine, checkout, harness
 // or terminal) is always selected by the receiving Sky. No guest-supplied launch parameters.
@@ -70,6 +70,8 @@ export interface ReviewProject {
   assess: (item: InvolvementRequest) => Promise<Assessment>
 }
 export interface PendingRequest {
+  receivedAt?: number
+  recommendation?: Findings['recommendation']
   projectName: string
   version: string
   title: string

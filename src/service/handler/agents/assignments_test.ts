@@ -568,6 +568,42 @@ test('An individual approval need not stop independent work in the same assignme
   })
 })
 
+test('The time on an open question follows its wording, not edits to the assignment', async () => {
+  await withGuest(async ({ store, guest, assign }) => {
+    const id = await assign()
+    const work = (await store.get(id))!
+    const task = work.activities.find((a) => a.id === draftActivity)!
+    task.state = 'waiting'
+    task.waitingFor = 'Which draft?'
+    const at = today + ' 10:30'
+    const later = today + ' 11:45'
+    const entry = { actor: 'sky' as const, summary: task.waitingFor, kind: 'request' }
+    work.history.push(
+      { ...entry, id: 'asked', at: now, kind: 'reviewed', operationId: 'one' },
+      {
+        ...entry,
+        id: 'edited',
+        at,
+        requestChange: { id: 'initial', action: 'revise', category: 'question', question: task.waitingFor },
+      },
+      {
+        ...entry,
+        id: 'classified',
+        at: later,
+        requestChange: { id: 'edit', action: 'classify', category: 'question' },
+      },
+    )
+    await store.put({ ...work, updated: later }, work.revision)
+    const report = await guest.report('atlas', id)
+    assert({
+      given: 'a revised question with a later category update',
+      should: 'date both the list and the detail from the revision',
+      actual: [report.items[0]?.requestAtUTC, report.selected?.requestAtUTC],
+      expected: [at, at],
+    })
+  })
+})
+
 test('Assignment request history includes reasons and only counts completed feedback', async () => {
   await withGuest(async ({ assign, store, guest, wakes }) => {
     const id = await assign('Atlas sample')

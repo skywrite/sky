@@ -149,7 +149,7 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
       from(
         'Money',
         'Sky couldn’t read pending Money decisions.',
-        async () => (options.money ? moneyRows(options.money) : []),
+        async () => (options.money ? moneyRows(options.money, now) : []),
         [],
       ),
     ])
@@ -166,7 +166,7 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
       const found = ready.get(id)
       if (!found) unread++
       if (found?.kind === 'none' && wanted[id] !== row.version) {
-        quiet.push({ page: { id, line: row.line, why }, version: row.version })
+        quiet.push({ page: { id, line: row.line, why, time: row.time }, version: row.version })
       } else asked.push(row)
     }
     for (const group of askedOnce(requests, ready)) {
@@ -190,7 +190,7 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
       ...(decisions ?? []),
       ...(agents ?? []),
       ...(money ?? []),
-      ...outboxRows(drafts ?? [], targets),
+      ...outboxRows(drafts ?? [], targets, now),
       ...promiseRows(owed.promises, names),
     ]
     const { needs, aside: off } = await aside.split(all)

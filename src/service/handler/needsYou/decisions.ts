@@ -1,10 +1,12 @@
 import * as path from 'node:path'
 import { eligible } from '#lib/decisionWizard/guidance.ts'
-import type { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import type { DecisionDocument } from '#shared/models/Decision/mod.ts'
+import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { FutureRoutesOptions } from '../future/mod.ts'
 import type { FutureWeighing } from '../future/types.ts'
 import { dueFields, type LinkOf, pressing, sentence } from './rows.ts'
 import type { Need, NeedOption } from './types.ts'
+import { requestTime } from './when.ts'
 
 const hrefOf = (name: string): string => `/future/decisions/${encodeURIComponent(name)}`
 
@@ -25,12 +27,21 @@ export async function decisionRows(
   { now, linkOf }: { now: ZonedDateTime; linkOf: LinkOf },
 ): Promise<Need[]> {
   const { decisions, today } = await store.report()
+  const all = store.notebook()?.decisions.getAll().getAllItems() ?? []
+  const docs = new Map(all.map(({ doc, path: file }) => [path.basename(file, '.md'), doc]))
   const open = decisions.filter(({ state }) => state === 'open')
   const noticed = new Set((await review?.view())?.suggestions.map(({ name }) => name))
   const rows = await Promise.all(
-    open.map(async ({ name, title, target, revision = '' }): Promise<Need> => {
+    open.map(async ({ name, title, target, revision = '', since }): Promise<Need> => {
+      const doc = docs.get(name)
+      const day = since ?? doc?.yaml.created
       const row = {
         id: `decision:${name}`,
+        time:
+          requestTime('Identified', doc?.identified?.epochMilliseconds, now) ??
+          (typeof day === 'string' && /^\d{4}-\d\d-\d\d$/.test(day)
+            ? { label: since ? 'Identified' : 'Created', at: day }
+            : undefined),
         version: revision,
         kind: 'decision' as const,
         via: 'decisions',
@@ -57,21 +68,21 @@ export async function decisionRows(
       }
     }),
   )
-  return [...rows, ...waitingSteps(store, now.plainDateTime.plainDate, linkOf)]
+  return [...rows, ...waitingSteps(docs, now, linkOf)]
 }
 
 /** Until then the first step of a made call sits on a day like any other to-do. */
 const STARTED_WITHIN_DAYS = 3
 
-function waitingSteps(store: FutureRoutesOptions['store'], today: PlainDate, linkOf: LinkOf): Need[] {
-  const all = store.notebook()?.decisions.getAll().getAllItems() ?? []
-  return all.flatMap(({ doc, path: file }): Need[] => {
+function waitingSteps(docs: Map<string, DecisionDocument>, now: ZonedDateTime, linkOf: LinkOf): Need[] {
+  const today = now.plainDateTime.plainDate
+  return [...docs].flatMap(([name, doc]): Need[] => {
     const decided = doc.decided?.plainDateTime.plainDate.ymd
     if (!doc.awaitingFirstStep || !decided || decided > today.addDays(-STARTED_WITHIN_DAYS).ymd) return []
-    const name = path.basename(file, '.md')
     return [
       {
         id: `step:${name}`,
+        time: requestTime('Decided', doc.decided?.epochMilliseconds, now),
         version: doc.firstStep!,
         kind: 'followthrough',
         via: 'decisions',

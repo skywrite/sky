@@ -10,7 +10,7 @@ import { loadAutomationDir } from '#shared/models/Automation/loadAutomationDir.t
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { createWorkstreamStorage } from './storage.ts'
-import { WorkstreamStore } from './store.ts'
+import { workstreamNow, WorkstreamStore } from './store.ts'
 import type { AgentWorkload } from './workload.ts'
 
 export function createWorkstreamStore(config: typeof Config, storage = createWorkstreamStorage(config)) {
@@ -59,12 +59,14 @@ export function createWorkstreamStore(config: typeof Config, storage = createWor
 
 export function createWorkstreamsRuntime(config: typeof Config): {
   store: WorkstreamStore
+  reportTime: () => string
   agentWorkload: () => AgentWorkload | undefined
 } {
   const storage = createWorkstreamStorage(config)
   const store = createWorkstreamStore(config, storage)
   return {
     store,
+    reportTime: workstreamNow,
     agentWorkload: () => {
       const settings = readSkyConfigFile(path.join(config.DIR_SKY_LOCAL, 'config.jsonc'))?.parsed
       const identity = agentIdentity(settings?.agent)

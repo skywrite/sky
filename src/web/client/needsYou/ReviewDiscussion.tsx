@@ -1,15 +1,8 @@
-import { applicationLabel } from '#lib/involvement/application.ts'
-import type { Discussion, Findings } from '#lib/involvement/discussion.ts'
+import { applicationLabel, recommendationLabel } from '#lib/involvement/application.ts'
+import type { Discussion } from '#lib/involvement/discussion.ts'
 import { agentSettingsHref, SETTINGS_SECTION_TITLES } from '../agents/routes.ts'
 import { QuietLink } from './QuietLink.tsx'
 import './ReviewDiscussion.css'
-
-const recommendation: Record<Findings['recommendation'], string> = {
-  ready: applicationLabel.approval,
-  changes: 'Codex recommends changes',
-  decline: 'Codex recommends passing on this change',
-  blocked: 'Codex couldn’t finish the review',
-}
 
 export function ReviewDiscussion({
   name,
@@ -30,7 +23,7 @@ export function ReviewDiscussion({
   const heading = application
     ? applicationLabel[application.status]
     : final
-      ? recommendation[final.recommendation]
+      ? recommendationLabel[final.recommendation]
       : !connected
         ? 'Discussion paused'
         : problem || last?.answer?.blocked
@@ -45,11 +38,11 @@ export function ReviewDiscussion({
         <p className="sky-review-result">
           {application.detail ??
             (application.status === 'verified'
-              ? 'The changes are unstaged and uncommitted. Sky’s project checks passed.'
+              ? 'Sky’s project checks passed when Codex applied this change.'
               : application.status === 'failed'
-                ? 'Your changes are uncommitted. Inspect bun run dev:check in src before incorporating this fix.'
+                ? 'Checks failed after Codex applied the change. Inspect bun run dev:check in src before incorporating this fix.'
                 : application.status === 'applied'
-                  ? 'Your changes are uncommitted. Sky has not yet confirmed the checks.'
+                  ? 'Sky has not yet confirmed the checks.'
                   : 'No changes were applied. You can ask Codex to reconsider in the same tab.')}
         </p>
       )}

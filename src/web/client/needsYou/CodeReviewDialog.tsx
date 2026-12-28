@@ -25,8 +25,8 @@ import './CodeReviewDialog.css'
 const assessmentText: Record<ReviewCheck, string> = {
   current: 'Sky reproduced this diff against the installed revision.',
   applies: 'The patch still applies to the current commit.',
-  present: 'These changes appear to be in the current commit already. Check before integrating.',
-  conflict: 'This patch needs changes before it will apply to the current commit.',
+  present: 'This change appears to be in the current code already.',
+  conflict: 'This patch conflicts with the current code and needs revision.',
 }
 const settings = settingsHref('coding-harness')
 
@@ -163,6 +163,11 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
       )}
       {brief && details && (
         <>
+          {assessment && details.patch && (
+            <p className="sky-ny-effect" data-blocked={assessment.check === 'conflict' || undefined}>
+              {assessmentText[assessment.check]} Checked against <code>{assessment.head.slice(0, 8)}</code>.
+            </p>
+          )}
           {discussion && (
             <ReviewDiscussion
               name={need.name}
@@ -190,7 +195,6 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
           </details>
           {assessment && details.patch && (
             <section className="sky-review-patch">
-              <p>{assessmentText[assessment.check]}</p>
               <details>
                 <summary>
                   View diff · {assessment.files.length} {assessment.files.length === 1 ? 'file' : 'files'} · base{' '}

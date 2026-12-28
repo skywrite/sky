@@ -1,10 +1,42 @@
 import { DUE } from '#universal/dates/dueOf.ts'
-import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { Instant, PlainDateTime, type ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { weekdayName } from '#universal/dates/whenLabel/mod.ts'
 import { NIGHT_ENDS } from '../day/mod.ts'
-import type { NeedDue } from './types.ts'
+import type { NeedDue, NeedTime } from './types.ts'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** Work and Outbox store UTC minutes, Money stores instants, and host approvals use epoch milliseconds. */
+export function requestTime(
+  label: string,
+  value: string | number | undefined,
+  now: ZonedDateTime,
+): NeedTime | undefined {
+  if (value === undefined) return
+  try {
+    const instant =
+      typeof value === 'number'
+        ? Instant.fromEpochMilliseconds(value)
+        : Instant.from(/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(value) ? value.replace(' ', 'T') + 'Z' : value)
+    const local = instant.toZonedDateTimeISO(now.timezone).toPlainDateTime()
+    return { label, at: local.toString({ smallestUnit: 'minute' }).replace('T', ' ') }
+  } catch {
+    // An unreadable time must not hide the request.
+    return
+  }
+}
+
+/** Older guests sent the local creation time in the work ID but no time for the question. */
+export function workCreated(id: string): NeedTime | undefined {
+  const match = /^(\d{4}-\d\d-\d\d)_(\d\d)-(\d\d)-[0-5]\d_/.exec(id)
+  if (!match) return
+  const at = match[1] + ' ' + match[2] + ':' + match[3]
+  try {
+    if (new PlainDateTime(at).normalize().toString() === at) return { label: 'Work created', at }
+  } catch {
+    return
+  }
+}
 
 /**
  * The clock deadlines are read against. A day still open after midnight is today until the night ends.
