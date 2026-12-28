@@ -123,7 +123,7 @@ export type NeedWork =
       to: string
       subject?: string
       text: string
-      verb: 'send' | 'submit'
+      verb: 'send' | 'submit' | 'dataset'
     }
   | { type: 'promise'; words: string; day: string; file: string; todo: string; list: string }
   /** Settled on a page Sky already has */

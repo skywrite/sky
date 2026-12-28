@@ -1,8 +1,11 @@
 import { readFile, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { broker } from '#lib/agents/broker/dispatch.ts'
+import { policy, recent, savePolicy } from '#lib/agents/broker/state.ts'
+import type { AgentsHost } from '#lib/agents/host.ts'
 import { sleepInput, trackingFixture } from '#lib/tracking/testHelpers.ts'
 import { assert, test } from '#test'
-import { DatasetStore, type Column, type Receipt } from './mod.ts'
+import { DatasetStore, noAccess, readOnly, type Column, type DatasetAction, type Receipt } from './mod.ts'
 
 const agent = { key: 'atlas', registration: 'original' }
 const columns: Column[] = [
@@ -278,6 +281,90 @@ test('Agent-created datasets survive replacement and authority follows the regis
       should: 'end the registration’s implicit access',
       actual: await rejected(store.read(read, another)),
       expected: true,
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('The broker checks pauses, revisions and grant changes on one-time dataset approvals', async () => {
+  const f = await fixture()
+  try {
+    const { store, version } = f
+    const { id } = await store.importCsv({
+      operationId: operationId(),
+      name: 'Survey',
+      csv: 'day,score\n2030-01-01,4\n',
+    })
+    const local = join(f.root, 'local')
+    const host = {
+      withAgent: async (_: string, fn: (a: typeof agent) => unknown) => fn(agent),
+    } as unknown as AgentsHost
+    const channel = broker(host, {
+      ...agent,
+      binary: '',
+      owner: f.root,
+      roots: { ...f.roots, DIR_SKY_LOCAL: local },
+      datasetRoots: f.roots,
+    })
+    const request = (request: DatasetAction) => channel.request({ op: 'dataset', request })
+    const page = () => store.read({ op: 'query', id })
+    const grant = async (enabled: boolean) =>
+      store.editAccess({
+        op: 'grant',
+        id,
+        agent,
+        rights: enabled ? { ...readOnly, update: 'review' } : noAccess,
+        version: await version(),
+      })
+    const proposal = async () =>
+      ({
+        op: 'update',
+        id,
+        key: '1',
+        revision: (await page()).revision,
+        operationId: operationId(),
+        values: { score: 7 },
+      }) as const
+    const denied = await request(await proposal())
+    await grant(true)
+    const input = await proposal()
+    const pending = await request(input)
+    const duplicate = await request(input)
+    assert({
+      given: 'a restricted grant and two identical requests',
+      should: 'queue one approval and no writes',
+      actual: [denied.ok, pending.ok, !!pending.reference, duplicate.reference, (await page()).rows[0].values.score],
+      expected: [false, false, true, pending.reference, 4],
+    })
+    await grant(false)
+    await grant(true)
+    const stale = await channel.review(pending.reference!, true)
+    const current = await request(await proposal())
+    const accepted = await channel.review(current.reference!, true)
+    const repeat = await channel.review(current.reference!, true)
+    assert({
+      given: 'a reissued grant',
+      should: 'honor one fresh approval only',
+      actual: [stale.ok, accepted.ok, repeat.ok, (await page()).rows[0].values.score],
+      expected: [false, true, false, 7],
+    })
+    const late = await request(await proposal())
+    await store.execute({ ...(await proposal()), values: { score: 9 } })
+    const expired = await channel.review(late.reference!, true)
+    const state = await policy(local, agent.registration)
+    state.settings.paused = true
+    await savePolicy(local, state)
+    assert({
+      given: 'a concurrent correction and a paused broker',
+      should: 'prevent both stale approval and further reads',
+      actual: [
+        expired.ok,
+        (await request({ op: 'query', id })).ok,
+        (await page()).rows[0].values.score,
+        JSON.stringify(await recent(local, 20)).includes('score'),
+      ],
+      expected: [false, false, 9, false],
     })
   } finally {
     await f.dispose()

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { viewQuery, type ViewQuery } from '#lib/datasets/protocol.ts'
 import { readJson } from '#lib/jobs/files.ts'
 import { AGENTS_FOLDER } from '#shared/config/roots.ts'
 import { AgentError, type AgentsHost } from '../host.ts'
@@ -31,7 +32,7 @@ import {
   visible,
 } from './state.ts'
 
-type Config = { DIR_SKY_LOCAL: string; DIR_USER_DATA?: string; agentRoots(key: string): Roots }
+type Config = { DIR_SKY_LOCAL: string; DIR_BASE?: string; DIR_USER_DATA?: string; agentRoots(key: string): Roots }
 type Connection = { binding: Binding; channel: ReturnType<typeof launchBroker> }
 export function createBrokerManager(
   host: AgentsHost,
@@ -52,6 +53,8 @@ export function createBrokerManager(
     roots: config.agentRoots(key),
     binary,
     ...(moneyDir ? { moneyDir } : {}),
+    ...(config.DIR_BASE &&
+      config.DIR_USER_DATA && { datasetRoots: { DIR_BASE: config.DIR_BASE, DIR_USER_DATA: config.DIR_USER_DATA } }),
   })
   function disconnect(key: string) {
     const current = active.get(key)
@@ -364,6 +367,10 @@ export function createBrokerManager(
   return {
     profile,
     activity,
+    async datasetView(key: string, registration: string, input: ViewQuery) {
+      const request = viewQuery.parse(input)
+      return (await broker(host, binding(key, registration)).request({ op: 'dataset', request })).dataset
+    },
     async beginWork(key: string, operation: string, turn?: string, workId?: string) {
       const local = config.agentRoots(key).DIR_SKY_LOCAL
       const { registration, started } = await host.withAgent(key, async (record) => ({

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { calendarAction, searchInput, type CalendarResult } from '#lib/calendar/protocol.ts'
+import { datasetAction, type DatasetChange, type DatasetResult } from '#lib/datasets/protocol.ts'
 import { folderAction, type Resource, type Entry, type FolderChange } from '../folders/protocol.ts'
 
 const line = z
@@ -120,11 +121,12 @@ export const brokerToolAction = z.discriminatedUnion('op', [
 // Calendar has dedicated model tools. Only Heartbeat requests a preview.
 export const action = z.discriminatedUnion('op', [
   ...brokerToolAction.options,
+  z.strictObject({ op: z.literal('dataset'), request: datasetAction }),
   z.strictObject({ op: z.literal('calendar'), request: calendarAction }),
   z.strictObject({ op: z.literal('calendar.preview'), timezone: searchInput.shape.timezone }),
 ])
 export type Action = z.infer<typeof action>
-export type External = z.infer<typeof send> | z.infer<typeof form> | FolderChange
+export type External = z.infer<typeof send> | z.infer<typeof form> | FolderChange | DatasetChange
 const registration = z.string().min(1).max(128)
 const base = { registration }
 export const ownerCommand = z.discriminatedUnion('action', [
@@ -154,6 +156,7 @@ export type Review = {
   sender: string
   turn?: string
   folderScope?: string
+  datasetBefore?: string
 }
 // The Mac allocates traces. A guest may report a chat turn for cross-reference
 // only. It cannot select a trace, grant, actor, outcome, or approval.
@@ -199,6 +202,7 @@ export type Message = { id: string; from: string; text: string; subject?: string
 export type Available = Pick<Account, 'id' | 'provider' | 'label'> & Permissions & { personal: boolean }
 export type Result = {
   calendar?: CalendarResult
+  dataset?: DatasetResult
   diagnostic?: import('../diagnostic.ts').Diagnostic
   ok: boolean
   message: string

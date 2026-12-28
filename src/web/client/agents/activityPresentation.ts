@@ -117,6 +117,18 @@ const browser: Record<string, string> = {
   publish: 'Publishing form',
   'sign in': 'Sign-in window',
 }
+const datasetActions: Record<string, string> = {
+  'dataset.list': 'Listed datasets',
+  'dataset.describe': 'Checked a dataset',
+  'dataset.query': 'Read dataset rows',
+  'dataset.sql': 'Queried a dataset',
+  'dataset.aggregate': 'Summarized a dataset',
+  'dataset.create': 'Created a dataset',
+  'dataset.append': 'Added a dataset row',
+  'dataset.update': 'Edited a dataset row',
+  'dataset.delete': 'Deleted a dataset row',
+  'dataset.schema': 'Added a dataset column',
+}
 const folderActions: Record<string, string> = {
   folders: 'Checked folder access',
   'folder.list': 'Listed linked files',
@@ -158,6 +170,13 @@ export function describe(e: Activity, missing = false, totals?: ActivityPage['co
     icon: IconName = e.source,
     tone: Presentation['tone'] = 'blue',
   ): Presentation => ({ title, context, icon, tone })
+  if (op.startsWith('dataset.')) {
+    if (missing || e.status === 'failed') return simple('Dataset change unconfirmed', e.detail, 'warning', 'warning')
+    if (e.status === 'denied') return simple('Dataset request blocked', e.detail, 'blocked', 'warning')
+    if (e.status === 'review') return simple('Dataset approval requested', e.target ?? e.detail, 'clock', 'warning')
+    if (e.status === 'complete') return simple(datasetActions[op] ?? 'Dataset request completed', e.target ?? e.detail)
+    return simple('Dataset change started', e.detail)
+  }
   if (op === 'folders' || op.startsWith('folder.')) {
     if (missing || e.status === 'failed') return simple('Folder action unconfirmed', e.detail, 'warning', 'warning')
     if (e.status === 'denied') return simple('Folder action blocked', e.detail, 'blocked', 'warning')

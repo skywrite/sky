@@ -4,6 +4,7 @@ import { describeChange } from '#lib/agents/folders/protocol.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { pendingReviews, type Entry as SoftwareEntry } from '#lib/agents/software/policy.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
+import { changeDetails as datasetDetails, mutationLabel } from '#lib/datasets/protocol.ts'
 import { applicationLabel } from '#lib/involvement/application.ts'
 import type { ReviewStage } from '#lib/involvement/discussion.ts'
 import type { PendingRequest } from '#lib/involvement/protocol.ts'
@@ -236,7 +237,7 @@ export function agentRows(
       }),
     })
   }
-  for (const { id, request, sender, folderScope } of work?.pending ?? []) {
+  for (const { id, request, sender, folderScope, datasetBefore } of work?.pending ?? []) {
     const shared = {
       ...own,
       requestCategory: 'approval' as const,
@@ -245,6 +246,24 @@ export function agentRows(
       version: id,
       kind: 'review' as const,
       urgent: false,
+    }
+    if (request.op === 'dataset') {
+      const label = mutationLabel[request.request.op]
+      rows.push({
+        ...shared,
+        type: 'send',
+        verb: 'dataset',
+        request: id,
+        from: name,
+        to: sender,
+        subject: label,
+        text: datasetDetails(request.request, datasetBefore),
+        line: sentence('{agent} wants to {change} in “{dataset}”.', {
+          fill: { agent: name, change: label.toLowerCase(), dataset: sender },
+          linkOf: (each) => (each === name ? '/agents/' + key : null),
+        }),
+      })
+      continue
     }
     if ('folder' in request) {
       const change = describeChange(request)

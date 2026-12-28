@@ -13,27 +13,36 @@ export function SendDialog(props: DialogProps<'send'>) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'review', id, approve, registration }),
     })
-    settled(approve ? `${name} sent it to ${to}.` : `${name} did not send it.`)
+    settled(
+      verb === 'dataset'
+        ? approve
+          ? 'Applied the change to ' + to + '.'
+          : 'Declined the change to ' + to + '.'
+        : approve
+          ? `${name} sent it to ${to}.`
+          : `${name} did not send it.`,
+    )
   }
   return (
     <Sheet need={need} close={close} navigate={navigate}>
       <article className="sky-ny-paper">
         {subject && <h3>{subject}</h3>}
-        <p className="sky-ny-paper-by">
-          From {from} to {to}
-        </p>
-        <p>{text}</p>
+        <p className="sky-ny-paper-by">{verb === 'dataset' ? 'Dataset · ' + to : 'From ' + from + ' to ' + to}</p>
+        <p style={{ whiteSpace: 'pre-wrap' }}>{text}</p>
       </article>
       <Actions
         navigate={navigate}
         acts={[
           {
-            label: verb === 'send' ? 'Approve and send' : 'Approve and submit',
-            effect: 'It goes out exactly as you see it, and can’t be taken back.',
+            label: verb === 'dataset' ? 'Approve once' : verb === 'send' ? 'Approve and send' : 'Approve and submit',
+            effect:
+              verb === 'dataset'
+                ? 'Only this change will be applied. Review it in Datasets.'
+                : 'It goes out exactly as you see it, and can’t be taken back.',
             primary: true,
             run: () => review(true),
           },
-          { label: 'Don’t send', run: () => review(false) },
+          { label: verb === 'dataset' ? 'Decline' : 'Don’t send', run: () => review(false) },
           tomorrow(props),
         ]}
       />

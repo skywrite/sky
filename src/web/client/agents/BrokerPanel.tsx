@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { OwnerCommand, Report } from '#lib/agents/broker/protocol.ts'
 import { changeDetails, describeChange } from '#lib/agents/folders/protocol.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
+import { changeDetails as datasetDetails, mutationLabel } from '#lib/datasets/protocol.ts'
 import { AgentActivity } from './AgentActivity.tsx'
 import { request } from './request.ts'
 import './BrokerPanel.css'
@@ -96,16 +97,18 @@ function BrokerApprovals({ agent, onReviewed }: Pick<Props, 'agent' | 'onReviewe
       {(error || problem) && <p role="alert">{error || problem}</p>}
       {notice && <p role="status">{notice}</p>}
       {!report && !problem && <p>Loading pending approvals…</p>}
-      {report?.pending.map(({ request: r, id, sender, at, folderScope }) => (
+      {report?.pending.map(({ request: r, id, sender, at, folderScope, datasetBefore }) => (
         <article key={id}>
           <h3>
             {r.op === 'send'
               ? 'Send as ' + sender
-              : 'folder' in r
-                ? describeChange(r)
-                : r.purpose === 'signup'
-                  ? 'Create account'
-                  : 'Publish form'}
+              : r.op === 'dataset'
+                ? mutationLabel[r.request.op]
+                : 'folder' in r
+                  ? describeChange(r)
+                  : r.purpose === 'signup'
+                    ? 'Create account'
+                    : 'Publish form'}
           </h3>
           <p>
             {format(at)} · {r.op === 'send' ? r.target : r.op === 'submit' ? r.destination : sender}
@@ -117,6 +120,8 @@ function BrokerApprovals({ agent, onReviewed }: Pick<Props, 'agent' | 'onReviewe
               {r.subject && <strong>{r.subject}</strong>}
               <div className="sky-broker-text">{r.text}</div>
             </>
+          ) : r.op === 'dataset' ? (
+            <div className="sky-broker-text">{datasetDetails(r.request, datasetBefore)}</div>
           ) : 'folder' in r ? (
             <div className="sky-broker-text">{changeDetails(r)}</div>
           ) : (

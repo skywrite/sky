@@ -7,6 +7,7 @@ import { MoneyError, type MoneyStore } from '#lib/money/store.ts'
 import type { PurchaseOrder } from '#lib/money/types.ts'
 import { calendarNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { discoverOwnerCalendars } from '../calendars.ts'
+import { datasetRequest } from '../datasets.ts'
 import { diagnostic } from '../diagnostic.ts'
 import { folderRequest } from '../folders/broker.ts'
 import type { FolderAction } from '../folders/protocol.ts'
@@ -109,7 +110,7 @@ function scopedOrderView(order: PurchaseOrder) {
 function authorize(
   state: Policy,
   accounts: Account[],
-  input: Exclude<Action, FolderAction | { op: 'review.status' | 'calendar' | 'calendar.preview' }>,
+  input: Exclude<Action, FolderAction | { op: 'review.status' | 'calendar' | 'calendar.preview' | 'dataset' }>,
 ) {
   if (state.settings.paused) throw new AgentError('Broker access is paused.')
   if (input.op === 'accounts')
@@ -180,7 +181,7 @@ export function broker(
     let operation = 'request'
     let limit = false
     let retryAfterSeconds: number | undefined
-    let folderStarted = false
+    let resourceStarted = false
     let noEffect = false
     let orderReference: string | undefined
     const trace = review?.id ?? randomUUID()
@@ -346,6 +347,16 @@ export function broker(
             },
           }
         }
+        if (input.op === 'dataset') {
+          source = 'work'
+          operation = facts.operation = 'dataset.' + input.request.op
+          detail = operation
+          return {
+            result: await datasetRequest(b, state, input.request, facts, approved, () => {
+              resourceStarted = true
+            }),
+          }
+        }
         if (input.op === 'calendar' || input.op === 'calendar.preview') {
           source = 'work'
           const query = input.op === 'calendar' ? input.request : upcoming(input.timezone)
@@ -369,7 +380,7 @@ export function broker(
           detail = input.op + ('path' in input ? ' · ' + input.path : '')
           return {
             result: await folderRequest(local, state, input, facts, approved, trashDir, () => {
-              folderStarted = true
+              resourceStarted = true
             }),
           }
         }
@@ -784,18 +795,18 @@ export function broker(
           ? error.message
           : 'Delivery or operation unconfirmed. Check Activity and the provider before retrying.'
       noEffect ||=
-        !!facts.operation?.startsWith('folder.') && !!facts.grant && facts.permission !== 'off' && !folderStarted
+        !!facts.operation?.startsWith('folder.') && !!facts.grant && facts.permission !== 'off' && !resourceStarted
       if (!limit)
         await locked(async () =>
           logEvent(
             local,
             source,
-            (reference || folderStarted) && !noEffect ? 'failed' : 'denied',
+            (reference || resourceStarted) && !noEffect ? 'failed' : 'denied',
             detail + ' · ' + message,
             reference,
             {
               ...facts,
-              evidence: (reference || folderStarted) && !noEffect ? 'unconfirmed' : 'confirmed',
+              evidence: (reference || resourceStarted) && !noEffect ? 'unconfirmed' : 'confirmed',
             },
           ),
         ).catch(() => {})
@@ -811,7 +822,9 @@ export function broker(
           diagnostic: problem('unconfirmed'),
         }
       const denied =
-        !reference && (!facts.operation?.startsWith('folder.') || !facts.grant || facts.permission === 'off')
+        !reference &&
+        !resourceStarted &&
+        (!facts.operation?.startsWith('folder.') || !facts.grant || facts.permission === 'off')
       const refusal = () => {
         if (limit) return problem('rate_limit')
         if (!denied) return problem('unconfirmed')

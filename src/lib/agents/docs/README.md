@@ -58,7 +58,7 @@ Keep access choices, diagnostics and session history out of the agent’s notebo
 Review shows the outcome and approval rule. **Full Brief** opens the editable Markdown.
 **Required Resources** shows what the work needs and which permissions are still missing.
 The owner can link a folder or select collections here.
-Calendars, accounts, repositories and purchasing come after creation.
+Datasets, calendars, accounts, repositories and purchasing come after creation.
 **Settings & Access** controls initiative, approvals, shared models and optional access.
 Keep this authority separate from the model output. A description of a duty grants no access.
 Collection sharing requires a review of the selected documents.
@@ -547,6 +547,10 @@ Revocation or replacement invalidates the request. Check the provider before ret
 Direct agent chat reserves the turn before requesting a broker action.
 Private assignment approval continues to authorize only the draft.
 
+### Datasets
+
+See [Datasets](../../datasets/docs/README.md) for full-history reads, agent ownership and approvals for changes.
+
 ### Calendars
 
 **Settings → Resources → Calendars** shares availability or event details through a specific connected account.
@@ -595,7 +599,8 @@ Restart the agent to bind a replacement.
 By default Sky records new public TCP flows and allows them.
 Restrictions match exact destination IPv4 addresses and optional ports.
 Reported hostnames are untrusted hints. DNS uses SmolVM's resolver and existing connections can stay open.
-**Pause broker** blocks calendar reads, linked folder operations, messaging, browser actions and new mediated TCP connections.
+**Pause broker** blocks dataset access, calendar reads, linked folder operations, messaging, browser actions
+and new mediated TCP connections.
 Use **Stop agent** to interrupt running work. Assignments continue after the next start. Cancel one to end it.
 General internet access still permits activity outside the broker.
 
