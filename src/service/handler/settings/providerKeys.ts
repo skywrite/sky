@@ -11,7 +11,7 @@
 import { Hono } from 'hono'
 import { createSecret, updateEntry } from '#lib/secrets/marshal.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
-import { type EnvLookup, findKey, forgetKey, type KeySource } from '#shared/ai/keychainAuthFetch.ts'
+import { type EnvLookup, envKeyOf, findKey, forgetKey, type KeySource } from '#shared/ai/keychainAuthFetch.ts'
 import {
   checkProviderKey,
   PROVIDER_KEY_IDS,
@@ -66,9 +66,10 @@ export function createProviderKeysHost(
       const found = await findKey(secrets, secret, lookup)
       if (!found) return { source: null }
       const tail = tailOf(found.key)
+      const envName = found.source === 'env' ? envKeyOf(secret, lookup)?.name : undefined
       const status: ProviderKeyStatus = {
         source: found.source,
-        ...(found.source === 'env' && 'env' in secret ? { env: secret.env } : {}),
+        ...(envName ? { env: envName } : {}),
         ...(tail ? { tail } : {}),
       }
       const checked = await check(id, found.key)

@@ -69,6 +69,13 @@ export const PROVIDER_KEY_PAGES = {
     console: 'console.subq.ai',
     where: 'In the SubQ console, open API keys, create a key, and paste it here.',
   },
+  xai: {
+    name: 'xAI',
+    row: 'Grok models. Configure its API key.',
+    gives: 'Connect xAI’s Grok models to Sky. Your API key is saved in the OS credential store.',
+    console: 'console.x.ai',
+    where: 'In the xAI Console, open API Keys, create a key, and paste it here.',
+  },
 } as const
 
 export type ProviderKeyPage = keyof typeof PROVIDER_KEY_PAGES

@@ -201,6 +201,7 @@ export const CONNECTION_PAGES = [
   'cerebras',
   'openrouter',
   'subq',
+  'xai',
 ] as const
 export type ConnectionPage = (typeof CONNECTION_PAGES)[number]
 
@@ -218,6 +219,7 @@ export const CONNECTION_PAGE_LABEL: Record<ConnectionPage, string> = {
   cerebras: 'Cerebras',
   openrouter: 'OpenRouter',
   subq: 'SubQ',
+  xai: 'xAI',
 }
 
 export function connectionHref(page: ConnectionPage): string {

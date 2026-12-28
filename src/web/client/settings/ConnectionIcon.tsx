@@ -12,6 +12,7 @@ export type ConnectionIconKind =
   | 'cerebras'
   | 'openrouter'
   | 'subq'
+  | 'xai'
   | 'typesafe'
   | 'privacy'
   | 'extension'
@@ -96,6 +97,10 @@ const META: Record<ConnectionIconKind, { tone: Tone; svg: JSX.Element }> = {
   subq: {
     tone: 'mint',
     svg: <path d="m12 3.5 8.5 5-8.5 5-8.5-5 8.5-5Zm-8.5 9.2 8.5 5 8.5-5" />,
+  },
+  xai: {
+    tone: 'quiet',
+    svg: <path d="m5 19 6-7-5.5-7h3l4 5.2L17 5h2l-5.5 6.8L19.5 19h-3l-4.5-5.8L7.2 19H5Z" />,
   },
   typesafe: {
     tone: 'mint',

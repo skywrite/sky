@@ -175,3 +175,17 @@ test('a provider Sky keeps no key for is a 404', async () => {
     expected: [404, { message: 'Sky keeps no API key for “mistral”.' }],
   })
 })
+
+test('xAI reports whichever environment variable supplies its key', async () => {
+  const legacy = appWith({ env: { X_AI_KEY: IN_ENV } })
+  const standard = appWith({ env: { XAI_API_KEY: IN_ENV, X_AI_KEY: 'xai-older-ignored-0000' } })
+  assert({
+    given: 'only legacy X_AI_KEY set, then both XAI_API_KEY and X_AI_KEY set',
+    should: 'report X_AI_KEY for the fallback and prefer XAI_API_KEY when both are present',
+    actual: [await (await legacy.app.request('/xai')).json(), await (await standard.app.request('/xai')).json()],
+    expected: [
+      { source: 'env', env: 'X_AI_KEY', tail: '91b0' },
+      { source: 'env', env: 'XAI_API_KEY', tail: '91b0' },
+    ],
+  })
+})

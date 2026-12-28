@@ -14,6 +14,7 @@ const KEY_PROVIDERS = [
   'cerebras',
   'openrouter',
   'subq',
+  'xai',
 ] as const satisfies readonly ProviderKeyId[]
 
 function failureCopy(error: string, partial: boolean) {

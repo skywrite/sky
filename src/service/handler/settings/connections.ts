@@ -44,6 +44,7 @@ import { KeychainAccessError } from '#lib/secrets/keychainProtocol.ts'
 import { createLogin, createSecret, updateEntry } from '#lib/secrets/marshal.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import type { EntityType, IndexEntry, SecretEntry } from '#lib/secrets/types.ts'
+import { envKeyOf } from '#shared/ai/keychainAuthFetch.ts'
 import { PROVIDER_KEY_IDS, PROVIDER_KEYS } from '#shared/ai/llm/providerKeys.ts'
 import { TYPESAFE_SECRET } from '#shared/ai/typesafe/client.ts'
 import type { SlackForYou } from '#shared/config/types.ts'
@@ -405,7 +406,7 @@ export async function describeConnections(host: ConnectionsHost, includeSecrets 
   for (const id of PROVIDER_KEY_IDS) {
     const { secret } = PROVIDER_KEYS[id]
     if (listed(secret.category, secret.name)) providerKeys[id] = 'keychain'
-    else if ('env' in secret && secret.env && env.get(secret.env)) providerKeys[id] = 'env'
+    else if (envKeyOf(secret, env.get)) providerKeys[id] = 'env'
     else providerKeys[id] = null
   }
   providerKeys.typesafe = listed(TYPESAFE_SECRET.category, TYPESAFE_SECRET.name) ? 'keychain' : null
