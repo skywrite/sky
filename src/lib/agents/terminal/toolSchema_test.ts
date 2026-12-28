@@ -22,18 +22,32 @@ async function withTools(
   }
 }
 
-test('Every terminal tool offered to chat has an object schema', async () => {
+test('Every terminal tool offered to chat has a provider-compatible schema', async () => {
   await withTools(async (tools) => {
     const invalid: string[] = []
     for (const [name, item] of Object.entries(tools)) {
       const root = await asSchema(item.inputSchema).jsonSchema
-      if (root.type !== 'object' || root.oneOf || root.anyOf || root.allOf) invalid.push(name)
+      if (root.type !== 'object' || root.oneOf || root.anyOf || root.allOf || /\\[pP]\{/.test(JSON.stringify(root)))
+        invalid.push(name)
     }
     assert({
       given: 'the terminal tools offered to chat',
-      should: 'give every input schema an object root, which providers require',
+      should: 'use object roots and omit Unicode property escapes that OpenAI rejects',
       actual: { purchasing: 'buy_item' in tools, invalid },
       expected: { purchasing: true, invalid: [] },
+    })
+    const broker = asSchema(tools.agent_broker!.inputSchema)
+    const accepts = async (query: string) =>
+      (
+        await broker.validate!({
+          request: { op: 'folder.list', folder: '00000000-0000-4000-8000-000000000001', query },
+        })
+      ).success
+    assert({
+      given: 'a folder search with and without hidden characters',
+      should: 'still validate the query locally',
+      actual: [await accepts('Café'), await accepts('Ca\u200bfé')],
+      expected: [true, false],
     })
   })
 })

@@ -36,7 +36,7 @@ const label = z
   .trim()
   .min(1)
   .max(100)
-  .regex(/^[^\p{C}]+$/u)
+  .refine((value) => !/\p{C}/u.test(value))
 const count = z.number().int().nonnegative()
 const summary = z.strictObject({ files: count, bytes: count, types: z.array(z.string().max(24)).max(8) })
 const preview = z.strictObject({ top: summary, all: summary })
@@ -94,7 +94,7 @@ export const folderChange = z.discriminatedUnion('op', [
       .trim()
       .min(1)
       .max(400)
-      .regex(/^[^\p{C}]+$/u),
+      .refine((value) => !/\p{C}/u.test(value)),
   }),
 ])
 export const folderAction = z.discriminatedUnion('op', [

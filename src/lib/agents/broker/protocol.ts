@@ -8,7 +8,7 @@ const line = z
   .trim()
   .min(1)
   .max(256)
-  .regex(/^[^\p{C}]+$/u)
+  .refine((value) => !/\p{C}/u.test(value))
 const id = z.uuid()
 const provider = z.enum(['slack', 'gmail', 'telegram'])
 const target = line
