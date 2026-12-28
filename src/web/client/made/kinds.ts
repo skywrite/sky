@@ -53,7 +53,52 @@ export const FILTER_LABELS: Record<MadeFilter, string> = {
 /** A kind the service names before this page knows it: it still shows, as a plain file. */
 const OTHER: KindFacts = { word: 'File', tint: 'quiet', filter: 'documents', open: 'Open' }
 
-export function kindFacts(kind: string): KindFacts {
+/** Interactive slide decks built with Sky Slides live directly in Sky Made (`/slides/<slug>`). */
+const SKY_SLIDES: KindFacts = {
+  word: 'Sky Slides',
+  tint: 'yellow',
+  filter: 'slides',
+  open: 'Open',
+}
+
+/** Parse a Sky Slides or App address (`/slides/<slug>`, `/apps/<slug>`, or `/agents/<ownerKey>/apps/<slug>`). */
+export function skyAppTargetOf(url?: string | null): { slug: string; ownerKey?: string; isSlides?: boolean } | null {
+  if (!url) return null
+  const slidesMatch = url.match(/^\/slides\/([^/?#]+)\/?$/)
+  if (slidesMatch) {
+    try {
+      const slug = decodeURIComponent(slidesMatch[1]!)
+      return slug && slug !== '_api' ? { slug, isSlides: true } : null
+    } catch {
+      return null
+    }
+  }
+  const agentMatch = url.match(/^\/agents\/([^/?#]+)\/apps\/([^/?#]+)\/?$/)
+  if (agentMatch) {
+    try {
+      return { ownerKey: decodeURIComponent(agentMatch[1]!), slug: decodeURIComponent(agentMatch[2]!) }
+    } catch {
+      return null
+    }
+  }
+  const appMatch = url.match(/^\/apps\/([^/?#]+)\/?$/)
+  if (appMatch) {
+    try {
+      const slug = decodeURIComponent(appMatch[1]!)
+      return slug && slug !== '_api' ? { slug } : null
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+export function isSkyAppUrl(url?: string | null): boolean {
+  return skyAppTargetOf(url) !== null
+}
+
+export function kindFacts(kind: string, url?: string | null): KindFacts {
+  if (kind === 'slides' && isSkyAppUrl(url)) return SKY_SLIDES
   return Object.hasOwn(KINDS, kind) ? KINDS[kind as MadeKind] : OTHER
 }
 
@@ -61,8 +106,8 @@ export function kindFacts(kind: string): KindFacts {
  * "Notion page, table": the kind's word, then what else is known about the thing. A count of
  * images already says what they are, so it stands alone.
  */
-export function kindLine(kind: string, detail?: string | null): string {
-  const { word } = kindFacts(kind)
+export function kindLine(kind: string, detail?: string | null, url?: string | null): string {
+  const { word } = kindFacts(kind, url)
   if (!detail) return word
   return kind === 'image' ? detail : `${word}, ${detail}`
 }

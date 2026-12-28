@@ -31,5 +31,7 @@ export function madeByRun(run: MakerRun): boolean {
       Array.isArray(output.files) &&
       output.files.some((file) => ['created', 'updated'].includes(String(fields(file).action)))
     )
+  if (run.tool === 'render_view')
+    return output.ok === true && output.kind === 'slides' && typeof output.url === 'string'
   return false
 }

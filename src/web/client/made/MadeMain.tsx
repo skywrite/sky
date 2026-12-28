@@ -121,7 +121,7 @@ export function MadeMain({
       if (playing && (playing.id === item.id || playing.calls.some((call) => item.calls.includes(call)))) player.close()
       // The address names a thing only while that thing is there to show.
       if (pickedId === item.id) navigate('/made', true)
-      say(removedLine(item, answer.trashed, kindFacts(item.kind).home, Boolean(kept(item))), {
+      say(removedLine(item, answer.trashed, kindFacts(item.kind, item.url).home, Boolean(kept(item))), {
         tone: 'removed',
         undo: () => void undo(answer.undo),
       })

@@ -40,7 +40,7 @@ export function MadeRow({
           {fresh && <span className="sky-made-new" role="img" aria-label="New" />}
           <button type="button" className="sky-made-main" aria-pressed={picked} onClick={onPick}>
             <span className="sky-made-title">{item.title}</span>
-            <span className="sky-made-kind">{kindLine(item.kind, item.detail)}</span>
+            <span className="sky-made-kind">{kindLine(item.kind, item.detail, item.url)}</span>
           </button>
           <button type="button" className="sky-x" aria-label={remove} title={remove} onClick={onDelete}>
             <Cross />

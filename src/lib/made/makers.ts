@@ -1,4 +1,5 @@
 import * as path from 'node:path'
+import { inspectSlideDeckCode } from '#lib/views/chatTool.ts'
 import type { MadeDraft, MadeKind, MadePart, MadeRun, MadeSource } from './types.ts'
 
 type Fields = Record<string, unknown>
@@ -59,6 +60,11 @@ export function attemptOf(run: Pick<MadeRun, 'tool' | 'input'>): { kind: MadeKin
   if (run.tool === 'ai_podcast') {
     const title = text(input.title)
     return title ? { kind: 'podcast', title } : null
+  }
+  if (run.tool === 'render_view') {
+    const title = text(input.title)
+    const code = text(input.code)
+    return title && inspectSlideDeckCode(code).isDeck ? { kind: 'slides', title } : null
   }
   return null
 }
@@ -168,6 +174,24 @@ export function madeBy(run: Pick<MadeRun, 'tool' | 'input' | 'output'>): MadeDra
         action: run.tool === 'notion_edit' ? 'updated' : 'created',
         url,
         ...(run.tool === 'notion_table_new' ? { detail: 'table' } : {}),
+      },
+    ]
+  }
+
+  if (run.tool === 'render_view') {
+    if (output.ok !== true || output.kind !== 'slides') return []
+    const url = text(output.url)
+    const view = fields(output.view)
+    const title = text(view.title) || text(input.title)
+    if (!url || !title) return []
+    const slideCount = typeof output.slideCount === 'number' && output.slideCount > 1 ? output.slideCount : undefined
+    return [
+      {
+        kind: 'slides',
+        title,
+        action: output.action === 'updated' ? 'updated' : 'created',
+        url,
+        ...(slideCount ? { detail: `${slideCount} slides` } : {}),
       },
     ]
   }

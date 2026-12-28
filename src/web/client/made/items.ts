@@ -159,7 +159,8 @@ export function removedLine(
   const title = item.title.length > 48 ? `${item.title.slice(0, 47).trimEnd()}…` : item.title
   if (trashed > 0) return `Moved “${title}” to the Trash`
   if (kept) return `Removed “${title}” from Sky Made. It is still in Reference Files.`
-  if (item.url) return `Removed “${title}” from Sky Made. It is still in ${home ?? 'its own app'}.`
+  if (item.url && (!item.url.startsWith('/') || home))
+    return `Removed “${title}” from Sky Made. It is still in ${home ?? 'its own app'}.`
   return `Removed “${title}” from Sky Made`
 }
 

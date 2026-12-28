@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { fileHref, type MadeItem, previewHref } from './items.ts'
 import { KindGlyph } from './KindGlyph.tsx'
-import { kindFacts } from './kinds.ts'
+import { isSkyAppUrl, kindFacts } from './kinds.ts'
 import { MadeParts } from './MadeParts.tsx'
 import { trackOf } from './player.ts'
 
@@ -15,7 +15,7 @@ const SHOWN_AT_MOST = 6
  * Mount it with the thing's id as its key, so one thing's missing picture is not held against the next.
  */
 export function MadePreview({ item }: { item: MadeItem }) {
-  const facts = kindFacts(item.kind)
+  const facts = kindFacts(item.kind, item.url)
   const shown = item.shown.slice(0, SHOWN_AT_MOST)
   const [unpictured, setUnpictured] = useState(false)
   const track = trackOf(item)
@@ -56,13 +56,15 @@ export function MadePreview({ item }: { item: MadeItem }) {
     <div className="sky-made-preview" data-tint={facts.tint}>
       <KindGlyph kind={item.kind} />
       <span className="sky-made-preview-note">
-        {facts.home
-          ? `Lives in ${facts.home}`
-          : shown.length === 0
-            ? 'Moved or deleted since Sky made it'
-            : track
-              ? 'Press Play to listen'
-              : 'Open it to look at it'}
+        {isSkyAppUrl(item.url) && item.kind === 'slides'
+          ? 'Interactive slides'
+          : facts.home
+            ? `Lives in ${facts.home}`
+            : shown.length === 0
+              ? 'Moved or deleted since Sky made it'
+              : track
+                ? 'Press Play to listen'
+                : 'Open it to look at it'}
       </span>
     </div>
   )

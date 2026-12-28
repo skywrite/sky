@@ -213,6 +213,7 @@ export function createReferenceHost(config: ReferenceHostConfig, options: Refere
         const thing = await options.made(what.made)
         if (!thing) return { refused: 'Sky Made no longer lists that, so there is nothing to keep.' }
         if (thing.kind === 'podcast') return { refused: 'Sky cannot start something new from a podcast.' }
+        if (thing.url?.startsWith('/')) return { refused: 'This already lives in Sky.' }
         if (!thing.url && thing.files.length === 0)
           return { refused: `“${thing.title}” has been moved or deleted, so there is nothing to keep.` }
         const source: ReferenceSource = thing.url

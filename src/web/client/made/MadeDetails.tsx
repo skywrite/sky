@@ -1,11 +1,13 @@
 import { Button } from '@mantine/core'
 import { useEffect, useState } from 'react'
+import { slidesHref } from '../apps/routes.ts'
 import { chatHref } from '../chat/routes.ts'
 import { fileHref as explorerHref } from '../explorer/explorer.tsx'
 import { inPlace } from '../shell/inPlace.ts'
+import { popOutDeck } from '../views/deckSync.ts'
 import { madeApi } from './api.ts'
 import { type MadeItem, openHref, removeLabel } from './items.ts'
-import { kindFacts, kindLine } from './kinds.ts'
+import { kindFacts, kindLine, skyAppTargetOf } from './kinds.ts'
 import { MadePreview } from './MadePreview.tsx'
 import { PlayButton } from './PlayButton.tsx'
 import { trackOf } from './player.ts'
@@ -51,27 +53,49 @@ export function MadeDetails({
   /** Take the thing off the list; a file on this Mac goes to the Trash */
   onDelete: () => void
 }) {
-  const facts = kindFacts(item.kind)
+  const facts = kindFacts(item.kind, item.url)
   // A podcast is played here, not opened in a tab of its own.
   const track = trackOf(item)
   const open = track ? null : openHref(item)
+  const appTarget = skyAppTargetOf(open)
+  const openTarget = appTarget && item.kind === 'slides' && !appTarget.ownerKey ? slidesHref(appTarget.slug) : open
   const chat =
     item.chat?.thread && live
       ? `/thread/${encodeURIComponent(item.chat.thread)}?returnTo=chat`
       : item.chat?.saved
         ? (chatHref(item.chat.saved) ?? explorerHref(item.chat.saved))
         : null
-  // Something new can start from what can be looked at: not from an episode, nor from a file that is gone.
-  const keepable = !track && Boolean(item.url || item.file?.present)
+  // Something new can start from what can be looked at: not from an episode, an internal Sky App, nor a gone file.
+  const keepable = !track && !appTarget && Boolean(item.url || item.file?.present)
   const [whole, setWhole] = useState(false)
   const [trouble, setTrouble] = useState('')
   const [copied, setCopied] = useState('')
+  const [poppingOut, setPoppingOut] = useState(false)
   // Another thing's details start folded and without the last one's trouble.
   useEffect(() => {
     setWhole(false)
     setTrouble('')
     setCopied('')
+    setPoppingOut(false)
   }, [item.id])
+
+  const handlePopOut = async () => {
+    if (!appTarget || poppingOut) return
+    setPoppingOut(true)
+    setTrouble('')
+    try {
+      const result = await popOutDeck({
+        slug: appTarget.slug,
+        ownerKey: appTarget.ownerKey,
+        ...(item.kind === 'slides' && !appTarget.ownerKey ? { kind: 'slides' as const } : {}),
+      })
+      if (!result.ok && result.error) setTrouble(result.error)
+    } catch (problem) {
+      setTrouble(problem instanceof Error ? problem.message : 'Could not pop out deck.')
+    } finally {
+      setPoppingOut(false)
+    }
+  }
 
   const reveal = () => {
     setTrouble('')
@@ -93,15 +117,31 @@ export function MadeDetails({
       <MadePreview key={item.id} item={item} />
       <h2 className="sky-made-rail-title">{item.title}</h2>
       <p className="sky-made-rail-kind">
-        {kindLine(item.kind, item.detail)}. {item.history.length > 0 ? 'Last changed' : 'Made'}{' '}
+        {kindLine(item.kind, item.detail, item.url)}. {item.history.length > 0 ? 'Last changed' : 'Made'}{' '}
         {whenPhrase(item.dayLabel, item.time)}.
       </p>
       {(track || open || chat || kept || keepable) && (
         <div className="sky-made-acts">
           {track && <PlayButton track={track} />}
-          {open && (
-            <Button component="a" href={open} target="_blank" rel="noreferrer" variant="primary" size="sm">
-              {item.url ? facts.open : 'Open'}
+          {openTarget &&
+            (appTarget ? (
+              <Button
+                component="a"
+                href={openTarget}
+                variant="primary"
+                size="sm"
+                onClick={(event) => inPlace(event, () => navigate(openTarget))}
+              >
+                {facts.open}
+              </Button>
+            ) : (
+              <Button component="a" href={openTarget} target="_blank" rel="noreferrer" variant="primary" size="sm">
+                {item.url ? facts.open : 'Open'}
+              </Button>
+            ))}
+          {appTarget && item.kind === 'slides' && (
+            <Button size="sm" loading={poppingOut} onClick={() => void handlePopOut()}>
+              Pop out
             </Button>
           )}
           {kept ? (
@@ -121,6 +161,11 @@ export function MadeDetails({
             </Button>
           )}
         </div>
+      )}
+      {appTarget && trouble && (
+        <p className="sky-made-why" role="alert">
+          {trouble}
+        </p>
       )}
 
       {item.ask && (
@@ -197,7 +242,7 @@ export function MadeDetails({
       <section className="sky-made-sec">
         <h3>Kept</h3>
         {item.url ? (
-          <p>In {facts.home ?? 'its own app'}.</p>
+          <p>{appTarget && item.kind === 'slides' ? 'Saved in Sky.' : `In ${facts.home ?? 'its own app'}.`}</p>
         ) : item.file?.present ? (
           <>
             <p>Saved to {item.file.place}.</p>

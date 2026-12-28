@@ -55,6 +55,7 @@ import { madeDir, MadeStore } from '#lib/made/store.ts'
 import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { summarizeTranscript } from '#lib/notebook/enrich/summarize.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
+import { createAppsStore } from '#lib/views/apps.ts'
 import { CHAT_VIEW_INSTRUCTIONS, createRenderViewTool } from '#lib/views/chatTool.ts'
 import { WRITING_DRAFT_CHAT_INSTRUCTIONS, writingDraftList, writingDraftTools } from '#lib/writingVoice/draftChat.ts'
 import { createWritingDrafts } from '#lib/writingVoice/runtime.ts'
@@ -417,6 +418,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
     secrets: CommandContext.server(config, env).secrets,
   }
   const sourceLinks = chatSourceLinks(path.join(config.DIR_STATE_AI_CHATS, 'source-links'))
+  const apps = createAppsStore(path.join(config.DIR_STATE, 'apps'))
   // A chat opened from the decision wizard is told the decision each turn, and its saved file points to it.
   const decisions = createDecisionChat(path.join(config.DIR_USER_DATA, 'future', 'decisions'))
   /** A thread's crash copy: the service's own snapshot, named by the thread id. */
@@ -646,7 +648,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               : {}),
             send_message: messageTool.tool,
             google_email_trash_batch: trashBatch.tool,
-            render_view: createRenderViewTool(undefined, chatDatasetLookup(config), true),
+            render_view: createRenderViewTool(undefined, chatDatasetLookup(config), true, apps),
             ...createWritingVoiceTools(writingDrafts, {
               parentModel: session.resolvedModel,
               onModel: (callId, model) => onEvent({ type: 'tool-model', tool: 'me_voice', callId, model }),

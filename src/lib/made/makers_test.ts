@@ -320,3 +320,69 @@ test('a recorded podcast is a made thing with its length and the parts it can ju
     expected: [[], []],
   })
 })
+
+test('a render_view SlideDeck is tracked in Sky Made while plain inline charts are not', () => {
+  const deckCode =
+    'import { Slide, SlideDeck } from \'@sky/view\'\nexport default function View() { return <SlideDeck><Slide title="A" /><Slide title="B" /></SlideDeck> }'
+  const chartCode =
+    "import { MetricStrip } from '@sky/view'\nexport default function View() { return <MetricStrip items={[]} /> }"
+
+  assert({
+    given: 'render_view starting for a SlideDeck vs a plain chart',
+    should: 'show a slides attempt only for the SlideDeck',
+    actual: [
+      attemptOf({ tool: 'render_view', input: { title: 'Q1 Plan', code: deckCode } }),
+      attemptOf({ tool: 'render_view', input: { title: 'Cash Metrics', code: chartCode } }),
+    ],
+    expected: [{ kind: 'slides', title: 'Q1 Plan' }, null],
+  })
+
+  assert({
+    given: 'finished render_view calls for a created deck, an updated deck, a plain chart, and a compile failure',
+    should: 'record slides entries at their Sky Apps URL and ignore plain views and failures',
+    actual: [
+      madeBy({
+        tool: 'render_view',
+        input: { title: 'Q1 Plan', code: deckCode },
+        output: {
+          ok: true,
+          view: { title: 'Q1 Plan', code: deckCode },
+          kind: 'slides',
+          slug: 'q1-plan',
+          url: '/slides/q1-plan',
+          action: 'created',
+          slideCount: 4,
+        },
+      }),
+      madeBy({
+        tool: 'render_view',
+        input: { title: 'Q1 Plan', code: deckCode },
+        output: {
+          ok: true,
+          view: { title: 'Q1 Plan', code: deckCode },
+          kind: 'slides',
+          slug: 'q1-plan',
+          url: '/slides/q1-plan',
+          action: 'updated',
+          slideCount: 5,
+        },
+      }),
+      madeBy({
+        tool: 'render_view',
+        input: { title: 'Cash Metrics', code: chartCode },
+        output: { ok: true, view: { title: 'Cash Metrics', code: chartCode } },
+      }),
+      madeBy({
+        tool: 'render_view',
+        input: { title: 'Broken Deck', code: deckCode },
+        output: { ok: false, error: 'Syntax error' },
+      }),
+    ],
+    expected: [
+      [{ kind: 'slides', title: 'Q1 Plan', action: 'created', url: '/slides/q1-plan', detail: '4 slides' }],
+      [{ kind: 'slides', title: 'Q1 Plan', action: 'updated', url: '/slides/q1-plan', detail: '5 slides' }],
+      [],
+      [],
+    ],
+  })
+})

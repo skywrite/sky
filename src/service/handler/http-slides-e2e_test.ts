@@ -1,13 +1,18 @@
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
 import { extractText, getDocumentProxy } from 'unpdf'
-import { createAppsStore } from '#lib/views/apps.ts'
+import type { AgentChat } from '#lib/agents/assignments.ts'
+import type { AgentsHost } from '#lib/agents/host.ts'
+import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
+import { createMadeHost } from './made/createMadeHost.ts'
+import { createReferenceHost } from './made/reference/createReferenceHost.ts'
 
 const DECK_CODE = `
 import { useMemo } from 'react'
@@ -166,28 +171,96 @@ const DECK_DATA = JSON.stringify({
 
 test(
   {
-    name: 'SlideDeck renders themes, Grid previews, SVG export, live Presenter-to-Stage sync, and vector 16:9 PDF export',
+    name: 'SlideDeck supports Pop out, Export PDF (no SVG), Sky Made listing, Grid previews, and live Presenter-to-Stage sync',
     timeout: 60_000,
   },
   async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'sky-slides-e2e-'))
     const notesDir = path.join(root, 'notes')
     const userDataDir = path.join(root, '.user-data')
+    const stateDir = path.join(userDataDir, 'state')
     await mkdir(notesDir, { recursive: true })
 
-    const apps = createAppsStore(path.join(userDataDir, 'state/apps'), () => '2026-12-28 10:00 UTC')
-    await apps.save({
-      slug: 'q1-operating-plan',
+    const turnId = '22222222-2222-4222-8222-222222222222'
+    const turnView = {
       title: 'Q1 Operating Plan',
-      summary: 'Interactive Q1 cash bridge, hiring scenario model, and Q4 allocation deck.',
-      ownerName: 'Sky',
-      source: 'chat',
       code: DECK_CODE,
       data: DECK_DATA,
+    }
+    const guestApp = new Hono()
+    guestApp.get('/agents/_api/_self/assignments', (c) => {
+      if (c.req.query('history') === '1') return c.json({ protocol: 1, agent: 'maya', items: [], requestHistory: [] })
+      return c.json({ protocol: 1, agent: 'maya', items: [] })
+    })
+    guestApp.get('/agents/_api/_self/chat', (c) => {
+      if (c.req.query('check') === '1') return c.json({ protocol: 1, agent: 'maya', items: [], turns: [] })
+      return c.json({
+        protocol: 1,
+        agent: 'maya',
+        items: [],
+        turns: [
+          {
+            requestId: turnId,
+            at: '2026-12-28T09:55:00Z',
+            text: 'Build a 4-slide Q1 operating plan deck.',
+            reply: 'Here is the interactive Q1 Operating Plan deck.',
+            view: turnView,
+          },
+        ],
+      } satisfies AgentChat)
+    })
+    guestApp.get('/agents/_api/_self/chat/:id/view', (c) => {
+      if (c.req.param('id') !== turnId) return c.notFound()
+      return c.json({ protocol: 1, agent: 'maya', view: turnView })
+    })
+    guestApp.get('/agents/_api/_self/apps', (c) => c.json({ protocol: 1, agent: 'maya', apps: [] }))
+
+    const guestServer = serve({ fetch: guestApp.fetch, port: 0, hostname: '127.0.0.1' })
+    const guestPort = (guestServer.address() as { port: number }).port
+    const agentSummary: AgentSummary = {
+      ...pressRelations,
+      key: 'maya',
+      name: 'Maya',
+      role: 'Operating Partner',
+      registration: 'reg-maya-slides-1',
+      revision: 1,
+      port: guestPort,
+      timezone: 'UTC',
+      status: 'running',
+      message: 'Running',
+    }
+    const agentsHost = {
+      identity: () => undefined,
+      requireOwner: () => {},
+      list: async () => ({ agents: [agentSummary], available: true }),
+      assignmentPort: async () => guestPort,
+      portrait: async () => null,
+    } as unknown as AgentsHost
+
+    const madeConfig = {
+      DIR_BASE: root,
+      DIR_TIME: path.join(root, 'time'),
+      DIR_STATE: stateDir,
+      DIR_STATE_AI_CHATS: path.join(stateDir, 'ai', 'chats'),
+      DIR_DAY_ATTACHMENTS: path.join(userDataDir, 'attachments'),
+      DIR_USER_DATA: userDataDir,
+      DIR_FILES: path.join(userDataDir, 'files'),
+    }
+    const made = createMadeHost(madeConfig, () => null, {
+      today: async () => '2026-12-28',
+      trashDir: path.join(root, '.trash'),
+    })
+    const referenceFiles = createReferenceHost(madeConfig, {
+      made: made.thing,
+      today: async () => '2026-12-28',
+      trashDir: path.join(root, '.trash'),
     })
 
     const app = createTestHttpApp([notesDir], {
       userDataDir,
+      agents: agentsHost,
+      made,
+      referenceFiles,
       now: () => new ZonedDateTime({ date: '2026-12-28', time: '10:00', timezone: 'UTC' }),
     })
     const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' })
@@ -195,7 +268,23 @@ test(
 
     let browser: Awaited<ReturnType<typeof launchSharedBrowser>> | undefined
     const errors: string[] = []
+    const stageLaunches: Array<{ slug: string; ownerKey?: string }> = []
     try {
+      // Save Q1 Operating Plan via /apps/_api/kept -> verifies AppsStore + Sky Made persistence together
+      const saveRes = await fetch(`${origin}/apps/_api/kept`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slug: 'q1-operating-plan',
+          title: 'Q1 Operating Plan',
+          summary: 'Interactive Q1 cash bridge, hiring scenario model, and Q4 allocation deck.',
+          ownerName: 'Sky',
+          source: 'chat',
+          code: DECK_CODE,
+          data: DECK_DATA,
+        }),
+      })
+
       browser = await launchSharedBrowser()
       const context = await browser.newContext({ viewport: { width: 1360, height: 920 }, acceptDownloads: true })
       const page = await context.newPage()
@@ -204,53 +293,84 @@ test(
 
       // Prevent E2E test from launching a real desktop Brave/Chrome window on the host machine
       await page.route('**/apps/_api/present/open-stage', async (route) => {
+        const body = route.request().postDataJSON() as { slug: string; kind?: string; ownerKey?: string }
+        stageLaunches.push(body)
+        const stagePath = body.ownerKey
+          ? `/agents/${body.ownerKey}/apps/${body.slug}/stage`
+          : body.kind === 'slides'
+            ? `/slides/${body.slug}/stage`
+            : `/apps/${body.slug}/stage`
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
             ok: true,
             browser: 'Test Stage',
-            stagePath: '/apps/q1-operating-plan/stage',
+            stagePath,
           }),
         })
       })
 
-      // 1. Open SlideDeck App -> verify auto-detected Present & Export PDF controls
-      await page.goto(`${origin}/apps/q1-operating-plan`)
+      // 0. Slide decks must NOT appear on the /apps shelf (they belong in Sky Made / /slides/<slug>)
+      const appsApiItems = ((await (await fetch(`${origin}/apps/_api`)).json()) as { items: Array<{ slug: string }> })
+        .items
+      const appsShelfHasDeck = appsApiItems.some((item) => item.slug === 'q1-operating-plan')
+
+      // 1. Inline Chat card + Split Canvas expose Pop out, Export PDF, and "Save to Sky Made" (no Export SVG, no Keep as App)
+      await page.goto(`${origin}/agents/maya`)
+      const inlineCard = page.locator('.sky-inline-view')
+      await inlineCard.waitFor()
+      const inlineFrame = inlineCard.frameLocator('iframe.sky-view-iframe')
+      await inlineFrame.getByText('Atlas Labs').waitFor()
+      await inlineCard.getByRole('button', { name: 'Pop out' }).waitFor()
+      await inlineCard.getByRole('button', { name: 'Export PDF' }).waitFor()
+      await inlineCard.getByRole('button', { name: 'Save to Sky Made' }).waitFor()
+      const inlineSvgBtnCount = await inlineFrame.getByRole('button', { name: 'Export SVG' }).count()
+      await maybeScreenshot(page, 'slides-inline-chat.png', { animations: 'disabled' })
+      await inlineCard.getByRole('button', { name: 'Expand' }).click()
+      const splitCanvas = page.locator('.sky-split-canvas')
+      await splitCanvas.waitFor()
+      await splitCanvas.getByRole('button', { name: 'Pop out' }).waitFor()
+      await splitCanvas.getByRole('button', { name: 'Export PDF' }).waitFor()
+      await splitCanvas.getByRole('button', { name: 'Save to Sky Made' }).waitFor()
+      await maybeScreenshot(page, 'slides-split-canvas.png', { animations: 'disabled' })
+
+      // 2. Open SlideDeck directly at /slides/q1-operating-plan -> verify Sky Made back link, Sky Slides badge, Present, Pop out, Export PDF
+      await page.goto(`${origin}/slides/q1-operating-plan`)
       await page.locator('.sky-app-detail h1').filter({ hasText: 'Q1 Operating Plan' }).waitFor()
+      const slidesPageTitle = await page.title()
+      const slidesBackText = (await page.locator('.sky-app-back').textContent())?.trim()
       const frame = page.locator('.sky-app-detail').frameLocator('iframe.sky-view-iframe')
       await frame.getByText('Atlas Labs').waitFor()
       await page.getByRole('button', { name: 'Present' }).waitFor()
+      await page.getByRole('button', { name: 'Pop out' }).waitFor()
       await page.getByRole('button', { name: 'Export PDF' }).waitFor()
+      const detailSvgBtnCount = await frame.getByRole('button', { name: 'Export SVG' }).count()
       await maybeScreenshot(page, 'slides-detail-keynote.png', { animations: 'disabled' })
 
-      // 2. Switch to Editorial Paper, jump to Slide 3, change hiring plan, verify live update
+      // 3. Switch to Editorial Paper, jump to Slide 3, change hiring plan, click Pop out (stays on detail page!)
       await frame.getByText('Editorial Paper', { exact: true }).click()
       await frame.getByRole('tab', { name: /Live Hiring Model/ }).click()
       await frame.getByText('2 Feb hires stay $484k above our $1.80M reserve floor').waitFor()
       await frame.getByText('Hold hiring', { exact: true }).click()
       await frame.getByText('Holding hiring grows cash to $2.84M by Q3').waitFor()
-      await maybeScreenshot(page, 'slides-detail-editorial-live.png', { animations: 'disabled' })
 
-      // 3. Export SVG from sandboxed iframe -> host triggers download with resolved colors (zero var(--))
-      const [svgDownload] = await Promise.all([
-        page.waitForEvent('download'),
-        frame.getByRole('button', { name: 'Export SVG' }).click(),
+      const launchesBeforePopOut = stageLaunches.length
+      await Promise.all([
+        page.waitForResponse('**/apps/_api/present/open-stage'),
+        page.getByRole('button', { name: 'Pop out' }).click(),
       ])
-      const svgPath = await svgDownload.path()
-      const svgText = svgPath ? await readFile(svgPath, 'utf8') : ''
-      const svgValid =
-        svgText.startsWith('<?xml') &&
-        svgText.includes('<svg') &&
-        svgText.includes('Holding hiring grows cash to $2.84M by Q3') &&
-        !svgText.includes('fill="var(--')
+      const popOutLaunched = stageLaunches.length === launchesBeforePopOut + 1
+      const stayedOnDetailAfterPopOut = (await page.locator('.sky-presenter').count()) === 0
+      const syncedAfterPopOut = (await (
+        await fetch(`${origin}/apps/_api/present/${encodeURIComponent('kept:q1-operating-plan')}/state`)
+      ).json()) as { state?: { index?: number; theme?: string; sharedState?: Record<string, unknown> } }
 
       // 4. Grid view renders all 4 live scaled slide thumbnails
       await frame.getByRole('button', { name: 'Grid' }).click()
       const gridCards = frame.locator('.sky-slide-preview-card')
       await gridCards.nth(3).waitFor()
       const gridCount = await gridCards.count()
-      await maybeScreenshot(page, 'slides-grid.png', { animations: 'disabled' })
       await gridCards.first().click()
       await frame.getByText('Atlas Labs').waitFor()
 
@@ -262,7 +382,7 @@ test(
       const stagePage = await context.newPage()
       stagePage.on('pageerror', (err) => errors.push(`stage pageerror: ${err.message}`))
       await stagePage.setViewportSize({ width: 1280, height: 720 })
-      await stagePage.goto(`${origin}/apps/q1-operating-plan/stage`)
+      await stagePage.goto(`${origin}/slides/q1-operating-plan/stage`)
       const stageSidebarCount = await stagePage.locator('.sky-side').count()
       const stageFrame = stagePage.locator('.sky-stage-shell').frameLocator('iframe.sky-view-iframe')
       await stageFrame.getByText('Atlas Labs').waitFor()
@@ -280,7 +400,28 @@ test(
       await page.getByRole('button', { name: 'End presentation' }).click()
       await page.locator('.sky-app-detail-stage').waitFor()
 
-      // 6. Export real vector 16:9 multi-page PDF via /apps/_api/kept/:slug/pdf
+      // 6. Verify Sky Slides appears in Sky Made (/made) as "Sky Slides, 4 slides", supports Pop out, and opens in-place at /slides/<slug>
+      await page.goto(`${origin}/made`)
+      await page.locator('.sky-made-row').filter({ hasText: 'Q1 Operating Plan' }).waitFor()
+      const madeRowKind = (
+        await page.locator('.sky-made-row .sky-made-kind').filter({ hasText: 'Sky Slides' }).first().textContent()
+      )?.trim()
+      await page.locator('.sky-made-preview-note').filter({ hasText: 'Interactive slides' }).waitFor()
+      const madeKeepForReuseCount = await page.getByRole('button', { name: 'Keep for reuse' }).count()
+      await maybeScreenshot(page, 'slides-sky-made.png', { animations: 'disabled' })
+
+      const launchesBeforeMadePopOut = stageLaunches.length
+      await Promise.all([
+        page.waitForResponse('**/apps/_api/present/open-stage'),
+        page.locator('.sky-made-acts').getByRole('button', { name: 'Pop out' }).click(),
+      ])
+      const madePopOutLaunched = stageLaunches.length === launchesBeforeMadePopOut + 1
+
+      await page.locator('.sky-made-acts').getByRole('link', { name: 'Open' }).click()
+      await page.locator('.sky-app-detail h1').filter({ hasText: 'Q1 Operating Plan' }).waitFor()
+      const openedFromMadePath = new URL(page.url()).pathname
+
+      // 7. Export real vector 16:9 multi-page PDF via /apps/_api/kept/:slug/pdf
       const pdfRes = await fetch(`${origin}/apps/_api/kept/q1-operating-plan/pdf`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -292,23 +433,38 @@ test(
       const { totalPages, text: pdfPages } = await extractText(pdfDoc, { mergePages: false })
       const pdfJoined = Array.isArray(pdfPages) ? pdfPages.join('\n') : String(pdfPages)
 
-      // 7. Mobile 390x844 responsiveness check
+      // 8. Mobile 390x844 responsiveness check
       await page.setViewportSize({ width: 390, height: 844 })
-      await page.goto(`${origin}/apps/q1-operating-plan`)
+      await page.goto(`${origin}/slides/q1-operating-plan`)
       await page.locator('.sky-app-detail h1').waitFor()
       await page.locator('.sky-app-detail').frameLocator('iframe.sky-view-iframe').getByText('Atlas Labs').waitFor()
       await maybeScreenshot(page, 'slides-mobile.png', { animations: 'disabled' })
       const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
 
       assert({
-        given: 'an interactive 4-slide SlideDeck App with live controls, Presenter Console, Stage, SVG, and PDF export',
+        given:
+          'a 4-slide SlideDeck across Chat, Split Canvas, /slides, Sky Made, Presenter Console, Stage, and PDF export',
         should:
-          'render themes and Grid thumbnails, export concrete SVGs, sync Presenter to full-bleed Stage live, generate a 4-page vector PDF capturing live state, and avoid errors or mobile overflow',
+          'keep decks off the /apps shelf, omit Export SVG, support Pop out and PDF export everywhere, list as Sky Slides in Sky Made opening /slides/<slug>, sync Presenter to Stage, and avoid errors or mobile overflow',
         actual: {
-          svgValid,
+          saveStatus: saveRes.status,
+          appsShelfHasDeck,
+          slidesPageTitle,
+          slidesBackText,
+          inlineSvgBtnCount,
+          detailSvgBtnCount,
+          popOutLaunched,
+          stayedOnDetailAfterPopOut,
+          syncedAfterPopOutIndex: syncedAfterPopOut.state?.index,
+          syncedAfterPopOutTheme: syncedAfterPopOut.state?.theme,
+          syncedAfterPopOutPlan: syncedAfterPopOut.state?.sharedState?.plan,
           gridCount,
           stageSidebarCount,
           stageTitle,
+          madeRowKind,
+          madeKeepForReuseCount,
+          madePopOutLaunched,
+          openedFromMadePath,
           pdfStatus: pdfRes.status,
           pdfContentType: pdfRes.headers.get('content-type'),
           pdfHeader,
@@ -320,10 +476,24 @@ test(
           errors,
         },
         expected: {
-          svgValid: true,
+          saveStatus: 201,
+          appsShelfHasDeck: false,
+          slidesPageTitle: 'sky · Q1 Operating Plan · Slides',
+          slidesBackText: '‹ Sky Made',
+          inlineSvgBtnCount: 0,
+          detailSvgBtnCount: 0,
+          popOutLaunched: true,
+          stayedOnDetailAfterPopOut: true,
+          syncedAfterPopOutIndex: 2,
+          syncedAfterPopOutTheme: 'editorial',
+          syncedAfterPopOutPlan: 'hold',
           gridCount: 4,
           stageSidebarCount: 0,
           stageTitle: 'sky · Q1 Operating Plan · Stage',
+          madeRowKind: 'Sky Slides, 4 slides',
+          madeKeepForReuseCount: 0,
+          madePopOutLaunched: true,
+          openedFromMadePath: '/slides/q1-operating-plan',
           pdfStatus: 200,
           pdfContentType: 'application/pdf',
           pdfHeader: '%PDF-',
@@ -339,6 +509,8 @@ test(
       await browser?.close()
       if ('closeAllConnections' in server) server.closeAllConnections()
       await new Promise<void>((resolve) => server.close(() => resolve()))
+      if ('closeAllConnections' in guestServer) guestServer.closeAllConnections()
+      await new Promise<void>((resolve) => guestServer.close(() => resolve()))
       await rm(root, { recursive: true, force: true })
     }
   },

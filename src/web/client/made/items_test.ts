@@ -11,6 +11,7 @@ import {
   removedLine,
   removeLabel,
 } from './items.ts'
+import { isSkyAppUrl, kindFacts, kindLine, skyAppTargetOf } from './kinds.ts'
 
 function item(overrides: Partial<MadeItem> = {}): MadeItem {
   return {
@@ -126,5 +127,47 @@ test('taking a thing off the list says what happens to its file', () => {
       'Removed “Widget-V2 launch budget” from Sky Made. It is still in Google Sheets.',
       'Removed “Atlas board one-pager” from Sky Made',
     ],
+  })
+})
+
+test('Sky Slides items identify as Sky Slides instead of Google Slides and parse /slides and legacy /apps URLs', () => {
+  const skyDeck = kindFacts('slides', '/slides/q1-operating-plan')
+  const legacySkyDeck = kindFacts('slides', '/apps/q1-operating-plan')
+  const googleDeck = kindFacts('slides', 'https://docs.google.com/presentation/d/abc/edit')
+  assert({
+    given: 'a Sky Slides URL, a legacy /apps URL, an agent app URL, and a Google Slides URL',
+    should: 'distinguish Sky Slides from Google Slides, parse targets cleanly, and format removal text cleanly',
+    actual: {
+      skyWord: skyDeck.word,
+      skyHome: skyDeck.home,
+      skyOpen: skyDeck.open,
+      skyLine: kindLine('slides', '4 slides', '/slides/q1-operating-plan'),
+      legacySkyWord: legacySkyDeck.word,
+      removedText: removedLine({ title: 'Q1 Operating Plan', url: '/slides/q1-operating-plan' }, 0, skyDeck.home),
+      googleWord: googleDeck.word,
+      googleHome: googleDeck.home,
+      googleLine: kindLine('slides', '4 slides', 'https://docs.google.com/presentation/d/abc/edit'),
+      slidesTarget: skyAppTargetOf('/slides/q1-operating-plan'),
+      keptTarget: skyAppTargetOf('/apps/q1-operating-plan'),
+      agentTarget: skyAppTargetOf('/agents/maya/apps/weekly-deck'),
+      externalTarget: skyAppTargetOf('https://docs.google.com/presentation/d/abc/edit'),
+      isApp: isSkyAppUrl('/slides/q1-operating-plan'),
+    },
+    expected: {
+      skyWord: 'Sky Slides',
+      skyHome: undefined,
+      skyOpen: 'Open',
+      skyLine: 'Sky Slides, 4 slides',
+      legacySkyWord: 'Sky Slides',
+      removedText: 'Removed “Q1 Operating Plan” from Sky Made',
+      googleWord: 'Google Slides',
+      googleHome: 'Google Slides',
+      googleLine: 'Google Slides, 4 slides',
+      slidesTarget: { slug: 'q1-operating-plan', isSlides: true },
+      keptTarget: { slug: 'q1-operating-plan' },
+      agentTarget: { ownerKey: 'maya', slug: 'weekly-deck' },
+      externalTarget: null,
+      isApp: true,
+    },
   })
 })

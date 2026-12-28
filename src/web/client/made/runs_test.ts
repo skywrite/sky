@@ -19,12 +19,19 @@ test('a chat run points at Sky Made only when it made something the page lists',
       madeByRun(run('notion_new', { title: 'Checklist' }, { success: true, url: 'https://www.notion.so/p1' })),
       madeByRun(run('notion_edit', { image: 'chart.png' }, { success: true, url: 'https://www.notion.so/p1' })),
       madeByRun(run('google_agent', {}, { success: true, files: [{ title: 'Budget', action: 'updated' }] })),
+      madeByRun(
+        run(
+          'render_view',
+          { title: 'Q1 Plan' },
+          { ok: true, kind: 'slides', slug: 'q1-plan', url: '/slides/q1-plan', view: { title: 'Q1 Plan', code: '' } },
+        ),
+      ),
     ],
-    expected: [true, true, true, true, true, true],
+    expected: [true, true, true, true, true, true, true],
   })
   assert({
     given:
-      'a draft PDF, a mission that only read, a run still going, one that failed, one with no call id, and another tool',
+      'a draft PDF, a mission that only read, a run still going, one that failed, one with no call id, a plain chart view, and another tool',
     should: 'say none of them made anything',
     actual: [
       madeByRun(
@@ -34,8 +41,9 @@ test('a chat run points at Sky Made only when it made something the page lists',
       madeByRun(run('ai_image', { prompt: 'A lighthouse' }, undefined, null)),
       madeByRun(run('ai_image', { prompt: 'A lighthouse' }, { success: false, error: 'Refused' }, 'error')),
       madeByRun({ tool: 'ai_image', status: 'success', output: { success: true, images: ['/tmp/a.png'] } }),
+      madeByRun(run('render_view', { title: 'Metrics' }, { ok: true, view: { title: 'Metrics', code: '' } })),
       madeByRun(run('notebook_query', {}, { success: true })),
     ],
-    expected: [false, false, false, false, false, false],
+    expected: [false, false, false, false, false, false, false],
   })
 })
