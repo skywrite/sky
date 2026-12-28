@@ -1,0 +1,121 @@
+.sky-apps {
+  padding: 24px 48px 64px;
+  scrollbar-gutter: stable;
+}
+
+.sky-apps-inner {
+  max-width: 1100px;
+  margin: 0 auto;
+  min-width: 0;
+}
+
+.sky-apps-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.sky-apps-head h1 {
+  margin: 0;
+  font-size: 34px;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+}
+
+.sky-apps-head p {
+  margin: 6px 0 0;
+  font-size: 16px;
+  color: var(--sky-text-2);
+}
+
+.sky-apps-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 18px;
+}
+
+.sky-apps-filter {
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  color: var(--sky-text-2);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sky-apps-filter:hover {
+  border-color: var(--sky-border);
+  color: var(--sky-text);
+}
+
+.sky-apps-filter[data-active] {
+  border-color: var(--sky-accent);
+  background: color-mix(in srgb, var(--sky-accent) 10%, var(--sky-bg));
+  color: var(--sky-accent);
+  font-weight: 600;
+}
+
+.sky-apps-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 14px 18px;
+  border-radius: var(--sky-card-radius);
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-side);
+  color: var(--mantine-color-error);
+}
+
+.sky-apps-empty {
+  margin-top: 48px;
+  padding: 40px 24px;
+  text-align: center;
+  border-radius: var(--sky-card-radius);
+  border: 1px dashed var(--sky-border);
+  background: var(--sky-side);
+}
+
+.sky-apps-empty h2 {
+  margin: 0 0 8px;
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+
+.sky-apps-empty p {
+  margin: 0 auto 18px;
+  max-width: 500px;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--sky-text-2);
+}
+
+.sky-apps-empty-actions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
+
+@media (max-width: 900px) {
+  .sky-apps {
+    padding: 16px 24px 56px;
+  }
+}
+
+@media (max-width: 620px) {
+  .sky-apps {
+    padding: 16px 18px 56px;
+  }
+
+  .sky-apps-head h1 {
+    font-size: 28px;
+  }
+}

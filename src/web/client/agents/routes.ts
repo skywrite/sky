@@ -5,6 +5,7 @@
  * - `/agents/<key>` — Chat (default)
  * - `/agents/<key>/needs-you` — Needs You
  * - `/agents/<key>/work` and `/agents/<key>/work/<assignment>` — Work list and detail
+ * - `/agents/<key>/apps` and `/agents/<key>/apps/<slug>` — Agent Living Apps shelf and detail
  * - `/agents/<key>/heartbeat` — Heartbeat
  * - `/agents/<key>/activity` — Activity
  * - `/agents/<key>/settings` and `/agents/<key>/settings/<section>` — Settings hub and sub-pages
@@ -15,6 +16,7 @@ export const agentTabs = {
   chat: 'Chat',
   'needs-you': 'Needs You',
   work: 'Work',
+  apps: 'Apps',
   heartbeat: 'Heartbeat',
   activity: 'Activity',
   money: 'Money',
@@ -36,7 +38,14 @@ export type AgentSettingsSection =
 export type AgentRoute =
   | { kind: 'list' }
   | { kind: 'new'; session: string | null }
-  | { kind: 'agent'; key: string; tab: AgentTab; assignment: string | null; section: AgentSettingsSection | null }
+  | {
+      kind: 'agent'
+      key: string
+      tab: AgentTab
+      assignment: string | null
+      app: string | null
+      section: AgentSettingsSection | null
+    }
 
 export const SETTINGS_SECTION_TITLES: Record<AgentSettingsSection, string> = {
   identity: 'Identity & Brief',
@@ -53,6 +62,7 @@ export const SETTINGS_SECTION_TITLES: Record<AgentSettingsSection, string> = {
 const LEGACY_TABS: Record<string, AgentTab> = {
   chat: 'chat',
   work: 'work',
+  apps: 'apps',
   activity: 'activity',
   money: 'money',
   settings: 'settings',
@@ -94,21 +104,26 @@ export function agentRouteOf(pathname: string): AgentRoute | null {
   }
   const second = decode(segments[1])
   if (second === 'work') {
-    return { kind: 'agent', key: first, tab: 'work', assignment: decode(segments[2]), section: null }
+    return { kind: 'agent', key: first, tab: 'work', assignment: decode(segments[2]), app: null, section: null }
+  }
+  if (second === 'apps') {
+    const rawApp = decode(segments[2])
+    const app = rawApp && rawApp !== '_api' ? rawApp : null
+    return { kind: 'agent', key: first, tab: 'apps', assignment: null, app, section: null }
   }
   if (second === 'needs-you' || second === 'activity' || second === 'heartbeat') {
-    return { kind: 'agent', key: first, tab: second, assignment: null, section: null }
+    return { kind: 'agent', key: first, tab: second, assignment: null, app: null, section: null }
   }
   if (second === 'money') {
-    return { kind: 'agent', key: first, tab: 'money', assignment: null, section: null }
+    return { kind: 'agent', key: first, tab: 'money', assignment: null, app: null, section: null }
   }
   if (second === 'settings' || second === 'profile') {
     const decoded = decode(segments[2])
     const rawSection = (decoded === 'knowledge' ? 'resources' : decoded) as AgentSettingsSection | null
     const section = rawSection && SETTINGS_SECTIONS.has(rawSection) ? rawSection : null
-    return { kind: 'agent', key: first, tab: 'settings', assignment: null, section }
+    return { kind: 'agent', key: first, tab: 'settings', assignment: null, app: null, section }
   }
-  return { kind: 'agent', key: first, tab: 'chat', assignment: null, section: null }
+  return { kind: 'agent', key: first, tab: 'chat', assignment: null, app: null, section: null }
 }
 
 export function agentHref(key: string, tab: AgentTab = 'chat'): string {
@@ -119,6 +134,11 @@ export function agentHref(key: string, tab: AgentTab = 'chat'): string {
 export function agentWorkHref(key: string, assignment?: string | null): string {
   const base = agentHref(key, 'work')
   return assignment ? `${base}/${encodeURIComponent(assignment)}` : base
+}
+
+export function agentAppHref(key: string, slug?: string | null): string {
+  const base = agentHref(key, 'apps')
+  return slug ? `${base}/${encodeURIComponent(slug)}` : base
 }
 
 export function agentSettingsHref(key: string, section?: AgentSettingsSection | null): string {

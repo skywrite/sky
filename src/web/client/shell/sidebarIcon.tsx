@@ -7,6 +7,12 @@ const icons = {
       <circle cx="10" cy="11" r="2" />
     </>
   ),
+  apps: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M3 9.5h18M9.5 9.5V20" />
+    </>
+  ),
   projects: (
     <>
       <rect x="2.5" y="7" width="19" height="14" rx="2.5" />

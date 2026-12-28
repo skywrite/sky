@@ -12,6 +12,8 @@ import { AgentHeader } from './agents/AgentHeader.tsx'
 import { AgentsMain } from './agents/AgentsMain.tsx'
 import { Assignments } from './agents/Assignments.tsx'
 import { agentRouteOf, agentWorkHref, legacyAgentPath } from './agents/routes.ts'
+import { AppsMain } from './apps/AppsMain.tsx'
+import { appsRouteOf } from './apps/routes.ts'
 import { type Kept, undoKeep } from './attachments/files.tsx'
 import { AutomationDetail, AutomationsMain, AutomationsSideNav, NewAutomation } from './automations/automations.tsx'
 import { automationDetailHref, automationRouteOf, automationsHref, newAutomationHref } from './automations/routes.ts'
@@ -262,6 +264,8 @@ function Canvas() {
   const isCollections = path === '/collections' || path.startsWith('/collections/')
   const agentRoute = agentRouteOf(path)
   const isAgents = agentRoute !== null
+  const appsRoute = appsRouteOf(path)
+  const isApps = appsRoute !== null
   const guestWork = agent && agentRoute?.kind === 'agent' && agentRoute.key === agent.key && agentRoute.tab === 'work'
 
   const moneyRoute = moneyRouteOf(path)
@@ -270,8 +274,8 @@ function Canvas() {
     if (agent && isAgents && !guestWork) go(SETTINGS_PAGES['about-me'].href, true)
   }, [isAgents, guestWork, go])
   useEffect(() => {
-    if (agent && isMoney) go('/', true)
-  }, [isMoney, go])
+    if (agent && (isMoney || isApps)) go('/', true)
+  }, [isMoney, isApps, go])
   // Only an agent has the Updates page. The owner's own updates are in About Sky.
   useEffect(() => {
     if (!agent && settingsSection === 'updates') go(SETTINGS_PAGES.about.href, true)
@@ -409,6 +413,7 @@ function Canvas() {
     placesRoute === null &&
     !isProjects &&
     !isAgents &&
+    !isApps &&
     !isMoney &&
     !isCollections &&
     !isRecurring &&
@@ -466,6 +471,7 @@ function Canvas() {
       isWhiteboard ||
       isProjects ||
       isAgents ||
+      isApps ||
       isMoney ||
       isCollections ||
       isSearch ||
@@ -512,6 +518,7 @@ function Canvas() {
     isWhiteboard,
     isProjects,
     isAgents,
+    isApps,
     isMoney,
     isCollections,
     isSearch,
@@ -715,6 +722,7 @@ function Canvas() {
       !url.pathname.startsWith('/thread/') &&
       !url.pathname.startsWith('/explorer/') &&
       !url.pathname.startsWith('/money') &&
+      !url.pathname.startsWith('/apps') &&
       !isMadePath(url.pathname) &&
       !isWhiteboardPath(url.pathname) &&
       filesRouteOf(url.pathname) === null &&
@@ -887,22 +895,34 @@ function Canvas() {
                 </a>
               )}
               {!agent && (
-                <button
-                  type="button"
-                  className="sky-thread sky-side-primary"
-                  data-active={isAgents}
-                  aria-current={isAgents ? 'page' : undefined}
-                  aria-description={agentRequests ? pendingRequests : undefined}
-                  onClick={() => navigate('/agents')}
-                >
-                  <SidebarIcon name="agents" />
-                  <span>Agents</span>
-                  {agentRequests > 0 && (
-                    <span className="sky-agent-request-count" aria-hidden="true" title={pendingRequests}>
-                      {agentRequests}
-                    </span>
-                  )}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="sky-thread sky-side-primary"
+                    data-active={isAgents}
+                    aria-current={isAgents ? 'page' : undefined}
+                    aria-description={agentRequests ? pendingRequests : undefined}
+                    onClick={() => navigate('/agents')}
+                  >
+                    <SidebarIcon name="agents" />
+                    <span>Agents</span>
+                    {agentRequests > 0 && (
+                      <span className="sky-agent-request-count" aria-hidden="true" title={pendingRequests}>
+                        {agentRequests}
+                      </span>
+                    )}
+                  </button>
+                  <a
+                    className="sky-thread sky-side-primary"
+                    data-active={isApps}
+                    aria-current={isApps ? 'page' : undefined}
+                    href="/apps"
+                    onClick={(event) => inPlace(event, () => navigate('/apps'))}
+                  >
+                    <SidebarIcon name="apps" />
+                    <span>Apps</span>
+                  </a>
+                </>
               )}
             </>
           )}
@@ -1023,6 +1043,8 @@ function Canvas() {
               }
             />
           )
+        ) : appsRoute ? (
+          !agent && <AppsMain route={appsRoute} navigate={navigate} />
         ) : moneyRoute ? (
           !agent && <MoneyMain route={moneyRoute} navigate={navigate} />
         ) : isProjects ? (

@@ -10,6 +10,7 @@ import { useHideAmounts } from '../money/request.ts'
 import { requestsFor } from '../needsYou/agentRequests.ts'
 import type { NeedsYou } from '../needsYou/useNeedsYou.ts'
 import { inPlace } from '../shell/inPlace.ts'
+import { AgentApps } from './AgentApps.tsx'
 import { AgentPortrait } from './AgentPortrait.tsx'
 import { AgentRequests } from './AgentRequests.tsx'
 import { Assignments } from './Assignments.tsx'
@@ -66,6 +67,7 @@ function AgentPage({
   search,
   tab,
   selected,
+  app,
   section,
   control,
   refresh,
@@ -79,6 +81,7 @@ function AgentPage({
   search: string
   tab: AgentTab
   selected: string | null
+  app: string | null
   section: AgentSettingsSection | null
   refresh: () => void
   control: (action: AgentAction) => void
@@ -99,7 +102,7 @@ function AgentPage({
   const changed = restart && confirm.revision !== a.revision
   const url = 'http://127.0.0.1:' + a.port + '/'
   const view = agentTabs[tab]
-  const showOffline = !ready && view !== 'Settings' && view !== 'Money' && view !== 'Needs You'
+  const showOffline = !ready && view !== 'Settings' && view !== 'Money' && view !== 'Needs You' && view !== 'Apps'
   const requests = requestsFor(a, needsYou.report?.items ?? [])
   const limited = requests.flatMap((row) => (row.limit ? [row.limit] : []))
   const showingLimit =
@@ -234,6 +237,7 @@ function AgentPage({
         </section>
       )}
       {view === 'Work' && !selected && <Repositories key={view} agent={a} work />}
+      {view === 'Apps' && <AgentApps agent={a} selectedSlug={app} ready={ready} navigate={navigate} />}
       {view === 'Money' && <EmbeddedAgentMoney agentKey={a.key} hideAmounts={hideAmounts} navigate={navigate} />}
       {view === 'Settings' && (
         <AgentSettings
@@ -303,7 +307,12 @@ export function AgentsMain({
   const creating = route.kind === 'new'
   const page = route.kind === 'agent' ? route.key : ''
   const agent = page ? report?.agents.find((a) => a.key === page) : undefined
-  const fallback = route.kind === 'agent' && route.tab === 'needs-you' ? 'Needs You · Agents' : 'Agents'
+  const fallback =
+    route.kind === 'agent' && route.tab === 'needs-you'
+      ? 'Needs You · Agents'
+      : route.kind === 'agent' && route.tab === 'apps'
+        ? 'Apps · Agents'
+        : 'Agents'
   const title = creating ? (report ? '' : 'New Agent') : agent ? '' : fallback
   useEffect(() => {
     setActionError('')
@@ -444,6 +453,7 @@ export function AgentsMain({
                   search={search}
                   tab={route.tab}
                   selected={route.assignment}
+                  app={route.app}
                   section={route.section}
                   control={submit}
                   refresh={() => refresh((n) => n + 1)}

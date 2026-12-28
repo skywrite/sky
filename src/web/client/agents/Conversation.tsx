@@ -1,5 +1,5 @@
 import { ActionIcon, Button, Loader, Modal } from '@mantine/core'
-import { Fragment, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AgentChat, AgentMessage } from '#lib/agents/assignments.ts'
 import type { ChatObserver, ChatProgress } from '#lib/agents/chatStream.ts'
 import { documentExtensions } from '#lib/agents/document.ts'
@@ -11,8 +11,11 @@ import { EntryMicrophone } from '../day/EntryMicrophone.tsx'
 import { useEntryDictation } from '../day/useEntryDictation.ts'
 import { lexInline, plainText } from '../editor/wysiwyg/lexer.ts'
 import { inPlace } from '../shell/inPlace.ts'
+import { InlineViewCard } from '../views/InlineViewCard.tsx'
+import { SplitViewCanvas } from '../views/SplitViewCanvas.tsx'
 import { AgentMarkdown } from './AgentMarkdown.tsx'
 import { chatPicture } from './pictures.ts'
+import { agentAppHref } from './routes.ts'
 import { useDocument } from './useDocument.ts'
 import './Conversation.css'
 
@@ -43,6 +46,7 @@ interface Props {
   earlier: (before: string) => Promise<void>
   workHref: (id: string) => string
   open: (id: string) => void
+  onNavigate?: (to: string) => void
   children: ReactNode
 }
 
@@ -116,6 +120,7 @@ export function Conversation({
   earlier,
   workHref,
   open,
+  onNavigate,
   children,
 }: Props) {
   const { turns, selected, before } = chat
@@ -128,6 +133,7 @@ export function Conversation({
   const [activity, setActivity] = useState<Activity>('replying')
   const [sending, setSending] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [expandedTurnId, setExpandedTurnId] = useState<string | null>(null)
   const file = useDocument(!!chat.acceptsDocuments)
   const dictation = useEntryDictation({ endpoint: '/agents/_api/dictation' }, visible)
   const [feedback, setFeedback] = useState(false)
@@ -150,6 +156,15 @@ export function Conversation({
       : undefined
   const stale = !!target && (target.id !== active?.id || target.revision !== active.revision)
   const last = turns.at(-1)?.requestId
+  const latestViewTurnId = turns.findLast((turn) => Boolean(turn.view))?.requestId ?? null
+  const prevLatestViewRef = useRef<string | null>(latestViewTurnId)
+  useEffect(() => {
+    if (latestViewTurnId && latestViewTurnId !== prevLatestViewRef.current && expandedTurnId !== null) {
+      setExpandedTurnId(latestViewTurnId)
+    }
+    prevLatestViewRef.current = latestViewTurnId
+  }, [latestViewTurnId, expandedTurnId])
+  const expandedTurn = expandedTurnId ? turns.find((turn) => turn.requestId === expandedTurnId && turn.view) : undefined
   const lastForProject = new Map(turns.filter((turn) => turn.workId).map((turn) => [turn.workId, turn]))
   const latestWork = selected && lastForProject.get(selected.id)
   const tooLong = draft.trim().length > voice.limit
@@ -229,257 +244,325 @@ export function Conversation({
     setSending(false)
   }
 
+  async function sendDirect(text: string) {
+    const trimmed = text.trim()
+    if (!trimmed || blockSend || trimmed.length > voice.limit) return
+    attempt.current = { requestId: crypto.randomUUID(), text: trimmed }
+    setSending(true)
+    setPartial('')
+    setActivity('replying')
+    const sent = await send(attempt.current, (event) => {
+      if (event.type === 'activity') setActivity(event.activity)
+      else {
+        setActivity('replying')
+        setPartial((current) => (event.type === 'text-reset' ? event.text : current + event.text))
+      }
+    })
+    if (sent) attempt.current = null
+    setSending(false)
+  }
+
   return (
-    <div className="sky-agent-chat" hidden={!visible}>
-      <div className="sky-chat-viewport">
-        <div
-          className="sky-scroll sky-agent-messages"
-          ref={list}
-          onScroll={(event) => {
-            const el = event.currentTarget
-            nearEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-          }}
-        >
-          {before && (
-            <Button
-              variant="subtle"
-              loading={loading}
-              onClick={async () => {
-                const el = list.current!
-                anchor.current = { id: before, height: el.scrollHeight, top: el.scrollTop }
-                setLoading(true)
-                await earlier(before)
-                setLoading(false)
-              }}
-            >
-              Earlier messages
-            </Button>
-          )}
-          {!turns.length && !selected && !sending && (
-            <div className="sky-agent-chat-start">
-              <h2>Hi, I’m {name}.</h2>
-              <p>
-                {contract
-                  ? 'Have a contract in mind? I’ll flag the terms I’d push back on and explain why.'
-                  : role + ' · What would you like to work on first?'}
-              </p>
-              <div className="sky-agent-welcome-actions">
-                {attachButton}
-                <button className="sky-agent-back" onClick={share}>
-                  Share a collection
-                </button>
-              </div>
-            </div>
-          )}
-          {turns.map((turn) => {
-            const work = turn.workId && chat.items.find((item) => item.id === turn.workId)
-            return (
-              <Fragment key={turn.requestId}>
-                {turn.question && <AgentMarkdown className="sky-turn sky-body" text={turn.question} />}
-                <Question text={turn.text} file={turn.documentName} />
-                <AgentMarkdown className="sky-turn sky-body" text={turn.reply} />
-                {turns.length === 1 &&
-                  contract &&
-                  !selected &&
-                  !turn.image &&
-                  !turn.documentName &&
-                  !file.attached &&
-                  !sending &&
-                  !before && <div className="sky-agent-welcome-actions">{attachButton}</div>}
-                {turn.image && (
-                  <ChatPicture
-                    agent={chat.agent}
-                    turn={turn}
-                    onLoad={() => {
-                      const el = list.current
-                      if (el && nearEnd.current) el.scrollTop = el.scrollHeight
-                    }}
-                  />
-                )}
-                {turn === latestWork && !selected?.steeringRevision
-                  ? children
-                  : work &&
-                    work.id !== selected?.id &&
-                    lastForProject.get(work.id) === turn && (
-                      <a
-                        className="sky-agent-work-link"
-                        href={workHref(work.id)}
-                        onClick={(event) => inPlace(event, () => open(work.id))}
-                      >
-                        {work.title} · {plainText(lexInline(work.summary))}
-                      </a>
-                    )}
-              </Fragment>
-            )
-          })}
-          {selected && (!latestWork || selected.steeringRevision) && children}
-          {sending && (
-            <>
-              <Question text={attempt.current!.text} file={attempt.current?.document?.name} />
-              {partial && <AgentMarkdown className="sky-turn sky-body" text={partial} />}
-              <p role="status">
-                <Loader size={14} /> {activity === 'replying' ? name + ' is replying…' : status[activity]}
-              </p>
-            </>
-          )}
-        </div>
-      </div>
-      <div className="sky-composer-zone" ref={zone}>
-        {stale ? (
-          <div role="alert">
-            The work changed while you were writing. Check it before sending.{' '}
-            <Button
-              onClick={() => {
-                setFeedback(feedback && !!selected?.steeringRevision)
-                setTarget(active)
-              }}
-            >
-              {active ? 'Use latest version' : 'Continue in chat'}
-            </Button>
-          </div>
-        ) : (
-          active &&
-          !sending && (
-            <div className="sky-chat-draft-status">
-              {feedback ? 'Feedback for ' : target ? 'Reply about ' : 'Latest work · '}
-              {selected?.title}
+    <div className="sky-agent-chat-stage" data-split={expandedTurn ? 'true' : undefined} hidden={!visible}>
+      <div className="sky-agent-chat">
+        <div className="sky-chat-viewport">
+          <div
+            className="sky-scroll sky-agent-messages"
+            ref={list}
+            onScroll={(event) => {
+              const el = event.currentTarget
+              nearEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+            }}
+          >
+            {before && (
               <Button
                 variant="subtle"
-                size="compact-sm"
-                disabled={blockSend || (!!file.attached && !!selected?.steeringRevision && !target)}
-                onClick={() => {
-                  setFeedback(!target && !!selected?.steeringRevision)
-                  setTarget(target ? undefined : active)
-                  input.current?.focusEnd()
+                loading={loading}
+                onClick={async () => {
+                  const el = list.current!
+                  anchor.current = { id: before, height: el.scrollHeight, top: el.scrollTop }
+                  setLoading(true)
+                  await earlier(before)
+                  setLoading(false)
                 }}
               >
-                {target ? 'Back to chat' : selected?.steeringRevision ? 'Give feedback' : 'Reply about this'}
+                Earlier messages
               </Button>
-            </div>
-          )
-        )}
-        <input
-          hidden
-          type="file"
-          ref={file.picker}
-          accept={documentExtensions.join(',')}
-          aria-label="Choose a document"
-          onChange={(event) => {
-            void file.select(Array.from(event.currentTarget.files ?? []))
-            event.currentTarget.value = ''
-          }}
-        />
-        {file.reading && <div role="status">Reading document…</div>}
-        {file.error && <div role="alert">{file.error}</div>}
-        {file.needsUpdate && (
-          <div role="alert">
-            {name} needs a Sky update to read attachments. You can paste an excerpt in the meantime.{' '}
-            {notebook && (
-              <a href={notebook + 'settings/about'} target="_blank" rel="noopener noreferrer">
-                Check for updates
-              </a>
             )}
-          </div>
-        )}
-        {file.attached && !sending && (
-          <div className="sky-agent-file">
-            <button className="sky-agent-back" onClick={() => file.show(file.attached)}>
-              <Paperclip />
-              {file.attached.name}
-            </button>
-            <button
-              className="sky-agent-back"
-              onClick={() => {
-                if (suggested.current && draft === suggestedRequest) change('')
-                file.clear()
-              }}
-            >
-              Remove
-            </button>
-          </div>
-        )}
-        {file.preview && visible && (
-          <Modal opened title={file.preview.name} size="lg" onClose={() => file.show(undefined)}>
-            <p>
-              When you send your message, {name} will receive this text and the filename. Check for missing tables or
-              formatting.
-            </p>
-            <pre className="sky-agent-file-preview">{file.preview.text}</pre>
-            <div className="sky-agent-welcome-actions">
-              {!file.attached && (
-                <Button variant="subtle" onClick={() => file.show(undefined)}>
-                  Cancel
-                </Button>
-              )}
-              <Button
-                variant="primary"
-                onClick={() => {
-                  if (!file.attached) {
-                    file.setAttached(file.preview)
-                    if (!draft.trim()) {
-                      change(suggestedRequest)
-                      suggested.current = true
-                    }
-                  }
-                  file.show(undefined)
-                }}
-              >
-                {file.attached ? 'Done' : 'Attach text'}
-              </Button>
-            </div>
-          </Modal>
-        )}
-        {!dictation.active && dictation.error && <div role="alert">{dictation.error}</div>}
-        {tooLong && <div role="alert">Shorten your message to {feedback ? '4,000' : '12,000'} characters.</div>}
-        <div className="sky-composer-shell">
-          <div className="sky-composer-row">
-            <ActionIcon
-              variant="secondary"
-              aria-label="Attach document"
-              title="Attach document"
-              onClick={file.pick}
-              disabled={blockSend || !!file.attached || feedback}
-            >
-              <Paperclip />
-            </ActionIcon>
-            {dictation.active ? (
-              <DictationInput dictation={dictation} field={voice} />
-            ) : (
-              <>
-                <div className="sky-input">
-                  <ComposerEditor
-                    ref={input}
-                    text={sending ? '' : draft}
-                    placeholder={'Message ' + name}
-                    disabled={sending}
-                    onText={change}
-                    onFiles={(files) => {
-                      if (!blockSend && !feedback) void file.select(files)
-                    }}
-                    onSubmit={() => void submit()}
-                  />
+            {!turns.length && !selected && !sending && (
+              <div className="sky-agent-chat-start">
+                <h2>Hi, I’m {name}.</h2>
+                <p>
+                  {contract
+                    ? 'Have a contract in mind? I’ll flag the terms I’d push back on and explain why.'
+                    : role + ' · What would you like to work on first?'}
+                </p>
+                <div className="sky-agent-welcome-actions">
+                  {attachButton}
+                  <button className="sky-agent-back" onClick={share}>
+                    Share a collection
+                  </button>
                 </div>
-                <EntryMicrophone
-                  phase="idle"
-                  subject="message"
-                  hasText={!!draft.trim()}
-                  disabled={blockSend || draft.length >= voice.limit}
-                  onClick={() => dictation.toggle(voice)}
-                />
+              </div>
+            )}
+            {turns.map((turn) => {
+              const work = turn.workId && chat.items.find((item) => item.id === turn.workId)
+              return (
+                <Fragment key={turn.requestId}>
+                  {turn.question && <AgentMarkdown className="sky-turn sky-body" text={turn.question} />}
+                  <Question text={turn.text} file={turn.documentName} />
+                  <AgentMarkdown className="sky-turn sky-body" text={turn.reply} />
+                  {turn.view && (
+                    <InlineViewCard
+                      title={turn.view.title ?? 'Interactive View'}
+                      endpoint={`/agents/_api/${encodeURIComponent(chat.agent)}/chat/${encodeURIComponent(turn.requestId)}/view`}
+                      savePayload={{
+                        title: turn.view.title ?? `${name} View`,
+                        ownerKey: chat.agent,
+                        ownerName: name,
+                        code: turn.view.code,
+                        data: turn.view.data,
+                        photos: turn.view.photos,
+                      }}
+                      expanded={expandedTurn?.requestId === turn.requestId}
+                      onExpand={() => setExpandedTurnId((cur) => (cur === turn.requestId ? null : turn.requestId))}
+                      onOpenApp={onNavigate}
+                      onSubmitAnswer={(answer) => void sendDirect(answer.text)}
+                    />
+                  )}
+                  {turn.savedApp && (
+                    <a
+                      className="sky-agent-app-link"
+                      href={agentAppHref(chat.agent, turn.savedApp.slug)}
+                      onClick={(event) => {
+                        if (onNavigate) inPlace(event, () => onNavigate(agentAppHref(chat.agent, turn.savedApp!.slug)))
+                      }}
+                    >
+                      <span>Open App · {turn.savedApp.title}</span>
+                      <span aria-hidden="true">→</span>
+                    </a>
+                  )}
+                  {turns.length === 1 &&
+                    contract &&
+                    !selected &&
+                    !turn.image &&
+                    !turn.documentName &&
+                    !file.attached &&
+                    !sending &&
+                    !before && <div className="sky-agent-welcome-actions">{attachButton}</div>}
+                  {turn.image && (
+                    <ChatPicture
+                      agent={chat.agent}
+                      turn={turn}
+                      onLoad={() => {
+                        const el = list.current
+                        if (el && nearEnd.current) el.scrollTop = el.scrollHeight
+                      }}
+                    />
+                  )}
+                  {turn === latestWork && !selected?.steeringRevision
+                    ? children
+                    : work &&
+                      work.id !== selected?.id &&
+                      lastForProject.get(work.id) === turn && (
+                        <a
+                          className="sky-agent-work-link"
+                          href={workHref(work.id)}
+                          onClick={(event) => inPlace(event, () => open(work.id))}
+                        >
+                          {work.title} · {plainText(lexInline(work.summary))}
+                        </a>
+                      )}
+                </Fragment>
+              )
+            })}
+            {selected && (!latestWork || selected.steeringRevision) && children}
+            {sending && (
+              <>
+                <Question text={attempt.current!.text} file={attempt.current?.document?.name} />
+                {partial && <AgentMarkdown className="sky-turn sky-body" text={partial} />}
+                <p role="status">
+                  <Loader size={14} /> {activity === 'replying' ? name + ' is replying…' : status[activity]}
+                </p>
               </>
             )}
-            <ActionIcon
-              variant="primary"
-              aria-label={feedback ? 'Send feedback' : 'Send'}
-              loading={sending}
-              disabled={blockSend || !draft.trim() || tooLong || stale}
-              onClick={() => void submit()}
-            >
-              ↑
-            </ActionIcon>
+          </div>
+        </div>
+        <div className="sky-composer-zone" ref={zone}>
+          {stale ? (
+            <div role="alert">
+              The work changed while you were writing. Check it before sending.{' '}
+              <Button
+                onClick={() => {
+                  setFeedback(feedback && !!selected?.steeringRevision)
+                  setTarget(active)
+                }}
+              >
+                {active ? 'Use latest version' : 'Continue in chat'}
+              </Button>
+            </div>
+          ) : (
+            active &&
+            !sending && (
+              <div className="sky-chat-draft-status">
+                {feedback ? 'Feedback for ' : target ? 'Reply about ' : 'Latest work · '}
+                {selected?.title}
+                <Button
+                  variant="subtle"
+                  size="compact-sm"
+                  disabled={blockSend || (!!file.attached && !!selected?.steeringRevision && !target)}
+                  onClick={() => {
+                    setFeedback(!target && !!selected?.steeringRevision)
+                    setTarget(target ? undefined : active)
+                    input.current?.focusEnd()
+                  }}
+                >
+                  {target ? 'Back to chat' : selected?.steeringRevision ? 'Give feedback' : 'Reply about this'}
+                </Button>
+              </div>
+            )
+          )}
+          <input
+            hidden
+            type="file"
+            ref={file.picker}
+            accept={documentExtensions.join(',')}
+            aria-label="Choose a document"
+            onChange={(event) => {
+              void file.select(Array.from(event.currentTarget.files ?? []))
+              event.currentTarget.value = ''
+            }}
+          />
+          {file.reading && <div role="status">Reading document…</div>}
+          {file.error && <div role="alert">{file.error}</div>}
+          {file.needsUpdate && (
+            <div role="alert">
+              {name} needs a Sky update to read attachments. You can paste an excerpt in the meantime.{' '}
+              {notebook && (
+                <a href={notebook + 'settings/about'} target="_blank" rel="noopener noreferrer">
+                  Check for updates
+                </a>
+              )}
+            </div>
+          )}
+          {file.attached && !sending && (
+            <div className="sky-agent-file">
+              <button className="sky-agent-back" onClick={() => file.show(file.attached)}>
+                <Paperclip />
+                {file.attached.name}
+              </button>
+              <button
+                className="sky-agent-back"
+                onClick={() => {
+                  if (suggested.current && draft === suggestedRequest) change('')
+                  file.clear()
+                }}
+              >
+                Remove
+              </button>
+            </div>
+          )}
+          {file.preview && visible && (
+            <Modal opened title={file.preview.name} size="lg" onClose={() => file.show(undefined)}>
+              <p>
+                When you send your message, {name} will receive this text and the filename. Check for missing tables or
+                formatting.
+              </p>
+              <pre className="sky-agent-file-preview">{file.preview.text}</pre>
+              <div className="sky-agent-welcome-actions">
+                {!file.attached && (
+                  <Button variant="subtle" onClick={() => file.show(undefined)}>
+                    Cancel
+                  </Button>
+                )}
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    if (!file.attached) {
+                      file.setAttached(file.preview)
+                      if (!draft.trim()) {
+                        change(suggestedRequest)
+                        suggested.current = true
+                      }
+                    }
+                    file.show(undefined)
+                  }}
+                >
+                  {file.attached ? 'Done' : 'Attach text'}
+                </Button>
+              </div>
+            </Modal>
+          )}
+          {!dictation.active && dictation.error && <div role="alert">{dictation.error}</div>}
+          {tooLong && <div role="alert">Shorten your message to {feedback ? '4,000' : '12,000'} characters.</div>}
+          <div className="sky-composer-shell">
+            <div className="sky-composer-row">
+              <ActionIcon
+                variant="secondary"
+                aria-label="Attach document"
+                title="Attach document"
+                onClick={file.pick}
+                disabled={blockSend || !!file.attached || feedback}
+              >
+                <Paperclip />
+              </ActionIcon>
+              {dictation.active ? (
+                <DictationInput dictation={dictation} field={voice} />
+              ) : (
+                <>
+                  <div className="sky-input">
+                    <ComposerEditor
+                      ref={input}
+                      text={sending ? '' : draft}
+                      placeholder={'Message ' + name}
+                      disabled={sending}
+                      onText={change}
+                      onFiles={(files) => {
+                        if (!blockSend && !feedback) void file.select(files)
+                      }}
+                      onSubmit={() => void submit()}
+                    />
+                  </div>
+                  <EntryMicrophone
+                    phase="idle"
+                    subject="message"
+                    hasText={!!draft.trim()}
+                    disabled={blockSend || draft.length >= voice.limit}
+                    onClick={() => dictation.toggle(voice)}
+                  />
+                </>
+              )}
+              <ActionIcon
+                variant="primary"
+                aria-label={feedback ? 'Send feedback' : 'Send'}
+                loading={sending}
+                disabled={blockSend || !draft.trim() || tooLong || stale}
+                onClick={() => void submit()}
+              >
+                ↑
+              </ActionIcon>
+            </div>
           </div>
         </div>
       </div>
+      {expandedTurn?.view && (
+        <SplitViewCanvas
+          key={expandedTurn.requestId}
+          title={expandedTurn.view.title ?? 'Interactive View'}
+          endpoint={`/agents/_api/${encodeURIComponent(chat.agent)}/chat/${encodeURIComponent(expandedTurn.requestId)}/view`}
+          savePayload={{
+            title: expandedTurn.view.title ?? `${name} View`,
+            ownerKey: chat.agent,
+            ownerName: name,
+            code: expandedTurn.view.code,
+            data: expandedTurn.view.data,
+            photos: expandedTurn.view.photos,
+          }}
+          onClose={() => setExpandedTurnId(null)}
+          onOpenApp={onNavigate}
+          onSubmitAnswer={(answer) => void sendDirect(answer.text)}
+        />
+      )}
     </div>
   )
 }

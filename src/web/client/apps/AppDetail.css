@@ -1,0 +1,98 @@
+.sky-app-detail {
+  margin-top: 14px;
+  min-width: 0;
+}
+
+.sky-app-back {
+  display: inline-block;
+  font-size: 16px;
+  color: var(--sky-accent);
+  text-decoration: none;
+  margin-bottom: 14px;
+}
+
+.sky-app-back:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.sky-app-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.sky-app-detail-heading {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.sky-app-detail-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  color: var(--sky-text-2);
+  margin-bottom: 6px;
+}
+
+.sky-app-detail-heading h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  color: var(--sky-text);
+}
+
+.sky-app-detail-summary {
+  margin: 6px 0 0;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+}
+
+.sky-app-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sky-app-detail-stage {
+  padding: 20px;
+  border-radius: var(--sky-card-radius);
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  min-width: 0;
+}
+
+.sky-app-detail-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+  border-radius: var(--sky-card-radius);
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-side);
+}
+
+.sky-app-detail-error p {
+  margin: 0;
+}
+
+@media (max-width: 620px) {
+  .sky-app-detail-heading h1 {
+    font-size: 24px;
+  }
+
+  .sky-app-detail-stage {
+    padding: 12px;
+  }
+}

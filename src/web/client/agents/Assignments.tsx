@@ -474,7 +474,7 @@ export function Assignments({
   const workHref = (id: string) => agentWorkHref(agent.key, id)
   const open = (id: string) => navigate(workHref(id))
   useEffect(() => {
-    if (view === 'Settings' || view === 'Money') return
+    if (view === 'Settings' || view === 'Money' || view === 'Apps') return
     document.title = ['sky', title, agent.name, 'Agents'].join(' · ')
   }, [title, agent.name, view])
   useEffect(() => {
@@ -634,6 +634,7 @@ export function Assignments({
           earlier={earlier}
           workHref={workHref}
           open={open}
+          onNavigate={navigate}
         >
           {view === 'Chat' && chat.selected && (
             <>

@@ -1,0 +1,34 @@
+import { Badge } from '@mantine/core'
+import type { SkyAppSummary } from '#lib/views/apps.ts'
+import { inPlace } from '../shell/inPlace.ts'
+import { appTargetHref, formatAppUpdated } from './routes.ts'
+import './AppCard.css'
+
+export interface AppCardProps {
+  app: SkyAppSummary
+  showOwner?: boolean
+  navigate: (path: string) => void
+}
+
+export function AppCard({ app, showOwner = false, navigate }: AppCardProps) {
+  const href = appTargetHref(app)
+  const isLive = app.origin === 'agent' || app.source === 'agent'
+  return (
+    <a className="sky-app-card" href={href} onClick={(event) => inPlace(event, () => navigate(href))}>
+      <div className="sky-app-card-top">
+        <Badge variant="light" color={isLive ? 'teal' : 'gray'} size="xs">
+          {isLive ? 'Living App' : 'Kept from Chat'}
+        </Badge>
+        {showOwner && <span className="sky-app-card-owner">{app.ownerName ?? 'Sky'}</span>}
+      </div>
+      <strong className="sky-app-card-title">{app.title}</strong>
+      {app.summary && <p className="sky-app-card-summary">{app.summary}</p>}
+      <div className="sky-app-card-foot">
+        <span>{formatAppUpdated(app.updatedAt)}</span>
+        <span className="sky-app-card-open" aria-hidden="true">
+          Open →
+        </span>
+      </div>
+    </a>
+  )
+}

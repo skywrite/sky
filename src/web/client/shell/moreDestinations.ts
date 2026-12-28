@@ -11,6 +11,7 @@ export interface MoreLink {
 const records: MoreLink[] = [
   { href: '/projects', label: 'Projects', icon: 'projects' },
   { href: '/agents', label: 'Agents', icon: 'agents' },
+  { href: '/apps', label: 'Apps', icon: 'apps' },
   { href: '/money', label: 'Money', icon: 'money' },
   { href: '/collections', label: 'Collections', icon: 'collections' },
   { href: '/people', label: 'People', icon: 'people' },
@@ -35,7 +36,9 @@ export function moreDestinations(experiments: SidebarExperiments, agentMode: boo
   return [
     {
       label: 'Notebook',
-      links: agentMode ? records.filter((link) => link.href !== '/agents' && link.href !== '/money') : records,
+      links: agentMode
+        ? records.filter((link) => link.href !== '/agents' && link.href !== '/apps' && link.href !== '/money')
+        : records,
     },
     { label: 'Tools', links: available },
     { label: 'Settings', links: [settings] },
