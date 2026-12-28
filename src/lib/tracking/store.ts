@@ -297,6 +297,32 @@ export class TrackingStore {
       throw new TrackingError('This tracker changed. Reload its settings before saving.', 409)
   }
 
+  // Discovery and full history do not require an open notebook day or an observation on today's date.
+  async definitions() {
+    return this.ready(async () => {
+      const names = new Set([...(await this.names('active')), ...(await this.names('archived'))])
+      const trackers: Pick<Tracker, 'name' | 'title' | 'question' | 'columns'>[] = []
+      const errors: string[] = []
+      for (const name of names) {
+        try {
+          const { doc } = await this.definition(name)
+          trackers.push({ name: doc.name, title: doc.title, question: doc.question ?? '', columns: doc.columns })
+        } catch {
+          errors.push(name)
+        }
+      }
+      return { trackers, errors }
+    })
+  }
+
+  async history(name: string): Promise<TrackingMetric> {
+    return this.ready(async () => {
+      const definition = await this.definition(name)
+      const data = await loadTrackingHistory(this.dirs, definition.doc, await trackingHistoryFiles(this.dirs))
+      return { tracker: await this.tracker(definition, data.entries.length > 0), ...data }
+    })
+  }
+
   async report(
     startInput?: string,
     endInput?: string,
