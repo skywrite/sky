@@ -38,6 +38,7 @@ export const taskIcon: Record<TaskId, ModelIconName> = {
   'broker-auditor': 'search',
   'needs-you': 'sun',
   'waiting-on': 'clock',
+  'email-todos': 'tasks',
 }
 
 export const toolMethods = {

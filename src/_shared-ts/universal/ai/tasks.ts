@@ -86,6 +86,14 @@ export const TASK_GROUPS = [
         effort: 'medium',
         prompt: 'lib/waitingOn/prompts/waiting-on.prompt.md',
       },
+      {
+        id: 'email-todos',
+        label: 'Email to-dos',
+        description: 'Word the to-do or reminder for an email you labeled',
+        instructions: 'Read the labeled email and its thread once, then put what it asks of you in one line.',
+        role: 'reasoning',
+        prompt: 'commands/all/google/email/prompts/email-todo.prompt.md',
+      },
     ],
   },
   {
