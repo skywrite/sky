@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-12-15
+updated: 2026-12-28
 ---
 
 # google:email
@@ -103,7 +103,16 @@ expired swap the labels before archiving the follow record. Threads without
 saved history get no archive marker. Custom buckets use `<bucket>/Archived`;
 a bucket ending in `/Follow` uses its sibling `/Archived`.
 
-Sky never takes mail out of the inbox on its own. Captures, replies, and
+`Sky/Todo` and `Sky/Reminder` put an email on the day's lists. They sit beside
+`Sky/Follow` because a to-do rarely needs its thread saved or watched; an email
+that needs both wears both. The follow sync picks them up for each mailbox
+before its follow work, and always files on today. Neither can stop the other.
+To-dos go under the account's side of the day.
+The item is saved before its label comes off, so a failure is retried at the
+next check. The label is the only record: nothing looks for an earlier item,
+and a mailbox that lacks a label gets it created.
+
+Sky never takes mail out of the inbox on its own. Captures, replies, to-dos and
 closed watches change labels only. The inbox is the owner's to-do list: a
 thread Sky just saved is often one they mean to talk through in chat. Only
 `google:email:inbox:close`, run by the owner, archives.

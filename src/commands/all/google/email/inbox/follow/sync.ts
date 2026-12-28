@@ -25,6 +25,7 @@ import {
 } from '../../lib/followLifecycle.ts'
 import { getInboxThreads, LISTING_DEPTH } from '../../lib/getInboxThreads.ts'
 import type { InboxThread, InboxThreadsResult } from '../../lib/getInboxThreads.ts'
+import { addLabeledEmailsToday } from '../../lib/labeledTodos.ts'
 import { resolveGmailClient } from '../../lib/resolveGmailClient.ts'
 import { formatSyncReport } from '../../lib/syncReport.ts'
 import type { ClosedThread, SyncedThread } from '../../lib/syncReport.ts'
@@ -144,6 +145,8 @@ export default class GoogleEmailInboxFollowSyncTask extends Command {
       '  - Leaves every thread in the inbox; archiving is yours (google:email:inbox:close)',
       `  - Closes follows quiet past ${Follow.DEFAULT_MAX_INACTIVE}: Sky/Archived label added, follow YAML archived`,
       '  - Re-following an archived thread resumes its history and captures only new messages',
+      "Also puts emails labeled Sky/Todo or Sky/Reminder on today's to-dos or Reminders, each as one line that",
+      'links to the email, and takes that label off. Sky creates either label in an account that lacks it.',
       'Designed to run on the heartbeat. Idempotent and non-interactive.',
     ],
     usage: ['sky google:email:inbox:follow:sync', 'sky google:email:inbox:follow:sync --pick   # choose one thread'],
@@ -172,6 +175,10 @@ export default class GoogleEmailInboxFollowSyncTask extends Command {
       if (err instanceof AccountResolutionError) return CommandResult.fail(err.message)
       throw err
     }
+
+    // Emails labeled Sky/Todo or Sky/Reminder go on today's lists in the same pass, followed or not.
+    // A --pick run is triage: it sweeps nothing else.
+    if (!pick) await addLabeledEmailsToday(client, context)
 
     try {
       const now = await fetchNow({ timeDir: context.config.DIR_TIME })
