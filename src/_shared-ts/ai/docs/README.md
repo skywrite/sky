@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # Model registry — roles, profiles, providers
@@ -18,7 +18,7 @@ updated: 2026-12-25
   in pickers and Settings (else the model's name). The shipped set is `defaultProfiles.ts`; a person's own come from
   `ai.profiles` in `~/.sky/config.jsonc` (config wins on a name clash).
 - **provider** — the AI-SDK provider the profile resolves through
-  (`anthropic`, `openai`, `gemini`, `ollama`, `lm-studio`, `cerebras`, `openrouter`, `subq`).
+  (`anthropic`, `openai`, `gemini`, `ollama`, `lm-studio`, `cerebras`, `openrouter`, `subq`, `xai`).
 
 The UI calls profiles **presets**. A preset owns its model, default effort,
 and provider options. Roles point to presets; they do not own another copy
@@ -169,13 +169,17 @@ brought back after a restart sends the prompts it sent before (`ChatStore/autosa
   Language calls use Chat Completions (`.chat()`) at `api.subq.ai/v1`, where
   prompt caching and inline files/images are supported; key validation calls
   `GET /v1/files?limit=1` because `/v1/models` answers 200 without auth.
+- `xai` (`llm/xaiProvider.ts`) uses `@ai-sdk/xai` against `api.x.ai/v1/responses`
+  and reads its key from `xai/main` (Settings → Connections → xAI, or `sky secrets:set xai main`),
+  falling back to `XAI_API_KEY` (or legacy `X_AI_KEY`) from `src/.env`.
+  No built-in presets ship for xAI; define custom presets in Settings → AI → Models or `~/.sky/config.jsonc`.
 - `lm-studio` and `ollama` are local and need no key.
 
 The authenticated fetch observes cancellation while waiting for credentials and again before starting HTTP.
 It cancels only the caller's wait, leaving the secrets provider's shared read available to other callers.
 Late completion of a cancelled read cannot start that caller's request.
 
-All eight language-model adapters use `llm/modelFetch.ts` so Bun's five-minute socket idle default cannot cut a quiet
+All language-model adapters use `llm/modelFetch.ts` so Bun's five-minute socket idle default cannot cut a quiet
 generation short before the transcript pipeline's 20-minute deadline.
 The shared fetch forwards caller cancellation and uses a 20-minute idle backstop.
 Claude, OpenAI and Gemini also share a guard (`llm/idleGuardFetch.ts`) that gives up on a stream gone silent, since a

@@ -6,6 +6,7 @@ import { findKey } from '#shared/ai/keychainAuthFetch.ts'
 import { OPENROUTER_CHAT } from '#shared/ai/llm/openrouterProvider.ts'
 import { PROVIDER_KEYS, type ProviderKeyId } from '#shared/ai/llm/providerKeys.ts'
 import { SUBQ_SNAP_MODEL } from '#shared/ai/llm/subqProvider.ts'
+import { XAI_RESPONSES } from '#shared/ai/llm/xaiProvider.ts'
 import { JEV_MODEL, TYPESAFE_SECRET } from '#shared/ai/typesafe/client.ts'
 import { failure, fieldName, ModelRejection, rejected, type Rule } from './rejection.ts'
 
@@ -32,6 +33,7 @@ const routes = new Map<string, Provider>([
   ['https://api.cerebras.ai/v1/chat/completions', 'cerebras'],
   ['https://api.subq.ai/v1/chat/completions', 'subq'],
   ['https://api.subq.ai/v1/systemone', 'subq'],
+  [XAI_RESPONSES, 'xai'],
   ['https://api.typesafe.ai/v1/systemone', 'typesafe'],
 ])
 const gemini =
@@ -120,7 +122,7 @@ function localData(data: Record<string, unknown>, provider: Provider) {
   if (Array.isArray(data.tools)) {
     for (const tool of data.tools) {
       if (provider === 'anthropic' && !tool?.type && typeof tool?.name === 'string') mark(tool.input_schema)
-      if ((provider === 'openai' || provider === 'openrouter') && tool?.type === 'function') {
+      if ((provider === 'openai' || provider === 'openrouter' || provider === 'xai') && tool?.type === 'function') {
         if (typeof tool.name === 'string') mark(tool.parameters)
         if (typeof tool.function?.name === 'string') mark(tool.function.parameters)
       }
@@ -251,7 +253,7 @@ async function payload(call: Call, provider: Provider, googleModel?: string): Pr
     if (extra !== undefined) deny('options', fieldName(extra))
     if (data.tools?.some((tool: { type?: string }) => tool.type !== 'function')) deny('hosted_tool', 'tools')
   }
-  if (provider === 'openai' && !image) {
+  if ((provider === 'openai' || provider === 'xai') && !image) {
     if (data.prompt || data.service_tier === 'priority') deny('options', data.prompt ? 'prompt' : 'service_tier')
     if (!call.url.endsWith('/input_tokens')) data.store = false
   }

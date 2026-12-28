@@ -63,6 +63,7 @@ export function modelDefaultEffort(profile: EffortProfile): Effort | null {
   if (isCerebrasInkling(profile)) return 'high'
   // https://docs.subq.ai/endpoints/chat-completions-api/#reasoning-effort
   if (requiresSubQReasoning(profile)) return 'high'
+  if (profile.provider === 'xai' && /^grok-4\.[567](?:$|-)/.test(profile.model)) return 'high'
   return null
 }
 
@@ -110,6 +111,8 @@ export function effortLevels(profile: EffortProfile): readonly Effort[] {
   if (isCerebrasInkling(profile)) return EFFORTS
   if (requiresSubQReasoning(profile)) return ['low', 'high', 'max']
   if (requiresOpenAIReasoning(profile)) return EFFORTS
+  if (profile.provider === 'xai' && /^grok-4\.[3567](?:$|-)/.test(profile.model))
+    return ['low', 'medium', 'high', 'xhigh']
   const current = presetEffort(profile)
   return current ? [current] : []
 }

@@ -7,6 +7,7 @@ export const PROVIDER_LABEL: Record<string, string> = {
   cerebras: 'Cerebras',
   openrouter: 'OpenRouter',
   subq: 'SubQ',
+  xai: 'xAI',
 }
 
 /** claude-opus-5-6 → Claude Opus 5.6 · gpt-5.5 → GPT 5.5 · subq-savant-1.5 → SubQ Savant 1.5 */

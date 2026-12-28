@@ -5,6 +5,7 @@ import { MISSING_GEMINI_KEY } from '#shared/ai/llm/geminiProvider.ts'
 import { MISSING_OPENAI_KEY } from '#shared/ai/llm/openaiProvider.ts'
 import { MISSING_OPENROUTER_KEY } from '#shared/ai/llm/openrouterProvider.ts'
 import { MISSING_SUBQ_KEY } from '#shared/ai/llm/subqProvider.ts'
+import { MISSING_XAI_KEY } from '#shared/ai/llm/xaiProvider.ts'
 import { aiModel, getProfile, roleProfile, type ResolvedModel } from '#shared/ai/models.ts'
 import { MISSING_TYPESAFE_KEY } from '#shared/ai/typesafe/client.ts'
 import { readSkyConfigFile } from '#shared/config/loader.ts'
@@ -21,6 +22,7 @@ const missingKeys = new Set([
   MISSING_OPENAI_KEY,
   MISSING_OPENROUTER_KEY,
   MISSING_SUBQ_KEY,
+  MISSING_XAI_KEY,
   MISSING_TYPESAFE_KEY,
 ])
 

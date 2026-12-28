@@ -50,6 +50,7 @@ test('each provider is asked for its models, signed the way it reads keys', asyn
       cerebras: { check: { ok: true }, url: 'https://api.cerebras.ai/v1/models', key: `Bearer ${KEY}`, version: null },
       openrouter: { check: { ok: true }, url: 'https://openrouter.ai/api/v1/key', key: `Bearer ${KEY}`, version: null },
       subq: { check: { ok: true }, url: 'https://api.subq.ai/v1/files?limit=1', key: `Bearer ${KEY}`, version: null },
+      xai: { check: { ok: true }, url: 'https://api.x.ai/v1/models', key: `Bearer ${KEY}`, version: null },
     },
   })
 })
@@ -72,6 +73,7 @@ test('a refused key keeps the provider’s own words', async () => {
     ],
     ['cerebras', 401, { message: 'Wrong API Key' }],
     ['subq', 401, { error: { message: 'Missing or invalid authentication.' } }],
+    ['xai', 401, { code: 'Client specified an invalid argument', error: 'Incorrect API key provided.' }],
   ]
   const answers = await Promise.all(
     cases.map(([id, status, body]) => checkProviderKey(id, KEY, answering(status, body).fetch)),
@@ -86,6 +88,7 @@ test('a refused key keeps the provider’s own words', async () => {
       { ok: false, refused: true, message: 'Gemini refused the key. API key not valid. Please pass a valid API key.' },
       { ok: false, refused: true, message: 'Cerebras refused the key. Wrong API Key' },
       { ok: false, refused: true, message: 'SubQ refused the key. Missing or invalid authentication.' },
+      { ok: false, refused: true, message: 'xAI refused the key. Incorrect API key provided.' },
     ],
   })
 })

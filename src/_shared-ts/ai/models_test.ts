@@ -145,20 +145,28 @@ test('preset effort is inherited, overridden per provider without mutating prese
     expected: { anthropic: { effort: 'max', thinking: { type: 'adaptive' } } },
   })
   assert({
-    given: 'Gemini and SubQ reasoning profiles overridden with supported efforts',
-    should: 'route effort to providerOptions.google and providerOptions.openai while dropping sampling',
+    given: 'Gemini, SubQ, and xAI reasoning profiles overridden with supported efforts',
+    should: 'route effort to providerOptions.google, providerOptions.openai, and providerOptions.xai',
     actual: [
       resolveProfile(defineProfile({ provider: 'gemini', model: 'gemini-4-neon' }), { effort: 'xhigh', temperature: 0 })
         .providerOptions,
       resolveProfile(defineProfile({ provider: 'subq', model: 'subq-savant-1.5' }), { effort: 'max', temperature: 0 })
         .providerOptions,
+      resolveProfile(defineProfile({ provider: 'xai', model: 'grok-4.7', options: { store: false } }), {
+        effort: 'xhigh',
+      }).providerOptions,
     ],
-    expected: [{ google: { thinkingConfig: { thinkingLevel: 'xhigh' } } }, { openai: { reasoningEffort: 'max' } }],
+    expected: [
+      { google: { thinkingConfig: { thinkingLevel: 'xhigh' } } },
+      { openai: { reasoningEffort: 'max' } },
+      { xai: { store: false, reasoningEffort: 'xhigh' } },
+    ],
   })
   const rejected = [
     () => resolveProfile(defineProfile({ provider: 'lm-studio', model: 'google/gemma-4-e4b' }), { effort: 'high' }),
     () => resolveProfile(defineProfile({ provider: 'gemini', model: 'gemini-4-neon' }), { effort: 'max' }),
     () => resolveProfile(defineProfile({ provider: 'subq', model: 'subq-savant-1.5' }), { effort: 'medium' }),
+    () => resolveProfile(defineProfile({ provider: 'xai', model: 'grok-4.7' }), { effort: 'max' }),
   ].map((fn) => {
     try {
       fn()
@@ -168,10 +176,10 @@ test('preset effort is inherited, overridden per provider without mutating prese
     }
   })
   assert({
-    given: 'unsupported effort overrides on lm-studio, gemini, and subq',
+    given: 'unsupported effort overrides on lm-studio, gemini, subq, and xai',
     should: 'reject each before creating a provider request',
     actual: rejected,
-    expected: [true, true, true],
+    expected: [true, true, true, true],
   })
 })
 

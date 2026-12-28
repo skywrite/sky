@@ -264,3 +264,38 @@ test('SubQ Savant exposes low, high, and max effort with high as its API default
     })
   }
 })
+
+test('xAI Grok 4.5–4.7 and 4.3 expose low through xhigh effort and reject max', () => {
+  for (const model of ['grok-4.5', 'grok-4.6', 'grok-4.7']) {
+    const profile = { provider: 'xai', model }
+    let maxRejected = false
+    try {
+      validateEffort(profile, 'max')
+    } catch {
+      maxRejected = true
+    }
+    assert({
+      given: `${model} without explicit effort`,
+      should: 'offer low through xhigh, default to high, write reasoningEffort, and reject max',
+      actual: [
+        effortLevels(profile),
+        modelDefaultEffort(profile),
+        effectiveEffort(profile),
+        optionsWithEffort(profile, 'xhigh'),
+        maxRejected,
+      ],
+      expected: [['low', 'medium', 'high', 'xhigh'], 'high', 'high', { reasoningEffort: 'xhigh' }, true],
+    })
+  }
+  const grok43 = { provider: 'xai', model: 'grok-4.3' }
+  assert({
+    given: 'grok-4.3 and grok-4.20-0309-non-reasoning',
+    should: 'offer low through xhigh for grok-4.3 without guessing a default, and no levels for non-reasoning 4.20',
+    actual: [
+      effortLevels(grok43),
+      modelDefaultEffort(grok43),
+      effortLevels({ provider: 'xai', model: 'grok-4.20-0309-non-reasoning' }),
+    ],
+    expected: [['low', 'medium', 'high', 'xhigh'], null, []],
+  })
+})

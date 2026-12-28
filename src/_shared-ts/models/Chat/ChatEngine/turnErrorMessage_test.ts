@@ -71,6 +71,13 @@ test(
             url: 'https://api.subq.ai/v1/chat/completions',
           }),
         ),
+        apiErrorMessage(
+          call({
+            statusCode: 401,
+            responseBody: '{"code":"Client specified an invalid argument","error":"Incorrect API key provided."}',
+            url: 'https://api.x.ai/v1/responses',
+          }),
+        ),
         apiErrorMessage(call({ statusCode: 400, responseBody: '<html><body>400 Bad Request</body></html>' })),
         apiErrorMessage(call({ statusCode: 500, responseBody: '{}', message: '' })),
       ],
@@ -81,6 +88,7 @@ test(
         'Cerebras API error (429): Rate limit reached for qwen-3.8-27b',
         'Gemini API error (402): Your prepayment credits are depleted.',
         'SubQ API error (429): Requests per minute limit exceeded',
+        'xAI API error (401): Incorrect API key provided.',
         'Anthropic API error (400): Bad Request',
         'Anthropic API error (500)',
       ],

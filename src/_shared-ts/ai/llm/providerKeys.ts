@@ -5,6 +5,7 @@ import { GEMINI_BASE_URL, GEMINI_SECRET } from './geminiProvider.ts'
 import { OPENAI_SECRET } from './openaiProvider.ts'
 import { OPENROUTER_BASE_URL, OPENROUTER_SECRET } from './openrouterProvider.ts'
 import { SUBQ_BASE_URL, SUBQ_SECRET } from './subqProvider.ts'
+import { XAI_BASE_URL, XAI_SECRET } from './xaiProvider.ts'
 
 /**
  * Settings checks each provider with a lightweight authenticated request before saving its key.
@@ -52,6 +53,13 @@ export const PROVIDER_KEYS = {
     console: 'console.subq.ai',
     // SubQ's /v1/models answers 200 without validating credentials; /v1/files enforces auth (401 on invalid keys).
     models: `${SUBQ_BASE_URL}/files?limit=1`,
+    headers: (key: string): Record<string, string> => ({ authorization: `Bearer ${key}` }),
+  },
+  xai: {
+    label: 'xAI',
+    secret: XAI_SECRET,
+    console: 'console.x.ai',
+    models: `${XAI_BASE_URL}/models`,
     headers: (key: string): Record<string, string> => ({ authorization: `Bearer ${key}` }),
   },
 } as const satisfies Record<
@@ -104,16 +112,17 @@ export async function checkProviderKey(
     return { ok: true }
   }
   const body = (await response.json().catch(() => null)) as {
-    error?: { message?: unknown; status?: unknown; details?: Array<{ reason?: unknown }> }
+    error?: string | { message?: unknown; status?: unknown; details?: Array<{ reason?: unknown }> }
     message?: unknown
   } | null
-  const said = body?.error?.message ?? body?.message
+  const errorObj = typeof body?.error === 'object' && body.error !== null ? body.error : null
+  const said = (typeof body?.error === 'string' ? body.error : errorObj?.message) ?? body?.message
   const detail = typeof said === 'string' && said.trim() ? ` ${said.trim()}` : ''
   // Google returns 400 INVALID_ARGUMENT (with reason API_KEY_INVALID) for a mistyped key.
   const geminiBadKey =
     id === 'gemini' &&
     response.status === 400 &&
-    (body?.error?.details?.some((entry) => entry?.reason === 'API_KEY_INVALID') ||
+    (errorObj?.details?.some((entry) => entry?.reason === 'API_KEY_INVALID') ||
       (typeof said === 'string' && /api key/i.test(said)))
   if (response.status === 401 || response.status === 403 || geminiBadKey)
     return { ok: false, refused: true, message: `${label} refused the key.${detail}` }

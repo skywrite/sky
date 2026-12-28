@@ -52,6 +52,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   'generativelanguage.googleapis.com': 'Gemini',
   'api.cerebras.ai': 'Cerebras',
   'api.subq.ai': 'SubQ',
+  'api.x.ai': 'xAI',
 }
 
 function providerOf(url: string): string {

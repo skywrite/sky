@@ -2,6 +2,7 @@ import type { AnthropicProviderOptions } from '@ai-sdk/anthropic'
 import type { CerebrasLanguageModelChatOptions } from '@ai-sdk/cerebras'
 import type { GoogleLanguageModelOptions } from '@ai-sdk/google'
 import { createOpenAI, type OpenAILanguageModelChatOptions, type OpenAIResponsesProviderOptions } from '@ai-sdk/openai'
+import type { XaiResponsesProviderOptions } from '@ai-sdk/xai'
 import { type JSONValue, type LanguageModel, wrapLanguageModel } from 'ai'
 import { createOllama } from 'ollama-ai-provider-v2'
 import { anthropic } from '#shared/ai/llm/anthropicProvider.ts'
@@ -12,6 +13,7 @@ import { openai } from '#shared/ai/llm/openaiProvider.ts'
 import { openrouter } from '#shared/ai/llm/openrouterProvider.ts'
 import { singleSystemMessageMiddleware } from '#shared/ai/llm/singleSystemMessage.ts'
 import { subq } from '#shared/ai/llm/subqProvider.ts'
+import { xai } from '#shared/ai/llm/xaiProvider.ts'
 import { settingStaleReasoningAside, staleReasoningRetry } from '#shared/ai/staleReasoning.ts'
 import { tokenRatioMeter } from '#shared/ai/tokenRatio.ts'
 import { usageMeter } from '#shared/ai/usageLog.ts'
@@ -63,7 +65,16 @@ import { currentProfileName, currentProfiles, PROFILES } from './defaultProfiles
  * so it is intentionally absent from the roles below.
  */
 
-export type Provider = 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'lm-studio' | 'cerebras' | 'openrouter' | 'subq'
+export type Provider =
+  | 'anthropic'
+  | 'openai'
+  | 'gemini'
+  | 'ollama'
+  | 'lm-studio'
+  | 'cerebras'
+  | 'openrouter'
+  | 'subq'
+  | 'xai'
 
 /** Provider-agnostic AI-SDK call settings. */
 export interface CommonOptions {
@@ -89,6 +100,7 @@ interface ProviderOptionsByProvider {
   cerebras: CerebrasLanguageModelChatOptions | OpenAILanguageModelChatOptions
   openrouter: OpenAILanguageModelChatOptions
   subq: OpenAILanguageModelChatOptions
+  xai: XaiResponsesProviderOptions
 }
 
 /** A named model configuration: identity (`provider` + `model`) plus a per-model `options` bag. */
@@ -168,6 +180,7 @@ const PROVIDER_OPTIONS_KEY: Record<Provider, string> = {
   cerebras: 'openai',
   openrouter: 'openai',
   subq: 'openai',
+  xai: 'xai',
 }
 
 // Ollama and LM Studio belong to this installation, even in a guest with access to shared cloud models.
@@ -219,6 +232,8 @@ function providerModelFor(profile: ModelProfile) {
     case 'subq':
       // SubQ Chat Completions supports prompt caching, inline images/PDFs, and stateless history.
       return subq().chat(profile.model)
+    case 'xai':
+      return xai()(profile.model)
     case 'anthropic':
     default:
       return anthropic(profile.model)
@@ -366,6 +381,7 @@ export const KNOWN_PROVIDERS: readonly Provider[] = [
   'cerebras',
   'openrouter',
   'subq',
+  'xai',
 ]
 
 const PROVIDERS = new Set<string>(KNOWN_PROVIDERS)

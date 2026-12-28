@@ -12,6 +12,8 @@ export interface KeychainSecret {
    * store them. The keychain's key wins.
    */
   readonly env?: string
+  /** Legacy or alternate environment variable names checked when `env` is unset. */
+  readonly fallbackEnv?: readonly string[]
   /** The header the provider reads the key from; unset is `Authorization: Bearer`. */
   readonly header?: 'x-api-key' | 'x-goog-api-key'
 }
@@ -21,6 +23,16 @@ export type KeySource = 'keychain' | 'env'
 
 /** Reads one environment variable; tests pass their own. */
 export type EnvLookup = (name: string) => string | undefined
+
+/** The first configured environment variable for a secret, or null. */
+export function envKeyOf(secret: KeychainSecret, lookup: EnvLookup = env.get): { name: string; key: string } | null {
+  const names = [...(secret.env ? [secret.env] : []), ...(secret.fallbackEnv ?? [])]
+  for (const name of names) {
+    const key = lookup(name)
+    if (key) return { name, key }
+  }
+  return null
+}
 
 /**
  * The key and where it was found, or null. A key the environment can stand in
@@ -32,14 +44,15 @@ export async function findKey(
   secret: KeychainSecret,
   lookup: EnvLookup = env.get,
 ): Promise<{ key: string; source: KeySource } | null> {
-  const listed = !secret.env || (await secrets.list(secret.category)).some((entry) => entry.name === secret.name)
+  const hasEnvOption = Boolean(secret.env || secret.fallbackEnv?.length)
+  const listed = !hasEnvOption || (await secrets.list(secret.category)).some((entry) => entry.name === secret.name)
   if (listed) {
     const entry = await secrets.get(secret.category, secret.name)
     const key = entry?.type === 'login' ? entry.pass : entry?.val
     if (key) return { key, source: 'keychain' }
   }
-  const fromEnv = secret.env ? lookup(secret.env) : undefined
-  return fromEnv ? { key: fromEnv, source: 'env' } : null
+  const fromEnv = envKeyOf(secret, lookup)
+  return fromEnv ? { key: fromEnv.key, source: 'env' } : null
 }
 
 /** Whether there is a key to use, without reading one out: the environment holds it, or the index lists it. */
@@ -49,7 +62,7 @@ export async function hasKey(
   lookup: EnvLookup = env.get,
 ): Promise<boolean> {
   if (secret.name === 'main' && sharingModels(secret.category)) return true
-  if (secret.env && lookup(secret.env)) return true
+  if (envKeyOf(secret, lookup)) return true
   return (await secrets.list(secret.category)).some((entry) => entry.name === secret.name)
 }
 
