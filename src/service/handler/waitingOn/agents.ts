@@ -24,7 +24,9 @@ function resumeWhen(utc: string, now: ZonedDateTime): string {
 
 /** What an agent has in hand. Work that waits for the owner is on Needs You, and only there. */
 export function agentRows({ key, name }: AgentSummary, report: AssignmentReport | null, now: ZonedDateTime) {
-  return (report?.items ?? []).flatMap(({ id, revision, status, title, due, summary, resumeAt }): WaitingRow[] => {
+  return (report?.items ?? []).flatMap((item): WaitingRow[] => {
+    if (item.dailyLimit || item.scheduleNote) return []
+    const { id, revision, status, title, due, summary, resumeAt } = item
     const says = SAYS[status]
     if (!says) return []
     const when = due ? sayDue(due, now) : null

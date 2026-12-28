@@ -18,7 +18,7 @@ export function groupOf(need: Need) {
 }
 
 function priority(need: Need) {
-  if (waitingOnOwner(need)) return need.urgent ? 0 : 1
+  if (waitingOnOwner(need)) return need.urgent ? 0 : need.limit ? 0.5 : 1
   if (need.urgent) return 2
   return need.requestState === 'continuing' ? 4 : 3
 }

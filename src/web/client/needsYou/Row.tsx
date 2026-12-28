@@ -1,5 +1,6 @@
 import { requestLabels } from '#universal/agentRequests.ts'
 import type { Need, NeedKind } from '../../../service/handler/needsYou/types.ts'
+import { AssignmentLimit } from '../agents/AssignmentLimit.tsx'
 import { Chevron } from './Chevron.tsx'
 import type { Settled } from './dialog.ts'
 import { Due } from './Due.tsx'
@@ -43,6 +44,7 @@ function answersOf(need: Need): { short: string; says: string }[] {
 export function Row({
   need,
   inAgent,
+  reload,
   settled,
   first,
   open,
@@ -50,6 +52,7 @@ export function Row({
 }: {
   need: Need
   inAgent?: boolean
+  reload?: () => void
   settled?: Settled
   /** The one to start with */
   first?: boolean
@@ -144,6 +147,9 @@ export function Row({
           </button>
         )}
       </div>
+      {need.limit && 'agent' in need && need.agent && reload && (
+        <AssignmentLimit key={need.limit.id} item={need.limit} agent={need.agent} refresh={reload} />
+      )}
     </article>
   )
 }

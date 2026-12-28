@@ -26,6 +26,7 @@ import {
   AGENTS_HREF,
   agentHref,
   agentSettingsHref,
+  agentWorkHref,
   agentTabs,
   newAgentHref,
   type AgentRoute,
@@ -100,6 +101,12 @@ function AgentPage({
   const view = agentTabs[tab]
   const showOffline = !ready && view !== 'Settings' && view !== 'Money' && view !== 'Needs You'
   const requests = requestsFor(a, needsYou.report?.items ?? [])
+  const limited = requests.flatMap((row) => (row.limit ? [row.limit] : []))
+  const showingLimit =
+    view === 'Needs You' ||
+    view === 'Heartbeat' ||
+    (view === 'Work' && (!selected || limited.some((item) => item.id === selected)))
+  const limitHref = limited.length === 1 ? agentWorkHref(a.key, limited[0].id) : agentHref(a.key, 'work')
   const [hideAmounts] = useHideAmounts()
   useEffect(() => {
     if (view === 'Money') document.title = ['sky', 'Money', a.name, 'Agents'].join(' · ')
@@ -114,6 +121,19 @@ function AgentPage({
           <div className="sky-agent-role">
             {a.role}
             <State agent={a} />
+            {ready && limited.length > 0 && !showingLimit && (
+              <a
+                className="sky-agent-limit-link"
+                href={limitHref}
+                onClick={(event) => inPlace(event, () => navigate(limitHref))}
+              >
+                {limited.length > 1
+                  ? limited.length + ' assignments at limit'
+                  : limited[0].dailyLimit?.reserved
+                    ? 'One run reserved'
+                    : 'Assignment at daily limit'}
+              </a>
+            )}
             {needsHelp(a) && ready && !(view === 'Settings' && section === 'software') && (
               <a href={maintenanceHref} onClick={(event) => inPlace(event, () => navigate(maintenanceHref))}>
                 Review maintenance
@@ -448,7 +468,8 @@ export function AgentsMain({
                 {report.agents.length ? (
                   report.agents.map((a) => {
                     const href = agentHref(a.key)
-                    const count = requestsFor(a, needsYou.report?.items ?? []).length
+                    const requests = requestsFor(a, needsYou.report?.items ?? [])
+                    const count = requests.length
                     return (
                       <a
                         key={a.key}
@@ -460,6 +481,9 @@ export function AgentsMain({
                         <span>
                           <strong>{a.name}</strong>
                           <small>{a.role}</small>
+                          {requests.some((r) => r.limit) && (
+                            <small className="sky-agent-limit-link">Assignment at daily limit</small>
+                          )}
                           {count > 0 && (
                             <span className="sky-agent-request-count">
                               {count === 1 ? '1 request' : count + ' requests'}

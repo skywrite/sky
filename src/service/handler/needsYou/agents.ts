@@ -296,6 +296,10 @@ export function agentRows(
   for (const item of assignments) {
     const { id, revision, status, title, due, awaitingGoAhead, hasOpenInvitation, hasView } = item
     const href = `/agents/${key}/work/${encodeURIComponent(id)}`
+    const limit =
+      item.scheduleNote || item.dailyLimit
+        ? { id, scheduleNote: item.scheduleNote, dailyLimit: item.dailyLimit, feedbackStatus: item.feedbackStatus }
+        : undefined
     if (status === 'review' || status === 'waiting' || status === 'failed') {
       const waitingApproach = status === 'waiting' && Boolean(awaitingGoAhead)
       const failure = status === 'failed' && excerpt(item.summary)
@@ -337,7 +341,8 @@ export function agentRows(
               kind: 'direction',
               ...ask(title, item.openQuestion),
               requestCategory: item.requestCategory ?? 'question',
-              requestState: status === 'completed' ? 'finished' : 'continuing',
+              requestState: limit ? 'blocked' : status === 'completed' ? 'finished' : 'continuing',
+              ...(limit && { limit }),
               ...dueFields(due, now),
               urgent: pressing(due, now),
               type: 'assignment',
@@ -353,7 +358,8 @@ export function agentRows(
               kind: 'direction',
               ...ask(title, item.openQuestion),
               requestCategory: item.requestCategory ?? 'question',
-              requestState: status === 'completed' ? 'finished' : 'continuing',
+              requestState: limit ? 'blocked' : status === 'completed' ? 'finished' : 'continuing',
+              ...(limit && { limit }),
               action: 'Answer',
               ...dueFields(due, now),
               urgent: pressing(due, now),
@@ -361,6 +367,21 @@ export function agentRows(
               href,
             },
       )
+    } else if (limit && status === 'queued') {
+      rows.push({
+        ...own,
+        id: `limit:${key}:${id}`,
+        version: item.dailyLimit?.revision ?? revision,
+        kind: 'direction',
+        requestState: 'blocked',
+        requestCategory: 'problem',
+        line: line(`{agent} paused work on “${title}”.`),
+        ...dueFields(due, now),
+        urgent: pressing(due, now),
+        type: 'page',
+        href,
+        limit,
+      })
     }
   }
   for (const item of softwareReviews) {

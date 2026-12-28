@@ -70,7 +70,14 @@ export function AgentRequests({
             {requestLabels[category]}s <span>{items.length}</span>
           </h2>
           {items.map((item) => (
-            <Row key={item.id} need={item} open={(row) => openRow(row.id)} navigate={navigate} inAgent />
+            <Row
+              reload={reload}
+              key={item.id}
+              need={item}
+              open={(row) => openRow(row.id)}
+              navigate={navigate}
+              inAgent
+            />
           ))}
         </section>
       ))}

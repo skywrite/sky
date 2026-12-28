@@ -77,6 +77,42 @@ test('Agent categories and maintenance refer to the decision the owner can actua
   })
 })
 
+test('An exhausted assignment is visible once and keeps its own unanswered question', () => {
+  const item = {
+    title: 'Atlas',
+    summary: 'Progress',
+    revision: rev,
+    status: 'queued' as const,
+    dailyLimit: { used: 4, limit: 4, resetOn: '2026-02-01', boostBy: 5, reserved: false, revision: rev },
+  }
+  const assignments: AssignmentReport = {
+    protocol: 1,
+    agent: 'atlas',
+    items: [
+      { ...item, id: 'plain' },
+      { ...item, id: 'view', hasOpenInvitation: true, hasView: true, openQuestion: 'Which next?' },
+      { ...item, id: 'text', hasOpenInvitation: true, openQuestion: 'Which source?' },
+    ],
+  }
+  const rows = agentRows(sampleAgent(), { assignments, pending: [] }, NOW)
+  assert({
+    given: 'a full daily allowance with and without existing invitations',
+    should: 'show a single blocked row per project and keep both answer routes',
+    actual: rows.map((row) => [
+      row.type,
+      row.requestState,
+      row.requestCategory,
+      row.limit?.id,
+      row.limit?.dailyLimit?.boostBy,
+    ]),
+    expected: [
+      ['page', 'blocked', 'problem', 'plain', 5],
+      ['assignment', 'blocked', 'question', 'view', 5],
+      ['page', 'blocked', 'question', 'text', 5],
+    ],
+  })
+})
+
 test('The state of each request follows the work, independent of its deadline or category', () => {
   const item = { title: 'Atlas', summary: 'Update', revision: rev }
   const due = NOW.plainDateTime.plainDate.ymd
@@ -395,6 +431,14 @@ test('waitingOn agentRows() includes assignment summary in note and resumeAt in 
         summary: 'Checked 3 of 5 listings.',
         resumeAt: '2026-01-13 15:30',
         due: '2026-01-14',
+      },
+      {
+        id: 'capped',
+        revision: rev,
+        title: 'Atlas',
+        status: 'queued',
+        summary: 'Working on the second chapter.',
+        scheduleNote: 'Daily limit reached.',
       },
       {
         id: 'chair',

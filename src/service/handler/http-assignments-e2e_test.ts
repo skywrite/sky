@@ -1110,6 +1110,117 @@ test(
   },
 )
 
+test(
+  {
+    name: 'Work and Needs You explain a daily limit and one owner boost resumes saved feedback',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const { owner, send, say, store, get, execution, close, calls } = await fixture()
+    const feedback = 'Please use a table for every section.'
+    const next = 'Revisit earlier sections and show a revised example.'
+    store.interpretFeedback = async () => ({ scope: 'assignment', next })
+    execution.draft = async (context) => {
+      calls.push(context)
+      return context.feedback
+        ? { draft: answer, question: '', summary: 'Updated.' }
+        : {
+            draft: '',
+            summary: 'First section ready.',
+            question: '',
+            progress: { notes: 'Review the other sections.' },
+          }
+    }
+    const server = serve({ fetch: owner.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const id = AssignmentReport.parse(await (await send(handoff())).json()).selected!.id
+      await get(id)
+      const work = (await store.get(id))!
+      await store.configureSky(id, { ...work.sky, maxRunsPerDay: 1 }, work.revision)
+      const limited = await get(id)
+      const saved = AgentChat.parse(
+        await (
+          await say({ ...message(feedback, { id, revision: limited.steeringRevision! }), asFeedback: true })
+        ).json(),
+      )
+      await get(id)
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Missing test address')
+      const origin = 'http://127.0.0.1:' + address.port
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1080, height: 820 } })
+      page.setDefaultTimeout(10000)
+      await page.goto(origin + '/agents/atlas/work/' + id)
+      const notice = page.locator('.sky-assignment-limit:visible')
+      await notice.getByText('Daily limit reached').waitFor()
+      await notice.getByText('1 run used').waitFor()
+      await notice.getByText(next).waitFor()
+      const direct = await page.title()
+      await maybeScreenshot(page, 'agent-daily-limit.png')
+      await page.goto(origin + '/agents/atlas')
+      await page.getByRole('link', { name: 'Assignment at daily limit' }).click()
+      await notice.getByText('Daily limit reached').waitFor()
+      await page.goto(origin + '/needs-you')
+      await page.getByRole('button', { name: 'Add 5 runs today' }).waitFor()
+      await page.goto(origin + '/agents/atlas/work/' + id)
+      const button = page.getByRole('button', { name: 'Add 5 runs today' })
+      await page.getByRole('link', { name: 'All work' }).click()
+      await button.waitFor()
+      await page.getByRole('link', { name: 'Needs You', exact: true }).last().click()
+      await button.waitFor()
+      const needs = await page.title()
+      await page.goBack()
+      await button.waitFor()
+      const list = await page.title()
+      await page.goForward()
+      await button.waitFor()
+      await page.setViewportSize({ width: 390, height: 820 })
+      await maybeScreenshot(page, 'agent-limit-mobile.png')
+      const fits = await notice.evaluate((el) => el.scrollWidth <= el.clientWidth)
+      await Promise.all([
+        page.waitForResponse((res) => res.url().endsWith('/atlas/assignments') && res.request().method() === 'POST'),
+        button.click(),
+      ])
+      const result = await get(id)
+      assert({
+        given: 'assignment feedback after the day’s last run and an explicit owner boost',
+        should: 'show the reason on both pages, preserve navigation and pass the original feedback to the next run',
+        actual: [
+          saved.turns.at(-1)?.reply.includes(next),
+          direct,
+          needs,
+          list,
+          fits,
+          calls.length,
+          calls[1]?.feedback,
+          result.status,
+          result.dailyLimit,
+          (await store.getGrant(id)).maxRunsPerDay,
+        ],
+        expected: [
+          true,
+          'sky · Library opening · Atlas · Agents',
+          'sky · Needs You · Atlas · Agents',
+          'sky · Work · Atlas · Agents',
+          true,
+          2,
+          feedback,
+          'review',
+          undefined,
+          1,
+        ],
+      })
+    } finally {
+      await browser?.close()
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await close()
+    }
+  },
+)
+
 test('a sample appears in Chat mid-run and guidance supersedes the old result without approval or a duplicate project', async () => {
   const { store, say, history, get, close, runs, execution } = await fixture()
   const ready = Promise.withResolvers<void>()

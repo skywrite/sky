@@ -19,6 +19,7 @@ import { inPlace } from '../shell/inPlace.ts'
 import { ViewFrame } from '../views/ViewFrame.tsx'
 import { AgentHeartbeat } from './AgentHeartbeat.tsx'
 import { AgentMarkdown } from './AgentMarkdown.tsx'
+import { AssignmentLimit } from './AssignmentLimit.tsx'
 import { BrokerPanel } from './BrokerPanel.tsx'
 import { Conversation } from './Conversation.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
@@ -54,11 +55,15 @@ const labels = {
 function Status({ item }: { item: AssignmentSummary }) {
   return (
     <span className="sky-assignment-state" data-state={item.status}>
-      {item.waitingForAction
-        ? 'Waiting for a result'
-        : item.status === 'queued' && item.resumeAt
-          ? 'In progress'
-          : labels[item.status]}
+      {item.dailyLimit || item.scheduleNote
+        ? item.dailyLimit?.reserved
+          ? 'One run reserved'
+          : 'At daily limit'
+        : item.waitingForAction
+          ? 'Waiting for a result'
+          : item.status === 'queued' && item.resumeAt
+            ? 'In progress'
+            : labels[item.status]}
     </span>
   )
 }
@@ -143,6 +148,9 @@ function Review({
           {item.feedback && (
             <>
               <strong>Your Feedback</strong>
+              {item.feedbackStatus?.status === 'received' && (
+                <div>The agent picked up your latest feedback in a run.</div>
+              )}
               <div className="sky-assignment-text">{item.feedback}</div>
             </>
           )}
@@ -197,7 +205,6 @@ function Review({
       )}
       <div aria-live="polite">
         <AgentMarkdown text={item.summary} />
-        {item.scheduleNote && <p className="sky-assignment-resume">{item.scheduleNote}</p>}
         {item.preview && (item.preview.summary !== item.summary || item.preview.question) && (
           <div className="sky-assignment-preview">
             {item.preview.summary !== item.summary && <AgentMarkdown text={item.preview.summary} />}
@@ -209,7 +216,7 @@ function Review({
             Sky checks the pending actions and resumes work when a result changes.
           </p>
         )}
-        {item.resumeAt && (
+        {!item.scheduleNote && item.resumeAt && (
           <p className="sky-assignment-resume">Continues on the next check after {resumeTime(item.resumeAt)}.</p>
         )}
         {(item.attemptCount !== undefined || item.runStartedAt) && (
@@ -569,6 +576,19 @@ export function Assignments({
     }
   }
   const disabled = busy || !ready || !!loadError
+  const limitNotice = (item: AssignmentSummary, title?: string) => (
+    <AssignmentLimit
+      key={'limit-' + item.id}
+      agent={agent.key}
+      item={item}
+      title={title}
+      disabled={disabled}
+      refresh={() => {
+        refreshNow((n) => n + 1)
+        onRequestsChanged?.()
+      }}
+    />
+  )
   const webAccess = !photoReport?.preview && active?.status === 'waiting' && asksForWebAccess(active.summary)
   const choosing =
     (!photoReport?.preview && active?.status === 'review') ||
@@ -603,6 +623,7 @@ export function Assignments({
           {loadError} <Button onClick={() => refreshNow((n) => n + 1)}>Refresh</Button>
         </div>
       )}
+      {view === 'Heartbeat' && ready && report?.items.map((item) => limitNotice(item, item.title))}
       {view === 'Heartbeat' && ready && (
         <AgentHeartbeat
           key={agent.registration}
@@ -628,15 +649,18 @@ export function Assignments({
           open={open}
         >
           {view === 'Chat' && chat.selected && (
-            <Review
-              key={chat.selected.id}
-              item={chat.selected}
-              agentName={agent.name}
-              workHref={workHref}
-              openWork={open}
-              submit={submit}
-              busy={disabled}
-            />
+            <>
+              {limitNotice(chat.selected)}
+              <Review
+                key={chat.selected.id}
+                item={chat.selected}
+                agentName={agent.name}
+                workHref={workHref}
+                openWork={open}
+                submit={submit}
+                busy={disabled}
+              />
+            </>
           )}
         </Conversation>
       )}
@@ -661,6 +685,7 @@ export function Assignments({
             >
               ‹ All work
             </a>
+            {active && limitNotice(active)}
             {active?.invitations && (
               <div className="sky-agent-buttons">
                 <select
@@ -797,25 +822,28 @@ export function Assignments({
             . Assignments and drafts will appear here.
           </p>
         ) : (
-          report.items.map((item) => {
-            const href = workHref(item.id)
-            return (
-              <a
-                key={item.id}
-                className="sky-assignment-row"
-                href={href}
-                onClick={(event) => inPlace(event, () => open(item.id))}
-              >
-                <span>
-                  <strong>{item.title}</strong>
-                  {item.due && <small>Due {item.due}</small>}
-                  <span>{plainText(lexInline(item.summary))}</span>
-                  {item.scheduleNote && <span>{item.scheduleNote}</span>}
-                </span>
-                <Status item={item} />
-              </a>
-            )
-          })
+          report.items
+            .toSorted((a, b) => Number(!!b.scheduleNote) - Number(!!a.scheduleNote))
+            .map((item) => {
+              const href = workHref(item.id)
+              return (
+                <div key={item.id}>
+                  <a
+                    className="sky-assignment-row"
+                    href={href}
+                    onClick={(event) => inPlace(event, () => open(item.id))}
+                  >
+                    <span>
+                      <strong>{item.title}</strong>
+                      {item.due && <small>Due {item.due}</small>}
+                      <span>{plainText(lexInline(item.summary))}</span>
+                    </span>
+                    <Status item={item} />
+                  </a>
+                  {limitNotice(item)}
+                </div>
+              )
+            })
         ))}
       {error && <div role="alert">{error}</div>}
     </section>

@@ -1,4 +1,4 @@
-import type { RequestRecord } from '#lib/agents/assignments.ts'
+import type { AssignmentSummary, RequestRecord } from '#lib/agents/assignments.ts'
 import type { FolderChange } from '#lib/agents/folders/protocol.ts'
 import type { ReviewStage } from '#lib/involvement/discussion.ts'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
@@ -136,6 +136,7 @@ export type NeedWork =
     }
 
 export type Need = {
+  limit?: Pick<AssignmentSummary, 'id' | 'scheduleNote' | 'dailyLimit' | 'feedbackStatus'>
   requestCategory?: RequestCategory
   /** Progress of this piece of work, independent of deadlines and other assignments. */
   requestState?: 'blocked' | 'continuing' | 'finished'

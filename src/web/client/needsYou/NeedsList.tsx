@@ -54,7 +54,7 @@ export function NeedsList({
   const { waiting = [], urgent = [], agents = [], later = [] } = Object.groupBy(rows, groupOf)
   const outstanding = (items: Need[]) => items.filter(({ id }) => !marks[id])
   const featured = [
-    { title: 'Waiting on You', rows: waiting, group: 'waiting' },
+    { title: 'Waiting on You', rows: waiting.sort(byPriority), group: 'waiting' },
     { title: urgentTitle(urgent, report.today), rows: urgent, group: 'urgent' },
     { title: 'From Agents', rows: agents.sort(byPriority), group: 'agents' },
   ].filter((section) => section.rows.length > 0)
@@ -181,6 +181,7 @@ export function NeedsList({
             </h2>
             {items.map((need) => (
               <Row
+                reload={reload}
                 key={need.id}
                 need={need}
                 settled={marks[need.id]}
