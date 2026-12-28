@@ -1,5 +1,5 @@
-import { viewQuery } from '#lib/datasets/protocol.ts'
 import type { RenderViewOutput } from '#lib/views/chatTool.ts'
+import { viewBindings } from '#lib/views/dataset.ts'
 
 function extractRenderViewOutput(output: unknown): RenderViewOutput['view'] | null {
   if (!output || typeof output !== 'object') return null
@@ -7,9 +7,9 @@ function extractRenderViewOutput(output: unknown): RenderViewOutput['view'] | nu
   if (record.ok !== true || !record.view || typeof record.view !== 'object') return null
   const view = record.view as Record<string, unknown>
   if (typeof view.title !== 'string' || typeof view.code !== 'string') return null
-  const dataset = viewQuery.safeParse(view.dataset)
+  const bindings = viewBindings.safeParse(view)
   return {
-    ...(dataset.success && { dataset: dataset.data }),
+    ...(bindings.success && bindings.data),
     title: view.title,
     code: view.code,
     ...(typeof view.data === 'string' && { data: view.data }),

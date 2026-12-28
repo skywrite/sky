@@ -8,10 +8,12 @@ import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import { pressRelations } from '#lib/agents/types.ts'
 import { DatasetStore } from '#lib/datasets/mod.ts'
 import { trackingFixture } from '#lib/tracking/testHelpers.ts'
+import { createRenderViewTool } from '#lib/views/chatTool.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
+import { replyThreadTestHost } from './chat/replyThreadsTestHelpers.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
-import { launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
+import { launchSharedBrowser, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 test('Datasets serves only the owner and checks agent registrations and origins', async () => {
   const f = await trackingFixture()
@@ -55,6 +57,98 @@ test('Datasets serves only the owner and checks agent registrations and origins'
     await f.dispose()
   }
 })
+
+test(
+  {
+    name: 'Keep as App preserves live queries from a Chat view through open and refresh',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 45000,
+  },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: '# Atlas\n',
+        tempPrefix: 'sky-chat-datasets-',
+        chat: (base) => replyThreadTestHost(base),
+      },
+      async ({ page, origin, userDataDir, errors }) => {
+        page.setDefaultTimeout(9000)
+        const store = new DatasetStore({ DIR_BASE: join(userDataDir, '..'), DIR_USER_DATA: userDataDir })
+        const a = await store.importCsv({ name: 'Alder', csv: 'km\n4\n', operationId: 'alder' })
+        const b = await store.importCsv({ name: 'Birch', csv: 'km\n2\n', operationId: 'birch' })
+        const add = async (id: string) =>
+          store.execute({
+            op: 'append',
+            id,
+            operationId: 'add-' + id,
+            revision: (await store.read({ op: 'describe', id })).revision,
+            values: { km: 3 },
+          })
+        const output = await createRenderViewTool(undefined, (q) => store.read(q), true).execute!(
+          {
+            title: 'Atlas Routes',
+            code: 'export default function View({data}) {return <p>{data.label} {data.datasets.trips.matched} / {data.datasets.distance.rows[0].value}</p>}',
+            data: '{"label":"Routes"}',
+            datasets: {
+              trips: { op: 'query', id: a.id },
+              distance: { op: 'aggregate', id: b.id, fn: 'sum', column: 'km' },
+            },
+          },
+          { toolCallId: 'routes', messages: [], context: {} },
+        )
+        await page.route('**/chat/atlas-routes', (route) =>
+          route.fulfill({
+            json: {
+              busy: false,
+              turns: [
+                { role: 'user', content: 'Compare routes' },
+                { role: 'assistant', content: 'Here are both routes.' },
+              ],
+              runs: [
+                {
+                  at: 1,
+                  tool: 'render_view',
+                  callId: 'routes',
+                  input: {},
+                  output,
+                  lines: [],
+                  status: 'success',
+                  started: 0,
+                },
+              ],
+            },
+          }),
+        )
+        await page.goto(origin + '/thread/atlas-routes')
+        const card = page.locator('.sky-inline-view')
+        await card.frameLocator('iframe').getByText('Routes 1 / 2').waitFor()
+        await card.getByRole('button', { name: 'Keep as App' }).click()
+        await card.getByRole('link', { name: /Open App/ }).waitFor()
+        await add(a.id)
+        await card.getByRole('link', { name: /Open App/ }).click()
+        const detail = page.locator('.sky-app-detail')
+        const frame = detail.frameLocator('iframe')
+        await frame.getByText('Routes 2 / 2').waitFor()
+        await add(b.id)
+        await detail.getByRole('button', { name: 'Refresh' }).click()
+        await frame.getByText('Routes 2 / 5').waitFor()
+        const summary = await (await page.request.get(origin + '/apps/_api/kept/atlas-routes')).json()
+        assert({
+          given: 'the first dataset changes before open and the second before refresh',
+          should: 'show both updates and keep queries out of the App summary',
+          actual: [
+            await frame.locator('p').textContent(),
+            'datasets' in summary.app,
+            (await page.title()).includes('Atlas Routes'),
+            errors,
+          ],
+          expected: ['Routes 2 / 5', false, true, []],
+        })
+      },
+    )
+  },
+)
 
 test(
   {

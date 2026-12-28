@@ -3264,13 +3264,7 @@ export function ChatMain({
               key={expandedView.key}
               title={expandedView.view.title}
               compileInput={expandedView.view}
-              savePayload={{
-                title: expandedView.view.title,
-                ownerName: 'Sky',
-                code: expandedView.view.code,
-                data: expandedView.view.data,
-                dataset: expandedView.view.dataset,
-              }}
+              savePayload={{ ...expandedView.view, ownerName: 'Sky' }}
               onClose={() => setExpandedView(null)}
               onSubmitAnswer={sendViewAnswer}
               onOpenApp={onNavigate}
@@ -3527,13 +3521,7 @@ export function TurnView({
             key={entry.key}
             title={entry.view.title}
             compileInput={entry.view}
-            savePayload={{
-              title: entry.view.title,
-              ownerName: 'Sky',
-              code: entry.view.code,
-              data: entry.view.data,
-              dataset: entry.view.dataset,
-            }}
+            savePayload={{ ...entry.view, ownerName: 'Sky' }}
             expanded={expandedViewKey === entry.key}
             onExpand={onExpandView ? () => onExpandView(entry) : undefined}
             onSubmitAnswer={onSubmitViewAnswer}

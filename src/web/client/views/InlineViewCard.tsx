@@ -1,19 +1,18 @@
 import { Button } from '@mantine/core'
 import { useState } from 'react'
-import type { ViewQuery } from '#lib/datasets/protocol.ts'
+import type { ViewBindings } from '#lib/views/dataset.ts'
 import type { ViewDraftAnswer, ViewPhotoRef } from '#lib/views/schema.ts'
 import { inPlace } from '../shell/inPlace.ts'
 import { ViewFrame } from './ViewFrame.tsx'
 import './InlineViewCard.css'
 
-export interface KeepAppPayload {
+export interface KeepAppPayload extends ViewBindings {
   title: string
   summary?: string
   ownerKey?: string
   ownerName?: string
   code: string
   data?: string
-  dataset?: ViewQuery
   photos?: ViewPhotoRef[]
 }
 
@@ -40,6 +39,7 @@ export async function keepViewAsApp(payload: KeepAppPayload): Promise<{ slug: st
       source: 'chat',
       code: payload.code,
       dataset: payload.dataset,
+      datasets: payload.datasets,
       ...(payload.data !== undefined && { data: payload.data }),
       ...(payload.photos?.length && { photos: payload.photos }),
     }),
