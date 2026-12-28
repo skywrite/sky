@@ -145,6 +145,16 @@
 .sky-reply-ways {
   margin-top: 18px;
 }
+.sky-reply-ways-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 4px;
+  margin-inline: -14px;
+}
+.sky-reply-ways-row > button {
+  padding-inline: 14px;
+}
 .sky-reply-take {
   border-top: 1px solid var(--sky-border-soft);
   margin-top: 24px;
@@ -379,6 +389,13 @@
   }
   .sky-reply-frame .sky-send-name {
     display: none;
+  }
+  .sky-reply-ways-row {
+    gap: 2px 0;
+    margin-inline: -12px;
+  }
+  .sky-reply-ways-row > button {
+    padding-inline: 12px;
   }
 }
 @media (max-width: 355px) {

@@ -119,7 +119,52 @@
   color: var(--sky-dim);
 }
 
+.sky-nr-move {
+  flex: none;
+  align-self: flex-start;
+  width: 32px;
+  height: 32px;
+  min-width: 0;
+  min-height: 0;
+  margin: calc((1lh - 32px) / 2) 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sky-dim);
+  font: inherit;
+  opacity: 0;
+  transition:
+    opacity 0.12s ease,
+    color 0.12s ease,
+    background 0.12s ease;
+}
+
+.sky-irow:hover .sky-nr-move,
+.sky-nr-move:focus-visible,
+.sky-nr-move[data-open],
+.sky-nr-move[data-loading] {
+  opacity: 1;
+}
+
+.sky-nr-move:not(:disabled):hover,
+.sky-nr-move[data-open] {
+  color: var(--sky-accent);
+  background: var(--sky-accent-soft);
+}
+
+.sky-irow[data-phase] .sky-nr-move {
+  visibility: hidden;
+}
+
 @media (max-width: 900px) {
+  .sky-nr-move {
+    width: 44px;
+    height: 44px;
+    margin-top: calc((1lh - 44px) / 2);
+    opacity: 1;
+  }
+
   .sky-nr-soon {
     display: none;
   }
@@ -127,6 +172,12 @@
   /* Under the moon the next box to tick comes up right where a phone's Undo would sit. Keep it at the foot. */
   .sky-undo.sky-nr-undo {
     bottom: 12px;
+  }
+}
+
+@media (hover: none) {
+  .sky-nr-move {
+    opacity: 1;
   }
 }
 

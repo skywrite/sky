@@ -285,6 +285,12 @@
   .sky-nr-row .sky-item-actions {
     grid-area: 1/4;
   }
+  .sky-nr-row .sky-nr-move,
+  .sky-nr-row .sky-item-help {
+    width: 36px;
+    height: 36px;
+    margin-top: calc((1lh - 36px) / 2);
+  }
   .sky-nr-row .sky-nr-reply {
     grid-area: 1/5;
     width: 36px;

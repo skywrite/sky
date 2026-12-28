@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { replyFixture, replyDay, proposed, revised } from '#lib/needsResponse/replyTestHelpers.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
@@ -287,3 +288,128 @@ test({ name: 'Open in Chat takes a Needs Response reply to a full conversation',
     await f.dispose()
   }
 })
+
+test(
+  {
+    name: 'Today moves Needs Response items to To-dos or Reminders from the row and Reply dialog with Undo',
+    timeout: 60000,
+  },
+  async (t) => {
+    const f = await replyFixture()
+    try {
+      await runWysiwygE2e(
+        t,
+        {
+          initialMarkdown:
+            '---\nstarted: 08:00\ntz: UTC\n---\n\n## Most Important\n\n- Review Atlas\n\n## Professional Todos\n\n- Draft summary\n\n## Reminders\n\n- Stretch at lunch\n',
+          file: 'time/' + dayFile(replyDay),
+          tempPrefix: 'today-nr-move-',
+          day: true,
+          now: new ZonedDateTime({ date: replyDay.ymd, time: '10:24', timezone: 'UTC' }),
+          needsResponse: f.host,
+          categorizeItem: async (text) => (text.includes('Jane Doe') ? 'Personal' : 'Professional'),
+        },
+        async ({ page, origin, file, errors }) => {
+          await page.goto(origin + '/?view=record')
+          const card = page.locator('.sky-needs-response')
+          await card.waitFor()
+          const todosCard = page.locator('.sky-block', { has: page.locator('.sky-block-head', { hasText: 'To-dos' }) })
+          const remindersCard = page.locator('.sky-block', {
+            has: page.locator('.sky-block-head', { hasText: 'Reminders' }),
+          })
+
+          // 1. Move Jane Doe to To-dos from the row menu, then Undo.
+          const janeRow = card.locator('.sky-nr-row', { hasText: 'Jane Doe' })
+          await janeRow.hover()
+          const moveButton = janeRow.getByRole('button', { name: 'Move Jane Doe', exact: true })
+          const helpButton = janeRow.getByRole('button', { name: 'Get Sky’s help', exact: true })
+          const [moveBox, helpBox] = await Promise.all([moveButton.boundingBox(), helpButton.boundingBox()])
+          const alignedDesktop =
+            moveBox !== null &&
+            helpBox !== null &&
+            Math.abs(moveBox.y + moveBox.height / 2 - (helpBox.y + helpBox.height / 2)) <= 1
+          await moveButton.click()
+          await page.getByRole('menuitem', { name: 'Move to To-dos', exact: true }).click()
+          await page.getByText('Moved to Personal To-dos — Jane Doe').waitFor()
+          await todosCard.getByText('Reply to Jane Doe', { exact: false }).waitFor()
+          const chipAfterMove = await todosCard.locator('a.sky-item-link', { hasText: 'Gmail' }).count()
+          const fileAfterTodoMove = await readFile(file, 'utf8')
+          const janeStillWaiting = await card.locator('.sky-nr-sender', { hasText: 'Jane Doe' }).count()
+          const scoreAfterMove = (await f.host.score()).today.points
+
+          await page.getByRole('button', { name: 'Undo', exact: true }).click()
+          await card.locator('.sky-nr-sender', { hasText: 'Jane Doe' }).waitFor()
+          const fileAfterTodoUndo = await readFile(file, 'utf8')
+
+          // 2. Move Jane Doe to To-dos from inside ReplyDialog.
+          await page.getByRole('button', { name: 'Reply to Jane Doe', exact: true }).click()
+          const dialog = page.getByRole('dialog')
+          await dialog.getByRole('button', { name: 'Move to To-dos', exact: true }).click()
+          await dialog.waitFor({ state: 'hidden' })
+          await page.getByText('Moved to Personal To-dos — Jane Doe').waitFor()
+          await todosCard.getByText('Reply to Jane Doe', { exact: false }).waitFor()
+
+          // 3. On a phone viewport, move Alex Chen to Reminders from the row menu and verify reload persistence.
+          await page.setViewportSize({ width: 390, height: 844 })
+          const alexRow = card.locator('.sky-nr-row', { hasText: 'Alex Chen' })
+          await alexRow.waitFor()
+          const preview = await alexRow.locator('.sky-nr-copy').boundingBox()
+          const [phoneMoveBox, phoneHelpBox] = await Promise.all([
+            alexRow.getByRole('button', { name: 'Move Alex Chen', exact: true }).boundingBox(),
+            alexRow.getByRole('button', { name: 'Get Sky’s help', exact: true }).boundingBox(),
+          ])
+          const alignedPhone =
+            phoneMoveBox !== null &&
+            phoneHelpBox !== null &&
+            Math.abs(phoneMoveBox.y + phoneMoveBox.height / 2 - (phoneHelpBox.y + phoneHelpBox.height / 2)) <= 1
+          const noOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+          await alexRow.getByRole('button', { name: 'Move Alex Chen', exact: true }).click()
+          await page.getByRole('menuitem', { name: 'Move to Reminders', exact: true }).click()
+          await page.getByText('Moved to Reminders — Alex Chen').waitFor()
+          await remindersCard.getByText('Reply to Alex Chen', { exact: false }).waitFor()
+          await page.reload()
+          await todosCard.getByText('Reply to Jane Doe', { exact: false }).waitFor()
+          await remindersCard.getByText('Reply to Alex Chen', { exact: false }).waitFor()
+          const finalFile = await readFile(file, 'utf8')
+
+          assert({
+            given: 'moving Needs Response items from the row menu and Reply dialog across desktop and phone',
+            should:
+              'write To-dos with category + link chip, write Reminders, undo cleanly, earn zero response points, and fit phone width',
+            actual: {
+              alignedDesktop,
+              alignedPhone,
+              chipAfterMove,
+              janeStillWaiting,
+              scoreAfterMove,
+              wrotePersonalTodo:
+                fileAfterTodoMove.includes('## Personal Todos') && fileAfterTodoMove.includes('Reply to Jane Doe'),
+              undidTodo: !fileAfterTodoUndo.includes('Reply to Jane Doe'),
+              previewWide: (preview?.width ?? 0) > 250,
+              noOverflow,
+              persistedBoth: finalFile.includes('Reply to Jane Doe') && finalFile.includes('Reply to Alex Chen'),
+              remainingWaiting: (await f.host.list()).items.length,
+              errors,
+            },
+            expected: {
+              alignedDesktop: true,
+              alignedPhone: true,
+              chipAfterMove: 1,
+              janeStillWaiting: 0,
+              scoreAfterMove: 0,
+              wrotePersonalTodo: true,
+              undidTodo: true,
+              previewWide: true,
+              noOverflow: true,
+              persistedBoth: true,
+              remainingWaiting: 0,
+              errors: [],
+            },
+          })
+        },
+      )
+    } finally {
+      await f.dispose()
+    }
+  },
+)

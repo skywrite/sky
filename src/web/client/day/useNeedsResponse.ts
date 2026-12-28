@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReplyStats } from '#lib/needsResponse/activity.ts'
 import type { Tonight } from '#lib/needsResponse/store.ts'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
+import type { NeedsResponseMoveKind } from '../../../service/handler/day/needsResponseMove.ts'
+import type { DayData } from './day.tsx'
 
 const POLL_MS = 60_000
 const UNDO_MS = 8_000
 const REMOVE_ANIM_MS = 220
 
 export type NeedsResponseDismissKind = 'responded' | 'dismissed'
+export type { NeedsResponseMoveKind }
 
 /** What the service sends back: the list as it now stands, the points earned today, and how tonight's moon stands. */
 interface NeedsResponseUpdate {
@@ -19,14 +22,47 @@ interface NeedsResponseUpdate {
   stats?: ReplyStats
 }
 
-export interface NeedsResponseUndo {
-  key: string
-  id: string
-  sender: string
-  how: NeedsResponseDismissKind
+interface MoveResponse {
+  view?: DayData
+  needsResponse?: NeedsResponseUpdate
+  undo?: string
+  message?: string
+  error?: string
 }
 
-export function useNeedsResponse(enabled: boolean) {
+export type NeedsResponseUndo =
+  | {
+      kind: 'clear'
+      key: string
+      id: string
+      sender: string
+      how: NeedsResponseDismissKind
+    }
+  | {
+      kind: 'move'
+      key: string
+      id: string
+      moveId: string
+      sender: string
+      destination: NeedsResponseMoveKind
+      message: string
+    }
+
+export type NeedsResponseMoveOutcome = { ok: true; message: string } | { ok: false; error: string }
+
+export function useNeedsResponse({
+  enabled,
+  ymd,
+  onDayView,
+  otherUndo,
+  dismissOtherUndo,
+}: {
+  enabled: boolean
+  ymd?: string
+  onDayView?: (view: DayData) => void
+  otherUndo?: unknown
+  dismissOtherUndo?: () => void
+}) {
   const [items, setItems] = useState<NeedsResponseItem[]>([])
   const [hasMissed, setHasMissed] = useState(false)
   const [todayPoints, setTodayPoints] = useState(0)
@@ -34,11 +70,16 @@ export function useNeedsResponse(enabled: boolean) {
   const [stats, setStats] = useState<ReplyStats>()
   const [tonight, setTonight] = useState<Tonight | null>(null)
   const [removing, setRemoving] = useState<Record<string, boolean>>({})
+  const [moving, setMoving] = useState<Record<string, boolean>>({})
   const [undo, setUndo] = useState<NeedsResponseUndo | null>(null)
   const [openError, setOpenError] = useState<string | null>(null)
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const undoSeq = useRef(0)
   const readSeq = useRef(0)
+  const onDayViewRef = useRef(onDayView)
+  onDayViewRef.current = onDayView
+  const dismissOtherUndoRef = useRef(dismissOtherUndo)
+  dismissOtherUndoRef.current = dismissOtherUndo
 
   const take = useCallback((data: NeedsResponseUpdate) => {
     // A poll started before an edit must not replace its result.
@@ -105,6 +146,10 @@ export function useNeedsResponse(enabled: boolean) {
     }
   }, [])
 
+  useEffect(() => {
+    if (otherUndo) dismissUndo()
+  }, [otherUndo, dismissUndo])
+
   const armUndo = useCallback(() => {
     if (undoTimer.current) clearTimeout(undoTimer.current)
     undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS)
@@ -135,8 +180,9 @@ export function useNeedsResponse(enabled: boolean) {
         if (response.ok) {
           const data = (await response.json()) as NeedsResponseUpdate
           take(data)
+          dismissOtherUndoRef.current?.()
           const key = `${item.id}:${++undoSeq.current}`
-          setUndo({ key, id: item.id, sender: item.sender, how })
+          setUndo({ kind: 'clear', key, id: item.id, sender: item.sender, how })
           armUndo()
         }
       } finally {
@@ -150,15 +196,96 @@ export function useNeedsResponse(enabled: boolean) {
     [take, armUndo],
   )
 
+  const moveItem = useCallback(
+    async (
+      item: NeedsResponseItem,
+      kind: NeedsResponseMoveKind,
+      options?: { animate?: boolean },
+    ): Promise<NeedsResponseMoveOutcome> => {
+      const animate = options?.animate !== false
+      const destination = kind === 'reminders' ? 'Reminders' : 'To-dos'
+      if (animate) setOpenError(null)
+      setMoving((prev) => ({ ...prev, [item.id]: true }))
+      try {
+        const response = await fetch('/day/needs-response/move', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            id: item.id,
+            version: item.version,
+            kind,
+            requestId: crypto.randomUUID(),
+            ...(ymd ? { day: ymd } : {}),
+          }),
+        })
+        const data = (await response.json().catch(() => null)) as MoveResponse | null
+        if (!response.ok || !data?.needsResponse || !data.undo) {
+          if (data?.view) onDayViewRef.current?.(data.view)
+          if (data?.needsResponse) take(data.needsResponse)
+          const error = data?.error ?? `Could not move ${item.sender} to ${destination}. Try again.`
+          if (animate) setOpenError(error)
+          return { ok: false, error }
+        }
+        if (animate) {
+          setRemoving((prev) => ({ ...prev, [item.id]: true }))
+          await new Promise((resolve) => setTimeout(resolve, REMOVE_ANIM_MS))
+        }
+        take(data.needsResponse)
+        if (data.view) onDayViewRef.current?.(data.view)
+        dismissOtherUndoRef.current?.()
+        const message = data.message ?? `Moved to ${destination} — ${item.sender}`
+        const key = `${item.id}:${++undoSeq.current}`
+        setUndo({ kind: 'move', key, id: item.id, moveId: data.undo, sender: item.sender, destination: kind, message })
+        armUndo()
+        return { ok: true, message }
+      } catch {
+        const error = `Could not move ${item.sender} to ${destination}. Check your connection and try again.`
+        if (animate) setOpenError(error)
+        return { ok: false, error }
+      } finally {
+        setMoving((prev) => {
+          const next = { ...prev }
+          delete next[item.id]
+          return next
+        })
+        setRemoving((prev) => {
+          if (!prev[item.id]) return prev
+          const next = { ...prev }
+          delete next[item.id]
+          return next
+        })
+      }
+    },
+    [ymd, take, armUndo],
+  )
+
   const revertUndo = useCallback(async () => {
     if (!undo) return
-    const targetId = undo.id
+    const held = undo
     dismissUndo()
+    setOpenError(null)
     try {
+      if (held.kind === 'move') {
+        const response = await fetch('/day/needs-response/move/undo', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: held.moveId }),
+        })
+        const data = (await response.json().catch(() => null)) as MoveResponse | null
+        if (response.ok && data?.needsResponse) {
+          take(data.needsResponse)
+          if (data.view) onDayViewRef.current?.(data.view)
+        } else {
+          if (data?.view) onDayViewRef.current?.(data.view)
+          if (data?.needsResponse) take(data.needsResponse)
+          setOpenError(data?.error ?? `Could not undo moving ${held.sender}.`)
+        }
+        return
+      }
       const response = await fetch('/day/needs-response/undismiss', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: targetId }),
+        body: JSON.stringify({ id: held.id }),
       })
       if (response.ok) {
         const data = (await response.json()) as NeedsResponseUpdate
@@ -196,9 +323,11 @@ export function useNeedsResponse(enabled: boolean) {
     weekPoints,
     tonight,
     removing,
+    moving,
     undo,
     openError,
     clearItem,
+    moveItem,
     revertUndo,
     dismissUndo,
     holdUndo,

@@ -659,7 +659,8 @@ function itemHref(item: DayItem, at: string): string {
   } catch {
     /* A literal percent sign is still a valid filename. */
   }
-  return fileHref(resolvePath(at, file).replace(/^\/+/, '')) + suffix
+  const resolved = resolvePath(at, file).replace(/^\/+/, '')
+  return (messageHref(resolved) ?? fileHref(resolved)) + suffix
 }
 
 interface PlanRowExpiryInfo {
@@ -2210,6 +2211,15 @@ export function DayView({
                     </DayMostImportant>
                     <NeedsResponseCard
                       enabled={isToday && !summarized && !outOfReach}
+                      ymd={view?.day.ymd}
+                      onDayView={setView}
+                      otherUndo={checkOff.undo ?? planning.undo ?? organize.undo ?? reminderActions.undo}
+                      dismissOtherUndo={() => {
+                        checkOff.dismissUndo()
+                        planning.dismissUndo()
+                        organize.dismissUndo()
+                        reminderActions.dismissUndo()
+                      }}
                       navigate={navigate}
                       onUndoActive={setResponseUndoActive}
                     />
