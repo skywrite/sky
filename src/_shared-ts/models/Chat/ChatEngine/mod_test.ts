@@ -1609,8 +1609,8 @@ function reportingStep(text: string, metadata?: Record<string, Record<string, un
   }
 }
 
-/** One turn on a stand-in model for `provider`: Claude's clearing option and OpenAI's markers, as its request carried them. */
-async function firstRequest(provider: string, contextWindow?: number) {
+/** One turn on a stand-in model for `provider`: the provider options and markers its request carried. */
+async function firstRequest(provider: string, contextWindow?: number, cacheKey = 'thread-1') {
   let call:
     | { providerOptions?: unknown; prompt: Array<{ role: string; providerOptions?: Record<string, unknown> }> }
     | undefined
@@ -1627,7 +1627,7 @@ async function firstRequest(provider: string, contextWindow?: number) {
       maxOutputTokens: 200,
     },
     approvalHandler: async () => ({ approved: false, reason: '' }),
-    cacheKey: 'thread-1',
+    cacheKey,
   })
   engine.appendUserMessage('What is on the Atlas roadmap?')
   await engine.runTurn({
@@ -1637,6 +1637,7 @@ async function firstRequest(provider: string, contextWindow?: number) {
   })
   const systems = call!.prompt.filter((message) => message.role === 'system')
   return {
+    cacheKey: (call!.providerOptions as { openai?: { promptCacheKey?: string } } | undefined)?.openai?.promptCacheKey,
     clearing: (call!.providerOptions as { anthropic?: { contextManagement?: unknown } } | undefined)?.anthropic
       ?.contextManagement,
     marked: systems.map(
@@ -1646,6 +1647,23 @@ async function firstRequest(provider: string, contextWindow?: number) {
     ),
   }
 }
+
+test('OpenAI cache keys preserve the 64-character boundary and distinguish threads with a common prefix', async () => {
+  const prefix = 'a'.repeat(64)
+  const key = async (id: string) => (await firstRequest('openai.responses', undefined, id)).cacheKey
+  const a = await key(prefix + '1')
+  const b = await key(prefix + '2')
+  assert({
+    given: 'one ID at the limit and two longer IDs differing only in their last character',
+    should: 'keep valid keys unchanged and give each longer ID its own bounded key on OpenAI alone',
+    actual: [
+      await key(prefix),
+      Boolean(a && a.length <= 64 && b && b.length <= 64 && a !== b),
+      (await firstRequest('cerebras.chat', undefined, prefix + '1')).cacheKey,
+    ],
+    expected: [prefix, true, undefined],
+  })
+})
 
 test('OpenAI’s own requests mark the system prompt for its cache, and no other provider’s do', async () => {
   assert({

@@ -12,6 +12,7 @@
  * the approval protocol is unit-testable with scripted results.
  */
 
+import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   type LanguageModelUsage,
@@ -390,9 +391,13 @@ export default class ChatEngine {
     if (provider.startsWith('anthropic')) return this.withToolClearing()
     if (!this.cacheKey || !provider.startsWith('openai')) return this.model
     const openai = this.model.providerOptions?.['openai'] ?? {}
+    // OpenAI accepts up to 64 characters. Long thread IDs can differ only at the end,
+    // so hash the entire ID for the provider and keep the original for local caches.
+    const promptCacheKey =
+      this.cacheKey.length > 64 ? createHash('sha256').update(this.cacheKey).digest('hex') : this.cacheKey
     return {
       ...this.model,
-      providerOptions: { ...this.model.providerOptions, openai: { ...openai, promptCacheKey: this.cacheKey } },
+      providerOptions: { ...this.model.providerOptions, openai: { ...openai, promptCacheKey } },
     }
   }
 
