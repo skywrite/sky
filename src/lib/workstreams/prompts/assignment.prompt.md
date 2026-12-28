@@ -211,6 +211,8 @@ export default function View({ data }) {
 import { useState } from 'react'
 import { OptionCards, PhotoFocus, SimpleGrid, Stack, Text, useSkyView } from '@sky/view'
 
+const columns = { base: 1, sm: 2 }
+
 export default function View({ data }) {
   const { setAnswer } = useSkyView()
   const [region, setRegion] = useState(data.initialRegion)
@@ -226,7 +228,7 @@ export default function View({ data }) {
 
   return (
     <Stack gap="md">
-      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+      <SimpleGrid cols={columns} spacing="md">
         <PhotoFocus
           photoId="p1"
           highlight={region}
