@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+import * as path from 'node:path'
 import { assert, test } from '#test'
 import { compileView, escapeInlineScript } from './compile.ts'
 import { AssignmentView } from './schema.ts'
@@ -109,5 +111,25 @@ test({ name: 'escapeInlineScript neutralizes closing script tags and HTML commen
     should: 'escape them without altering runtime string semantics',
     actual: escapeInlineScript('const s = "</script><!--";'),
     expected: 'const s = "<\\/script><\\!--";',
+  })
+})
+
+test({ name: 'every TSX example in assignment.prompt.md compiles cleanly with compileView' }, async () => {
+  const promptPath = path.join(import.meta.dir, '../workstreams/prompts/assignment.prompt.md')
+  const prompt = await readFile(promptPath, 'utf8')
+  const blocks = [...prompt.matchAll(/```tsx\n([\s\S]*?)```/g)].map((match) => match[1]!)
+  const results = await Promise.all(blocks.map((code) => compileView(code)))
+
+  assert({
+    given: 'the TSX examples documented in assignment.prompt.md',
+    should: 'include at least three examples and compile every single one without error',
+    actual: {
+      count: blocks.length,
+      errors: results.flatMap((res, index) => (res.ok ? [] : [`Example ${index + 1}: ${res.error}`])),
+    },
+    expected: {
+      count: 3,
+      errors: [],
+    },
   })
 })
