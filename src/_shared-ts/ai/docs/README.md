@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Model registry — roles, profiles, providers
@@ -9,7 +9,8 @@ updated: 2026-12-27
 
 - **role** — `aiModel('reasoning')`. Semantic and stable; the six roles
   (`chat`, `frontier`, `reasoning`, `fast`, `balanced`, `vision`) have shipped defaults in
-  `ROLES`; `ai.roles` assigns them to presets in the user's configuration.
+  `defaultRoles`. [Agent notebooks](../../../lib/agents/docs/README.md#sharing-model-access) inherit their own defaults.
+  `ai.roles` assigns them to presets in the user's configuration.
   `chat` names only what a new chat opens on; a thread's picker overrides it.
   `frontier` ships on `default-gpt-6.3-astra-xhigh` for weekly summaries, weekly grading and final decision assessments.
   [Decisions](../../../lib/decisionWizard/docs/README.md#investigate-before-recommending) requests the model's

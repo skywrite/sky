@@ -17,6 +17,7 @@ import { makeTempDir } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
+import { createSettingsHost } from './createSettingsHost.ts'
 import {
   BOOLEAN_KEYS,
   choiceLabel,
@@ -352,6 +353,36 @@ test('collection discovery and project interviews pick up model changes on the n
       expected: [preset, 200, 'atlas', 200, preset, {}],
     })
   }
+})
+
+test('Agent settings show Neon High and recognize the inherited model when restoring chat defaults', async () => {
+  const config = structuredClone(CONFIG)
+  config.agent = { name: 'Atlas', role: 'Research' }
+  config.ai.roles = { balanced: 'default-sonnet-5.6' }
+  const { host } = hostWith(config)
+  const defaults = createSettingsHost()
+  host.models = defaults.models
+  host.builtinProfiles = defaults.builtinProfiles
+  host.providers = defaults.providers
+  const app = await appWith(host)
+  const data = (await (await app.request('/settings/_api/settings')).json()) as SettingsData
+  const neon = 'default-gemini-4-neon'
+  const reset = await post(app, '/settings/_api/set', {
+    key: 'ai.roles.chat',
+    value: neon,
+    inherit: true,
+    effort: null,
+  })
+  assert({
+    given: 'an existing agent with one role changed in Settings',
+    should: 'show the agent defaults, preserve the saved role and allow a reset to the inherited chat preset',
+    actual: [
+      data.models.filter((row) => row.profile !== neon).map((row) => [row.role, row.profile]),
+      data.profiles.find((row) => row.name === neon)?.options,
+      reset.status,
+    ],
+    expected: [[['balanced', 'default-sonnet-5.6']], { thinkingConfig: { thinkingLevel: 'high' } }, 200],
+  })
 })
 
 test('agent builder follows Reasoning unless the owner assigns a specific preset', async () => {

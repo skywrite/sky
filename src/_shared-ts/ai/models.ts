@@ -18,7 +18,7 @@ import { settingStaleReasoningAside, staleReasoningRetry } from '#shared/ai/stal
 import { tokenRatioMeter } from '#shared/ai/tokenRatio.ts'
 import { usageMeter } from '#shared/ai/usageLog.ts'
 import { wellFormedPromptMiddleware } from '#shared/ai/wellFormedPrompt.ts'
-import { readSkyConfigFile } from '#shared/config/loader.ts'
+import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
 import { installTimingTelemetry } from '#shared/timing/sdk.ts'
 import {
@@ -163,6 +163,31 @@ export const ROLES = {
   balanced: 'default-sonnet-5.6',
   vision: 'default-sonnet-5.6',
 } satisfies Record<Role, ProfileName>
+
+const agentPreset = 'default-gemini-4-neon'
+
+/** An agent owns its language roles independently of the Sky that created it. */
+export function defaultRoles(agent?: SkyConfig['agent']): Record<Role, ProfileName> {
+  if (!agentIdentity(agent)) return ROLES
+  return {
+    chat: agentPreset,
+    frontier: agentPreset,
+    reasoning: agentPreset,
+    fast: agentPreset,
+    balanced: agentPreset,
+    vision: agentPreset,
+  }
+}
+
+type ModelConfig = Partial<SkyConfig['ai']>
+
+// Resolve at read time so an existing agent follows shipped defaults after an
+// update. Seeding the file would turn those defaults into permanent overrides.
+export function modelConfig(): ModelConfig | undefined {
+  const saved = readSkyConfigFile()?.parsed
+  if (!saved?.agent) return saved?.ai
+  return { ...saved.ai, roles: { ...defaultRoles(saved.agent), ...saved.ai?.roles } }
+}
 
 const COMMON_KEYS = new Set<string>(['temperature', 'maxOutputTokens', 'topP', 'topK', 'maxRetries'])
 
@@ -347,7 +372,7 @@ function refusesChangedHistory(profile: ModelProfile): boolean {
 
 /** Resolve a semantic role (e.g. `aiModel('reasoning')`) to a configured model. */
 export function aiModel(role: Role, overrides?: ModelOverrides): ResolvedModel {
-  const config = readSkyConfigFile()?.parsed.ai
+  const config = modelConfig()
   return resolveProfile(getProfile(roleProfile(role, config), config), overrides)
 }
 
@@ -358,7 +383,7 @@ export function aiModel(role: Role, overrides?: ModelOverrides): ResolvedModel {
  * aiModel's resolution: configured role -> effective preset.
  */
 export function aiModelId(role: Role): string {
-  const config = readSkyConfigFile()?.parsed.ai
+  const config = modelConfig()
   return getProfile(roleProfile(role, config), config).model
 }
 
@@ -387,7 +412,7 @@ export const KNOWN_PROVIDERS: readonly Provider[] = [
 const PROVIDERS = new Set<string>(KNOWN_PROVIDERS)
 
 /** User-defined profiles from ~/.sky/config.jsonc (ai.profiles), validated and converted. */
-function configProfiles(config: SkyConfig['ai'] | undefined): Record<string, ModelProfile> {
+function configProfiles(config: ModelConfig | undefined): Record<string, ModelProfile> {
   const out: Record<string, ModelProfile> = {}
   for (const [name, def] of Object.entries(currentProfiles(config?.profiles))) {
     if (!def || typeof def.model !== 'string' || !PROVIDERS.has(def.provider)) {
@@ -411,7 +436,7 @@ function configProfiles(config: SkyConfig['ai'] | undefined): Record<string, Mod
 }
 
 /** Read fresh so Settings and commands agree without restarting the service. */
-export function getRoles(config = readSkyConfigFile()?.parsed.ai): Record<Role, string> {
+export function getRoles(config = modelConfig()): Record<Role, string> {
   return Object.fromEntries(
     Object.entries(ROLES).map(([role, fallback]) => [
       role,
@@ -420,12 +445,12 @@ export function getRoles(config = readSkyConfigFile()?.parsed.ai): Record<Role, 
   ) as Record<Role, string>
 }
 
-export function roleProfile(role: Role, config = readSkyConfigFile()?.parsed.ai): string {
+export function roleProfile(role: Role, config = modelConfig()): string {
   return getRoles(config)[role]
 }
 
 /** A chat preference must never change a shared preset or prevent a chat opening after a preset edit. */
-export function newChatEffort(name?: string, config = readSkyConfigFile()?.parsed.ai) {
+export function newChatEffort(name?: string, config = modelConfig()) {
   const effort = config?.chatEffort
   if (!isEffort(effort)) return undefined
   const chat = roleProfile('chat', config)
@@ -435,7 +460,7 @@ export function newChatEffort(name?: string, config = readSkyConfigFile()?.parse
 }
 
 /** Resolve saved pins for both Settings and commands without rewriting the user's config. */
-export function getTaskAssignments(config: SkyConfig['ai'] | undefined): TaskAssignments {
+export function getTaskAssignments(config: ModelConfig | undefined): TaskAssignments {
   const assignments = { ...config?.taskAssignments }
   for (const { id } of MODEL_TASKS) {
     const choice = assignments[id]
@@ -447,7 +472,7 @@ export function getTaskAssignments(config: SkyConfig['ai'] | undefined): TaskAss
 }
 
 /** Resolve at run time, so a task following a role also follows later edits to that role. */
-export function taskProfile(id: TaskId, config = readSkyConfigFile()?.parsed.ai): string {
+export function taskProfile(id: TaskId, config = modelConfig()): string {
   const choice = assignmentFor(
     MODEL_TASKS.find((task) => task.id === id)!,
     getTaskAssignments(config),
@@ -456,13 +481,13 @@ export function taskProfile(id: TaskId, config = readSkyConfigFile()?.parsed.ai)
 }
 
 /** Resolve the same preset and task-specific effort shown in Settings for this call. */
-export function aiModelForTask(id: TaskId, config = readSkyConfigFile()?.parsed.ai): ResolvedModel {
+export function aiModelForTask(id: TaskId, config = modelConfig()): ResolvedModel {
   const task = MODEL_TASKS.find((entry) => entry.id === id)!
   const profile = getProfile(taskProfile(id, config), config)
   return resolveProfile(profile, { effort: taskEffort(task, assignmentFor(task, config?.taskAssignments), profile) })
 }
 
-export function getToolAssignments(config: SkyConfig['ai'] | undefined): ToolAssignments {
+export function getToolAssignments(config: ModelConfig | undefined): ToolAssignments {
   const assignments: ToolAssignments = {}
   for (const tool of MODEL_TOOLS) {
     const choice = toolAssignmentFor(tool, config?.toolAssignments)
@@ -476,11 +501,7 @@ export function getToolAssignments(config: SkyConfig['ai'] | undefined): ToolAss
 }
 
 /** Inherit the actual caller, including its effort and any chat-specific model definition. */
-export function toolModel(
-  id: ModelToolId,
-  parent: ResolvedModel,
-  config = readSkyConfigFile()?.parsed.ai,
-): ResolvedModel {
+export function toolModel(id: ModelToolId, parent: ResolvedModel, config = modelConfig()): ResolvedModel {
   const tool = MODEL_TOOLS.find((entry) => entry.id === id)!
   const choice = toolAssignmentFor(tool, getToolAssignments(config))
   if (choice.kind === 'parent') return parent
@@ -496,12 +517,12 @@ export function toolModel(
 }
 
 /** All profiles: the built-in defaults plus user profiles from config (config wins on a name clash). */
-export function getAllProfiles(config = readSkyConfigFile()?.parsed.ai): Record<string, ModelProfile> {
+export function getAllProfiles(config = modelConfig()): Record<string, ModelProfile> {
   return { ...PROFILES, ...configProfiles(config) }
 }
 
 /** Look up a model profile by name. A retired built-in runs as its replacement; any other unknown name throws. */
-export function getProfile(name: string, config = readSkyConfigFile()?.parsed.ai): ModelProfile {
+export function getProfile(name: string, config = modelConfig()): ModelProfile {
   const all = getAllProfiles(config)
   const profile = all[currentProfileName(name, all)]
   if (!profile) {
@@ -523,7 +544,7 @@ export function aiModelFor(choice: ModelChoice, overrides?: ModelOverrides): Res
   if (typeof choice === 'string') return aiModel(choice, overrides)
   if ('task' in choice) {
     const task = MODEL_TASKS.find((entry) => entry.id === choice.task)!
-    const config = readSkyConfigFile()?.parsed.ai
+    const config = modelConfig()
     const profile = getProfile(taskProfile(choice.task, config), config)
     const effort = taskEffort(task, assignmentFor(task, config?.taskAssignments), profile)
     return resolveProfile(profile, effort ? { ...overrides, effort } : overrides)

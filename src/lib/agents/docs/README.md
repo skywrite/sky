@@ -161,7 +161,11 @@ Change access later in the agent's **Settings → AI & Shared Models**.
 
 Both Sky installations need this feature.
 The agent chooses its own presets and constructs its own requests.
-The default Reasoning preset needs Anthropic and chat images need OpenAI on the owner’s Sky.
+Agent notebooks default to Gemini 4 Neon at High effort for all language roles, including Reasoning, Balanced and Vision.
+Existing agents inherit these defaults when their build updates.
+Saved role choices, task and tool overrides, and preset edits take precedence.
+These defaults require a Gemini connection on the owner’s Sky when sharing is on, or in the agent’s own Sky otherwise.
+Chat image generation still needs OpenAI.
 Keep the owner’s service running while the agent uses shared models.
 
 The host initiates a private channel through SmolVM after checking the machine and its folder and port mappings.

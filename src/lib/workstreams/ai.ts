@@ -10,13 +10,13 @@ import {
   ASTRA_PROFILE,
   getProfile,
   getTaskAssignments,
+  modelConfig,
   resolveProfile,
   taskProfile,
   type ModelOverrides,
   type ResolvedModel,
 } from '#shared/ai/models.ts'
 import { cachedInstructions, withOpenAIBreakpoints } from '#shared/ai/promptCache.ts'
-import { readSkyConfigFile } from '#shared/config/loader.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile } from '#shared/prompts/mod.ts'
 import { questionCategories } from '#universal/agentRequests.ts'
@@ -118,7 +118,7 @@ export type AgentTaskId =
 
 /** Resolve a configured agent task, preserving role dispatch through aiModel() when following a role. */
 export function agentTaskModel(task: AgentTaskId, overrides?: ModelOverrides): ResolvedModel {
-  const config = readSkyConfigFile()?.parsed.ai
+  const config = modelConfig()
   const entry = MODEL_TASKS.find((item) => item.id === task)!
   const choice = assignmentFor(entry, getTaskAssignments(config))
   if (choice.kind === 'role') {

@@ -425,7 +425,7 @@ export interface SettingsHost {
   /** The voices Talk offers and the voice preference sessions use now */
   voices: () => SettingsData['voice']
   /** The model roles as the AI pane shows them — read-only rows */
-  models: () => ModelRow[]
+  models: (agent?: SkyConfig['agent']) => ModelRow[]
   /** The built-in configurations as shipped */
   builtinProfiles: () => Array<
     Pick<ProfileRow, 'name' | 'label' | 'provider' | 'model' | 'baseUrl' | 'contextWindow' | 'options'>
@@ -900,7 +900,7 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
           409,
         )
       }
-      const shipped = options.models().find((row) => row.role === 'chat')?.profile
+      const shipped = options.models(config.agent).find((row) => row.role === 'chat')?.profile
       if (body.inherit === true && body.value !== shipped) {
         return c.json({ message: 'Sky’s starting model has changed. Choose a preset in Models.' }, 409)
       }
@@ -1202,7 +1202,7 @@ function profileRows(host: SettingsHost, config: SkyConfig): ProfileRow[] {
 /** Roles are preset assignments; their labels follow edits to that preset. */
 function modelRows(host: SettingsHost, config: SkyConfig): ModelRow[] {
   const all = settingsProfiles(host, config)
-  return host.models().map((row) => {
+  return host.models(config.agent).map((row) => {
     const saved = config.ai.roles?.[row.role as keyof NonNullable<SkyConfig['ai']['roles']>] ?? row.profile
     const name = currentProfileName(saved, all)
     const profile = all[name]

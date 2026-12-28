@@ -334,7 +334,7 @@ export function ReviewStep({
               <Select
                 searchable
                 label="Coding model"
-                description="For terminal work in this agent’s notebook. Change it later in AI → Models → By Task."
+                description="Terminal work defaults to Gemini 4 Neon (High). Change it later in this agent’s AI → Models → By Task."
                 allowDeselect={false}
                 data={[{ value: 'default', label: 'Follow Reasoning' }, ...report.codingModels]}
                 value={draft.codingModel ?? 'default'}
@@ -365,7 +365,7 @@ export function ReviewStep({
                 ) : (
                   'Connect OpenRouter in the agent’s Settings → Connections.'
                 )}
-                {!draft.useForReasoning && ' The default supervisor also needs Anthropic.'}
+                {!draft.useForReasoning && ' The default supervisor also needs a Gemini connection.'}
               </p>
             )}
             <Checkbox
