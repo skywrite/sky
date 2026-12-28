@@ -14,7 +14,6 @@ import {
   useState,
 } from 'react'
 import { type DeckTheme, useSkyView } from './context.ts'
-import { buildStandaloneSlideSvg } from './exportSlideSvg.ts'
 
 export type SlideLayout = 'cover' | 'chart' | 'split' | 'content' | 'decision'
 
@@ -275,8 +274,21 @@ function ScaledSlideFrame({
   )
 }
 
+const DECK_THEMES: readonly DeckTheme[] = ['keynote', 'editorial', 'sky']
+
+function nextDeckTheme(theme: DeckTheme): DeckTheme {
+  const idx = DECK_THEMES.indexOf(theme)
+  return DECK_THEMES[(idx + 1) % DECK_THEMES.length]!
+}
+
+function deckThemeShortLabel(theme: DeckTheme): string {
+  if (theme === 'editorial') return 'Paper'
+  if (theme === 'sky') return 'Sky'
+  return 'Dark'
+}
+
 export function SlideDeck({ title, defaultTheme = 'keynote', children }: SlideDeckProps) {
-  const { renderMode, deckSync, reportDeck, downloadSvg, requestCloseStage } = useSkyView()
+  const { renderMode, deckSync, reportDeck, requestCloseStage } = useSkyView()
   const slides = useMemo(() => collectSlides(children), [children])
   const count = slides.length
   const [localIndex, setLocalIndex] = useState(0)
@@ -411,6 +423,15 @@ export function SlideDeck({ title, defaultTheme = 'keynote', children }: SlideDe
             </button>
             <button
               type="button"
+              className="sky-slide-hover-btn sky-slide-hover-theme"
+              aria-label={`Switch slide theme (current: ${deckThemeShortLabel(theme)})`}
+              title="Switch theme"
+              onClick={() => changeTheme(nextDeckTheme(theme))}
+            >
+              {deckThemeShortLabel(theme)}
+            </button>
+            <button
+              type="button"
               className="sky-slide-hover-btn"
               aria-label="Toggle fullscreen"
               title="Fullscreen"
@@ -463,17 +484,6 @@ export function SlideDeck({ title, defaultTheme = 'keynote', children }: SlideDe
     )
   }
 
-  const handleExportSvg = () => {
-    const el = stageRef.current
-    if (!el) return
-    const svg = buildStandaloneSlideSvg(el)
-    const slug = (title || current.title || 'slide')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-    downloadSvg(`${slug || 'slide'}-${String(index + 1).padStart(2, '0')}.svg`, svg)
-  }
-
   return (
     <div className="sky-slide-deck">
       <div className="sky-slide-toolbar">
@@ -504,11 +514,6 @@ export function SlideDeck({ title, defaultTheme = 'keynote', children }: SlideDe
               onClick={() => setShowNotes((v) => !v)}
             >
               Notes
-            </button>
-          )}
-          {viewMode === 'stage' && (
-            <button type="button" className="sky-vk-chip" onClick={handleExportSvg}>
-              Export SVG
             </button>
           )}
         </div>

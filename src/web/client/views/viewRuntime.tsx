@@ -269,10 +269,6 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
     post({ type: 'sky-view:shared-state', key, value })
   }, [])
 
-  const downloadSvg = useCallback((filename: string, svg: string) => {
-    post({ type: 'sky-view:download-svg', filename, svg })
-  }, [])
-
   const requestCloseStage = useCallback(() => {
     post({ type: 'sky-view:close-stage' })
   }, [])
@@ -291,7 +287,6 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
             inspect,
             reportDeck,
             setSharedValue,
-            downloadSvg,
             requestCloseStage,
           }}
         >

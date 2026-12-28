@@ -689,6 +689,14 @@ body[data-sky-view-mode='print'] {
   background: rgba(240, 123, 126, 0.24);
 }
 
+.sky-slide-hover-theme {
+  width: auto;
+  padding: 0 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
 .sky-slide-hover-count {
   font-size: 12px;
   font-weight: 600;

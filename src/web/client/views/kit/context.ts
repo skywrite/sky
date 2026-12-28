@@ -47,7 +47,6 @@ export interface SkyViewContextValue {
   inspect: (detail: ViewInspectorDetail) => void
   reportDeck: (report: DeckReport) => void
   setSharedValue: (key: string, value: unknown) => void
-  downloadSvg: (filename: string, svg: string) => void
   requestCloseStage: () => void
 }
 
@@ -63,7 +62,6 @@ export const SkyViewContext = createContext<SkyViewContextValue>({
   inspect: noop,
   reportDeck: noop,
   setSharedValue: noop,
-  downloadSvg: noop,
   requestCloseStage: noop,
 })
 

@@ -1,7 +1,6 @@
 import { useComputedColorScheme } from '@mantine/core'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ViewDraftAnswer, ViewInspectorDetail } from '#lib/views/schema.ts'
-import { triggerBlobDownload } from './deckSync.ts'
 import type { DeckReport, DeckTheme, ViewRenderMode } from './kit/context.ts'
 import { ViewInspectorDrawer } from './ViewInspectorDrawer.tsx'
 import './ViewFrame.css'
@@ -272,11 +271,6 @@ export function ViewFrame({
       }
       if (msg.type === 'sky-view:shared-state' && typeof msg.key === 'string') {
         onSharedStateChangeRef.current?.(msg.key, msg.value)
-        return
-      }
-      if (msg.type === 'sky-view:download-svg' && typeof msg.svg === 'string' && typeof msg.filename === 'string') {
-        const name = msg.filename.endsWith('.svg') ? msg.filename : `${msg.filename}.svg`
-        triggerBlobDownload(name, new Blob([msg.svg], { type: 'image/svg+xml;charset=utf-8' }))
         return
       }
       if (msg.type === 'sky-view:close-stage') {
