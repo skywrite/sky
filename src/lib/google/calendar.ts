@@ -1,5 +1,8 @@
+import type { CalendarAttendee, CalendarEvent } from '#lib/calendar/event.ts'
 import type { GoogleClient } from './client.ts'
 import type { StoredTokens } from './tokens.ts'
+
+export type { CalendarAttendee, CalendarEvent }
 
 export const CALENDAR_API_URL = 'https://www.googleapis.com/calendar/v3'
 export const CALENDAR_READONLY_SCOPE = 'https://www.googleapis.com/auth/calendar.readonly'
@@ -7,48 +10,6 @@ export const CALENDAR_READONLY_SCOPE = 'https://www.googleapis.com/auth/calendar
 /** Grants stored before the calendar scope was added lack it; callers should say: re-run sky google:auth. */
 export function hasCalendarScope(tokens: StoredTokens): boolean {
   return tokens.scopes.includes(CALENDAR_READONLY_SCOPE)
-}
-
-export interface CalendarAttendee {
-  email: string
-  name?: string
-  self: boolean
-  response: 'accepted' | 'declined' | 'tentative' | 'needsAction'
-}
-
-export interface CalendarEvent {
-  id: string
-  calendarId?: string
-  etag?: string
-  description?: string
-  timezone?: string
-  organizer?: { email?: string; self?: boolean }
-  recurringEventId?: string
-  recurrence?: string[]
-  attendeesOmitted?: boolean
-  resourceEmails?: string[]
-  /** Provider-independent identity; survives the same event syncing into other calendars. */
-  iCalUid?: string
-  /** Email of the account whose calendar produced the event. */
-  account: string
-  title: string
-  /** RFC 3339 with offset for timed events; YYYY-MM-DD when allDay. */
-  start: string
-  end: string
-  allDay: boolean
-  /** Humans only — room/resource entries are dropped at normalization. */
-  attendees: CalendarAttendee[]
-  /** This account's own RSVP, when it appears in the attendee list. */
-  selfResponse?: CalendarAttendee['response']
-  /** 'default' | 'focusTime' | 'outOfOffice' | 'workingLocation' | 'birthday' | 'fromGmail' */
-  eventType: string
-  /** 'confirmed' | 'tentative' | 'cancelled' */
-  status: string
-  /** Transparent entries appear on the calendar without occupying time. */
-  transparency?: string
-  conferenceUrl?: string
-  location?: string
-  htmlLink?: string
 }
 
 interface EventTimeWire {
@@ -119,6 +80,7 @@ function normalizeEvent(wire: EventWire, account: string, calendarId: string): C
     etag: wire.etag,
     description: wire.description,
     timezone: wire.start?.timeZone,
+    ...(wire.end?.timeZone && { endTimezone: wire.end.timeZone }),
     organizer: wire.organizer,
     recurringEventId: wire.recurringEventId,
     recurrence: wire.recurrence,

@@ -1,12 +1,14 @@
 ---
 created: 2026-09-07
-updated: 2026-12-18
+updated: 2026-12-28
 ---
 
 # CalendarScheduler
 
-Calendar events, solo time blocks and invitations belong here. Notebook meeting documents and transcript
-imports remain under `meeting:new`; scheduling does not create those documents.
+This module owns scheduling and edits for events, solo time blocks and invitations.
+[Calendar](../../calendar/docs/README.md) owns read-only lookup and shared calendar identity.
+Notebook meeting documents and transcript imports remain under `meeting:new`.
+Scheduling an event does not create those documents.
 The shared API is `CalendarScheduler` in `CalendarScheduler.ts`. The web composer
 and `calendar:schedule` command use the same validation, contact interpretation,
 availability and creation jobs. Chat and voice expose both calendar commands.

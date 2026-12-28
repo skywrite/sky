@@ -1,9 +1,16 @@
 import { createHash } from 'node:crypto'
+import {
+  attendsCalendarEvent,
+  blocksCalendarTime,
+  preferCalendarTitle,
+  type CalendarEvent,
+} from '#lib/calendar/event.ts'
 import type { CalendarAvailability, CalendarDayEvent, CalendarTiming } from '#lib/calendarScheduler/types.ts'
 import { meetingInterval } from '#lib/calendarScheduler/validation.ts'
-import type { CalendarEvent } from '#lib/google/calendar.ts'
 import { calendarInstant, calendarInterval, instantNow, PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { CalendarEventSnapshot } from './updateTypes.ts'
+
+export { attendsCalendarEvent, blocksCalendarTime, preferCalendarTitle }
 
 export interface CalendarSourceEvents {
   label: string
@@ -13,17 +20,6 @@ export interface CalendarSourceEvents {
 export interface CalendarReadSource extends CalendarSourceEvents {
   id: string
   warning?: string
-}
-
-export const attendsCalendarEvent = (event: CalendarEvent): boolean =>
-  event.status !== 'cancelled' && event.selfResponse !== 'declined'
-
-export const blocksCalendarTime = (event: CalendarEvent): boolean =>
-  event.transparency !== 'transparent' && event.eventType !== 'workingLocation' && event.eventType !== 'birthday'
-
-/** Shared copies may expose only “Busy” on one calendar and the meeting name on another. */
-export function preferCalendarTitle(current: string, candidate: string): string {
-  return !current || current.toLowerCase() === 'busy' ? candidate.trim() || current : current
 }
 
 /** Overlap is half-open: one meeting can start exactly when another ends. */

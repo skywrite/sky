@@ -157,11 +157,12 @@ export async function linkFolders(owner: string, local: string, state: Policy, g
 // Restoring the registration from Trash must never silently restore access to the Mac.
 export async function removeWithLinksRevoked(local: string, registration: string, move: () => Promise<void>) {
   const state = await policy(local, registration)
-  if (!state.folders?.length) return move()
+  if (!state.folders?.length && !state.calendars?.length) return move()
   const original = await lstat(join(local, 'agent.json'))
   await savePolicy(local, {
     ...state,
     folders: [],
+    calendars: [],
     pending: state.pending.filter(({ request }) => !('folder' in request)),
   })
   try {

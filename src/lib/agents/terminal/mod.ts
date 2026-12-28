@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { delegation } from '#lib/coding/harness.ts'
 import { brokerDescription, folderDescription, requestBroker } from '../broker/client.ts'
 import { brokerOutput } from '../broker/output.ts'
-import { action, type Action } from '../broker/protocol.ts'
+import { brokerToolAction, type Action } from '../broker/protocol.ts'
 import { diagnostic } from '../diagnostic.ts'
 import { ModelRejection } from '../inference/rejection.ts'
 import { managedGuest, workPolicy } from '../managedGuest.ts'
@@ -151,7 +151,7 @@ export function createTerminalTools(progress?: (text: string) => void): ToolSet 
   return {
     agent_broker: tool({
       description: folderDescription + ' ' + brokerDescription,
-      inputSchema: z.strictObject({ request: action }),
+      inputSchema: z.strictObject({ request: brokerToolAction }),
       execute: async ({ request }, options) => {
         if (!automatic && request.op === 'purchasing.purchase')
           return {

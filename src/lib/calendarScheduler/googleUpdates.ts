@@ -1,3 +1,4 @@
+import { googleCalendarList } from '#lib/calendar/providers/google.ts'
 import { CALENDAR_API_URL, getEvent, listEvents, type CalendarEvent } from '#lib/google/calendar.ts'
 import type { GoogleClient } from '#lib/google/client.ts'
 import { updateCalendarEvent } from '#lib/google/updateCalendarEvent.ts'
@@ -74,33 +75,25 @@ export function createGoogleCalendarUpdates(
         accounts.map(async (account) => {
           try {
             const client = await clientFor(account)
-            let token: string | undefined
-            do {
-              const url = new URL(`${CALENDAR_API_URL}/users/me/calendarList`)
-              url.searchParams.set('minAccessRole', 'owner')
-              url.searchParams.set('maxResults', '250')
-              if (token) url.searchParams.set('pageToken', token)
-              const page = await client.getJson<{ items?: CalendarInfo[]; nextPageToken?: string }>(url.toString())
-              for (const calendar of page.items ?? []) {
-                try {
-                  const found = await listEvents(client, {
-                    calendarId: calendar.id,
-                    timeMin: `${new PlainDate(search.from).addDays(-1).ymd}T00:00:00Z`,
-                    timeMax: `${new PlainDate(search.to).addDays(1).ymd}T00:00:00Z`,
-                    timeZone: search.timezone,
-                    query: search.query,
-                  })
-                  for (const event of found) {
-                    const date = event.allDay ? event.start : calendarLocal(event.start, search.timezone).date
-                    if (event.status !== 'cancelled' && date >= search.from && date < search.to)
-                      events.push(calendarEventSnapshot(event, calendar))
-                  }
-                } catch {
-                  warnings.push(`Could not search ${calendar.summary} · ${account}.`)
+            const calendars = await googleCalendarList(client, 'owned')
+            for (const calendar of calendars) {
+              try {
+                const found = await listEvents(client, {
+                  calendarId: calendar.id,
+                  timeMin: `${new PlainDate(search.from).addDays(-1).ymd}T00:00:00Z`,
+                  timeMax: `${new PlainDate(search.to).addDays(1).ymd}T00:00:00Z`,
+                  timeZone: search.timezone,
+                  query: search.query,
+                })
+                for (const event of found) {
+                  const date = event.allDay ? event.start : calendarLocal(event.start, search.timezone).date
+                  if (event.status !== 'cancelled' && date >= search.from && date < search.to)
+                    events.push(calendarEventSnapshot(event, calendar))
                 }
+              } catch {
+                warnings.push(`Could not search ${calendar.summary} · ${account}.`)
               }
-              token = page.nextPageToken
-            } while (token)
+            }
           } catch {
             warnings.push(`Could not search calendars for ${account}.`)
           }

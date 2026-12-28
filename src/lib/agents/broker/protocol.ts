@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { calendarAction, searchInput, type CalendarResult } from '#lib/calendar/protocol.ts'
 import { folderAction, type Resource, type Entry, type FolderChange } from '../folders/protocol.ts'
 
 const line = z
@@ -100,7 +101,7 @@ export const accountAction = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('browse'), url }),
   form,
 ])
-export const action = z.discriminatedUnion('op', [
+export const brokerToolAction = z.discriminatedUnion('op', [
   ...folderAction.options,
   ...accountAction.options,
   z.strictObject({ op: z.literal('purchasing.capabilities') }),
@@ -115,6 +116,12 @@ export const action = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('purchasing.buy'), requestId, listing, ...delivery }),
   z.strictObject({ op: z.literal('purchasing.status'), orderRef }),
   z.strictObject({ op: z.literal('purchasing.receipt'), orderRef }),
+])
+// Calendar has dedicated model tools. Only Heartbeat requests a preview.
+export const action = z.discriminatedUnion('op', [
+  ...brokerToolAction.options,
+  z.strictObject({ op: z.literal('calendar'), request: calendarAction }),
+  z.strictObject({ op: z.literal('calendar.preview'), timezone: searchInput.shape.timezone }),
 ])
 export type Action = z.infer<typeof action>
 export type External = z.infer<typeof send> | z.infer<typeof form> | FolderChange
@@ -191,6 +198,7 @@ export type Coverage = Pick<Report, 'connected' | 'network' | 'heartbeat' | 'aud
 export type Message = { id: string; from: string; text: string; subject?: string; thread?: string }
 export type Available = Pick<Account, 'id' | 'provider' | 'label'> & Permissions & { personal: boolean }
 export type Result = {
+  calendar?: CalendarResult
   diagnostic?: import('../diagnostic.ts').Diagnostic
   ok: boolean
   message: string
@@ -217,6 +225,7 @@ export type Report = {
   grants: Grant[]
   pending: Review[]
   folderCount?: number
+  calendarCount?: number
   activity: Activity[]
   connected: boolean
   network: boolean

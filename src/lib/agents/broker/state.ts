@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, readdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import type { CalendarGrant } from '#lib/calendar/protocol.ts'
 import { readJson, withProcessLockAt, writeJson } from '#lib/jobs/files.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import type { Grant as FolderGrant } from '../folders/files.ts'
@@ -39,6 +40,7 @@ export type Policy = {
   version: number
   grants: Grant[]
   folders?: FolderGrant[]
+  calendars?: CalendarGrant[]
   pending: Review[]
   requests: number[]
   pollRequests?: number[]

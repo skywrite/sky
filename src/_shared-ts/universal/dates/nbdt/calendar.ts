@@ -24,6 +24,13 @@ export function calendarInstant(value: string): number {
   return Temporal.Instant.from(value).epochMilliseconds
 }
 
+/** Keep the UTC offset in each endpoint, including when a trip changes zones. */
+export function calendarTimestamp(value: string | number, timezone: string): string {
+  const instant =
+    typeof value === 'number' ? Temporal.Instant.fromEpochMilliseconds(value) : Temporal.Instant.from(value)
+  return instant.toZonedDateTimeISO(timezone).toString({ timeZoneName: 'never' })
+}
+
 /** The first instant of a calendar date, including dates when the clocks skip midnight. */
 export function calendarDayStart(date: string, timezone: string): number {
   return Temporal.PlainDate.from(date).toZonedDateTime(timezone).epochMilliseconds

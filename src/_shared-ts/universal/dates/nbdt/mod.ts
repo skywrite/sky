@@ -3,7 +3,14 @@
 
 export { epochMillisecondsNow, instantNow } from './instantNow.ts'
 export { default as Instant } from './Instant/mod.ts'
-export { calendarDayStart, calendarInstant, calendarInterval, calendarLocal, calendarNow } from './calendar.ts'
+export {
+  calendarDayStart,
+  calendarInstant,
+  calendarInterval,
+  calendarLocal,
+  calendarNow,
+  calendarTimestamp,
+} from './calendar.ts'
 
 export { default as PlainDateTime } from './PlainDateTime/mod.ts'
 export type { PlainDateTimeConstructorOptions } from './PlainDateTime/mod.ts'

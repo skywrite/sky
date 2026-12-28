@@ -1,3 +1,4 @@
+import { googleCalendarList } from '#lib/calendar/providers/google.ts'
 import { availabilityOf, type CalendarReadSource } from '#lib/calendarScheduler/availability.ts'
 import { parseMeeting } from '#lib/calendarScheduler/parse.ts'
 import { meetingInterval } from '#lib/calendarScheduler/validation.ts'
@@ -21,11 +22,6 @@ import { calendarNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { currentTimezoneIANA } from '#universal/dates/timezones/mod.ts'
 import { createGoogleCalendarUpdates } from './googleUpdates.ts'
 import type { CalendarOrganizers, CalendarSchedulerHost } from './types.ts'
-
-interface CalendarListPage {
-  items?: Array<{ id: string; summary: string; primary?: boolean }>
-  nextPageToken?: string
-}
 
 /** Provider operations depend on injected contacts and secrets, independent of the web server. */
 export function createGoogleCalendarHost(options: {
@@ -64,33 +60,24 @@ export function createGoogleCalendarHost(options: {
       emails.map(async (email) => {
         try {
           const client = await clientFor(email)
-          let token: string | undefined
-          do {
-            const url = new URL('https://www.googleapis.com/calendar/v3/users/me/calendarList')
-            url.searchParams.set('minAccessRole', 'owner')
-            url.searchParams.set('maxResults', '250')
-            if (token) url.searchParams.set('pageToken', token)
-            const page = await client.getJson<CalendarListPage>(url.toString())
-            if (!token && !page.items?.length && !page.nextPageToken)
-              warnings.push(`No owned calendars could be found for ${email}.`)
-            for (const calendar of page.items ?? []) {
-              const label = `${calendar.summary} · ${email}`
-              const source: CalendarReadSource = { id: JSON.stringify([email, calendar.id]), label, events: [] }
-              sources.push(source)
-              if (disabledCalendars?.has(source.id)) continue
-              try {
-                source.events = await listEvents(client, {
-                  calendarId: calendar.id,
-                  timeMin,
-                  timeMax,
-                  timeZone: timezone,
-                })
-              } catch {
-                source.warning = `Could not check ${label}.`
-              }
+          const calendars = await googleCalendarList(client, 'owned')
+          if (!calendars.length) warnings.push(`No owned calendars could be found for ${email}.`)
+          for (const calendar of calendars) {
+            const label = `${calendar.summary} · ${email}`
+            const source: CalendarReadSource = { id: JSON.stringify([email, calendar.id]), label, events: [] }
+            sources.push(source)
+            if (disabledCalendars?.has(source.id)) continue
+            try {
+              source.events = await listEvents(client, {
+                calendarId: calendar.id,
+                timeMin,
+                timeMax,
+                timeZone: timezone,
+              })
+            } catch {
+              source.warning = `Could not check ${label}.`
             }
-            token = page.nextPageToken
-          } while (token)
+          }
         } catch {
           warnings.push(`Could not check calendars for ${email}.`)
         }
