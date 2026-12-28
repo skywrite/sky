@@ -1,5 +1,6 @@
 import type { AssignmentTerminal } from '#lib/workstreams/terminalAssignment.ts'
 import { checked, missingChecks, type TerminalResult } from '../terminal/outcome.ts'
+import { changeQuestion, changeReason, changeState, isDiagnosticOutput, isReadOnlyDiagnosis } from './diagnosis.ts'
 import { failureThreshold, type OperationStatus } from './health.ts'
 
 type Status = () => Promise<OperationStatus>
@@ -36,7 +37,12 @@ function details(title: string, result?: TerminalResult, compact = false) {
   return [
     '## ' + title + ' (' + result.outcome + ')',
     result.report.slice(0, compact ? 600 : 2500),
-    list('Changes', result.changes, compact ? 1500 : 3000),
+    list(
+      'Changes',
+      result.changes.filter((entry) => !isDiagnosticOutput(entry)),
+      compact ? 1500 : 3000,
+    ),
+    list('Diagnostic Output', result.changes.filter(isDiagnosticOutput)),
     result.rollback && '### How to Undo\n\n' + result.rollback,
     list('Evidence', result.evidence),
     list('Checks', result.checks),
@@ -92,7 +98,7 @@ export async function repairOperation(
       'The repair was interrupted. Check for partial changes before retrying.',
       'Should the existing changes be kept or undone?',
     )
-  if (baseline !== undefined && (!diagnosis || !repair?.changes.length))
+  if (baseline !== undefined && (!diagnosis || changeState(repair) !== 'changed'))
     return stop(
       'The saved repair history is incomplete.',
       'Can you restore the missing history or confirm which changes to keep?',
@@ -110,18 +116,22 @@ export async function repairOperation(
       .slice(0, 12000)
 
   async function verify(stage: Stage, result: TerminalResult): Promise<Result | undefined> {
-    const changed = result.changes.length > 0
-    if (stage === 'diagnosis' && changed)
-      return stop('The read-only diagnosis reported changes.', 'Should the recorded changes be kept or undone?')
+    const state = changeState(result)
+    if (state === 'unclear')
+      return stop(
+        'The ' + stage + ' lists only diagnostic output but includes undo instructions.',
+        'Did anything else change?',
+      )
+    const changed = state === 'changed'
+    if (stage === 'diagnosis' && changed) return stop(changeReason.diagnosis, changeQuestion)
     if (result.outcome === 'blocked')
       return stop(
         (result.outstanding[0] || result.report).slice(0, 600),
         'Can you resolve this restriction or should the repair stop here?',
       )
-    if (checked(result) && (!changed || result.rollback)) return
     let check = followUp(stage)
-    if (stage === 'diagnosis' && !repair && !check && result.outcome === 'partial' && status.state === 'recovered')
-      return
+    const resolved = () => stage === 'diagnosis' && status.state === 'recovered' && isReadOnlyDiagnosis(missions)
+    if (!check && (resolved() || (checked(result) && (!changed || result.rollback)))) return
     if (!check && status.state !== 'unknown') {
       if (terminal.pauseReason()) return pause
       check = await terminal.delegate(
@@ -144,8 +154,11 @@ export async function repairOperation(
       )
       status = await read()
     }
-    if (check?.changes.length)
-      return stop('The read-only verification reported changes.', 'Should the recorded changes be kept or undone?')
+    // A repair check may supply missing undo instructions for the original repair.
+    const verification = changeState(check)
+    if (verification === 'changed' || (verification === 'unclear' && !changed))
+      return stop(changeReason.verification, changeQuestion)
+    if (resolved()) return
     if (!check || !checked(check) || (changed && !result.rollback && !check.rollback)) {
       const reason = 'Could not verify the ' + stage + '. ' + gaps(check ?? result, changed && !result.rollback)
       return stop(
@@ -165,7 +178,7 @@ export async function repairOperation(
         context: context(),
         constraints: readOnly,
         expectedOutcome:
-          'Document the cause, observations, safe repair and rollback plan. Report a blocker if uncertain.',
+          'Document the cause, observations, safe repair and proposed rollback plan in the report. Report a blocker if uncertain.',
       },
       signal,
     )
@@ -202,10 +215,11 @@ export async function repairOperation(
   }
   if (status.state === 'unknown')
     return stop(status.reason, 'Can you confirm the original result or restore its history?')
+  const repaired = changeState(repair) === 'changed'
   if (status.state === 'recovered') {
-    return report(status.evidence + (repair?.changes.length ? '' : ' No repair was needed.'))
+    return report(status.evidence + (repaired ? '' : ' No repair was needed.'))
   }
-  if (!repair?.changes.length)
+  if (!repaired)
     return stop(
       'The failure persists without a recorded repair. ' + (repair?.report ?? '').slice(0, 500),
       'Can you address the blocker or should the investigation stop?',

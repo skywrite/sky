@@ -136,6 +136,75 @@ test('Recovery during diagnosis cancels the repair and verifies the original ope
   )
 })
 
+test('Automatic output logs are evidence through diagnosis and verification, never a repair', async () => {
+  const log = '/tmp/pi-bash-0123456789abcdef.log'
+  const reports: TerminalResult[] = [
+    {
+      ...diagnosis,
+      changes: ['No file or service changes were made. The terminal harness saved an oversized output to ' + log + '.'],
+      checks: [],
+    },
+    { ...diagnosis, changes: ['Full output: ' + log] },
+    { ...diagnosis, changes: [log] },
+  ]
+  let calls = 0
+  await fixture(
+    async () => reports[calls++],
+    async ({ attempt }) => {
+      const result = await attempt()
+      if (!('report' in result)) throw new Error('A diagnostic log cannot establish that a repair was made.')
+      const restarted = await attempt(3)
+      assert({
+        given: 'a persistent failure and three missions that only spilled output to temporary files',
+        should: 'keep the logs visible, ask about the unresolved failure and refuse a missing repair on restart',
+        actual: [
+          calls,
+          result.report.draft.split('### Diagnostic Output').length - 1,
+          result.report.draft.includes('### Changes'),
+          result.report.question.includes('without a recorded repair'),
+          'report' in restarted && restarted.report.question.includes('repair history is incomplete'),
+        ],
+        expected: [3, 3, false, true, true],
+      })
+    },
+  )
+})
+
+test('Changes alongside diagnostic output stay visible even after a successful retry', async () => {
+  const log = '/tmp/pi-bash-abcdef0123456789.log'
+  for (const entry of [
+    'Edited a worker setting.',
+    'Wrote a script and saved output to ' + log,
+    log + '.bak',
+    '/tmp/worker.log',
+  ]) {
+    let calls = 0
+    await fixture(
+      async () => {
+        calls++
+        return { ...diagnosis, changes: [log, entry] }
+      },
+      async ({ attempt, recover }) => {
+        await attempt()
+        await recover()
+        const result = await attempt()
+        if (!('report' in result)) throw new Error('Missing report.')
+        assert({
+          given: 'a terminal log and a possible write in the same investigation',
+          should: 'keep the decision open and show the possible write separately from the log',
+          actual: [
+            calls,
+            result.report.question.includes('kept or undone'),
+            result.report.draft.includes('### Changes\n\n- ' + entry),
+            result.report.draft.includes('### Diagnostic Output\n\n- ' + log),
+          ],
+          expected: [1, true, true, true],
+        })
+      },
+    )
+  }
+})
+
 test('Missing proof can be gathered across scans without repeating the repair or asking the owner', async () => {
   const calls: Parameters<TerminalHarness>[0][] = []
   const reports = [
@@ -206,6 +275,29 @@ test('Unresolved checks, unauthorized changes and denied repairs require a speci
       },
     )
   }
+})
+
+test('Undo instructions alongside only a log cannot prove a repair or be dismissed after recovery', async () => {
+  let calls = 0
+  await fixture(
+    async () => (++calls === 1 ? diagnosis : { ...repair, changes: ['/tmp/pi-bash-abcdef0123456789.log'] }),
+    async ({ attempt, recover }) => {
+      const failed = await attempt()
+      await recover()
+      const retried = await attempt()
+      assert({
+        given: 'a repair that lists only a log yet says to restore a setting',
+        should: 'ask about the unaccounted change and retain undo instructions even if the next retry succeeds',
+        actual: [failed, retried].map(
+          (result) =>
+            'report' in result &&
+            result.report.question.includes('undo instructions') &&
+            result.report.draft.includes(repair.rollback!),
+        ),
+        expected: [true, true],
+      })
+    },
+  )
 })
 
 test('An interrupted repair is never repeated automatically', async () => {

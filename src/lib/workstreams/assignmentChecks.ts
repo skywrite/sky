@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { SharedSource, SharedPassage } from '#lib/agents/collectionSources.ts'
 import { rejectionFrom } from '#lib/agents/inference/rejection.ts'
+import { changeState } from '#lib/agents/maintenance/diagnosis.ts'
 import type { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { temporary, waitedEnough } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
@@ -281,7 +282,11 @@ export function assignmentChecks(options: {
         checked.outcome = 'needs_review'
         checked.reasons.push('Check the current guest health with the terminal before reporting a diagnosis.')
       }
-      if (preferred === 'health' && !repairing && journal?.missions.some((entry) => entry.result?.changes.length)) {
+      if (
+        preferred === 'health' &&
+        !repairing &&
+        journal?.missions.some((entry) => changeState(entry.result) !== 'none')
+      ) {
         checked.outcome = 'needs_review'
         checked.reasons.push(
           'The terminal reported changes during a read-only investigation. Review the changes with the owner.',

@@ -135,6 +135,8 @@ Retiring a question beside product cards leaves the cards and all prior choices 
 The reviewer can cite later owner input or progress on this assignment.
 It cannot supply an answer, accept a deliverable, change permissions or settle a broker request.
 A repair needs independent evidence from the original operation before a read-only diagnosis can return to verification.
+Heartbeat can withdraw a stale question about automatic terminal output after the monitor verifies that same incident.
+Projects still runs its independent review and respects the owner's completion settings.
 A possible write, rollback or interrupted repair still needs its own resolution.
 
 The notebook updater owns changes to the written profile and Heartbeat charter.
@@ -374,6 +376,9 @@ Only the monitor can supply the incident ID. Existing read-only investigations k
 Projects checks the incident before a read-only diagnosis and again before commissioning one reversible repair.
 If either report lacks evidence, Projects can request one read-only check with the specific gaps for that stage.
 The journal identifies these checks separately so a new scan can finish verification without repeating the repair.
+Pi can save truncated command output automatically.
+Keep those logs in the journal as diagnostics. They provide no proof of a repair or of recovery.
+A deliberate write, even in a temporary directory, still counts as a change.
 An interrupted repair needs a check for partial changes before any more work.
 
 Projects releases the worker after the repair so an idle reload and the original operation can run.

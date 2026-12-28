@@ -1,3 +1,4 @@
+import { spyOn } from 'bun:test'
 import { writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { hash } from '#lib/outbox/files.ts'
@@ -11,6 +12,8 @@ import { now, profile, withAssignment } from '../../test/assignmentTrial.ts'
 import { migrateAgentState } from './migrations.ts'
 import { recoverAssignments } from './recovery.ts'
 import type { RequestReview } from './requestPlan.ts'
+import * as activity from './software/activity.ts'
+import * as terminal from './terminal/mod.ts'
 
 const active = async () => true
 const heartbeat = (store: WorkstreamStore) => recoverAssignments(store, now, active, async () => null)
@@ -447,48 +450,61 @@ test('Only a supported resolution can release a blocking question and an outstan
   })
 })
 
+const legacyReview = ' Please review the evidence and any changes before authorizing further work.'
+const gap = 'Missing observation.'
+
+async function pendingDiagnosis(store: WorkstreamStore, waiting: string) {
+  const incident = hash('sample-incident')
+  const { id } = await acceptAssignment(
+    { store, now: () => now, planDay: async (key) => (await store.get(key))! },
+    { requestId: 'health:' + incident, title: 'Inspect sample worker', brief: 'Investigate the worker.' },
+    {
+      sourceId: 'health',
+      repairIncident: incident,
+      reason: 'Worker stopped.',
+      askFirst: false,
+      profile,
+      heartbeat: 'Inspect the worker.',
+    },
+  )
+  const work = (await store.get(id))!
+  work.activities[0].state = 'waiting'
+  work.activities[0].waitingFor = waiting
+  await store.put(work, work.revision)
+  await writeFile(join(store.stateDir, 'agent-migrations.json'), '{"version":3}')
+  await migrateAgentState(store)
+  const file = join(store.stateDir, id + '.terminal.json')
+  const journal = (changes: string[], check?: string[], rollback?: string) => {
+    const entry = (items: string[], undo?: string) => ({
+      attempt: 0,
+      mission: { objective: 'Inspect the worker.' },
+      result: {
+        outcome: 'partial',
+        report: 'Inspected worker logs.',
+        changes: items,
+        rollback: undo,
+        checks: [],
+        evidence: [],
+        outstanding: [gap],
+      },
+    })
+    return writeFile(
+      file,
+      JSON.stringify({
+        key: hash(JSON.stringify([id, work.assignment!.requestHash])),
+        missions: check
+          ? [entry(changes), { ...entry(check, rollback), verificationOf: 'diagnosis' }]
+          : [entry(changes, rollback)],
+      }),
+    )
+  }
+  return { id, file, journal }
+}
+
 test('Recovered operations retire legacy diagnosis questions only when the journal is read-only', async () => {
   await withAssignment('Check a catalog.', async (store) => {
-    const incident = hash('sample-incident')
-    const { id } = await acceptAssignment(
-      { store, now: () => now, planDay: async (key) => (await store.get(key))! },
-      { requestId: 'health:' + incident, title: 'Inspect sample worker', brief: 'Investigate the worker.' },
-      {
-        sourceId: 'health',
-        repairIncident: incident,
-        reason: 'Worker stopped.',
-        askFirst: false,
-        profile,
-        heartbeat: 'Inspect the worker.',
-      },
-    )
-    const work = (await store.get(id))!
-    const gap = 'Missing observation.'
-    const waiting = gap + ' Please review the evidence and any changes before authorizing further work.'
-    work.activities[0].state = 'waiting'
-    work.activities[0].waitingFor = waiting
-    await store.put(work, work.revision)
-    await writeFile(join(store.stateDir, 'agent-migrations.json'), '{"version":3}')
-    await migrateAgentState(store)
-    const journal = (changes: string[]) =>
-      writeFile(
-        join(store.stateDir, id + '.terminal.json'),
-        JSON.stringify({
-          key: hash(JSON.stringify([id, work.assignment!.requestHash])),
-          missions: [
-            {
-              attempt: 0,
-              mission: {
-                objective: 'Inspect the worker.',
-                context: 'Logs.',
-                constraints: 'Read-only.',
-                expectedOutcome: 'Report findings.',
-              },
-              result: { outcome: 'partial', report: 'Pending.', changes, checks: [], evidence: [], outstanding: [gap] },
-            },
-          ],
-        }),
-      )
+    const waiting = gap + legacyReview
+    const { id, journal } = await pendingDiagnosis(store, waiting)
     await journal([])
     store.operationStatus = async () => ({ state: 'unknown', reason: 'No proof.' })
     const missing = await heartbeat(store)
@@ -516,4 +532,82 @@ test('Recovered operations retire legacy diagnosis questions only when the journ
       expected: ['problem', waiting, 0, 0, 1, 'ready', waiting, undefined],
     })
   })
+})
+
+test('A saved output log question can reach verified completion without another terminal run', async () => {
+  const log = '/tmp/pi-bash-1234567890abcdef.log'
+  const evidence = 'The worker completed its original operation.'
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const lock = spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run())
+  const delegate = spyOn(terminal, 'delegateToTerminalAgent').mockRejectedValue(new Error('Unexpected terminal run'))
+  try {
+    for (const check of [false, true]) {
+      await withAssignment('Check a catalog.', async (store) => {
+        const question = check
+          ? 'The read-only verification reported changes. Should the recorded changes be kept or undone?'
+          : 'The read-only diagnosis reported changes.' + legacyReview
+        const { id, file, journal } = await pendingDiagnosis(store, question)
+        const output = ['Pi automatically saved full command output to ' + log]
+        const save = (changes: string[], undo?: string) =>
+          check ? journal([], changes, undo) : journal(changes, undefined, undo)
+        await save(output)
+        store.operationStatus = async () => ({ state: 'unknown', reason: 'No retry yet.' })
+        const missing = await heartbeat(store)
+        store.operationStatus = async () => ({ state: 'recovered', evidence })
+        await save([...output, 'Changed the worker configuration.'])
+        const mixed = await heartbeat(store)
+        await save(output, 'Restore the original worker settings from the backup.')
+        const rollback = await heartbeat(store)
+        await save(output, 'No rollback required. If a fix is applied later, revert the patch.')
+        const before = await readFile(file, 'utf8')
+        const verified = await heartbeat(store)
+        const queued = (await store.get(id))!
+        const repeated = await heartbeat(store)
+        const run = await runWorkstream({
+          store,
+          id,
+          now,
+          trigger: 'scheduled',
+          verifyAction: async () => ({
+            satisfied: true,
+            requiresOwnerReview: false,
+            rationale: evidence,
+            artifactEvidence: [evidence],
+            missingInputs: [],
+            requiresExternalResult: false,
+            sourceEvidence: [
+              { sourceId: 'health', quote: queued.intent.split('\n')[0] },
+              { sourceId: 'terminal-1', quote: 'Inspected worker logs.' },
+              ...(check ? [{ sourceId: 'terminal-2', quote: 'Inspected worker logs.' }] : []),
+              { sourceId: 'independent-check', quote: evidence },
+            ],
+          }),
+        })
+        const finished = (await store.get(id))!
+        assert({
+          given: 'a saved diagnostic output question, verified recovery and an independent review',
+          should: 'withdraw once, retain the original journal and finish without a second mission or owner approval',
+          actual: [
+            missing.queued.length,
+            mixed.queued.length,
+            rollback.queued.length,
+            verified.queued.length,
+            repeated.queued.length,
+            queued.history.at(-1)?.requestChange?.action,
+            queued.history.at(-1)?.inReplyTo,
+            queued.assignment?.approvedDigest,
+            run.status,
+            finished.state,
+            delegate.mock.calls.length,
+            (await readFile(file, 'utf8')) === before,
+          ],
+          expected: [0, 0, 0, 1, 0, 'withdraw', question, undefined, 'completed', 'completed', 0, true],
+        })
+      })
+    }
+  } finally {
+    delegate.mockRestore()
+    lock.mockRestore()
+    guest.mockRestore()
+  }
 })

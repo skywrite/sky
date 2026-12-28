@@ -28,6 +28,7 @@ export const reporting = [
   'End by calling finish_mission alone with the structured result. Do not end with ordinary prose.',
   'Report the outcome of the investigation itself. Discovering an unsafe migration can be a completed investigation.',
   'Include concrete facts and paths in evidence. Include verification results in checks. List unfinished checks in outstanding.',
+  'List all changes you made, including deliberate writes to temporary files. Mention automatic command output logs only in the report. Leave changes empty if nothing else changed.',
   'For a repair, describe how to undo your changes in rollback.',
   'For completed missions outstanding MUST be empty. Put observations, caveats and later work outside the requested scope in report instead.',
   'Use completed only for a verified result. Use partial for unfinished work, blocked for a restriction, failed for an unsuccessful attempt.',
