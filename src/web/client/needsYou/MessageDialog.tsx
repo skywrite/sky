@@ -14,6 +14,7 @@ export function MessageDialog({
   picked,
   close,
   select,
+  navigate,
   settled,
   setAside,
 }: DialogProps<'message'> & {
@@ -47,6 +48,7 @@ export function MessageDialog({
       items={waiting}
       close={close}
       select={select}
+      navigate={navigate}
       open={({ id }) => void attempt(() => ask('/day/needs-response/open', { id }))}
       onSent={sent}
       answer={chosen === null ? undefined : answers[chosen]?.says}

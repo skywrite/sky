@@ -18,7 +18,7 @@ import { automationDetailHref, automationRouteOf, automationsHref, newAutomation
 import { ChatMain, threadTitle, useChat } from './chat/chat.tsx'
 import { stageChatDraft } from './chat/chatDraft.ts'
 import { LiveChats } from './chat/LiveChats.tsx'
-import { chatRouteOf } from './chat/routes.ts'
+import { chatRouteOf, threadHref as liveThreadHref } from './chat/routes.ts'
 import { SavedChatMain } from './chat/SavedChatMain.tsx'
 import { SidebarChats } from './chat/SidebarChats.tsx'
 import { sidebarChatRows } from './chat/sidebarRows.ts'
@@ -369,8 +369,11 @@ function Canvas() {
     currentChat?.settings?.saves,
     currentChat?.gather,
   ])
+  const fromReply = threadId !== null && history.state?.fromReply === true
   const chatTitle =
     currentChat?.title ??
+    (currentChat?.replySource ? 'Reply to ' + currentChat.replySource.sender : null) ??
+    (currentChat?.replyError ? 'Needs Response' : null) ??
     threads.find((thread) => thread.id === threadId)?.title ??
     (currentChat ? threadTitle(currentChat.turns, currentChat.inherited) : null) ??
     (currentChat?.parent ? 'New branch' : 'New chat')
@@ -619,7 +622,7 @@ function Canvas() {
 
   const threadHref = (id: string) => {
     const destination = onDayPage ? (day?.day.ymd === day?.today.ymd ? '/' : path) : fromChatList ? 'chat' : returnTo
-    return `/thread/${encodeURIComponent(id)}${destination ? `?returnTo=${encodeURIComponent(destination)}` : ''}`
+    return liveThreadHref(id, destination)
   }
   const chatListHref = (id: string) => `/thread/${encodeURIComponent(id)}?returnTo=chat`
   const openThread = (id: string) => navigate(threadHref(id))
@@ -669,7 +672,7 @@ function Canvas() {
     stageChatDraft(id, '', [{ id: reference, title }])
     navigate(`/thread/${encodeURIComponent(id)}?returnTo=chat`)
   }
-  const goChatHome = () => (chatHome.path === null ? newChat() : navigate(chatHome.path))
+  const goChatHome = () => (fromReply ? history.back() : chatHome.path === null ? newChat() : navigate(chatHome.path))
   // A saved chat opened to continue: the service makes (or finds) its thread, and the page turns to it —
   // or, given a tab opened for it, that tab does.
   const openSaved = async (chat: string, tab: Window | null = null) => {
@@ -1092,7 +1095,7 @@ function Canvas() {
             <ChatMain
               chat={chat}
               title={chatTitle}
-              back={{ label: chatHome.label, onClick: goChatHome }}
+              back={{ label: fromReply ? 'Reply' : chatHome.label, onClick: goChatHome }}
               liveChats={
                 liveRows.length > 0 || madeOnChatPage ? (
                   <LiveChats rows={liveRows} hrefOf={chatListHref} navigate={navigate} lead={madeOnChatPage} />

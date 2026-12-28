@@ -3,10 +3,14 @@ import { useMediaQuery } from '@mantine/hooks'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { hasReplyPlaceholder } from '#lib/needsResponse/replyPlaceholder.ts'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
+import { ThreadIcon } from '../chat/replyThreads.tsx'
+import { threadHref } from '../chat/routes.ts'
 import { SendReview } from '../chat/SendReview.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
 import { useDialogTitle } from '../lib/useDialogTitle.ts'
+import { inPlace } from '../shell/inPlace.ts'
 import { WritingDraftEditor } from '../writing/writingDraft.tsx'
+import { openReplyChat, replyChatFor } from './replyChat.ts'
 import { ServiceLogo } from './ServiceLogo.tsx'
 import { useReply } from './useReply.ts'
 import './ReplyDialog.css'
@@ -126,6 +130,7 @@ export function ReplyDialog({
   items,
   close,
   select,
+  navigate,
   open,
   onSent,
   answer,
@@ -136,6 +141,7 @@ export function ReplyDialog({
   items: NeedsResponseItem[]
   close: () => void
   select: (next: NeedsResponseItem) => void
+  navigate: (path: string) => void
   open: (item: NeedsResponseItem) => void
   onSent: () => void
   /** What the owner already answered, for Ghostwriter to put in their words */
@@ -167,6 +173,7 @@ export function ReplyDialog({
         ? 'What Sky checked'
         : 'Reply to ' + item.sender
   const locked = busy === 'send' || busy === 'change' || busy === 'write'
+  const chatId = draft && view?.chatId && !outdated && !busy ? replyChatFor(view.chatId) : null
   const original = message?.body || item.summary || 'Open the original conversation for the full message.'
   const subject = item.source === 'Gmail' && !item.contextLabel ? original.match(/^Subject: ([^\n]+)\n/) : null
   const topic = item.contextLabel || subject?.[1] || item.source
@@ -190,6 +197,20 @@ export function ReplyDialog({
         </ActionIcon>
       )}
       <span>{heading}</span>
+      {chatId && (
+        <a
+          className="sky-reply-chat-link"
+          href={threadHref(chatId)}
+          onClick={(event) => inPlace(event, () => openReplyChat(item, chatId, navigate))}
+          aria-label="Open in Chat"
+          title={
+            editing ? 'Open the last saved version in Chat. Your edits will be here when you return.' : 'Open in Chat'
+          }
+        >
+          <ThreadIcon />
+          <span>Open in Chat</span>
+        </a>
+      )}
       {pane === 'draft' && items.length > 1 && index >= 0 && (
         <span className="sky-reply-stepper">
           <ActionIcon

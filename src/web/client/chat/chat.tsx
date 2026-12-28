@@ -82,6 +82,7 @@ import { ImageMarkupEditor } from './ImageMarkupEditor.tsx'
 import { LegalReviewSummary } from './legalReview.tsx'
 import { ReplyDetails } from './replyDetails.tsx'
 import { ReplyErrorCard } from './ReplyErrorCard.tsx'
+import { ReplySource } from './ReplySource.tsx'
 import {
   ReplyThreadLink,
   ReplyThreadPanel,
@@ -235,6 +236,8 @@ export interface SavedBranch {
 }
 
 export interface ThreadState {
+  replySource?: ThreadBody['replySource']
+  replyError?: string
   plan: ChatPlan | null
   research: ResearchProgress | null
   queued: QueuedChatInstruction[]
@@ -297,6 +300,8 @@ type Action =
   | { type: 'metadata'; id: string; metadata: ChatMetadataView }
   | {
       type: 'loaded'
+      replySource?: ThreadBody['replySource']
+      replyError?: string
       research?: ResearchProgress
       plan?: ChatPlan | null
       queued?: QueuedChatInstruction[]
@@ -483,6 +488,8 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         turns: action.turns,
         documents: action.documents,
         loaded: true,
+        replySource: action.replySource,
+        replyError: action.replyError,
         inherited: action.inherited ?? 0,
         fixed: action.fixed ?? 0,
         parent: action.parent ?? null,
@@ -827,6 +834,8 @@ export function threadTitle(turns: Turn[], inherited = 0): string | null {
 
 /** A thread as the service reads it back. */
 export interface ThreadBody {
+  replySource?: import('#lib/needsResponse/replyChat.ts').ReplySource
+  replyError?: string
   plan?: ChatPlan | null
   research?: ResearchProgress
   queued?: QueuedChatInstruction[]
@@ -972,6 +981,8 @@ export function useChat(id: string) {
         dispatch({
           type: 'loaded',
           id,
+          replySource: body.replySource,
+          replyError: body.replyError,
           turns: turnsOf(body),
           documents: body.kept ?? body.documents,
           busy: body.busy,
@@ -2864,7 +2875,7 @@ export function ChatMain({
   const [opensQuietly] = useState(focusRaisesKeyboard)
   const call = useChatVoice(chat)
   const voiceMode = call.active
-  const sendDisabled = voiceMode || call.preparing || call.syncing || call.unsaved
+  const sendDisabled = voiceMode || call.preparing || call.syncing || call.unsaved || !!state.replyError
   const [endRequested, setEndRequested] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const empty = state.turns.length === 0 && !state.interrupted && !state.gather && !call.visible
@@ -2874,6 +2885,12 @@ export function ChatMain({
     [state.turns, state.runs, state.gather, call.voice.state.turns, voiceMode],
     !voiceMode && !empty,
   )
+  // A long source may fill the page before the first question. Bring that question into view.
+  const hasReplyQuestion = !!state.replySource && state.turns.length > 0
+  useEffect(() => {
+    const scroll = scrollRef.current
+    if (hasReplyQuestion && scroll) scroll.scrollTop = scroll.scrollHeight
+  }, [hasReplyQuestion])
   const busy = state.phase !== 'idle'
   const draft = useChatDraft(state.id)
   const attachments = useChatFiles(state.id, (busy && !state.plan) || sendDisabled, draft)
@@ -3092,7 +3109,11 @@ export function ChatMain({
             )}
             <div className="sky-chat-viewport" hidden={voiceMode}>
               <div className="sky-scroll" ref={scrollRef}>
-                {empty ? (
+                {state.replyError ? (
+                  <div className="sky-blank" role="alert">
+                    {state.replyError}
+                  </div>
+                ) : empty && !state.replySource ? (
                   (liveChats ?? (
                     <div className="sky-blank">
                       <p>
@@ -3104,6 +3125,7 @@ export function ChatMain({
                   ))
                 ) : (
                   <div className="sky-col">
+                    {state.replySource && <ReplySource source={state.replySource} />}
                     <ThreadColumn
                       key={state.id}
                       chat={chat}
@@ -3153,11 +3175,13 @@ export function ChatMain({
               placeholder={
                 busy && state.plan
                   ? 'Add an instruction…'
-                  : draft.references.length > 0
-                    ? 'What should Sky make from this?'
-                    : state.saved
-                      ? 'Continue this chat…'
-                      : 'Message sky…'
+                  : empty && state.replySource
+                    ? 'Ask why…'
+                    : draft.references.length > 0
+                      ? 'What should Sky make from this?'
+                      : state.saved
+                        ? 'Continue this chat…'
+                        : 'Message sky…'
               }
               attach={attachments.attach}
               status={
@@ -3173,7 +3197,13 @@ export function ChatMain({
                   active={call.active}
                   disabled={
                     !call.active &&
-                    (busy || call.preparing || call.syncing || chat.tuning || !state.loaded || !state.settings)
+                    (busy ||
+                      call.preparing ||
+                      call.syncing ||
+                      chat.tuning ||
+                      !state.loaded ||
+                      !state.settings ||
+                      !!state.replyError)
                   }
                   onClick={() => {
                     if (call.active) void call.end()

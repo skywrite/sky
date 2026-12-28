@@ -1,6 +1,6 @@
 ---
 created: 2026-11-25
-updated: 2026-12-24
+updated: 2026-12-27
 ---
 
 # Needs Response, the response score and the moon
@@ -63,6 +63,13 @@ Sky's Take explains the recommendation and any decision left to the owner.
 Ghostwriter receives the proposed answer, the captured exchange and directions for the medium through `me_voice`.
 The research results stay out of the writing draft.
 An answer the owner picked on Needs You takes the place of the proposed one, so that reply has no Sky's Take.
+
+Open in Chat takes the owner to a regular [Chat](../../../service/handler/chat/docs/README.md).
+The link identifies the source and exact draft without putting message text or account IDs in the URL.
+A new choice can replace a preview without changing its draft ID or revision, so the link also covers its wording.
+Chat checks the source again at the first question and supplies it as context, leaving the owner's words intact.
+The same reply reopens a live chat about that version. A revision starts a separate discussion.
+Opening Chat never adopts or sends the draft.
 
 The provisional draft lives in `state/needs-response/drafts/` until first use links it to a normal writing draft.
 An unattended attempt uses only the captured exchange for planning and verification.

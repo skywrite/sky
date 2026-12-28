@@ -31,6 +31,7 @@ export function serviceReplies(
   const replies = createReplyService(queue, {
     store: createWritingLessons(config),
     research: replyResearch(config, gmail, liveChats),
+    findChat: (prefix) => liveChats().find(({ id }) => id.startsWith(prefix))?.id,
     directory: path.join(config.DIR_STATE, 'needs-response'),
     // A synced notebook must never grant permission to send automatically from a second installation.
     rulesDirectory: path.join(config.DIR_SKY_LOCAL, 'needs-response', hash(config.DIR_STATE)),

@@ -11,6 +11,7 @@ import { Block, Cross } from './day.tsx'
 import { ItemHelpButton } from './dayItemHelp.tsx'
 import { MissedRepliesDialog } from './MissedRepliesDialog.tsx'
 import { ReplyActivity } from './ReplyActivity.tsx'
+import { forgetReply, returningReply } from './replyChat.ts'
 import { ReplyDialog } from './ReplyDialog.tsx'
 import { ServiceLogo } from './ServiceLogo.tsx'
 import { revealOpacity, useSwipeToDelete } from './swipe.ts'
@@ -226,6 +227,11 @@ export function NeedsResponseCard({
   const [reply, setReply] = useState<NeedsResponseItem>()
   const [sent, setSent] = useState('')
   useEffect(() => {
+    if (!enabled || reply) return
+    const returning = returningReply(items)
+    if (returning) setReply(returning)
+  }, [enabled, reply, items])
+  useEffect(() => {
     if (!enabled) {
       setReply(undefined)
       setSent('')
@@ -237,6 +243,7 @@ export function NeedsResponseCard({
     return () => clearTimeout(timer)
   }, [sent])
   const onSent = useCallback(() => {
+    forgetReply()
     if (reply) setSent('Replied to ' + reply.sender + ' on ' + reply.source)
     setReply(undefined)
     void reload()
@@ -346,7 +353,11 @@ export function NeedsResponseCard({
           key={JSON.stringify([reply.id, reply.version])}
           item={reply}
           items={ordered}
-          close={() => setReply(undefined)}
+          navigate={navigate}
+          close={() => {
+            forgetReply()
+            setReply(undefined)
+          }}
           select={setReply}
           open={openInApp}
           onSent={onSent}

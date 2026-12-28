@@ -35,6 +35,32 @@
 .sky-reply-title:focus {
   outline: none;
 }
+.sky-reply-chat-link {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: 12px;
+  color: var(--reply-accent);
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-decoration: none;
+}
+.sky-reply-chat-link:hover,
+.sky-reply-chat-link:focus-visible {
+  background: var(--sky-accent-soft);
+}
+.sky-reply-chat-link + .sky-reply-stepper {
+  margin-left: 4px;
+}
+.sky-reply-chat-link svg {
+  width: 21px;
+  height: 21px;
+}
 .sky-reply-stepper {
   margin-left: auto;
   gap: 8px;
@@ -271,6 +297,12 @@
   }
 }
 @media (max-width: 720px) {
+  .sky-reply-chat-link {
+    padding: 0 8px;
+  }
+  .sky-reply-chat-link span {
+    display: none;
+  }
   .sky-reply-dialog {
     --sky-dialog-padding: 19px;
   }

@@ -2,7 +2,8 @@ import { replyFixture, replyDay, proposed, revised } from '#lib/needsResponse/re
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+import { replyThreadTestHost } from './chat/replyThreadsTestHelpers.ts'
+import { maybeScreenshot, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 test(
   {
@@ -146,3 +147,143 @@ test(
     }
   },
 )
+
+test({ name: 'Open in Chat takes a Needs Response reply to a full conversation', timeout: 60000 }, async (t) => {
+  const f = await replyFixture()
+  const calls: string[] = []
+  const first = 'Jane has not said what the questions are.'
+  const follow = 'You could offer a call after reading them.'
+  try {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: '---\nstarted: 08:00\ntz: UTC\n---\n\n## Most Important\n\n- Review Atlas\n',
+        file: 'time/' + dayFile(replyDay),
+        tempPrefix: 'today-reply-chat-',
+        day: true,
+        now: new ZonedDateTime({ date: replyDay.ymd, time: '10:24', timezone: 'UTC' }),
+        needsResponse: f.host,
+        chat: (root) =>
+          replyThreadTestHost(root, {
+            invokeModel: async ({ messages, sink }) => {
+              calls.push(JSON.stringify(messages))
+              const text = calls.length === 1 ? first : follow
+              sink.write(text)
+              return { text, content: [], steps: [], responseMessages: [{ role: 'assistant', content: text }] }
+            },
+          }),
+      },
+      async ({ page, origin, errors }) => {
+        await page.goto(origin + '/?view=record')
+        const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
+        const link = page.getByRole('link', { name: 'Open in Chat' })
+        const body = page.locator('.sky-reply-frame .sky-writing-draft-body')
+        const editor = page.locator('.sky-chat-column [role="textbox"]').first()
+        const source = page.locator('.sky-chat-reply-source')
+        await button('Reply to Jane Doe').click()
+        await body.getByText(proposed).waitFor()
+        await maybeScreenshot(page, 'open-in-chat.png')
+        const href = await link.getAttribute('href')
+        await link.click()
+        await source.getByText('Sky’s Take').waitFor()
+        await editor.waitFor()
+        await maybeScreenshot(page, 'reply-in-chat.png')
+        assert({
+          given: 'Open in Chat in the reply header',
+          should: 'leave the dialog and open a named, empty Chat with its source and no automatic turn',
+          actual: [
+            page.url() === origin + href,
+            /^\/thread\/nr-[a-f0-9-]+$/.test(href!),
+            await page.title(),
+            await page.getByRole('dialog').count(),
+            (await editor.innerText()).trim(),
+            calls.length,
+          ],
+          expected: [true, true, 'sky:chat - Reply to Jane Doe', 0, '', 0],
+        })
+        await page.reload()
+        await source.getByText('What Sky checked').click()
+        await source.getByText(/does not include either question/).waitFor()
+        await source.getByText(/Draft to Jane Doe/).click()
+        await source.getByText(proposed).waitFor()
+        const ask = async (words: string) => {
+          await editor.click()
+          await page.keyboard.insertText(words)
+          await page.keyboard.press('Enter')
+        }
+        await ask('Why?')
+        await page.getByText(first).first().waitFor()
+        await button('Save & close').waitFor()
+        await ask('What else could I offer?')
+        await page.getByText(follow).first().waitFor()
+        await maybeScreenshot(page, 'reply-conversation.png')
+        assert({
+          given: 'a direct load, a one-word question and a follow-up',
+          should: 'ground normal Chat in the message, recommendation and exact draft while keeping the question clean',
+          actual: [
+            calls.length,
+            [f.first.summary, proposed, 'does not include either question', 'Why?'].every((s) => calls[0]?.includes(s)),
+            calls[1]?.includes(first),
+            (await page.locator('.sky-bubble').first().innerText()).trim(),
+            f.sent,
+          ],
+          expected: [2, true, true, 'Why?', []],
+        })
+        await button('‹ Reply').click()
+        await body.getByText(proposed).waitFor()
+        await page.goForward()
+        await page.getByText(follow).first().waitFor()
+        await page.goBack()
+        await body.getByText(proposed).waitFor()
+        assert({
+          given: 'Chat’s back button and browser Forward and Back',
+          should: 'return to the same unmodified draft and link to the live conversation',
+          actual: [await page.title(), await link.getAttribute('href'), f.generated.length, f.sent, errors],
+          expected: ['sky · Reply to Jane Doe · Gmail', href, 1, [], []],
+        })
+        await button('Close reply').click()
+        await page.setViewportSize({ width: 390, height: 844 })
+        await button('Reply to Alex Chen').click()
+        await link.waitFor()
+        await maybeScreenshot(page, 'phone-open-in-chat.png')
+        await link.click()
+        await source.getByText('Alex Chen', { exact: true }).waitFor()
+        await maybeScreenshot(page, 'phone-reply-chat.png')
+        assert({
+          given: 'another request on a phone',
+          should: 'open a fresh full page without the previous conversation or horizontal scrolling',
+          actual: [
+            page.url() !== origin + href,
+            await page.getByRole('dialog').count(),
+            await page.getByText(first).count(),
+            await source.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+            errors,
+          ],
+          expected: [true, 0, 0, true, []],
+        })
+        await editor.click()
+        await page.keyboard.insertText('Is there another option?')
+        await button('‹ Reply').click()
+        await button('Edit').click()
+        const edit = page.getByRole('textbox', { name: 'Edit draft text' })
+        await edit.click()
+        await page.keyboard.press('ControlOrMeta+a')
+        await page.keyboard.insertText('Could you share both questions?')
+        await link.click()
+        await source.getByText(/Draft to Alex Chen/).click()
+        await source.getByText(proposed).waitFor()
+        const savedQuestion = (await editor.innerText()).trim()
+        await page.goBack()
+        await edit.waitFor()
+        assert({
+          given: 'an unsent question and an unsaved reply edit on the phone',
+          should: 'keep both in their own editors and send neither',
+          actual: [savedQuestion, (await edit.innerText()).trim(), calls.length, f.sent, errors],
+          expected: ['Is there another option?', 'Could you share both questions?', 2, [], []],
+        })
+      },
+    )
+  } finally {
+    await f.dispose()
+  }
+})

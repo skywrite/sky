@@ -19,6 +19,7 @@ import { WritingVoiceError } from '#lib/writingVoice/types.ts'
 import type { Instant } from '#universal/dates/nbdt/mod.ts'
 import type { ReplyReceipt, ReplyRecord, ReplyActivity } from './activity.ts'
 import { canDelegate, delegationRules, exactRecipient, routineText, type RuleChange } from './delegation.ts'
+import { replyChatId, type ReplySource } from './replyChat.ts'
 import { prepareReply } from './replyDelivery.ts'
 import { hasReplyPlaceholder } from './replyPlaceholder.ts'
 import { ghostwrite, planReply, replyInput, verifyRoutine, type ReplyPlan, type ReplyResearch } from './replyPlan.ts'
@@ -37,6 +38,7 @@ export interface ReplyOptions extends MessageHost {
   rulesDirectory?: string
   research?: ReplyResearch
   plan?: typeof planReply
+  findChat?: (prefix: string) => string | undefined
   /** What the writer is asked for */
   input?: typeof replyInput
   write?: typeof ghostwrite
@@ -84,6 +86,7 @@ export interface ReplyView {
   context: ReplyContext
   plan?: ReplyPlan
   draft?: WritingDraftView
+  chatId?: string
   problem?: string
   approval?: { review: Review; approvalId: string }
   sent?: boolean
@@ -102,6 +105,27 @@ const changed = () =>
 // The same row can acquire a different source message after regrouping a conversation.
 const keyFor = (entry: Entry) => hash(JSON.stringify([entry.id, entry.version, entry.context?.messageId, entry.target]))
 const evidenceKey = (entry: Entry) => hash(JSON.stringify([entry.target, entry.context]))
+
+// A new choice can replace a preview without changing its ID or revision. Bind the link to the
+// exact source and wording. Only opaque keys go in URLs, never an account, sender or message ID.
+function chatPrefix(item: Entry, state: Snapshot, draft: WritingDraftView) {
+  const { text, author, direction } = currentDraftVersion(draft)
+  const version = hash(
+    JSON.stringify([
+      evidenceKey(item),
+      item.senderName,
+      item.source,
+      item.contextLabel,
+      text,
+      author,
+      direction,
+      draft.revision,
+      state.plan,
+      state.answer,
+    ]),
+  )
+  return 'nr-' + keyFor(item).slice(0, 24) + '-' + version.slice(0, 24) + '-'
+}
 
 function originalRequest(context: string): string | undefined {
   try {
@@ -135,6 +159,34 @@ export function createReplyService(queue: ReplyQueue, options: ReplyOptions) {
     if (!entry) throw stale()
     return entry
   }
+  const readDraft = async (state: Snapshot, source: string): Promise<WritingDraftView | undefined> => {
+    const record = state.savedId ? await store.require(state.savedId) : state.provisional
+    if (!record) return
+    if (record.source !== source) throw changed()
+    return { ...record, turn: 1, unsaved: !state.savedId }
+  }
+  const chatSource = async (threadId: string): Promise<ReplySource | undefined> => {
+    const match = replyChatId.exec(threadId)
+    if (!match) return
+    const item = (await queue.pending()).find((entry) => keyFor(entry).startsWith(match[1]!))
+    if (!item?.context) return
+    const key = keyFor(item)
+    const state = await readJson<Snapshot>(fileFor(key))
+    const draft = state && (await readDraft(state, 'needs-response:' + key))
+    if (!state || !draft || !threadId.startsWith(chatPrefix(item, state, draft))) return
+    const { prior, messages } = item.context
+    const { version, text, author, direction } = currentDraftVersion(draft)
+    const { plan } = state
+    return {
+      sender: item.senderName,
+      source: item.source,
+      topic: item.contextLabel,
+      conversation: { prior, messages },
+      recommendation: plan && { take: plan.take, reason: plan.reason, meaning: plan.meaning },
+      picked: state.answer,
+      draft: { version, text, author, direction },
+    }
+  }
   const perform = async (
     item: Entry,
     command: ReplyCommand,
@@ -160,18 +212,19 @@ export function createReplyService(queue: ReplyQueue, options: ReplyOptions) {
       (command.action === 'open' || command.action === 'compose' || command.action === 'write')
     const state: Snapshot = refreshPreview ? { planning: 'review', problem: existing?.problem } : (existing ?? {})
     const save = () => writeJson(file, state, 2)
-    const read = async (): Promise<WritingDraftView | undefined> => {
-      const record = state.savedId ? await store.require(state.savedId) : state.provisional
-      if (!record) return
-      if (record.source !== source) throw changed()
-      return { ...record, turn: 1, unsaved: !state.savedId }
+    const read = () => readDraft(state, source)
+    const show = async (): Promise<ReplyView> => {
+      const draft = await read()
+      const prefix = draft && chatPrefix(item, state, draft)
+      return {
+        context,
+        plan: state.plan,
+        draft,
+        // A closed chat keeps its own durable links. Only reuse a live thread for these exact words.
+        chatId: prefix && (options.findChat?.(prefix) ?? prefix + randomUUID()),
+        problem: state.problem,
+      }
     }
-    const show = async (): Promise<ReplyView> => ({
-      context,
-      plan: state.plan,
-      draft: await read(),
-      problem: state.problem,
-    })
     const check = async () => {
       const latest = await current(id, version)
       if (evidenceKey(latest) !== evidenceKey(item)) throw stale()
@@ -444,6 +497,7 @@ export function createReplyService(queue: ReplyQueue, options: ReplyOptions) {
     return [row]
   }
   return {
+    chatSource,
     run: (id: string, version: string, command: ReplyCommand, signal?: AbortSignal) =>
       run(id, version, command, signal),
     activity,

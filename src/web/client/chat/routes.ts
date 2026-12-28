@@ -12,6 +12,10 @@ export interface ChatRoute {
   slug: string
 }
 
+export function threadHref(id: string, returnTo?: string | null): string {
+  return `/thread/${encodeURIComponent(id)}${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}`
+}
+
 const CHAT_ROUTE_RE = /^\/(\d{4}-\d{2}-\d{2})\/chats\/(.+?)\/?$/
 const CHAT_PATH_RE = /^time\/(\d{4})\/(?:[^/]+\/){1,2}(\d{2})-(\d{2})\/actions\/ai-chats\/(.+)\.md$/
 

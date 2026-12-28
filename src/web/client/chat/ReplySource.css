@@ -1,0 +1,49 @@
+.sky-chat-reply-source {
+  font-size: var(--sky-content-font-size);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--sky-border-soft);
+  padding-bottom: 20px;
+}
+.sky-chat-reply-source p {
+  margin: 8px 0 16px;
+  white-space: pre-wrap;
+}
+.sky-chat-reply-byline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 17px;
+  gap: 10px;
+  color: var(--sky-text-2);
+}
+.sky-chat-reply-byline:not(:first-child) {
+  margin-top: 28px;
+}
+.sky-chat-reply-byline strong {
+  font-size: 18px;
+  font-weight: 570;
+  color: var(--sky-text);
+}
+.sky-chat-reply-byline img,
+.sky-chat-reply-byline .sky-nr-icon,
+.sky-chat-reply-byline svg {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+}
+.sky-chat-reply-source summary {
+  color: var(--sky-accent);
+  cursor: pointer;
+  font-size: 16px;
+  font-weight: 500;
+  padding-block: 6px;
+}
+.sky-chat-reply-source summary:hover {
+  text-decoration: underline;
+}
+.sky-chat-reply-source details p {
+  color: var(--sky-text-2);
+  padding-left: 18px;
+  border-left: 2px solid var(--sky-border-soft);
+}

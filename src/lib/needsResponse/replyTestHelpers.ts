@@ -1,4 +1,5 @@
 import * as path from 'node:path'
+import type { LiveChatAccess } from '#commands/lib/chat/liveChats.ts'
 import { writeJson } from '#lib/jobs/files.ts'
 import { SendPermissions, SendError } from '#lib/messaging/permissions.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
@@ -90,6 +91,7 @@ export async function replyFixture(transport?: SecretsProvider) {
   const first = sampleRequest(),
     second = sampleRequest('cba34', 'Alex Chen')
   await seed(first, second)
+  let liveChats: LiveChatAccess = () => []
   const reopen = () =>
     createNeedsResponseHost({
       markdownBaseDir: root,
@@ -104,6 +106,7 @@ export async function replyFixture(transport?: SecretsProvider) {
         createReplyService(queue, {
           directory: path.join(root, 'local'),
           store: drafts,
+          findChat: (prefix) => liveChats().find(({ id }) => id.startsWith(prefix))?.id,
           permissions,
           secrets: transport ?? new TestSecretsProvider(),
           plan: async (_item, _signal, mode) => {
@@ -150,7 +153,12 @@ export async function replyFixture(transport?: SecretsProvider) {
               },
         }),
     })
-  const host = reopen()
+  const host = {
+    ...reopen(),
+    connectChats: (access: LiveChatAccess) => {
+      liveChats = access
+    },
+  }
   return {
     host,
     root,

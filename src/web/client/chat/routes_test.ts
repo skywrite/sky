@@ -1,5 +1,14 @@
 import { assert, test } from '#test'
-import { chatHref, chatRouteOf } from './routes.ts'
+import { chatHref, chatRouteOf, threadHref } from './routes.ts'
+
+test('threadHref keeps the chat in the path and a return destination separate', () => {
+  assert({
+    given: 'a chat from a reply and a chat from a day',
+    should: 'use the same live thread route',
+    actual: [threadHref('nr-sample'), threadHref('example', '/')],
+    expected: ['/thread/nr-sample', '/thread/example?returnTo=%2F'],
+  })
+})
 
 test('chatHref builds /<day>/chats/<subpath> URLs for root chats, branches, and reply threads', () => {
   assert({

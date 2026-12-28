@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { replyBackground } from '#lib/needsResponse/replyChat.ts'
 import { useVoice } from '../voice/voice.tsx'
-import type { Chat } from './chat.tsx'
+import type { Chat, ThreadBody } from './chat.tsx'
 
 /** Own the live segment until the chat service has kept it and read it back. */
 export function useChatVoice(chat: Chat) {
@@ -81,8 +82,11 @@ export function useChatVoice(chat: Chat) {
       const response = await fetch(`/chat/${chat.state.id}`)
       if (!mounted.current) return
       if (!response.ok && response.status !== 404) throw new Error('Could not open this chat for voice. Try again.')
-      const body = response.ok ? ((await response.json()) as { turns: unknown[]; busy?: boolean }) : { turns: [] }
+      const body: Pick<ThreadBody, 'turns' | 'busy' | 'replySource' | 'replyError'> = response.ok
+        ? await response.json()
+        : { turns: [] }
       if (!mounted.current) return
+      if (body.replyError) throw new Error(body.replyError)
       const latestChat = current.current.chat
       if (body.busy || body.turns.length % 2 !== 0 || body.turns.length !== latestChat.state.turns.length) {
         throw new Error('Wait for the current reply, or retry an interrupted message, before starting voice.')
@@ -90,9 +94,10 @@ export function useChatVoice(chat: Chat) {
       after.current = body.turns.length
       archived.current = false
       setVisible(true)
-      const transcript = latestChat.state.turns
-        .map((turn) => `${turn.role === 'user' ? 'User' : 'Sky'}: ${turn.content}`)
-        .join('\n\n')
+      const transcript = [
+        ...(body.replySource ? [replyBackground(body.replySource)] : []),
+        ...latestChat.state.turns.map((turn) => `${turn.role === 'user' ? 'User' : 'Sky'}: ${turn.content}`),
+      ].join('\n\n')
       const context = transcript
         ? `Conversation already in progress. These are previous messages, not new requests.\n${transcript.length > 60_000 ? '[Earlier messages omitted.]\n' : ''}${transcript.slice(-60_000)}`
         : ''

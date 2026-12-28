@@ -256,6 +256,12 @@ export function clearChatDraft(id: string): void {
   draftFor(id).clear()
 }
 
+/** An unsent question can be the only record of a chat before the first turn. */
+export function hasChatDraft(id: string): boolean {
+  const { text, filesRevision, references } = draftFor(id).snapshot()
+  return Boolean(text || filesRevision || references.length)
+}
+
 export function useChatDraft(id: string) {
   const draft = useMemo(() => draftFor(id), [id])
   const state = useSyncExternalStore(draft.subscribe, draft.snapshot)

@@ -23,6 +23,7 @@ import type { CalendarPreparedDraft } from '#lib/calendarScheduler/types.ts'
 import type { LegalReviewStore } from '#lib/legalReview/store.ts'
 import type { MadeObserver } from '#lib/made/observe.ts'
 import type { MessageHost } from '#lib/messaging/send.ts'
+import { replyBackground, replyChatId, type ReplySource } from '#lib/needsResponse/replyChat.ts'
 import type { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
 import { WriterModelSchema, type WriterModel } from '#lib/writingVoice/types.ts'
 import type { ModelProfile as ModelConfig, ResolvedModel } from '#shared/ai/models.ts'
@@ -321,6 +322,7 @@ export interface ChatSettingsHost {
 }
 
 export interface ChatRoutesOptions {
+  replySource?: (id: string) => Promise<ReplySource | undefined>
   calendarClient?: Pick<CalendarSchedulerClient, 'approval'>
   sourceLinks?: ChatSourceLinks
   selectionStarts?: SelectionStartOptions
@@ -435,6 +437,7 @@ type WireEvent =
 
 export interface Thread {
   session: ChatSession
+  replySource?: ReplySource
   plan: ChatPlanController
   /** The generated subject; null until the thread has been named */
   title: string | null
@@ -491,6 +494,9 @@ export interface Thread {
 }
 
 const LINE_CHARS = 140
+class UnavailableReply extends Error {}
+const REPLY_CHANGED =
+  'Sky couldn’t load this version of the reply. Return to Needs Response to check the latest message.'
 /** How long a branch waits for the titler to name the family before the first words stand in. */
 const NAMING_PATIENCE_MS = 4000
 /** Lines kept per tool run — a mission narrates for an hour; the newest lines are the ones that matter */
@@ -751,6 +757,7 @@ export function createChatRoutes(
   options: ChatRoutesOptions,
 ): Hono & { openVoice: VoiceChatOpener; fileBackgroundResult: BackgroundResultFiler; liveChats: LiveChatAccess } {
   const threads = new Map<string, Thread>()
+  const readReplySource = (id: string) => options.replySource?.(id).catch(() => undefined)
   const liveChats = (exclude?: string) =>
     [...threads.entries()]
       .filter(([id]) => id !== exclude)
@@ -904,8 +911,18 @@ export function createChatRoutes(
           plan,
           () => liveChats(id),
         )
-        .then((session) => {
+        .then(async (session) => {
           owner = session
+          // Opening the page only previews the source. Resolve it again at the first question so a
+          // changed draft cannot silently become the subject of a different conversation.
+          let replySource: ReplySource | undefined
+          if (!restore && replyChatId.test(id)) {
+            replySource = await readReplySource(id)
+            if (!replySource) throw new UnavailableReply(REPLY_CHANGED)
+            // queueContext bounds each block to 20,000 characters. A long draft can span several.
+            const background = replyBackground(replySource)
+            for (let i = 0; i < background.length; i += 20_000) session.queueContext(background.slice(i, i + 20_000))
+          }
           const chosen = options.settings?.resolve(
             prefs.profile ?? options.settings.defaultModel,
             prefs.effort,
@@ -914,9 +931,11 @@ export function createChatRoutes(
           if (chosen) applyModel(session, chosen, options.settings!)
           const thread: Thread = {
             session,
+            replySource,
             plan,
             // A continued chat goes by its saved title from the start.
-            title: restore?.title ?? (restore?.resume?.summary || null),
+            title:
+              restore?.title ?? (restore?.resume?.summary || (replySource ? 'Reply to ' + replySource.sender : null)),
             naming: false,
             enriching: false,
             enrichGen: 0,
@@ -1596,6 +1615,7 @@ export function createChatRoutes(
       if (thread) thread.busy = false
       release()
       timing.finish(thrownOutcome(error))
+      if (error instanceof UnavailableReply) return c.json({ message: error.message }, 409)
       throw error
     } finally {
       accepting.delete(id)
@@ -1970,11 +1990,21 @@ export function createChatRoutes(
     await restored
     const id = c.req.param('id')
     const thread = threads.get(id)
+    if (replyChatId.test(id)) {
+      c.header('Cache-Control', 'no-store')
+      if (!thread) {
+        const replySource = await readReplySource(id)
+        return c.json({ id, turns: [], documents: 0, replySource, replyError: replySource ? undefined : REPLY_CHANGED })
+      }
+      // A restored conversation already has its model history. Only look up the preview when visited.
+      thread.replySource ??= await readReplySource(id)
+    }
     if (!thread) return c.json({ message: 'no such thread' }, 404)
     await thread.recoverCalendar?.()
     return c.json({
       id,
       title: titleOf(thread),
+      replySource: thread.replySource,
       parent: thread.parent,
       inherited: thread.session.inherited,
       fixed: fixedMessages(thread.session),

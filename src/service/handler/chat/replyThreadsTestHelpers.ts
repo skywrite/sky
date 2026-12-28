@@ -115,6 +115,7 @@ export function replyThreadTestHost(
     createSession: async (id, onEvent, prefs, ask, restore, runs = () => []) =>
       new ChatSession({
         today: REPLY_TEST_DAY,
+        cacheKey: id,
         startTime: restore?.startTime ?? START,
         days: 7,
         baseDir,

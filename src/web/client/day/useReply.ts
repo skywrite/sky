@@ -106,6 +106,7 @@ export function useReply(
         change: change as DraftMutation | { action: 'adopt' },
       })
       if (!response.draft) throw new Error('The draft is unavailable. Reopen this conversation.')
+      setView(response)
       return response.draft
     } finally {
       setBusy(undefined)
