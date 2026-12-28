@@ -13,6 +13,7 @@ import { piCall as call } from '#test/pi.ts'
 import { withAgentAutonomy } from '../autonomyPrompt.ts'
 import { forward } from '../inference/policy.ts'
 import { failure, ModelRejection, rejected } from '../inference/rejection.ts'
+import * as jobs from './jobs.ts'
 import { legacyPublicRead, openJob } from './jobs.ts'
 import { createTerminalTools, delegateToTerminalAgent, terminalGuest, terminalMission } from './mod.ts'
 import * as terminal from './mod.ts'
@@ -66,6 +67,84 @@ test('Terminal completion needs a structured, verified and observed result', () 
 
 const reply = (useTool: boolean) =>
   useTool ? call('toolu_1', 'bash', { command: 'cat sample.txt' }) : call('toolu_2', 'finish_mission', result)
+
+test('Pi uses the current Neon effort even when continuing a saved job', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'sky-neon-test-'))
+  const agent = { name: 'Atlas', role: 'Research' }
+  const job = 'b'.repeat(64) + '-0'
+  const folder = await openJob(job, root)
+  const saved = spyOn(jobs, 'openJob').mockResolvedValue(folder)
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const settings = spyOn(config, 'readSkyConfigFile').mockReturnValue({
+    text: '{}',
+    parsed: {
+      agent,
+      ai: {
+        models: { strong: 'default-opus-5.6', fast: 'default-haiku-5.5', transcription: 'default-whisper' },
+        profiles: {
+          'default-gemini-4-neon': {
+            provider: 'gemini',
+            model: 'gemini-4-neon',
+            options: { thinkingConfig: { thinkingLevel: 'low' } },
+          },
+        },
+      },
+    },
+  })
+  const sharing = spyOn(shared, 'sharingModels').mockReturnValue(true)
+  const direct = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Called the provider directly.'))
+  const seen: { level: string; contents: string }[] = []
+  const relay = spyOn(shared, 'modelTransport').mockReturnValue((async (url: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(url, init)
+    const data = Buffer.from(await request.arrayBuffer()).toString('base64')
+    return forward(
+      { id: 1, url: request.url, type: request.headers.get('content-type') ?? '', beta: '', data },
+      request.signal,
+      async () => true,
+      (async (_input: RequestInfo | URL, options?: RequestInit) => {
+        const body = JSON.parse(String(options?.body))
+        seen.push({
+          level: body.generationConfig.thinkingConfig.thinkingLevel,
+          contents: JSON.stringify(body.contents),
+        })
+        const parts = [{ functionCall: { name: 'finish_mission', args: result }, thoughtSignature: 'sample' }]
+        const chunk = {
+          candidates: [{ index: 0, content: { role: 'model', parts }, finishReason: 'STOP' }],
+          modelVersion: 'gemini-4-neon',
+          usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 5, totalTokenCount: 105 },
+        }
+        return new Response('data: ' + JSON.stringify(chunk) + '\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      }) as typeof fetch,
+      async () => 'test-only',
+    )
+  }) as typeof fetch)
+  try {
+    const run = (objective: string) => runPi({ objective }, AbortSignal.timeout(10000), undefined, job)
+    await run('Review the first sample.')
+    settings.mockReturnValue({ text: '{}', parsed: { agent } })
+    await run('Review the next sample.')
+    assert({
+      given: 'a saved low-effort session and a return to the agent default',
+      should: 'send High through the host relay on the very next request and retain the previous conversation',
+      actual: [
+        seen.map((call) => call.level),
+        seen[1]?.contents.includes('Review the first sample.'),
+        direct.mock.calls.length,
+      ],
+      expected: [['LOW', 'HIGH'], true, 0],
+    })
+  } finally {
+    relay.mockRestore()
+    direct.mockRestore()
+    sharing.mockRestore()
+    settings.mockRestore()
+    guest.mockRestore()
+    saved.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test('Pi streams OpenRouter function calls through the host policy', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'sky-router-test-'))

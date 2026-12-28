@@ -20,6 +20,7 @@ import { OPENROUTER_CHAT } from '#shared/ai/llm/openrouterProvider.ts'
 import { PROVIDER_KEYS } from '#shared/ai/llm/providerKeys.ts'
 import { getProfile, taskProfile, type ModelProfile } from '#shared/ai/models.ts'
 import { modelTransport, sharingModels } from '#shared/ai/sharedInference.ts'
+import { presetEffort, type Effort } from '#universal/ai/effort.ts'
 import { withAgentAutonomy } from '../autonomyPrompt.ts'
 import { evidenceDescription, evidenceQuery, type InspectEvidence } from '../chatEvidence.ts'
 import { ModelRejection, readFailure, type ModelFailure } from '../inference/rejection.ts'
@@ -69,10 +70,12 @@ const interrupted = [
 type Connection = {
   provider: 'anthropic' | 'openai' | 'gemini' | 'openrouter'
   model: string
+  thinkingLevel?: Effort
   network: (endpoint: string, options: RequestInit & { timeout: false }) => Promise<Response>
 }
 
-function codingConnection({ provider, model }: ModelProfile, taskLabel = 'Agent coding'): Connection {
+function codingConnection(profile: ModelProfile, taskLabel = 'Agent coding'): Connection {
+  const { provider, model } = profile
   if (provider !== 'anthropic' && provider !== 'openai' && provider !== 'gemini' && provider !== 'openrouter')
     throw new Error(
       `Choose an Anthropic, OpenAI, Gemini or OpenRouter preset in Settings → AI → Models → By Task → ${taskLabel}.`,
@@ -86,7 +89,9 @@ function codingConnection({ provider, model }: ModelProfile, taskLabel = 'Agent 
         PROVIDER_KEYS[provider].secret,
         `Connect the ${taskLabel} model in Settings → Connections or enable shared model access.`,
       )
-  return { provider, model, network }
+  // Pi otherwise restores the old session's effort or uses its own default.
+  const thinkingLevel = provider === 'gemini' ? presetEffort(profile) : null
+  return { provider, model, network, ...(thinkingLevel && { thinkingLevel }) }
 }
 
 export const runPi: TerminalHarness = async (mission, signal, progress, job) => {
@@ -412,6 +417,7 @@ async function runSession<T>(
       cwd,
       agentDir,
       model,
+      thinkingLevel: connection.thinkingLevel,
       modelRuntime: runtime,
       settingsManager,
       resourceLoader,
