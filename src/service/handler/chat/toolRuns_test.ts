@@ -4,6 +4,28 @@ import { assert, test } from '#test'
 import type { ToolRun } from './mod.ts'
 import { recordToolExecution, restoreToolRuns, toolRunsFromMessages } from './toolRuns.ts'
 
+test('web search batches show the query count and subject even when a filter comes first', () => {
+  const runs: ToolRun[] = []
+  const call = { toolName: 'web_search', toolCallId: 'search' }
+  const input = { recency: 'day', query: ['Atlas launch', 'Widget launch'] }
+  const output = { success: false, code: 'rate_limited', error: 'Try again later.' }
+  recordToolExecution(runs, 1, { ...call, type: 'tool-execution-start', phase: 'running', started: 100, input })
+  const live = recordToolExecution(runs, 1, { ...call, type: 'tool-execution-end', finished: 200, output })
+  const [restored] = toolRunsFromMessages([
+    { role: 'assistant', content: [{ ...call, type: 'tool-call', input }] },
+    { role: 'tool', content: [{ ...call, type: 'tool-result', output: { type: 'json', value: output } }] },
+  ])
+  assert({
+    given: 'a rate-limited search in a live and resumed chat',
+    should: 'identify the batch and show a failure in both places',
+    actual: [live, restored].map((run) => [run?.subject, run?.status]),
+    expected: [
+      ['2 queries · Atlas launch', 'error'],
+      ['2 queries · Atlas launch', 'error'],
+    ],
+  })
+})
+
 test('a refused read is a failure during the turn and when restored from earlier versions', () => {
   const error = refusalMessage('read_file')
   const runs: ToolRun[] = []

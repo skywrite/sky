@@ -37,6 +37,7 @@ import { thrownOutcome, TimingSpan, withTiming } from '#shared/timing/mod.ts'
 import { installTimingTelemetry } from '#shared/timing/sdk.ts'
 import { timingSummary, type TimingSummary } from '#shared/timing/summary.ts'
 import type { ContextAdjustment } from '#universal/ai/contextAdjustment.ts'
+import { searchQueryLabel } from '#universal/ai/toolDisplay.ts'
 import type { TurnCut, TurnLimit } from '#universal/ai/turnLimit.ts'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { ToolCallRecord } from '../document/ContextLog/mod.ts'
@@ -330,7 +331,9 @@ function toolInputDigest(input: unknown): string | undefined {
   if (input == null) return undefined
   if (typeof input === 'object') {
     const o = input as Record<string, unknown>
-    for (const key of ['query', 'url', 'path', 'message', 'text']) {
+    const query = searchQueryLabel(o.query)
+    if (query) return truncate(query, 120)
+    for (const key of ['url', 'path', 'message', 'text']) {
       if (typeof o[key] === 'string') return truncate(o[key] as string, 120)
     }
   }

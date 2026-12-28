@@ -1,8 +1,95 @@
+import { asSchema } from 'ai'
 import { assert, test } from '#test'
 import { createWebTools } from './webTools.ts'
 
 const PAGE = 'https://example.com/report'
 const html = (text: string) => new Response(text, { headers: { 'content-type': 'text/html' } })
+
+test('only web_search needs a configured key', () => {
+  assert({
+    given: 'no search credentials or a blank key',
+    should: 'still offer public pages and colors to every chat host',
+    actual: [createWebTools(), createWebTools({ search: { apiKey: '  ' } })].map((tools) => Object.keys(tools).sort()),
+    expected: [
+      ['web_colors', 'web_fetch'],
+      ['web_colors', 'web_fetch'],
+    ],
+  })
+})
+
+test('web_search sends one filtered batch and keeps distinct ranked sources with dates', async () => {
+  const requests: unknown[] = []
+  const { web_search } = createWebTools({
+    search: {
+      apiKey: 'synthetic-search-key',
+      request: async (url, init) => {
+        requests.push([url, init.method, new Headers(init.headers).get('Authorization'), JSON.parse(String(init.body))])
+        return Response.json({
+          results: [
+            {
+              url: PAGE + '#summary',
+              title: 'Atlas report',
+              snippet: 'Update',
+              date: '2024-06-10',
+              last_updated: '2024-06-12',
+            },
+            { url: PAGE, title: 'Another match' },
+            { url: 'javascript:void(0)' },
+            { url: 'http://127.0.0.1/private' },
+            { url: 'https://example.com/news', date: null },
+            { url: 'https://example.com/extra' },
+          ],
+        })
+      },
+    },
+  })
+  const input = {
+    query: ['Atlas report', 'Atlas release'],
+    searchType: 'fast' as const,
+    domains: ['example.com', '-example.com/archive', '.gov'],
+    recency: 'week' as const,
+    updatedAfter: '2024-06-11',
+    maxResults: 2,
+  }
+  if (!web_search) throw new Error('Expected web_search with a configured key')
+  const schema = asSchema(web_search.inputSchema)
+  const valid = await schema.validate?.(input)
+  if (!valid?.success) throw new Error('The model could not submit a valid search batch')
+  const results = await web_search.execute(valid.value)
+  assert({
+    given: 'two related queries with shared filters and duplicate, unsafe or undated results',
+    should: 'use one authenticated Fast Search and return a bounded array of citable sources in rank order',
+    actual: [requests, results],
+    expected: [
+      [
+        [
+          'https://api.perplexity.ai/search',
+          'POST',
+          'Bearer synthetic-search-key',
+          {
+            query: input.query,
+            search_type: 'fast',
+            max_results: 2,
+            max_tokens_per_page: 1000,
+            search_domain_filter: input.domains,
+            search_recency_filter: 'week',
+            last_updated_after_filter: '06/11/2024',
+          },
+        ],
+      ],
+      [
+        {
+          title: 'Atlas report',
+          url: PAGE + '#summary',
+          snippet: 'Update',
+          publishedDate: '2024-06-10',
+          lastUpdated: '2024-06-12',
+        },
+        { title: '', url: 'https://example.com/news', snippet: '' },
+      ],
+    ],
+  })
+})
 
 test('web_fetch retains HTML beyond five megabytes and reads its last section', async () => {
   let requests = 0

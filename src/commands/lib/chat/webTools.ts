@@ -1,6 +1,6 @@
 /**
  * Web search and fetch tools for a chat session (Perplexity Search API).
- * Public page/color reads require no search key; hosts gate only web_search.
+ * Public page and color reads stay available without a search key.
  */
 
 import { jsonSchema } from 'ai'
@@ -8,14 +8,22 @@ import { downloadWebPage, type PageFetch } from '../web/downloadPage.ts'
 import { readWebColors } from '../web/pageColors.ts'
 import { WebPageError } from '../web/pageContent.ts'
 import { createWebPageReader, type WebPageRequest } from '../web/pageReader.ts'
+import { searchWeb, webSearchInput, type WebSearchOptions, type WebSearchRequest } from '../web/search.ts'
 
-interface SearchResult {
-  title: string
-  url: string
-  snippet: string
+function searchTools(search?: WebSearchOptions) {
+  if (!search?.apiKey?.trim()) return {}
+  return {
+    web_search: {
+      description:
+        'Search the public web for current information, news or uncertain facts. Batch related queries with the same filters in one call. Use recency for recent coverage and domains for primary sources. Keep private notebook details out of search terms. Verify important claims with web_fetch and cite the source links. Report search failures explicitly.',
+      inputSchema: webSearchInput,
+      execute: (request: WebSearchRequest, execution?: { abortSignal?: AbortSignal }) =>
+        searchWeb(request, search, execution?.abortSignal),
+    },
+  }
 }
 
-export function createWebTools(options: { pageFetcher?: PageFetch } = {}) {
+export function createWebTools(options: { pageFetcher?: PageFetch; search?: WebSearchOptions } = {}) {
   const readPage = createWebPageReader((url, signal) => downloadWebPage(url, signal, options.pageFetcher))
   return {
     web_colors: {
@@ -39,42 +47,7 @@ export function createWebTools(options: { pageFetcher?: PageFetch } = {}) {
         }
       },
     },
-    web_search: {
-      description:
-        'Search the web for current information. Use this when the user asks about recent events, news, facts you are unsure about, or anything that requires up-to-date information beyond the notebook context.',
-      inputSchema: jsonSchema<{ query: string }>({
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: 'The search query' },
-        },
-        required: ['query'],
-      }),
-      execute: async ({ query }: { query: string }): Promise<SearchResult[]> => {
-        const apiKey = globalThis.process?.env?.PERPLEXITY_API_KEY
-        if (!apiKey) return []
-
-        const resp = await fetch('https://api.perplexity.ai/search', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ query, max_results: 5 }),
-        })
-
-        if (!resp.ok) return []
-
-        const data = await resp.json()
-        const results: SearchResult[] = (data.results ?? []).map(
-          (r: { title?: string; url?: string; snippet?: string }) => ({
-            title: r.title ?? '',
-            url: r.url ?? '',
-            snippet: r.snippet ?? '',
-          }),
-        )
-        return results
-      },
-    },
+    ...searchTools(options.search),
     web_fetch: {
       description:
         'Read a public web page as structured Markdown. The complete response is downloaded without a page-size cutoff. Long pages return an excerpt and a next object; pass next back to web_fetch to continue from the cached page until the requested material is read. URL fragments select HTML sections, and sections lists available anchors. Offsets address UTF-8 bytes of the selected Markdown text. Do not retry the beginning, guess paths, or use a proxy to work around excerpt boundaries. Report failed reads and missing sections honestly.',

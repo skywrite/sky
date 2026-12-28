@@ -12,8 +12,9 @@
  */
 
 import truncate from '#shared/strings/truncate.ts'
+import { searchQueryLabel } from '#universal/ai/toolDisplay.ts'
 
-const SUBJECT_KEYS = ['query', 'url', 'path', 'mission', 'message', 'text', 'meaning']
+const SUBJECT_KEYS = ['url', 'path', 'mission', 'message', 'text', 'meaning']
 const SUBJECT_CHARS = 80
 
 export function callSubject(input: unknown): string | undefined {
@@ -30,6 +31,8 @@ function subjectField(input: unknown): string | undefined {
   if (typeof input === 'string') return input
   if (!input || typeof input !== 'object') return undefined
   const fields = input as Record<string, unknown>
+  const query = searchQueryLabel(fields.query)
+  if (query) return query
   const says = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
   const named = SUBJECT_KEYS.find((key) => says(fields[key]))
   if (named) return fields[named] as string

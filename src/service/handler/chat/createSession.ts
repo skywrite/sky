@@ -447,8 +447,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
     liveChats,
   ) => {
     const context = CommandContext.server(config, env)
-    const { web_search, ...publicWebTools } = createWebTools()
-    const webTools = { ...publicWebTools, ...(env.PERPLEXITY_API_KEY ? { web_search } : {}) }
+    const webTools = createWebTools({ search: { apiKey: env.PERPLEXITY_API_KEY } })
     const blessed = blessingsFor(id)
     // A go that could not be written down still stands for this process; the log says why.
     const noteGrantFailure = (error: unknown) =>

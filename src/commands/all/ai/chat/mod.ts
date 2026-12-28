@@ -67,7 +67,7 @@ import { timingLine } from '#shared/timing/summary.ts'
 import { contextAdjustmentText } from '#universal/ai/contextAdjustment.ts'
 import { effectiveEffort } from '#universal/ai/effort.ts'
 import { readingCap } from '#universal/ai/readingBudget.ts'
-import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
+import { searchQueryLabel, toolDisplayName } from '#universal/ai/toolDisplay.ts'
 import { turnLimitText } from '#universal/ai/turnLimit.ts'
 import { gatherContext } from '../_lib/gatherContext.ts'
 import { SessionBlessings, harvestFileRefs } from './lib/approvals.ts'
@@ -484,8 +484,8 @@ export default class AiChatTask extends Command {
           // A tool line mid-sentence would land inside the streamed text.
           closeStreamedLine()
           if (event.toolName === 'web_search') {
-            const input = event.input as { query: string }
-            output.log(colors.dim(`Searching: "${input.query}"...`))
+            const query = searchQueryLabel((event.input as { query?: unknown })?.query)
+            output.log(colors.dim(query ? `Searching: "${query}"...` : 'Searching the web...'))
           } else if (event.toolName === 'web_fetch') {
             const input = event.input as { url: string }
             output.log(colors.dim(`Reading: ${input.url}`))
@@ -559,8 +559,7 @@ export default class AiChatTask extends Command {
       }
     }
 
-    const { web_search, ...publicWebTools } = createWebTools()
-    const webTools = { ...publicWebTools, ...(env.PERPLEXITY_API_KEY ? { web_search } : {}) }
+    const webTools = createWebTools({ search: { apiKey: env.PERPLEXITY_API_KEY } })
     let messageTool: ReturnType<typeof createSendMessageTool>
     let trashBatch: ReturnType<typeof createGmailTrashBatchTool>
     const pdfReader = new PdfReader(pdfModel(() => session.resolvedModel))
