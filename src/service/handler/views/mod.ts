@@ -4,7 +4,16 @@ import { z } from 'zod'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import type { DatasetStore } from '#lib/datasets/store.ts'
 import { AppSlug, compileAppPayload, type AppsStore, SkyAppInput, type SkyAppSummary } from '#lib/views/apps.ts'
+import { exportViewPdf } from '#lib/views/exportPdf.ts'
+import {
+  createPresentationHub,
+  DeckThemeSchema,
+  openChromelessStageWindow,
+  PresentationSessionKey,
+  PresentationSyncEventSchema,
+} from '#lib/views/present.ts'
 import { AssignmentView } from '#lib/views/schema.ts'
+import { getThemeAsset } from '../../../web/bundle.ts'
 import { agentApp, agentApps } from '../agents/bridge.ts'
 import { trashFile } from '../attachments/keep.ts'
 
@@ -32,6 +41,23 @@ function sameOrigin(reqUrl: string, origin: string | undefined, fetchSite: strin
  */
 export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRoutesOptions) {
   const app = new Hono()
+  const presentHub = createPresentationHub()
+  const decoder = new TextDecoder()
+
+  async function loadViewRuntime() {
+    const [jsAsset, cssAsset] = await Promise.all([getThemeAsset('viewRuntime.js'), getThemeAsset('viewRuntime.css')])
+    if (!jsAsset || !cssAsset) throw new Error('View runtime assets are unavailable.')
+    return {
+      runtimeJs: decoder.decode(jsAsset.content),
+      runtimeCss: decoder.decode(cssAsset.content),
+    }
+  }
+
+  const PdfOptionsInput = z.strictObject({
+    theme: DeckThemeSchema.optional(),
+    sharedState: z.record(z.string().max(64), z.unknown()).optional(),
+    colorScheme: z.enum(['light', 'dark']).optional(),
+  })
 
   app.get('/', async (c) => {
     c.header('Cache-Control', 'private, no-store')
@@ -194,6 +220,231 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
       return c.json(compiled.payload)
     },
   )
+
+  app.post(
+    '/kept/:slug/pdf',
+    bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.json({ message: 'PDF options exceed 32 KB.' }, 413) }),
+    async (c) => {
+      c.header('Cache-Control', 'private, no-store')
+      if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+        return c.json({ message: 'Export PDFs from Sky.' }, 403)
+      const slug = AppSlug.safeParse(c.req.param('slug'))
+      if (!slug.success) return c.json({ message: 'App not found.' }, 404)
+      const record = await apps.get(slug.data)
+      if (!record) return c.json({ message: 'App not found.' }, 404)
+      const opts = PdfOptionsInput.safeParse((await c.req.json().catch(() => ({}))) ?? {})
+      if (!opts.success) return c.json({ message: 'Invalid PDF export options.' }, 400)
+      const resolvePhoto =
+        record.ownerKey && agents?.workspace
+          ? (folder: string, photoPath: string) => agents.workspace!.reportPhoto(record.ownerKey!, folder, photoPath)
+          : undefined
+      const compiled = await compileAppPayload(
+        record,
+        resolvePhoto,
+        datasets && !agents?.identity() && !record.ownerKey ? (query) => datasets.read(query) : undefined,
+      )
+      if (!compiled.ok) return c.json({ message: compiled.error }, 422)
+      try {
+        const runtime = await loadViewRuntime()
+        const pdf = await exportViewPdf({
+          ...runtime,
+          compiled: compiled.payload.compiled,
+          data: compiled.payload.data,
+          photos: compiled.payload.photos,
+          theme: opts.data.theme,
+          sharedState: opts.data.sharedState,
+          colorScheme: opts.data.colorScheme,
+        })
+        return c.body(new Uint8Array(pdf), 200, {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `attachment; filename="${slug.data}.pdf"`,
+          'X-Content-Type-Options': 'nosniff',
+        })
+      } catch (error) {
+        return c.json({ message: error instanceof Error ? error.message : 'Could not export PDF.' }, 500)
+      }
+    },
+  )
+
+  app.post(
+    '/agent/:key/:slug/pdf',
+    bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.json({ message: 'PDF options exceed 32 KB.' }, 413) }),
+    async (c) => {
+      c.header('Cache-Control', 'private, no-store')
+      if (!agents || agents.identity()) return c.json({ message: 'App not found.' }, 404)
+      if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+        return c.json({ message: 'Export PDFs from Sky.' }, 403)
+      const key = c.req.param('key')
+      const slug = AppSlug.safeParse(c.req.param('slug'))
+      if (!slug.success) return c.json({ message: 'App not found.' }, 404)
+      const opts = PdfOptionsInput.safeParse((await c.req.json().catch(() => ({}))) ?? {})
+      if (!opts.success) return c.json({ message: 'Invalid PDF export options.' }, 400)
+      const registration = agents.broker
+        ? await agents.withAgent(key, async (record) => record.registration).catch(() => null)
+        : null
+      const detail = await agentApp(agents, key, slug.data).catch(() => null)
+      if (!detail) return c.json({ message: 'App not found.' }, 404)
+      const resolvePhoto = agents.workspace
+        ? (folder: string, photoPath: string) => agents.workspace!.reportPhoto(key, folder, photoPath)
+        : undefined
+      const compiled = await compileAppPayload(
+        detail.app,
+        resolvePhoto,
+        registration && agents.broker ? (query) => agents.broker!.datasetView(key, registration, query) : undefined,
+      )
+      if (!compiled.ok) return c.json({ message: compiled.error }, 422)
+      try {
+        const runtime = await loadViewRuntime()
+        const pdf = await exportViewPdf({
+          ...runtime,
+          compiled: compiled.payload.compiled,
+          data: compiled.payload.data,
+          photos: compiled.payload.photos,
+          theme: opts.data.theme,
+          sharedState: opts.data.sharedState,
+          colorScheme: opts.data.colorScheme,
+        })
+        return c.body(new Uint8Array(pdf), 200, {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `attachment; filename="${slug.data}.pdf"`,
+          'X-Content-Type-Options': 'nosniff',
+        })
+      } catch (error) {
+        return c.json({ message: error instanceof Error ? error.message : 'Could not export PDF.' }, 500)
+      }
+    },
+  )
+
+  app.post(
+    '/compile/pdf',
+    bodyLimit({ maxSize: 128 * 1024, onError: (c) => c.json({ message: 'View payload exceeds 128 KB.' }, 413) }),
+    async (c) => {
+      c.header('Cache-Control', 'private, no-store')
+      if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+        return c.json({ message: 'Export PDFs from Sky.' }, 403)
+      const parsed = z
+        .strictObject({
+          title: AssignmentView.shape.title,
+          code: AssignmentView.shape.code,
+          data: AssignmentView.shape.data,
+          theme: DeckThemeSchema.optional(),
+          sharedState: z.record(z.string().max(64), z.unknown()).optional(),
+          colorScheme: z.enum(['light', 'dark']).optional(),
+        })
+        .safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return c.json({ message: 'Invalid view payload.' }, 400)
+      const compiled = await compileAppPayload({
+        title: parsed.data.title ?? 'Deck',
+        code: parsed.data.code,
+        data: parsed.data.data,
+      })
+      if (!compiled.ok) return c.json({ message: compiled.error }, 422)
+      try {
+        const runtime = await loadViewRuntime()
+        const pdf = await exportViewPdf({
+          ...runtime,
+          compiled: compiled.payload.compiled,
+          data: compiled.payload.data,
+          photos: compiled.payload.photos,
+          theme: parsed.data.theme,
+          sharedState: parsed.data.sharedState,
+          colorScheme: parsed.data.colorScheme,
+        })
+        const safeName = (parsed.data.title ?? 'slides')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 48)
+        return c.body(new Uint8Array(pdf), 200, {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `attachment; filename="${safeName || 'slides'}.pdf"`,
+          'X-Content-Type-Options': 'nosniff',
+        })
+      } catch (error) {
+        return c.json({ message: error instanceof Error ? error.message : 'Could not export PDF.' }, 500)
+      }
+    },
+  )
+
+  app.get('/present/:session/state', (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    const session = PresentationSessionKey.safeParse(c.req.param('session'))
+    if (!session.success) return c.json({ message: 'Invalid session.' }, 400)
+    return c.json({ state: presentHub.getState(session.data) })
+  })
+
+  app.post(
+    '/present/:session/sync',
+    bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.json({ message: 'Sync payload too large.' }, 413) }),
+    async (c) => {
+      c.header('Cache-Control', 'private, no-store')
+      if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+        return c.json({ message: 'Sync presentations from Sky.' }, 403)
+      const session = PresentationSessionKey.safeParse(c.req.param('session'))
+      if (!session.success) return c.json({ message: 'Invalid session.' }, 400)
+      const parsed = PresentationSyncEventSchema.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return c.json({ message: 'Invalid presentation event.' }, 400)
+      presentHub.publish(session.data, parsed.data)
+      return c.json({ ok: true })
+    },
+  )
+
+  app.get('/present/:session/stream', (c) => {
+    const session = PresentationSessionKey.safeParse(c.req.param('session'))
+    if (!session.success) return c.json({ message: 'Invalid session.' }, 400)
+    const enc = new TextEncoder()
+    let unsubscribe: (() => void) | null = null
+    let keepAlive: ReturnType<typeof setInterval> | null = null
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        unsubscribe = presentHub.subscribe(session.data, controller)
+        controller.enqueue(enc.encode(': connected\n\n'))
+        keepAlive = setInterval(() => {
+          try {
+            controller.enqueue(enc.encode(': ping\n\n'))
+          } catch {
+            if (keepAlive) clearInterval(keepAlive)
+            unsubscribe?.()
+          }
+        }, 20_000)
+      },
+      cancel() {
+        if (keepAlive) clearInterval(keepAlive)
+        unsubscribe?.()
+      },
+    })
+    return new Response(stream, {
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      },
+    })
+  })
+
+  app.post('/present/open-stage', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+      return c.json({ message: 'Launch presentations from Sky.' }, 403)
+    const parsed = z
+      .strictObject({
+        slug: AppSlug,
+        ownerKey: z
+          .string()
+          .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+          .max(80)
+          .optional(),
+      })
+      .safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ message: 'Invalid stage target.' }, 400)
+    const origin = new URL(c.req.url).origin
+    const stagePath = parsed.data.ownerKey
+      ? `/agents/${encodeURIComponent(parsed.data.ownerKey)}/apps/${encodeURIComponent(parsed.data.slug)}/stage`
+      : `/apps/${encodeURIComponent(parsed.data.slug)}/stage`
+    const uaHint = `${c.req.header('sec-ch-ua') ?? ''} ${c.req.header('user-agent') ?? ''}`
+    const result = openChromelessStageWindow(`${origin}${stagePath}`, uaHint)
+    return c.json({ ...result, stagePath })
+  })
 
   return app
 }

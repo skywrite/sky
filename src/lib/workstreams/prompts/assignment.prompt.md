@@ -156,6 +156,7 @@ Available `@sky/view` exports and key props:
 - `TimeSeriesChart`: `data: [{ date: "YYYY-MM-DD", label?, ...numbers }]`, `series: [{ key, label, color?, dashed?, area? }]`, `projection?: [{ date, value }]`, `threshold?`, `format?: "usd" | "number" | "percent"`, `unit?`, `height?`, `caption?`.
 - `BarChart`: `data: [{ label, fullLabel?, value, kind?: "total" | "delta" }]`, `mode?: "bar" | "waterfall"`, `format?`, `height?`, `caption?`.
 - `RingGauge`: `items: [{ label, value, target, displayValue?, subtitle?, color? }]`; `SankeyChart`: `data: { nodes: [{ name }], links: [{ source, target, value }] }`, `unit?`, `height?`.
+- `SlideDeck` / `Slide` / `SlideMetrics` / `useDeckState`: interactive 16:9 presentation decks with Keynote Dark / Editorial Paper / Sky themes, Grid preview, Presenter Console, SVG export, and vector PDF export.
 - Layout & controls: `Stack`, `Group`, `SimpleGrid`, `Divider`, `Card`, `Text`, `Title`, `Badge`, `Alert`, `SegmentedControl`, `Slider`, `NumberInput`, `TextInput`, `Switch`, `formatUsd`, `formatUsdExact`, `formatNumber`.
 
 When `save_app` is available and the assignment calls for maintaining a standing dashboard, tracker, or gallery that

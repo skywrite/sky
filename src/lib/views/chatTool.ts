@@ -15,6 +15,7 @@ answers the question faster and clearer than a wall of text, call \`render_view\
 
 Available \`@sky/view\` exports:
 - Charts: \`TimeSeriesChart\` (\`data: [{ date: "YYYY-MM-DD", label?, ...numbers }]\`, \`series: [{ key, label, color?, dashed?, area? }]\`, \`projection?: [{ date, value }]\`, \`threshold?\`, \`format?: "usd" | "number" | "percent"\`, \`unit?\`, \`height?\`, \`caption?\`), \`BarChart\` (\`data: [{ label, fullLabel?, value, kind?: "total" | "delta" }]\`, \`mode?: "bar" | "waterfall"\`, \`format?\`, \`height?\`, \`caption?\`), \`RingGauge\` (\`items: [{ label, value, target, displayValue?, subtitle?, color? }]\`), \`SankeyChart\` (\`data: { nodes: [{ name }], links: [{ source, target, value }] }\`, \`unit?\`, \`height?\`).
+- Interactive Slide Decks: \`SlideDeck\` (\`title?\`, \`defaultTheme?: "keynote" | "editorial" | "sky"\`), \`Slide\` (\`kicker?\`, \`title?\`, \`subtitle?\`, \`badge?\`, \`callout?\`, \`calloutTone?\`, \`layout?: "cover" | "chart" | "split" | "content" | "decision"\`, \`notes?: string | string[]\`, \`aside?\`), \`SlideMetrics\` (\`items: [{ label, value, tone?, note? }]\`), \`useDeckState(key, initial)\` (syncs interactive sliders/toggles live between Presenter Console, Audience Stage, and PDF export). Whenever the owner asks for slides, a deck, or a presentation, wrap the slides in \`SlideDeck\` — Sky automatically enables Present mode, Grid overview, Export SVG, and vector 16:9 Export PDF.
 - Decision & summary primitives: \`MetricStrip\`, \`Inspectable\`, \`OptionCards\`, \`DecisionList\`, \`OrderSummary\`, \`PhotoFocus\`, \`ReviewDeck\`.
 - Layout & controls: \`Stack\`, \`Group\`, \`SimpleGrid\`, \`Divider\`, \`Card\`, \`Text\`, \`Title\`, \`Badge\`, \`Alert\`, \`SegmentedControl\`, \`Slider\`, \`NumberInput\`, \`TextInput\`, \`Switch\`, \`formatUsd\`, \`formatUsdExact\`, \`formatNumber\`, \`useSkyView\`.
 - \`data\` must be a valid JSON string (optional). Never embed remote image URLs or \`fetch()\`. If the owner edits a view in Split Canvas, call \`render_view\` again with the updated TSX/data so the live canvas updates in place.
@@ -54,6 +55,59 @@ export default function View({ data }) {
         height={220}
       />
     </Stack>
+  )
+}
+\`\`\`
+
+Example 2 (Interactive \`SlideDeck\` with live synced controls and charts):
+\`\`\`tsx
+import { BarChart, SegmentedControl, Slide, SlideDeck, SlideMetrics, Stack, useDeckState } from '@sky/view'
+
+export default function View({ data }) {
+  const [plan, setPlan] = useDeckState('plan', 'two-feb')
+  const headroom = plan === 'hold' ? '+$920k' : '+$484k'
+
+  return (
+    <SlideDeck title={data.title} defaultTheme="keynote">
+      <Slide
+        layout="cover"
+        kicker="Q1 Operating Plan"
+        badge="Live Interactive Deck"
+        title={data.title}
+        subtitle="Cash Outlook & Hiring Decision"
+        notes={['Set the frame in 20 seconds: Q4 closed cash-flow positive.']}
+      >
+        <SlideMetrics
+          items={[
+            { label: 'Cash on hand', value: '$2.28M' },
+            { label: 'Q4 MRR growth', value: '+18.2%', tone: 'positive' },
+            { label: 'Reserve buffer', value: headroom, tone: 'positive' },
+          ]}
+        />
+      </Slide>
+      <Slide
+        layout="chart"
+        kicker="01 · Cash Bridge"
+        title="Q4 grew cash by $42k"
+        subtitle="First net-positive operating quarter."
+        callout="+$42k"
+        calloutTone="positive"
+        notes={['Highlight that SaaS plus Enterprise covered total spend.']}
+      >
+        <Stack gap="sm">
+          <SegmentedControl
+            size="xs"
+            value={plan}
+            onChange={setPlan}
+            data={[
+              { label: 'Hold hiring', value: 'hold' },
+              { label: '2 hires · Feb', value: 'two-feb' },
+            ]}
+          />
+          <BarChart data={data.bridge} mode="waterfall" format="usd" height={240} />
+        </Stack>
+      </Slide>
+    </SlideDeck>
   )
 }
 \`\`\``

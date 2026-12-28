@@ -141,13 +141,13 @@ test({ name: 'every TSX example in CHAT_VIEW_INSTRUCTIONS compiles cleanly with 
 
   assert({
     given: 'the TSX examples documented in CHAT_VIEW_INSTRUCTIONS',
-    should: 'include at least one example and compile cleanly without error',
+    should: 'include both chart and SlideDeck examples and compile cleanly without error',
     actual: {
-      hasExample: blocks.length >= 1,
+      count: blocks.length,
       errors: results.flatMap((res, index) => (res.ok ? [] : [`Example ${index + 1}: ${res.error}`])),
     },
     expected: {
-      hasExample: true,
+      count: 2,
       errors: [],
     },
   })
