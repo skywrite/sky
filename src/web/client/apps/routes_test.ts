@@ -7,6 +7,9 @@ import {
   appTargetHref,
   formatAppUpdated,
   presentationSessionKey,
+  slidesHref,
+  slidesRouteOf,
+  slidesStageHref,
 } from './routes.ts'
 
 test('appsRouteOf parses shelf, kept app slugs, trailing slashes, and rejects _api or unrelated paths', () => {
@@ -37,6 +40,39 @@ test('appsRouteOf parses shelf, kept app slugs, trailing slashes, and rejects _a
       null,
       null,
     ],
+  })
+})
+
+test('slidesRouteOf parses deck and stage paths and rejects _api or bare /slides', () => {
+  assert({
+    given: 'various /slides pathnames',
+    should: 'resolve deck and deck-stage routes and ignore /slides or /slides/_api',
+    actual: [
+      '/slides',
+      '/slides/',
+      '/slides/q1-plan',
+      '/slides/q1-plan/',
+      '/slides/q1-plan/stage',
+      '/slides/_api',
+      '/slides/_api/deck',
+      '/apps/q1-plan',
+    ].map(slidesRouteOf),
+    expected: [
+      null,
+      null,
+      { kind: 'deck', slug: 'q1-plan' },
+      { kind: 'deck', slug: 'q1-plan' },
+      { kind: 'deck-stage', slug: 'q1-plan' },
+      null,
+      null,
+      null,
+    ],
+  })
+  assert({
+    given: 'a slide deck slug',
+    should: 'build canonical /slides/<slug> and /slides/<slug>/stage URLs',
+    actual: [slidesHref('q1-plan'), slidesStageHref('q1-plan')],
+    expected: ['/slides/q1-plan', '/slides/q1-plan/stage'],
   })
 })
 

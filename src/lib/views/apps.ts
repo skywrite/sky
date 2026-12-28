@@ -10,8 +10,20 @@ import { AppSlug, AssignmentView, distinctPhotos, photoRule, ViewPhotoRef, works
 
 export { AppSlug }
 
+export const AppKind = z.enum(['app', 'slides'])
+export type AppKind = z.infer<typeof AppKind>
+
+/** Detect whether a `@sky/view` TSX module renders a `<SlideDeck>` and count explicit `<Slide>` elements. */
+export function inspectSlideDeckCode(code: string): { isDeck: boolean; slideCount: number } {
+  const isDeck = /<SlideDeck\b/.test(code) || /\bSlideDeck\b/.test(code)
+  if (!isDeck) return { isDeck: false, slideCount: 0 }
+  const slideCount = (code.match(/<Slide(?:\s|>|\/)/g) ?? []).length
+  return { isDeck: true, slideCount }
+}
+
 export const SkyAppInput = z.strictObject({
   slug: AppSlug.optional(),
+  kind: AppKind.optional(),
   title: z.string().trim().min(1).max(120),
   summary: z.string().trim().max(240).optional(),
   ownerKey: z
@@ -31,6 +43,7 @@ export type SkyAppInput = z.infer<typeof SkyAppInput>
 const appRecord = z.strictObject({
   work: z.strictObject({ id: Id, workspacePhotos }).optional(),
   slug: AppSlug,
+  kind: AppKind.optional(),
   title: z.string().trim().min(1).max(120),
   summary: z.string().trim().max(240).optional(),
   ownerKey: z
@@ -63,7 +76,8 @@ export type SkyAppSummary = z.infer<typeof SkyAppSummary>
 
 const summaryFields = z.object(SkyAppSummary.shape)
 export function appSummary(record: SkyAppRecord): SkyAppSummary {
-  return summaryFields.parse(record)
+  const kind = record.kind ?? (inspectSlideDeckCode(record.code).isDeck ? 'slides' : 'app')
+  return summaryFields.parse({ ...record, kind })
 }
 
 export const AgentAppsReport = z.strictObject({
@@ -196,6 +210,7 @@ export function createAppsStore(dir: string, now: () => string = () => ZonedDate
     const data = staticAppData(input)
     const record: SkyAppRecord = SkyAppRecord.parse({
       slug,
+      ...(input.kind && { kind: input.kind }),
       title: input.title,
       ...(input.summary && { summary: input.summary }),
       ...(input.ownerKey && { ownerKey: input.ownerKey }),

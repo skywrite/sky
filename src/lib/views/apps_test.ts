@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from '#test'
 import { compileAppPayload, createAppsStore, slugifyAppTitle } from './apps.ts'
+import { createRenderViewTool, inspectSlideDeckCode } from './chatTool.ts'
 
 const VALID_APP_CODE = `
 import { MetricStrip, RingGauge, Stack } from '@sky/view'
@@ -103,4 +104,71 @@ test({ name: 'createAppsStore rejects disallowed imports and slugifyAppTitle avo
     actual: [rejected, slugifyAppTitle('New'), slugifyAppTitle('Cash Outlook 2027!')],
     expected: [true, 'view-app', 'cash-outlook-2027'],
   })
+})
+
+test({ name: 'createRenderViewTool auto-saves SlideDeck views into AppsStore with slide metadata' }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-render-slides-'))
+  const apps = createAppsStore(path.join(root, 'apps'), () => '2026-12-28 10:00 UTC')
+  const tool = createRenderViewTool(undefined, undefined, true, apps)
+  const deckCode = `
+import { Slide, SlideDeck } from '@sky/view'
+export default function View() {
+  return (
+    <SlideDeck title="Board Deck">
+      <Slide layout="cover" title="Atlas Labs" />
+      <Slide layout="content" title="Q1 Plan" />
+      <Slide layout="decision" title="Hire Two Engineers" />
+    </SlideDeck>
+  )
+}
+`
+  try {
+    const exec = tool.execute!
+    const ctx = {
+      toolCallId: 'call-1',
+      messages: [],
+      abortSignal: new AbortController().signal,
+    } as unknown as Parameters<typeof exec>[1]
+    const chartRes = (await exec({ title: 'Quick Metrics', code: VALID_APP_CODE }, ctx)) as Record<string, unknown>
+    const deckCreated = (await exec({ title: 'Board Deck', code: deckCode }, ctx)) as Record<string, unknown>
+    const deckUpdated = (await exec({ title: 'Board Deck', code: deckCode }, ctx)) as Record<string, unknown>
+    const stored = await apps.list()
+
+    assert({
+      given: 'a plain view and two renders of a 3-slide SlideDeck',
+      should: 'leave plain views ephemeral and auto-save/update SlideDecks in AppsStore with slide metadata',
+      actual: {
+        inspectPlain: inspectSlideDeckCode(VALID_APP_CODE),
+        inspectDeck: inspectSlideDeckCode(deckCode),
+        chartKind: chartRes.kind,
+        createdMeta: {
+          ok: deckCreated.ok,
+          kind: deckCreated.kind,
+          slug: deckCreated.slug,
+          url: deckCreated.url,
+          action: deckCreated.action,
+          slideCount: deckCreated.slideCount,
+        },
+        updatedAction: deckUpdated.action,
+        storedEntries: stored.map((item) => ({ slug: item.slug, kind: item.kind })),
+      },
+      expected: {
+        inspectPlain: { isDeck: false, slideCount: 0 },
+        inspectDeck: { isDeck: true, slideCount: 3 },
+        chartKind: undefined,
+        createdMeta: {
+          ok: true,
+          kind: 'slides',
+          slug: 'board-deck',
+          url: '/slides/board-deck',
+          action: 'created',
+          slideCount: 3,
+        },
+        updatedAction: 'updated',
+        storedEntries: [{ slug: 'board-deck', kind: 'slides' }],
+      },
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

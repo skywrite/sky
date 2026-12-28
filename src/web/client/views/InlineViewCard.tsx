@@ -1,13 +1,16 @@
-import { Button } from '@mantine/core'
-import { useState } from 'react'
+import { Button, useComputedColorScheme } from '@mantine/core'
+import { useCallback, useEffect, useState } from 'react'
 import type { ViewBindings } from '#lib/views/dataset.ts'
 import type { ViewDraftAnswer, ViewPhotoRef } from '#lib/views/schema.ts'
 import { inPlace } from '../shell/inPlace.ts'
+import { exportCompiledDeckPdf, popOutDeck } from './deckSync.ts'
+import type { DeckReport } from './kit/context.ts'
 import { ViewFrame } from './ViewFrame.tsx'
 import './InlineViewCard.css'
 
 export interface KeepAppPayload extends ViewBindings {
   title: string
+  kind?: 'app' | 'slides'
   summary?: string
   ownerKey?: string
   ownerName?: string
@@ -16,23 +19,32 @@ export interface KeepAppPayload extends ViewBindings {
   photos?: ViewPhotoRef[]
 }
 
+export interface SavedAppLink {
+  slug: string
+  href: string
+  ownerKey?: string
+  kind?: 'app' | 'slides'
+}
+
 export interface InlineViewCardProps {
   title: string
   endpoint?: string
   compileInput?: { title?: string; code: string; data?: string }
   savePayload?: KeepAppPayload
+  initialApp?: SavedAppLink
   expanded?: boolean
   onExpand?: () => void
   onSubmitAnswer?: (answer: ViewDraftAnswer) => void
   onOpenApp?: (href: string) => void
 }
 
-export async function keepViewAsApp(payload: KeepAppPayload): Promise<{ slug: string; href: string }> {
+export async function keepViewAsApp(payload: KeepAppPayload): Promise<SavedAppLink> {
   const response = await fetch('/apps/_api/kept', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       title: payload.title,
+      ...(payload.kind && { kind: payload.kind }),
       ...(payload.summary && { summary: payload.summary }),
       ...(payload.ownerKey && { ownerKey: payload.ownerKey }),
       ...(payload.ownerName && { ownerName: payload.ownerName }),
@@ -44,15 +56,27 @@ export async function keepViewAsApp(payload: KeepAppPayload): Promise<{ slug: st
       ...(payload.photos?.length && { photos: payload.photos }),
     }),
   })
-  const json = (await response.json().catch(() => null)) as { app?: { slug: string }; message?: string } | null
+  const json = (await response.json().catch(() => null)) as {
+    app?: { slug: string; kind?: 'app' | 'slides' }
+    message?: string
+  } | null
   if (!response.ok || !json?.app?.slug) {
-    throw new Error(json?.message || 'Could not keep this view as an App.')
+    throw new Error(json?.message || 'Could not save this view.')
   }
   const slug = json.app.slug
-  const href = payload.ownerKey
-    ? `/agents/${encodeURIComponent(payload.ownerKey)}/apps/${encodeURIComponent(slug)}`
-    : `/apps/${encodeURIComponent(slug)}`
-  return { slug, href }
+  const kind = json.app.kind ?? payload.kind ?? 'app'
+  const href =
+    kind === 'slides'
+      ? `/slides/${encodeURIComponent(slug)}`
+      : payload.ownerKey
+        ? `/agents/${encodeURIComponent(payload.ownerKey)}/apps/${encodeURIComponent(slug)}`
+        : `/apps/${encodeURIComponent(slug)}`
+  return {
+    slug,
+    href,
+    kind,
+    ...(kind !== 'slides' && payload.ownerKey && { ownerKey: payload.ownerKey }),
+  }
 }
 
 export function InlineViewCard({
@@ -60,29 +84,98 @@ export function InlineViewCard({
   endpoint,
   compileInput,
   savePayload,
+  initialApp,
   expanded = false,
   onExpand,
   onSubmitAnswer,
   onOpenApp,
 }: InlineViewCardProps) {
+  const colorScheme = useComputedColorScheme('light', { getInitialValueInEffect: true })
   const [answer, setAnswer] = useState<ViewDraftAnswer | null>(null)
+  const [deckInfo, setDeckInfo] = useState<DeckReport | null>(null)
+  const [sharedState, setSharedState] = useState<Record<string, unknown>>({})
   const [saving, setSaving] = useState(false)
-  const [keptHref, setKeptHref] = useState<string | null>(null)
-  const [saveError, setSaveError] = useState<string | null>(null)
+  const [exportingPdf, setExportingPdf] = useState(false)
+  const [poppingOut, setPoppingOut] = useState(false)
+  const [keptApp, setKeptApp] = useState<SavedAppLink | null>(initialApp ?? null)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (initialApp) setKeptApp(initialApp)
+  }, [initialApp?.slug, initialApp?.href, initialApp?.ownerKey])
+
+  const ensureSaved = useCallback(async (): Promise<SavedAppLink> => {
+    if (keptApp) return keptApp
+    if (!savePayload) throw new Error('Could not save this view.')
+    const saved = await keepViewAsApp({
+      ...savePayload,
+      ...(deckInfo ? { kind: 'slides' as const } : {}),
+    })
+    setKeptApp(saved)
+    return saved
+  }, [keptApp, savePayload, deckInfo])
 
   const handleKeep = async () => {
     if (!savePayload || saving) return
     setSaving(true)
-    setSaveError(null)
+    setActionError(null)
     try {
-      const { href } = await keepViewAsApp(savePayload)
-      setKeptHref(href)
+      await ensureSaved()
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'Could not save App.')
+      setActionError(err instanceof Error ? err.message : 'Could not save App.')
     } finally {
       setSaving(false)
     }
   }
+
+  const handlePopOut = async () => {
+    if (!deckInfo || poppingOut || (!keptApp && !savePayload)) return
+    setPoppingOut(true)
+    setActionError(null)
+    try {
+      const result = await popOutDeck({
+        slug: keptApp?.slug,
+        ownerKey: keptApp?.ownerKey,
+        kind: 'slides',
+        ensureSaved: keptApp ? undefined : ensureSaved,
+        state: { index: deckInfo.index, theme: deckInfo.theme, sharedState },
+      })
+      if (!result.ok && result.error) setActionError(result.error)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not pop out deck.')
+    } finally {
+      setPoppingOut(false)
+    }
+  }
+
+  const handleExportPdf = async () => {
+    if (!deckInfo || exportingPdf || (!compileInput && !savePayload)) return
+    setExportingPdf(true)
+    setActionError(null)
+    try {
+      const source = compileInput ?? {
+        title: savePayload?.title,
+        code: savePayload!.code,
+        data: savePayload?.data,
+      }
+      await exportCompiledDeckPdf({
+        title: source.title ?? title,
+        code: source.code,
+        data: source.data,
+        theme: deckInfo.theme,
+        sharedState,
+        colorScheme,
+      })
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not export PDF.')
+    } finally {
+      setExportingPdf(false)
+    }
+  }
+
+  const handleSharedStateChange = useCallback((key: string, value: unknown) => {
+    setSharedState((prev) => ({ ...prev, [key]: value }))
+  }, [])
 
   if (expanded) {
     return (
@@ -101,22 +194,42 @@ export function InlineViewCard({
           <span>{title}</span>
         </span>
         <div className="sky-inline-view-actions">
+          {deckInfo && (keptApp || savePayload) && (
+            <button
+              type="button"
+              className="sky-inline-view-chip"
+              disabled={poppingOut}
+              onClick={() => void handlePopOut()}
+            >
+              {poppingOut ? 'Opening…' : 'Pop out'}
+            </button>
+          )}
+          {deckInfo && (compileInput || savePayload) && (
+            <button
+              type="button"
+              className="sky-inline-view-chip"
+              disabled={exportingPdf}
+              onClick={() => void handleExportPdf()}
+            >
+              {exportingPdf ? 'Exporting…' : 'Export PDF'}
+            </button>
+          )}
           {onExpand && (
             <button type="button" className="sky-inline-view-chip" onClick={onExpand}>
               Expand
             </button>
           )}
-          {savePayload &&
-            (keptHref ? (
+          {(keptApp || savePayload) &&
+            (keptApp ? (
               <a
-                href={keptHref}
+                href={keptApp.href}
                 className="sky-inline-view-chip"
                 data-kept="true"
                 onClick={(event) => {
-                  if (onOpenApp) inPlace(event, () => onOpenApp(keptHref))
+                  if (onOpenApp) inPlace(event, () => onOpenApp(keptApp.href))
                 }}
               >
-                ✓ Open App →
+                {deckInfo || keptApp.kind === 'slides' ? 'Open Slides →' : '✓ Open App →'}
               </a>
             ) : (
               <button
@@ -125,19 +238,26 @@ export function InlineViewCard({
                 disabled={saving}
                 onClick={() => void handleKeep()}
               >
-                {saving ? 'Saving…' : 'Keep as App'}
+                {saving ? 'Saving…' : deckInfo ? 'Save to Sky Made' : 'Keep as App'}
               </button>
             ))}
         </div>
       </header>
 
       <div className="sky-inline-view-body">
-        <ViewFrame endpoint={endpoint} compileInput={compileInput} title={title} onAnswerChange={setAnswer} />
+        <ViewFrame
+          endpoint={endpoint}
+          compileInput={compileInput}
+          title={title}
+          onAnswerChange={setAnswer}
+          onDeckChange={setDeckInfo}
+          onSharedStateChange={handleSharedStateChange}
+        />
       </div>
 
-      {saveError && (
+      {actionError && (
         <p className="sky-inline-view-error" role="alert">
-          {saveError}
+          {actionError}
         </p>
       )}
 

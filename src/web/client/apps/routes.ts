@@ -3,14 +3,18 @@ import { epochMillisecondsNow, ZonedDateTime } from '#universal/dates/nbdt/mod.t
 import { agentAppHref } from '../agents/routes.ts'
 
 /**
- * URL routing for Apps:
+ * URL routing for Apps and Slides:
  * - `/apps` — global shelf across Sky and running agents
  * - `/apps/<slug>` — detail view for a kept Sky App
  * - `/apps/<slug>/stage` — full-bleed audience presentation stage for a kept Sky App
+ * - `/slides/<slug>` — standalone deck view opened from Sky Made or Chat
+ * - `/slides/<slug>/stage` — full-bleed audience presentation stage for a Sky Slides deck
  */
 export const APPS_HREF = '/apps'
+export const SLIDES_HREF = '/slides'
 
 export type AppRoute = { kind: 'shelf' } | { kind: 'kept'; slug: string } | { kind: 'kept-stage'; slug: string }
+export type SlidesRoute = { kind: 'deck'; slug: string } | { kind: 'deck-stage'; slug: string }
 
 function decode(segment: string | undefined): string | null {
   if (!segment) return null
@@ -33,12 +37,32 @@ export function appsRouteOf(pathname: string): AppRoute | null {
   return { kind: 'kept', slug: first }
 }
 
+export function slidesRouteOf(pathname: string): SlidesRoute | null {
+  if (!pathname.startsWith(`${SLIDES_HREF}/`)) return null
+  const rest = pathname.slice(SLIDES_HREF.length).replace(/^\/+|\/+$/g, '')
+  if (!rest) return null
+  const segments = rest.split('/')
+  const first = decode(segments[0])
+  if (!first || first === '_api') return null
+  const second = decode(segments[1])
+  if (second === 'stage') return { kind: 'deck-stage', slug: first }
+  return { kind: 'deck', slug: first }
+}
+
 export function appHref(slug?: string | null): string {
   return slug ? `${APPS_HREF}/${encodeURIComponent(slug)}` : APPS_HREF
 }
 
 export function appStageHref(slug: string): string {
   return `${APPS_HREF}/${encodeURIComponent(slug)}/stage`
+}
+
+export function slidesHref(slug: string): string {
+  return `${SLIDES_HREF}/${encodeURIComponent(slug)}`
+}
+
+export function slidesStageHref(slug: string): string {
+  return `${SLIDES_HREF}/${encodeURIComponent(slug)}/stage`
 }
 
 export function presentationSessionKey(slug: string, ownerKey?: string): string {

@@ -2,7 +2,7 @@ import { Badge, Button, useComputedColorScheme } from '@mantine/core'
 import { useCallback, useEffect, useState } from 'react'
 import type { SkyAppSummary } from '#lib/views/apps.ts'
 import { inPlace } from '../shell/inPlace.ts'
-import { openChromelessStage, triggerBlobDownload } from '../views/deckSync.ts'
+import { openChromelessStage, popOutDeck, triggerBlobDownload } from '../views/deckSync.ts'
 import type { DeckReport, DeckTheme } from '../views/kit/context.ts'
 import { AppStage } from './AppStage.tsx'
 import { PresenterConsole } from './PresenterConsole.tsx'
@@ -11,6 +11,7 @@ import './AppDetail.css'
 
 export interface AppDetailProps {
   slug: string
+  mode?: 'app' | 'slides'
   ownerKey?: string
   ownerName?: string
   backHref: string
@@ -36,6 +37,7 @@ async function fetchAppSummary(url: string, signal: AbortSignal): Promise<SkyApp
 
 export function AppDetail({
   slug,
+  mode = 'app',
   ownerKey,
   ownerName,
   backHref,
@@ -55,6 +57,7 @@ export function AppDetail({
   const [deckInfo, setDeckInfo] = useState<DeckReport | null>(null)
   const [sharedState, setSharedState] = useState<Record<string, unknown>>({})
   const [presenting, setPresenting] = useState(false)
+  const [poppingOut, setPoppingOut] = useState(false)
   const [stageStatus, setStageStatus] = useState('Stage window live')
   const [exportingPdf, setExportingPdf] = useState(false)
 
@@ -91,11 +94,21 @@ export function AppDetail({
           setLoading(false)
           return
         }
-        setError('This App could not be found. It may have been moved to Trash or belongs to a stopped agent.')
+        setError(
+          mode === 'slides'
+            ? 'These slides could not be found. They may have been moved to Trash.'
+            : 'This App could not be found. It may have been moved to Trash or belongs to a stopped agent.',
+        )
         onTitleChange?.(null)
       } catch (err) {
         if (controller.signal.aborted) return
-        setError(err instanceof Error ? err.message : 'Could not load this App.')
+        setError(
+          err instanceof Error
+            ? err.message
+            : mode === 'slides'
+              ? 'Could not load these slides.'
+              : 'Could not load this App.',
+        )
         onTitleChange?.(null)
       } finally {
         if (!controller.signal.aborted) setLoading(false)
@@ -104,7 +117,9 @@ export function AppDetail({
 
     void load()
     return () => controller.abort()
-  }, [slug, ownerKey, refreshTick, onTitleChange])
+  }, [slug, mode, ownerKey, refreshTick, onTitleChange])
+
+  const isSlides = mode === 'slides' || loaded?.summary.kind === 'slides'
 
   async function moveToTrash() {
     if (removing || !loaded || loaded.summary.origin !== 'kept') return
@@ -114,11 +129,19 @@ export function AppDetail({
       const response = await fetch(`/apps/_api/kept/${encodeURIComponent(slug)}`, { method: 'DELETE' })
       if (!response.ok) {
         const json = (await response.json().catch(() => null)) as { message?: string } | null
-        throw new Error(json?.message || 'Could not move this App to Trash.')
+        throw new Error(
+          json?.message || (isSlides ? 'Could not move these slides to Trash.' : 'Could not move this App to Trash.'),
+        )
       }
       navigate(backHref, true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not move this App to Trash.')
+      setError(
+        err instanceof Error
+          ? err.message
+          : isSlides
+            ? 'Could not move these slides to Trash.'
+            : 'Could not move this App to Trash.',
+      )
       setRemoving(false)
     }
   }
@@ -128,7 +151,11 @@ export function AppDetail({
 
   const launchStageWindow = useCallback(async () => {
     setActionError('')
-    const result = await openChromelessStage({ slug, ownerKey: sessionOwner })
+    const result = await openChromelessStage({
+      slug,
+      ownerKey: sessionOwner,
+      ...(isSlides && !sessionOwner ? { kind: 'slides' as const } : {}),
+    })
     if (result.ok) {
       setStageStatus(result.browser ? `Audience stage live (${result.browser})` : 'Audience stage live')
       return
@@ -137,14 +164,16 @@ export function AppDetail({
       result.stagePath ??
       (sessionOwner
         ? `/agents/${encodeURIComponent(sessionOwner)}/apps/${encodeURIComponent(slug)}/stage`
-        : `/apps/${encodeURIComponent(slug)}/stage`)
+        : isSlides
+          ? `/slides/${encodeURIComponent(slug)}/stage`
+          : `/apps/${encodeURIComponent(slug)}/stage`)
     const popup = window.open(stagePath, `sky-stage:${sessionKey}`, 'popup,width=1280,height=740')
     if (popup) {
       setStageStatus('Audience popup live')
     } else {
       setStageStatus('Stage ready — open link if popup was blocked')
     }
-  }, [slug, sessionOwner, sessionKey])
+  }, [slug, sessionOwner, sessionKey, isSlides])
 
   const startPresentation = async () => {
     if (!deckInfo) return
@@ -158,6 +187,25 @@ export function AppDetail({
     }).catch(() => {})
     setPresenting(true)
     void launchStageWindow()
+  }
+
+  const handlePopOut = async () => {
+    if (!deckInfo || poppingOut) return
+    setPoppingOut(true)
+    setActionError('')
+    try {
+      const result = await popOutDeck({
+        slug,
+        ownerKey: sessionOwner,
+        ...(isSlides && !sessionOwner ? { kind: 'slides' as const } : {}),
+        state: { index: deckInfo.index, theme: deckInfo.theme, sharedState },
+      })
+      if (!result.ok && result.error) setActionError(result.error)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not pop out deck.')
+    } finally {
+      setPoppingOut(false)
+    }
   }
 
   const handleExportPdf = useCallback(
@@ -197,12 +245,12 @@ export function AppDetail({
   const isLive = loaded?.summary.origin === 'agent'
 
   return (
-    <section className="sky-app-detail" aria-label={loaded?.summary.title ?? 'App'}>
+    <section className="sky-app-detail" aria-label={loaded?.summary.title ?? (isSlides ? 'Slides' : 'App')}>
       <a className="sky-app-back" href={backHref} onClick={(event) => inPlace(event, () => navigate(backHref))}>
         ‹ {backLabel}
       </a>
 
-      {loading && <p role="status">Opening app…</p>}
+      {loading && <p role="status">{isSlides ? 'Opening slides…' : 'Opening app…'}</p>}
       {error && (
         <div className="sky-app-detail-error" role="alert">
           <p>{error}</p>
@@ -217,8 +265,8 @@ export function AppDetail({
           <header className="sky-app-detail-head">
             <div className="sky-app-detail-heading">
               <div className="sky-app-detail-meta">
-                <Badge variant="light" color={isLive ? 'teal' : 'gray'} size="sm">
-                  {isLive ? 'Living App' : 'Kept from Chat'}
+                <Badge variant="light" color={isLive ? 'teal' : isSlides ? 'yellow' : 'gray'} size="sm">
+                  {isLive ? 'Living App' : isSlides ? 'Sky Slides' : 'Kept from Chat'}
                 </Badge>
                 {deckInfo && (
                   <Badge variant="light" color="blue" size="sm">
@@ -239,6 +287,9 @@ export function AppDetail({
                   <>
                     <Button variant="primary" size="xs" onClick={() => void startPresentation()}>
                       Present
+                    </Button>
+                    <Button variant="secondary" size="xs" loading={poppingOut} onClick={() => void handlePopOut()}>
+                      Pop out
                     </Button>
                     <Button variant="secondary" size="xs" loading={exportingPdf} onClick={() => void handleExportPdf()}>
                       Export PDF

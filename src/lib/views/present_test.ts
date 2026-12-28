@@ -14,6 +14,7 @@ test('PresentationSessionKey and isValidLocalStageUrl enforce strict local stage
       ],
       urls: [
         isValidLocalStageUrl('http://127.0.0.1:4173/apps/q1-plan/stage'),
+        isValidLocalStageUrl('http://127.0.0.1:4173/slides/q1-plan/stage'),
         isValidLocalStageUrl('http://localhost:8080/agents/atlas/apps/q1-plan/stage'),
         isValidLocalStageUrl('https://evil.example/apps/q1-plan/stage'),
         isValidLocalStageUrl('http://127.0.0.1:4173/settings'),
@@ -21,7 +22,7 @@ test('PresentationSessionKey and isValidLocalStageUrl enforce strict local stage
     },
     expected: {
       keys: [true, true, false, false],
-      urls: [true, true, false, false],
+      urls: [true, true, true, false, false],
     },
   })
 })

@@ -1,3 +1,4 @@
+import { presentationSessionKey } from '../apps/routes.ts'
 import type { DeckTheme } from './kit/context.ts'
 
 export interface SyncedDeckState {
@@ -26,6 +27,7 @@ export async function fetchServerDeckState(sessionKey: string): Promise<SyncedDe
 export async function openChromelessStage(options: {
   slug: string
   ownerKey?: string
+  kind?: 'app' | 'slides'
 }): Promise<{ ok: boolean; browser?: string; stagePath?: string; reason?: string }> {
   try {
     const res = await fetch('/apps/_api/present/open-stage', {
@@ -33,6 +35,7 @@ export async function openChromelessStage(options: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         slug: options.slug,
+        ...(options.kind && { kind: options.kind }),
         ...(options.ownerKey && { ownerKey: options.ownerKey }),
       }),
     })
@@ -128,6 +131,103 @@ export function createDeckChannel(sessionKey: string, onEvent: (event: DeckSyncE
   }
 
   return { post, close }
+}
+
+export interface PopOutDeckOptions {
+  slug?: string
+  ownerKey?: string
+  kind?: 'app' | 'slides'
+  ensureSaved?: () => Promise<{ slug: string; href: string; ownerKey?: string; kind?: 'app' | 'slides' }>
+  state?: SyncedDeckState
+}
+
+export interface PopOutDeckResult {
+  ok: boolean
+  slug?: string
+  href?: string
+  stagePath?: string
+  browser?: string
+  error?: string
+}
+
+/**
+ * Pop a slide deck out into a clean standalone chromeless stage window (or popup fallback),
+ * syncing its current slide index, theme, and interactive controls before opening.
+ */
+export async function popOutDeck(options: PopOutDeckOptions): Promise<PopOutDeckResult> {
+  let slug = options.slug
+  let ownerKey = options.ownerKey
+  let kind = options.kind
+  let href: string | undefined
+
+  if (!slug) {
+    if (!options.ensureSaved) return { ok: false, error: 'Save this deck before popping it out.' }
+    const saved = await options.ensureSaved()
+    slug = saved.slug
+    href = saved.href
+    ownerKey = saved.ownerKey ?? ownerKey
+    kind = saved.kind ?? kind
+  }
+
+  const sessionKey = presentationSessionKey(slug, ownerKey)
+  if (options.state) {
+    await fetch(`/apps/_api/present/${encodeURIComponent(sessionKey)}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'state', state: options.state }),
+    }).catch(() => {})
+  }
+
+  const result = await openChromelessStage({ slug, ownerKey, kind })
+  const stagePath =
+    result.stagePath ??
+    (ownerKey
+      ? `/agents/${encodeURIComponent(ownerKey)}/apps/${encodeURIComponent(slug)}/stage`
+      : kind === 'slides'
+        ? `/slides/${encodeURIComponent(slug)}/stage`
+        : `/apps/${encodeURIComponent(slug)}/stage`)
+  if (result.ok) return { ok: true, slug, href, stagePath, browser: result.browser }
+
+  const popup = window.open(stagePath, `sky-stage:${sessionKey}`, 'popup,width=1280,height=740')
+  if (popup) return { ok: true, slug, href, stagePath }
+  return {
+    ok: false,
+    slug,
+    href,
+    stagePath,
+    error: 'Pop-up was blocked by the browser. Allow pop-ups for Sky or open the App directly.',
+  }
+}
+
+export async function exportCompiledDeckPdf(options: {
+  title: string
+  code: string
+  data?: string
+  theme?: DeckTheme
+  sharedState?: Record<string, unknown>
+  colorScheme?: 'light' | 'dark'
+}): Promise<void> {
+  const res = await fetch('/apps/_api/compile/pdf', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: options.title,
+      code: options.code,
+      ...(options.data !== undefined && { data: options.data }),
+      ...(options.theme && { theme: options.theme }),
+      ...(options.sharedState && { sharedState: options.sharedState }),
+      ...(options.colorScheme && { colorScheme: options.colorScheme }),
+    }),
+  })
+  if (!res.ok) {
+    const json = (await res.json().catch(() => null)) as { message?: string } | null
+    throw new Error(json?.message || 'Could not export PDF.')
+  }
+  const slug = options.title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  triggerBlobDownload(`${slug || 'slides'}.pdf`, await res.blob())
 }
 
 export function triggerBlobDownload(filename: string, blob: Blob) {

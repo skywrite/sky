@@ -14,6 +14,7 @@ import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import { DatasetStore } from '#lib/datasets/store.ts'
 import { createDictationNames, type DictationNames } from '#lib/dictation/names.ts'
 import type { SlackEmojiStore } from '#lib/emoji/mod.ts'
+import { madeDir, MadeStore } from '#lib/made/store.ts'
 import { createMoneyStore, type MoneyStore } from '#lib/money/store.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
 import { planningDate } from '#lib/nbfs/taskDestination.ts'
@@ -27,8 +28,8 @@ import type { DayReviewConfig } from '#shared/config/types.ts'
 import { loadOwnerNames } from '#shared/models/AboutMe/loadOwnerNames.ts'
 import { createChatActivityReader } from '#shared/models/Chat/ChatStore/dayActivity.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
-import { fetchNowSync } from '#shared/nbfs/mod.ts'
-import type { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { fetchNow, fetchNowSync } from '#shared/nbfs/mod.ts'
+import { type PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import {
   APP_ICONS,
   APP_ICONS_DIR,
@@ -595,6 +596,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   for (const route of ['/datasets', '/datasets/*'])
     app.get(route, (c) => (options.agents?.identity() ? c.redirect('/', 302) : c.html(renderAppHtml('sky · Datasets'))))
 
+  const keptMadeStore = !options.agents?.identity() ? new MadeStore(madeDir(path.join(userDataDir, 'state'))) : null
+  const keptTimeDir = chat?.timeDir ?? path.join(markdownBaseDir, 'time')
   app.route(
     '/apps/_api',
     createViewsRoutes({
@@ -602,6 +605,31 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       apps: createAppsStore(path.join(userDataDir, 'state/apps')),
       trashDir: trashDir ?? defaultTrashDir(userDataDir),
       agents: options.agents,
+      onSlideDeckSaved: keptMadeStore
+        ? async (deck) => {
+            const url = `/slides/${encodeURIComponent(deck.slug)}`
+            let created: string
+            if (options.now) {
+              created = options.now().plainDateTime.toString().slice(0, 16)
+            } else {
+              try {
+                created = (await fetchNow({ timeDir: keptTimeDir })).plainDateTime.toString().slice(0, 16)
+              } catch {
+                created = new PlainDateTime().toString().slice(0, 16)
+              }
+            }
+            await keptMadeStore.add({
+              kind: 'slides',
+              title: deck.title,
+              action: deck.action,
+              url,
+              ...(deck.slideCount >= 2 ? { detail: `${deck.slideCount} slides` } : {}),
+              created,
+              at: (options.now ? options.now() : new ZonedDateTime()).epochMilliseconds,
+              tool: 'sky_slides',
+            })
+          }
+        : undefined,
     }),
   )
   app.all('/apps/_api', (c) => c.json({ message: 'Not found.' }, 404))
@@ -611,6 +639,12 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     c.req.path === '/apps/_api' || c.req.path.startsWith('/apps/_api/')
       ? c.json({ message: 'Not found.' }, 404)
       : c.html(renderAppHtml('sky · Apps')),
+  )
+  app.get('/slides', (c) => c.redirect('/made', 302))
+  app.get('/slides/*', (c) =>
+    c.req.path === '/slides/_api' || c.req.path.startsWith('/slides/_api/')
+      ? c.json({ message: 'Not found.' }, 404)
+      : c.html(renderAppHtml('sky · Slides')),
   )
 
   // The automations page's data: the status report, drafts, setup, and dictation. The page itself is /automations, below.

@@ -16,7 +16,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding: 12px 18px;
   border-bottom: 1px solid var(--sky-border-soft);
   background: var(--sky-bg);
@@ -26,8 +27,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 0;
-  flex: 1 1 auto;
+  min-width: 180px;
+  flex: 1 1 200px;
 }
 
 .sky-split-canvas-title .mantine-Badge-root {
@@ -47,7 +48,8 @@
 .sky-split-canvas-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-wrap: wrap;
   flex: none;
 }
 

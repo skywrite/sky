@@ -13,7 +13,8 @@ import { AgentsMain } from './agents/AgentsMain.tsx'
 import { Assignments } from './agents/Assignments.tsx'
 import { agentRouteOf, agentWorkHref, legacyAgentPath } from './agents/routes.ts'
 import { AppsMain } from './apps/AppsMain.tsx'
-import { appsRouteOf } from './apps/routes.ts'
+import { appsRouteOf, slidesRouteOf } from './apps/routes.ts'
+import { SlidesMain } from './apps/SlidesMain.tsx'
 import { SlideStagePage } from './apps/SlideStagePage.tsx'
 import { type Kept, undoKeep } from './attachments/files.tsx'
 import { AutomationDetail, AutomationsMain, AutomationsSideNav, NewAutomation } from './automations/automations.tsx'
@@ -271,6 +272,8 @@ function Canvas() {
   const isDatasets = datasetRoute !== null
   const appsRoute = appsRouteOf(path)
   const isApps = appsRoute !== null
+  const slidesRoute = slidesRouteOf(path)
+  const isSlides = slidesRoute !== null
   const guestWork = agent && agentRoute?.kind === 'agent' && agentRoute.key === agent.key && agentRoute.tab === 'work'
 
   const moneyRoute = moneyRouteOf(path)
@@ -279,8 +282,8 @@ function Canvas() {
     if (agent && isAgents && !guestWork) go(SETTINGS_PAGES['about-me'].href, true)
   }, [isAgents, guestWork, go])
   useEffect(() => {
-    if (agent && (isMoney || isApps || isDatasets)) go('/', true)
-  }, [isMoney, isApps, isDatasets, go])
+    if (agent && (isMoney || isApps || isSlides || isDatasets)) go('/', true)
+  }, [isMoney, isApps, isSlides, isDatasets, go])
   // Only an agent has the Updates page. The owner's own updates are in About Sky.
   useEffect(() => {
     if (!agent && settingsSection === 'updates') go(SETTINGS_PAGES.about.href, true)
@@ -420,6 +423,7 @@ function Canvas() {
     !isAgents &&
     !isDatasets &&
     !isApps &&
+    !isSlides &&
     !isMoney &&
     !isCollections &&
     !isRecurring &&
@@ -479,6 +483,7 @@ function Canvas() {
       isAgents ||
       isDatasets ||
       isApps ||
+      isSlides ||
       isMoney ||
       isCollections ||
       isSearch ||
@@ -527,6 +532,7 @@ function Canvas() {
     isAgents,
     isDatasets,
     isApps,
+    isSlides,
     isMoney,
     isCollections,
     isSearch,
@@ -613,7 +619,7 @@ function Canvas() {
   // The narrow layout's bar marks where the page belongs: Chat, Future, a page behind More, or Today's world.
   const moreActive = currentDestination?.href ?? null
   const barTab: BarTab | null =
-    threadId !== null || chatRoute !== null || isAudition || isMade
+    threadId !== null || chatRoute !== null || isAudition || isMade || isSlides
       ? 'chat'
       : isFuture
         ? 'future'
@@ -732,6 +738,7 @@ function Canvas() {
       !url.pathname.startsWith('/money') &&
       !url.pathname.startsWith('/datasets') &&
       !url.pathname.startsWith('/apps') &&
+      !url.pathname.startsWith('/slides/') &&
       !isMadePath(url.pathname) &&
       !isWhiteboardPath(url.pathname) &&
       filesRouteOf(url.pathname) === null &&
@@ -811,14 +818,23 @@ function Canvas() {
   )
 
   const stageTarget = !agent
-    ? appsRoute?.kind === 'kept-stage'
-      ? { slug: appsRoute.slug }
-      : agentRoute?.kind === 'agent' && agentRoute.tab === 'apps' && agentRoute.app && agentRoute.stage
-        ? { slug: agentRoute.app, ownerKey: agentRoute.key }
-        : null
+    ? slidesRoute?.kind === 'deck-stage'
+      ? { slug: slidesRoute.slug, isSlides: true }
+      : appsRoute?.kind === 'kept-stage'
+        ? { slug: appsRoute.slug }
+        : agentRoute?.kind === 'agent' && agentRoute.tab === 'apps' && agentRoute.app && agentRoute.stage
+          ? { slug: agentRoute.app, ownerKey: agentRoute.key }
+          : null
     : null
   if (stageTarget) {
-    return <SlideStagePage slug={stageTarget.slug} ownerKey={stageTarget.ownerKey} navigate={navigate} />
+    return (
+      <SlideStagePage
+        slug={stageTarget.slug}
+        ownerKey={stageTarget.ownerKey}
+        isSlides={stageTarget.isSlides}
+        navigate={navigate}
+      />
+    )
   }
 
   return (
@@ -877,8 +893,8 @@ function Canvas() {
                 todayYmd={day?.today.ymd ?? null}
                 hrefOf={threadHref}
                 onNewChat={newChat}
-                lead={<SidebarMade active={isMade} navigate={navigate} />}
-                leadActive={isMade}
+                lead={<SidebarMade active={isMade || isSlides} navigate={navigate} />}
+                leadActive={isMade || isSlides}
               />
               {sidebarExperiments.outbox && (
                 <button
@@ -1067,6 +1083,8 @@ function Canvas() {
           !agent && <DatasetsMain route={datasetRoute} navigate={navigate} />
         ) : appsRoute ? (
           !agent && <AppsMain route={appsRoute} navigate={navigate} />
+        ) : slidesRoute?.kind === 'deck' ? (
+          !agent && <SlidesMain slug={slidesRoute.slug} navigate={navigate} />
         ) : moneyRoute ? (
           !agent && <MoneyMain route={moneyRoute} navigate={navigate} />
         ) : isProjects ? (

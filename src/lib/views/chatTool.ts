@@ -1,7 +1,7 @@
 import { tool } from 'ai'
 import { z } from 'zod'
 import type { AssignmentWorkspace } from '#lib/workstreams/assignmentWorkspace.ts'
-import { AppSlug, type AppsStore, SkyAppInput } from './apps.ts'
+import { AppSlug, type AppsStore, inspectSlideDeckCode, SkyAppInput, slugifyAppTitle } from './apps.ts'
 import { compileView } from './compile.ts'
 import { resolveViewData, viewBindings, type ViewLookup } from './dataset.ts'
 import { AssignmentView, distinctPhotos, photoRule, workspacePhotos } from './schema.ts'
@@ -21,7 +21,7 @@ answers the question faster and clearer than a wall of text, call \`render_view\
 
 Available \`@sky/view\` exports:
 - Charts: \`TimeSeriesChart\` (\`data: [{ date: "YYYY-MM-DD", label?, ...numbers }]\`, \`series: [{ key, label, color?, dashed?, area? }]\`, \`projection?: [{ date, value }]\`, \`threshold?\`, \`format?: "usd" | "number" | "percent"\`, \`unit?\`, \`height?\`, \`caption?\`), \`BarChart\` (\`data: [{ label, fullLabel?, value, kind?: "total" | "delta" }]\`, \`mode?: "bar" | "waterfall"\`, \`format?\`, \`height?\`, \`caption?\`), \`RingGauge\` (\`items: [{ label, value, target, displayValue?, subtitle?, color? }]\`), \`SankeyChart\` (\`data: { nodes: [{ name }], links: [{ source, target, value }] }\`, \`unit?\`, \`height?\`).
-- Interactive Slide Decks: \`SlideDeck\` (\`title?\`, \`defaultTheme?: "keynote" | "editorial" | "sky"\`), \`Slide\` (\`kicker?\`, \`title?\`, \`subtitle?\`, \`badge?\`, \`callout?\`, \`calloutTone?\`, \`layout?: "cover" | "chart" | "split" | "content" | "decision"\`, \`notes?: string | string[]\`, \`aside?\`), \`SlideMetrics\` (\`items: [{ label, value, tone?, note? }]\`), \`useDeckState(key, initial)\` (syncs interactive sliders/toggles live between Presenter Console, Audience Stage, and PDF export). Whenever the owner asks for slides, a deck, or a presentation, wrap the slides in \`SlideDeck\` — Sky automatically enables Present mode, Grid overview, Export SVG, and vector 16:9 Export PDF.
+- Interactive Slide Decks: \`SlideDeck\` (\`title?\`, \`defaultTheme?: "keynote" | "editorial" | "sky"\`), \`Slide\` (\`kicker?\`, \`title?\`, \`subtitle?\`, \`badge?\`, \`callout?\`, \`calloutTone?\`, \`layout?: "cover" | "chart" | "split" | "content" | "decision"\`, \`notes?: string | string[]\`, \`aside?\`), \`SlideMetrics\` (\`items: [{ label, value, tone?, note? }]\`), \`useDeckState(key, initial)\` (syncs interactive sliders/toggles live between Presenter Console, Audience Stage, and PDF export). Whenever the owner asks for slides, a deck, or a presentation, wrap the slides in \`SlideDeck\` — Sky automatically saves the deck to Sky Made and enables Pop out, Present mode, Grid overview, and vector 16:9 Export PDF.
 - Decision & summary primitives: \`MetricStrip\`, \`Inspectable\`, \`OptionCards\`, \`DecisionList\`, \`OrderSummary\`, \`PhotoFocus\`, \`ReviewDeck\`.
 - Layout & controls: \`Stack\`, \`Group\`, \`SimpleGrid\`, \`Divider\`, \`Card\`, \`Text\`, \`Title\`, \`Badge\`, \`Alert\`, \`SegmentedControl\`, \`Slider\`, \`NumberInput\`, \`TextInput\`, \`Switch\`, \`formatUsd\`, \`formatUsdExact\`, \`formatNumber\`, \`useSkyView\`.
 - \`data\` must be a valid JSON string (optional). Never embed remote image URLs or \`fetch()\`. If the owner edits a view in Split Canvas, call \`render_view\` again with the updated TSX/data so the live canvas updates in place.
@@ -138,19 +138,27 @@ const RenderViewInput = z.strictObject({
   ...viewBindings.shape,
 })
 
+export { inspectSlideDeckCode }
+
 export type RenderViewOutput = {
   ok: true
   view: z.infer<typeof RenderViewInput>
+  kind?: 'slides'
+  slug?: string
+  url?: string
+  action?: 'created' | 'updated'
+  slideCount?: number
 }
 
 export function createRenderViewTool(
   onRendered?: (view: RenderViewOutput['view']) => void,
   lookup?: ViewLookup,
   keepBinding = false,
+  apps?: AppsStore,
 ) {
   return tool({
     description:
-      'Render an interactive React visualization inline in the conversation using @sky/view (charts, projections, progress rings, comparisons, or calculators). Compiles and validates TSX before showing.',
+      'Render an interactive React visualization inline in the conversation using @sky/view (charts, projections, progress rings, comparisons, slide decks, or calculators). Compiles and validates TSX before showing.',
     inputSchema: RenderViewInput,
     execute: async (input, options) => {
       const compiled = await compileView(input.code)
@@ -175,7 +183,35 @@ export function createRenderViewTool(
         ...(keepBinding && viewBindings.parse(input)),
       }
       onRendered?.(view)
-      return { ok: true as const, view }
+
+      let deckMeta:
+        | { kind: 'slides'; slug: string; url: string; action: 'created' | 'updated'; slideCount?: number }
+        | undefined
+      const deck = inspectSlideDeckCode(input.code)
+      if (apps && deck.isDeck) {
+        try {
+          const targetSlug = slugifyAppTitle(input.title)
+          const existed = Boolean(await apps.get(targetSlug))
+          const saved = await apps.save({
+            slug: targetSlug,
+            kind: 'slides',
+            ...view,
+            ownerName: 'Sky',
+            source: 'chat',
+          })
+          deckMeta = {
+            kind: 'slides',
+            slug: saved.slug,
+            url: `/slides/${encodeURIComponent(saved.slug)}`,
+            action: existed ? 'updated' : 'created',
+            ...(deck.slideCount >= 2 && { slideCount: deck.slideCount }),
+          }
+        } catch {
+          // Non-fatal: still render the inline view even if persisting the deck failed.
+        }
+      }
+
+      return { ok: true as const, view, ...deckMeta }
     },
   })
 }

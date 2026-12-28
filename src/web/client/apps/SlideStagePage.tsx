@@ -5,12 +5,13 @@ import { agentAppHref } from '../agents/routes.ts'
 import { createDeckChannel, fetchServerDeckState, type SyncedDeckState } from '../views/deckSync.ts'
 import type { DeckReport } from '../views/kit/context.ts'
 import { ViewFrame } from '../views/ViewFrame.tsx'
-import { appHref, presentationSessionKey } from './routes.ts'
+import { appHref, presentationSessionKey, slidesHref } from './routes.ts'
 import './SlideStagePage.css'
 
 export interface SlideStagePageProps {
   slug: string
   ownerKey?: string
+  isSlides?: boolean
   navigate: (path: string, replace?: boolean) => void
 }
 
@@ -27,9 +28,9 @@ async function fetchSummary(url: string, signal: AbortSignal): Promise<SkyAppSum
  * Renders with zero Sky sidebar or browser navigation chrome so it can be launched via Chromium `--app=`
  * and shared cleanly on a projector, external display, or screen-share.
  */
-export function SlideStagePage({ slug, ownerKey, navigate }: SlideStagePageProps) {
+export function SlideStagePage({ slug, ownerKey, isSlides = false, navigate }: SlideStagePageProps) {
   const sessionKey = presentationSessionKey(slug, ownerKey)
-  const detailHref = ownerKey ? agentAppHref(ownerKey, slug) : appHref(slug)
+  const detailHref = ownerKey ? agentAppHref(ownerKey, slug) : isSlides ? slidesHref(slug) : appHref(slug)
   const [loaded, setLoaded] = useState<{ title: string; viewEndpoint: string } | null>(null)
   const [error, setError] = useState('')
   const [deckSync, setDeckSync] = useState<SyncedDeckState>({})
@@ -151,7 +152,7 @@ export function SlideStagePage({ slug, ownerKey, navigate }: SlideStagePageProps
       <main className="sky-stage-error" role="alert">
         <p>{error}</p>
         <Button variant="secondary" size="sm" onClick={() => navigate(detailHref, true)}>
-          Back to App
+          {isSlides ? 'Back to Slides' : 'Back to App'}
         </Button>
       </main>
     )

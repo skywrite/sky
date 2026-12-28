@@ -1,9 +1,9 @@
 import { Badge, Button, useComputedColorScheme } from '@mantine/core'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { ViewDraftAnswer } from '#lib/views/schema.ts'
 import { inPlace } from '../shell/inPlace.ts'
-import { triggerBlobDownload } from './deckSync.ts'
-import { type KeepAppPayload, keepViewAsApp } from './InlineViewCard.tsx'
+import { exportCompiledDeckPdf, popOutDeck } from './deckSync.ts'
+import { type KeepAppPayload, keepViewAsApp, type SavedAppLink } from './InlineViewCard.tsx'
 import type { DeckReport } from './kit/context.ts'
 import { ViewFrame } from './ViewFrame.tsx'
 import './SplitViewCanvas.css'
@@ -13,6 +13,7 @@ export interface SplitViewCanvasProps {
   endpoint?: string
   compileInput?: { title?: string; code: string; data?: string }
   savePayload?: KeepAppPayload
+  initialApp?: SavedAppLink
   onClose: () => void
   onSubmitAnswer?: (answer: ViewDraftAnswer) => void
   onOpenApp?: (href: string) => void
@@ -23,6 +24,7 @@ export function SplitViewCanvas({
   endpoint,
   compileInput,
   savePayload,
+  initialApp,
   onClose,
   onSubmitAnswer,
   onOpenApp,
@@ -33,20 +35,55 @@ export function SplitViewCanvas({
   const [sharedState, setSharedState] = useState<Record<string, unknown>>({})
   const [saving, setSaving] = useState(false)
   const [exportingPdf, setExportingPdf] = useState(false)
-  const [keptHref, setKeptHref] = useState<string | null>(null)
+  const [poppingOut, setPoppingOut] = useState(false)
+  const [keptApp, setKeptApp] = useState<SavedAppLink | null>(initialApp ?? null)
   const [saveError, setSaveError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (initialApp) setKeptApp(initialApp)
+  }, [initialApp?.slug, initialApp?.href, initialApp?.ownerKey])
+
+  const ensureSaved = useCallback(async (): Promise<SavedAppLink> => {
+    if (keptApp) return keptApp
+    if (!savePayload) throw new Error('Could not save this view.')
+    const saved = await keepViewAsApp({
+      ...savePayload,
+      ...(deckInfo ? { kind: 'slides' as const } : {}),
+    })
+    setKeptApp(saved)
+    return saved
+  }, [keptApp, savePayload, deckInfo])
 
   const handleKeep = async () => {
     if (!savePayload || saving) return
     setSaving(true)
     setSaveError(null)
     try {
-      const { href } = await keepViewAsApp(savePayload)
-      setKeptHref(href)
+      await ensureSaved()
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Could not save App.')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handlePopOut = async () => {
+    if (!deckInfo || poppingOut || (!keptApp && !savePayload)) return
+    setPoppingOut(true)
+    setSaveError(null)
+    try {
+      const result = await popOutDeck({
+        slug: keptApp?.slug,
+        ownerKey: keptApp?.ownerKey,
+        kind: 'slides',
+        ensureSaved: keptApp ? undefined : ensureSaved,
+        state: { index: deckInfo.index, theme: deckInfo.theme, sharedState },
+      })
+      if (!result.ok && result.error) setSaveError(result.error)
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Could not pop out deck.')
+    } finally {
+      setPoppingOut(false)
     }
   }
 
@@ -60,27 +97,14 @@ export function SplitViewCanvas({
         code: savePayload!.code,
         data: savePayload?.data,
       }
-      const res = await fetch('/apps/_api/compile/pdf', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: source.title ?? title,
-          code: source.code,
-          ...(source.data !== undefined && { data: source.data }),
-          ...(deckInfo?.theme && { theme: deckInfo.theme }),
-          sharedState,
-          colorScheme,
-        }),
+      await exportCompiledDeckPdf({
+        title: source.title ?? title,
+        code: source.code,
+        data: source.data,
+        theme: deckInfo?.theme,
+        sharedState,
+        colorScheme,
       })
-      if (!res.ok) {
-        const json = (await res.json().catch(() => null)) as { message?: string } | null
-        throw new Error(json?.message || 'Could not export PDF.')
-      }
-      const slug = title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-      triggerBlobDownload(`${slug || 'slides'}.pdf`, await res.blob())
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Could not export PDF.')
     } finally {
@@ -102,26 +126,31 @@ export function SplitViewCanvas({
           <h2>{title}</h2>
         </div>
         <div className="sky-split-canvas-actions">
+          {deckInfo && (keptApp || savePayload) && (
+            <Button variant="secondary" size="xs" loading={poppingOut} onClick={() => void handlePopOut()}>
+              Pop out
+            </Button>
+          )}
           {deckInfo && (compileInput || savePayload) && (
             <Button variant="secondary" size="xs" loading={exportingPdf} onClick={() => void handleExportPdf()}>
               Export PDF
             </Button>
           )}
-          {savePayload &&
-            (keptHref ? (
+          {(keptApp || savePayload) &&
+            (keptApp ? (
               <a
-                href={keptHref}
+                href={keptApp.href}
                 className="sky-inline-view-chip"
                 data-kept="true"
                 onClick={(event) => {
-                  if (onOpenApp) inPlace(event, () => onOpenApp(keptHref))
+                  if (onOpenApp) inPlace(event, () => onOpenApp(keptApp.href))
                 }}
               >
-                ✓ Open App →
+                {deckInfo || keptApp.kind === 'slides' ? 'Open Slides →' : '✓ Open App →'}
               </a>
             ) : (
               <Button variant="primary" size="xs" loading={saving} onClick={() => void handleKeep()}>
-                Keep as App
+                {deckInfo ? 'Save to Sky Made' : 'Keep as App'}
               </Button>
             ))}
           <Button variant="secondary" size="xs" onClick={onClose}>

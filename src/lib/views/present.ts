@@ -139,7 +139,7 @@ const CHROMIUM_APPS: readonly ChromiumApp[] = [
 ]
 
 const VALID_STAGE_PATH =
-  /^\/(?:apps\/[a-z0-9][a-z0-9-]{0,63}|agents\/[a-z0-9]+(?:-[a-z0-9]+)*\/apps\/[a-z0-9][a-z0-9-]{0,63})\/stage$/
+  /^\/(?:(?:apps|slides)\/[a-z0-9][a-z0-9-]{0,63}|agents\/[a-z0-9]+(?:-[a-z0-9]+)*\/apps\/[a-z0-9][a-z0-9-]{0,63})\/stage$/
 
 export function isValidLocalStageUrl(stageUrl: string): boolean {
   try {

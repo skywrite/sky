@@ -10,7 +10,9 @@ import {
   type AppsStore,
   SkyAppInput,
   type SkyAppSummary,
+  slugifyAppTitle,
 } from '#lib/views/apps.ts'
+import { inspectSlideDeckCode } from '#lib/views/chatTool.ts'
 import { exportViewPdf } from '#lib/views/exportPdf.ts'
 import {
   createPresentationHub,
@@ -30,6 +32,13 @@ export interface ViewsRoutesOptions {
   datasets?: DatasetStore
   trashDir: string
   agents?: AgentsHost
+  onSlideDeckSaved?: (deck: {
+    slug: string
+    ownerKey?: string
+    title: string
+    action: 'created' | 'updated'
+    slideCount: number
+  }) => Promise<void>
 }
 
 function sameOrigin(reqUrl: string, origin: string | undefined, fetchSite: string | undefined): boolean {
@@ -47,7 +56,7 @@ function sameOrigin(reqUrl: string, origin: string | undefined, fetchSite: strin
  * - `GET /apps/_api/agent/:key/:slug/view` — fetch, compile & proxy photos for an agent-owned App
  * - `POST /apps/_api/compile` — compile an inline Sky Chat `render_view` payload for `<ViewFrame>`
  */
-export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRoutesOptions) {
+export function createViewsRoutes({ apps, trashDir, agents, datasets, onSlideDeckSaved }: ViewsRoutesOptions) {
   const app = new Hono()
   const presentHub = createPresentationHub()
   const decoder = new TextDecoder()
@@ -70,7 +79,10 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
   app.get('/', async (c) => {
     c.header('Cache-Control', 'private, no-store')
     const owner = c.req.query('owner')?.trim() || undefined
-    const kept = (await apps.list(owner)).map((item): SkyAppSummary => ({ ...item, origin: 'kept' }))
+    // Slide decks belong in Sky Made (/slides/<slug>), not on the Apps shelf.
+    const kept = (await apps.list(owner))
+      .filter((item) => item.kind !== 'slides')
+      .map((item): SkyAppSummary => ({ ...item, origin: 'kept' }))
     const agentItems: SkyAppSummary[] = []
 
     if (agents && !agents.identity()) {
@@ -119,7 +131,22 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
         return c.json({ message }, 400)
       }
       try {
-        const saved = await apps.save(parsed.data)
+        const targetSlug = parsed.data.slug ?? slugifyAppTitle(parsed.data.title)
+        const existed = Boolean(await apps.get(targetSlug))
+        const deck = inspectSlideDeckCode(parsed.data.code)
+        const saved = await apps.save({
+          ...parsed.data,
+          ...(deck.isDeck && !parsed.data.kind ? { kind: 'slides' as const } : {}),
+        })
+        if (deck.isDeck && onSlideDeckSaved) {
+          await onSlideDeckSaved({
+            slug: saved.slug,
+            ...(saved.ownerKey && { ownerKey: saved.ownerKey }),
+            title: saved.title,
+            action: existed ? 'updated' : 'created',
+            slideCount: deck.slideCount,
+          }).catch(() => {})
+        }
         const summary = appSummary(saved)
         return c.json({ app: { ...summary, origin: 'kept' } }, 201)
       } catch (error) {
@@ -491,6 +518,7 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
     const parsed = z
       .strictObject({
         slug: AppSlug,
+        kind: z.enum(['app', 'slides']).optional(),
         ownerKey: z
           .string()
           .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
@@ -500,9 +528,18 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
       .safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ message: 'Invalid stage target.' }, 400)
     const origin = new URL(c.req.url).origin
+    let isSlides = parsed.data.kind === 'slides'
+    if (!isSlides && !parsed.data.ownerKey) {
+      const existing = await apps.get(parsed.data.slug)
+      if (existing && (existing.kind === 'slides' || inspectSlideDeckCode(existing.code).isDeck)) {
+        isSlides = true
+      }
+    }
     const stagePath = parsed.data.ownerKey
       ? `/agents/${encodeURIComponent(parsed.data.ownerKey)}/apps/${encodeURIComponent(parsed.data.slug)}/stage`
-      : `/apps/${encodeURIComponent(parsed.data.slug)}/stage`
+      : isSlides
+        ? `/slides/${encodeURIComponent(parsed.data.slug)}/stage`
+        : `/apps/${encodeURIComponent(parsed.data.slug)}/stage`
     const uaHint = `${c.req.header('sec-ch-ua') ?? ''} ${c.req.header('user-agent') ?? ''}`
     const result = openChromelessStageWindow(`${origin}${stagePath}`, uaHint)
     return c.json({ ...result, stagePath })
