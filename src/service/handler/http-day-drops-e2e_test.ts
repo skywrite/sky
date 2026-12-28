@@ -1443,8 +1443,95 @@ test({ name: 'day — text dragged onto the day is asked about, and files as a m
   )
 })
 
+test({ name: 'day — meetings wait for the write-up before asking for a category', timeout: 60000 }, async (t) => {
+  const started = Promise.withResolvers<ImportJob>()
+  const filed = Promise.withResolvers<unknown>()
+  let previews = 0
+  await runWysiwygE2e(
+    t,
+    {
+      initialMarkdown: AUG_DAY_MARKDOWN,
+      tempPrefix: 'day-review-category-',
+      file: AUG_DAY_DOC,
+      day: true,
+      imports: {
+        trashOriginals: { read: () => false, write: () => {} },
+        categorize: async () => {
+          previews++
+          return undefined
+        },
+        run: async function* (job) {
+          started.resolve(job)
+          const draft = { command: 'audio:transcript:summary', depth: 2 }
+          yield { type: 'stage', id: 'writeup', label: 'Writing it up', detail: null, ...draft }
+          yield { type: 'text', text: 'Atlas launch approved.', ...draft }
+          const pending = Promise.withResolvers<unknown>()
+          yield {
+            type: 'prompt',
+            id: 'review',
+            reply: pending.resolve,
+            request: {
+              kind: 'meeting-review',
+              prompt: { message: 'Any corrections?', guess: { category: 'Personal', confidence: 0.97 }, picked: null },
+            },
+          }
+          const answer = await pending.promise
+          filed.resolve([answer, job.fields?.category, job.fields?.categoryStated])
+          return { ok: true, file: AUG_DAY_DOC }
+        },
+      },
+    },
+    async ({ page, origin, errors }) => {
+      page.setDefaultTimeout(8000)
+      await page.route('**/day/*/schedule', (route) =>
+        route.fulfill({ json: { read: true, errors: [], meetings: [] } }),
+      )
+      await page.goto(`${origin}/${AUG_DAY.ymd}`)
+      await page.waitForSelector('.sky-day button[aria-label="Add a file"]:not([disabled])')
+      await dispatchFileDrop(page, '.sky-day .sky-col', { name: 'recap.vtt', type: 'text/vtt', text: TRANSCRIPT })
+      const dialog = page.locator('.sky-confirm')
+      const start = dialog.getByRole('button', { name: 'Import meeting', exact: true })
+      await start.waitFor()
+      const before = [
+        await start.isEnabled(),
+        await dialog.locator('.sky-need-card, .sky-cat-badge, .sky-confirm-checking').count(),
+      ]
+      await start.click()
+      const job = await started.promise
+      await page.goto(`${origin}/import/${job.id}`)
+      const question = page.getByRole('group', { name: 'Professional or Personal?' })
+      const accept = page.getByRole('button', { name: 'Looks right', exact: true })
+      await question.waitFor()
+      await page.waitForFunction((title) => document.title === `sky · ${title}`, job.title)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.reload()
+      await question.getByText('Leans Personal (97%)').waitFor()
+      await page.getByText('Atlas launch approved.', { exact: true }).first().waitFor()
+      await page.locator('.sky-exchange textarea').press('Enter')
+      const held = [await accept.isDisabled(), await question.evaluate((el) => el.scrollWidth <= el.clientWidth)]
+      await question.getByRole('button', { name: 'Professional', exact: true }).click()
+      await accept.click()
+      assert({
+        given: 'a meeting dropped on the day and a strong Personal lean at review, reopened on a phone',
+        should: 'start immediately, prevent Enter from bypassing the choice and send the override with the review',
+        actual: [previews, before, held, await filed.promise, errors],
+        expected: [
+          0,
+          [true, 0],
+          [true, true],
+          [{ corrections: '', category: 'Professional' }, 'Professional', true],
+          [],
+        ],
+      })
+    },
+  )
+})
+
 test(
-  { name: 'day — an import shows the category sky is sure of, and asks only when it is not', timeout: 60000 },
+  {
+    name: 'day — switching from Meeting to Video keeps the category preview and allows an immediate start',
+    timeout: 60000,
+  },
   async (t) => {
     const filed: Array<[string | undefined, boolean | undefined]> = []
     let judged = Promise.withResolvers<CategoryGuess | undefined>()
@@ -1460,7 +1547,7 @@ test(
           categorize: () => judged.promise,
           run: async function* (job) {
             filed.push([job.fields?.category, job.fields?.categoryStated])
-            yield { type: 'line', text: 'Filed the meeting.', level: 'log', command: 'meeting:new', depth: 1 }
+            yield { type: 'line', text: 'Filed the video.', level: 'log', command: 'video:new', depth: 1 }
             return { ok: true, file: AUG_DAY_DOC }
           },
         },
@@ -1475,12 +1562,13 @@ test(
         const badge = dialog.locator('.sky-cat-badge')
         const waiting = dialog.getByText('Categorizing…', { exact: true })
         const question = dialog.getByRole('group', { name: 'Professional or Personal?' })
-        const start = dialog.getByRole('button', { name: /^Import (meeting|journal)$/ })
+        const start = dialog.getByRole('button', { name: /^Import (video|journal)$/ })
         const drop = async (answer: CategoryGuess | undefined) => {
           judged = Promise.withResolvers()
           await page.goto(`${origin}/${AUG_DAY.ymd}`)
           await page.waitForSelector('.sky-day button[aria-label="Add a file"]:not([disabled])')
           await dispatchFileDrop(page, '.sky-day .sky-col', { name: 'recap.vtt', type: 'text/vtt', text: TRANSCRIPT })
+          await dialog.getByRole('button', { name: 'Video', exact: true }).click()
           await waiting.waitFor()
           const before = [await start.isEnabled(), await badge.count(), await question.count()]
           judged.resolve(answer)
@@ -1511,7 +1599,8 @@ test(
         await file()
         assert({
           given: 'a category sky is sure of, the same one flipped by hand, and no answer at all',
-          should: 'never hold up the import: a quiet badge, one click to change it, Professional when nobody knows',
+          should:
+            'show a badge after the check, allow one click to change it and default to Professional without a guess',
           actual: [before, sure, flipped, unanswered, filed.splice(0)],
           expected: [
             [true, 0, 0],
@@ -1530,7 +1619,7 @@ test(
         const unsure = await says()
         await dialog.getByRole('button', { name: 'Journal', exact: true }).click()
         const asJournal = await says()
-        await dialog.getByRole('button', { name: 'Meeting', exact: true }).click()
+        await dialog.getByRole('button', { name: 'Video', exact: true }).click()
         await question.getByRole('button', { name: 'Personal', exact: true }).click()
         const answered = await says()
         await file()

@@ -323,7 +323,14 @@ export const AGENT_PRIORITY = {
   description: 'Choose which assignment the agent should work on next.',
   role: 'default',
 } as const
-export type DecisionTaskId = typeof AGENT_PRIORITY.id
+export const MEETING_CATEGORY = {
+  id: 'meeting-category',
+  label: 'Meeting category',
+  description: 'Choose Professional or Personal from the meeting write-up, calendar and attendees.',
+  role: 'default',
+} as const
+export const DECISION_MODEL_TASKS = [AGENT_PRIORITY, MEETING_CATEGORY] as const
+export type DecisionTaskId = (typeof DECISION_MODEL_TASKS)[number]['id']
 export type TaskAssignments = Partial<Record<TaskId | DecisionTaskId, TaskAssignment>>
 
 export function isTaskAssignment(candidate: unknown): candidate is TaskAssignment {

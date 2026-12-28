@@ -206,6 +206,7 @@ export function createReviewRoutes(options: Options) {
             meeting: {
               title: meeting.title,
               when: `${ymd} ${meeting.start}`,
+              ...(meeting.classification?.key ? { key: meeting.classification.key } : {}),
               ...(durationMinutes ? { durationMinutes } : {}),
             },
           })

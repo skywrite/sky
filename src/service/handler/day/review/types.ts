@@ -32,7 +32,7 @@ export interface ReviewItem {
   address?: DayItemAddress
   name?: string
   tracker?: Tracker
-  meeting?: { title: string; when: string; durationMinutes?: number }
+  meeting?: { title: string; when: string; durationMinutes?: number; key?: string }
 }
 
 /** A recap is `missing` with no file and no run here, `skipped` when the person let the summary go ahead without it. */
@@ -167,7 +167,7 @@ export interface CatchUpMeeting {
   title: string
   detail?: string
   href?: string
-  meeting?: { title: string; when: string; durationMinutes?: number }
+  meeting?: ReviewItem['meeting']
 }
 
 export type CatchUpCloseStage = 'waiting' | 'recaps' | 'summarizing' | 'done' | 'error' | 'stopped'

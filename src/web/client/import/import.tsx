@@ -39,7 +39,13 @@ import {
   NOTE_IMAGE_EXTENSIONS,
   workDurationLabel,
 } from '#commands/all/notes/lib/documentInput.ts'
-import type { PlaceAnswer, PlaceItem, PlacePrompt } from '#commands/lib/prompt/Prompter.ts'
+import type {
+  MeetingReviewAnswer,
+  PlaceAnswer,
+  PlaceItem,
+  PlacePrompt,
+  PromptRequest,
+} from '#commands/lib/prompt/Prompter.ts'
 import { inspectAudioBlob } from '#lib/media/audioHeader.ts'
 import { VIDEO_EXTENSIONS } from '#lib/media/video.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
@@ -55,9 +61,9 @@ import {
   shortDate,
   weekdayName,
 } from '#universal/dates/whenLabel/mod.ts'
-import { CATEGORY_CONFIDENCE_THRESHOLD } from '../../../service/handler/import/categoryThreshold.ts'
+import { askMeetingCategory, CATEGORY_CONFIDENCE_THRESHOLD } from '../../../service/handler/import/categoryThreshold.ts'
 import { canTrashSourceFile, copiesToDayAttachments } from '../../../service/handler/import/copiesAttachment.ts'
-import type { CategoryGuess } from '../../../service/handler/import/jobs.ts'
+import type { CategoryGuess, MeetingSlot } from '../../../service/handler/import/jobs.ts'
 import { isMediaMoment, PHOTO_MOMENT_LIMIT_BYTES } from '../../../service/handler/import/readback.ts'
 import type { LocatedSourceFile, SourceTrashState } from '../../../service/handler/import/sourceFiles.ts'
 import { dayFileHref, sizeLabel } from '../attachments/files.tsx'
@@ -233,6 +239,7 @@ interface FormItem {
 type FormAnswer = { action: 'accept'; value: string } | { action: 'custom'; value: string } | { action: 'skip' }
 
 type PromptOnWire = { id: string } & (
+  | Extract<PromptRequest, { kind: 'meeting-review' }>
   | { kind: 'text'; prompt: { message: string; placeholder?: string; hint?: string[]; initial?: string } }
   | { kind: 'confirm'; prompt: { message: string; initial?: boolean } }
   | { kind: 'select'; prompt: { message: string; options: PromptOption[]; initial?: string } }
@@ -342,6 +349,7 @@ export function uploadImport(
   day?: string,
   existing?: boolean,
   signal?: AbortSignal,
+  meeting?: MeetingImport | null,
 ): Promise<{ job: ImportJob; options: ImportOptions } | { existing: ImportJob }> {
   return new Promise((resolve, reject) => {
     const form = new FormData()
@@ -352,6 +360,12 @@ export function uploadImport(
     if (text !== undefined) form.append('text', text)
     if (day) form.append('day', day)
     if (existing) form.append('existing', '1')
+    if (meeting) form.append('meeting', '1')
+    if (meeting?.when) {
+      form.append('meetingWhen', meeting.when)
+      form.append('meetingTitle', meeting.title)
+      if (meeting.key) form.append('meetingKey', meeting.key)
+    }
     const xhr = new XMLHttpRequest()
     const abort = () => xhr.abort()
     if (signal?.aborted) {
@@ -769,7 +783,7 @@ export function DropOverlay({ what = 'files' }: { what?: Dragged }) {
 
 /** A calendar slot, or just the day chosen by dropping on the Meetings section. */
 export type MeetingImport =
-  | { title: string; when: string; durationMinutes?: number; day?: never }
+  | (MeetingSlot & { durationMinutes?: number; day?: never })
   | { day: string; title?: never; when?: never; durationMinutes?: never }
 
 interface QueuedImport {
@@ -923,6 +937,7 @@ export function useImportQueue(
           day,
           existing,
           uploadAbort.signal,
+          meeting,
         )
         if ('existing' in uploaded) {
           if (pendingKey.current !== key) return
@@ -1243,6 +1258,8 @@ function ConfirmBody({
   const dayStated = Boolean(meeting?.day || job?.fields?.dayStated)
   const [touched, setTouched] = useState(Boolean(job?.fields))
   const [categoryStated, setCategoryStated] = useState(job?.fields?.categoryStated ?? Boolean(job?.fields?.category))
+  const [requestingCategory, setRequestingCategory] = useState(false)
+  const previewRequested = useRef(false)
   const whenTouched = useRef(Boolean(job?.fields?.when))
   const trashTouched = useRef(job?.fields?.trashSource !== undefined)
   const [keepDuplicates, keepCopies] = useState(false)
@@ -1285,6 +1302,21 @@ function ConfirmBody({
   const imageTimes = useRef<Partial<Record<ImportKind, string>>>({})
   const changeKind = (kind: ImportKind) => {
     setTouched(true)
+    if (
+      live &&
+      kinds.includes('meeting') &&
+      kind !== 'meeting' &&
+      kind !== 'journal' &&
+      !previewRequested.current &&
+      !categoryStated &&
+      !live.categorySuggestion
+    ) {
+      previewRequested.current = true
+      setRequestingCategory(true)
+      void post(`/import/${live.id}/category`, {})
+        .catch(() => {})
+        .finally(() => setRequestingCategory(false))
+    }
     if (live?.readback.source === 'image') {
       imageTimes.current[fields.kind] = fields.when
       const when =
@@ -1402,7 +1434,8 @@ function ConfirmBody({
       ? 'Personal'
       : (suggestion?.category ?? live?.listen?.category ?? fields.category)
   const otherCategory = category === 'Professional' ? 'Personal' : 'Professional'
-  const hasCategory = Boolean(live) && !refusal && !retryDocument && !adding && fields.kind !== 'journal'
+  const hasCategory =
+    Boolean(live) && !refusal && !retryDocument && !adding && fields.kind !== 'journal' && fields.kind !== 'meeting'
   const unsure = hasCategory && suggestion && suggestion.confidence < CATEGORY_CONFIDENCE_THRESHOLD ? suggestion : null
   const chooseCategory = (next: Fields['category']) => {
     setCategoryStated(true)
@@ -1632,8 +1665,7 @@ function ConfirmBody({
         whenStated,
         dayStated,
         ...(calendarDurationMinutes !== undefined ? { calendarDurationMinutes } : {}),
-        category,
-        categoryStated,
+        ...(fields.kind === 'meeting' ? {} : { category, categoryStated }),
         fresh: fields.fresh,
         ...(offerTrashSource
           ? {
@@ -1742,7 +1774,7 @@ function ConfirmBody({
               </Title>
               {hasCategory &&
                 !unsure &&
-                (live?.categoryPending && !categoryStated ? (
+                ((live?.categoryPending || requestingCategory) && !categoryStated ? (
                   <span className="sky-confirm-checking" role="status">
                     <span className="sky-confirm-pulse" aria-hidden="true" />
                     Categorizing…
@@ -2782,13 +2814,21 @@ function CorrectionsExchange({
   history,
   onAnswer,
 }: {
-  prompt: Extract<PromptOnWire, { kind: 'text' }>
+  prompt: Extract<PromptOnWire, { kind: 'text' | 'meeting-review' }>
   d: Derived
   job: ImportJob
   history: { question: string; answer: string }[]
-  onAnswer: (answer: string | null) => void
+  onAnswer: (answer: string | MeetingReviewAnswer | null) => Promise<void>
 }) {
   const [value, setValue] = useState('')
+  const meeting = prompt.kind === 'meeting-review' ? prompt.prompt : null
+  const [picked, setPicked] = useState(meeting?.picked ?? null)
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const askCategory = meeting && askMeetingCategory(meeting)
+  const needsCategory = askCategory && !picked && !value.trim()
+  const category = picked ?? 'Professional'
+  const other = category === 'Professional' ? 'Personal' : 'Professional'
   // What the door streamed under the step it is checking: the write-up, or the conversation read off a screenshot or out of text.
   const writeup = d.text[(d.stage ?? job.stage)?.id ?? 'writeup'] ?? d.text['writeup']
   const { source } = job.readback
@@ -2799,7 +2839,16 @@ function CorrectionsExchange({
   const questions = (d.stage ?? job.stage)?.id === 'questions'
   const quote = questions ? (prompt.prompt.hint?.[0] ?? null) : null
   const message = questions ? prompt.prompt.message : prompt.prompt.message.replace(/\s*\(.*\)\s*$/, '')
-  const send = (text: string) => onAnswer(text)
+  const send = (text: string | null) => {
+    if (sending || needsCategory) return
+    setSending(true)
+    setError(null)
+    const answer = meeting ? { corrections: text ?? '', ...(picked ? { category: picked } : {}) } : text
+    void onAnswer(answer).catch((err: Error) => {
+      setSending(false)
+      setError(err.message)
+    })
+  }
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
@@ -2845,6 +2894,32 @@ function CorrectionsExchange({
             <div className="sky-say-ex">{prompt.prompt.hint.join(' · ')}</div>
           )}
         </div>
+        {meeting &&
+          (askCategory && meeting.guess ? (
+            <CategoryCard guess={meeting.guess} picked={picked} disabled={sending} onPick={setPicked} />
+          ) : (
+            <div className="sky-exchange-category">
+              <span>{!meeting.guess && !picked ? 'No category suggestion. File under' : 'File under'}</span>
+              <button
+                type="button"
+                className="sky-cat-badge"
+                title={`Switch to ${other}`}
+                disabled={sending}
+                onClick={() => setPicked(other)}
+              >
+                {category}
+                <SwapMark />
+              </button>
+            </div>
+          ))}
+        {meeting && (askCategory || category === 'Personal') && (
+          <div className="sky-need-sub">Personal meetings skip action-item review.</div>
+        )}
+        {error && (
+          <div className="sky-confirm-error" role="alert">
+            {error}
+          </div>
+        )}
         <div className="sky-exchange-input">
           <div className="sky-input">
             <textarea
@@ -2860,16 +2935,21 @@ function CorrectionsExchange({
               }}
               rows={1}
               placeholder={prompt.prompt.placeholder ?? 'What to change…'}
+              disabled={sending}
               value={value}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={onKeyDown}
               autoFocus
             />
           </div>
-          <Button variant="primary" onClick={() => send(value.trim())}>
+          <Button variant="primary" disabled={sending || Boolean(needsCategory)} onClick={() => send(value.trim())}>
             {value.trim() ? (questions ? 'Answer' : 'Apply') : questions ? 'Skip' : 'Looks right'}
           </Button>
-          {questions && <Button onClick={() => onAnswer(null)}>Skip the rest</Button>}
+          {questions && (
+            <Button disabled={sending} onClick={() => send(null)}>
+              Skip the rest
+            </Button>
+          )}
         </div>
       </div>
     </>
@@ -3670,14 +3750,17 @@ export function ImportMain({
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const answer = async (prompt: PromptOnWire, value: unknown) => {
-    if (prompt.kind === 'text') {
-      setHistory((h) => [
-        ...h,
-        { question: prompt.prompt.message.replace(/\s*\(.*\)\s*$/, ''), answer: String(value ?? '') },
-      ])
-    }
     if (job?.stage?.id === 'journal-types') expectJournalTabs(id)
     await post(`/import/${id}/answer`, { promptId: prompt.id, answer: value })
+    if (prompt.kind === 'text' || prompt.kind === 'meeting-review') {
+      setHistory((h) => [
+        ...h,
+        {
+          question: prompt.prompt.message.replace(/\s*\(.*\)\s*$/, ''),
+          answer: prompt.kind === 'meeting-review' ? (value as MeetingReviewAnswer).corrections : String(value ?? ''),
+        },
+      ])
+    }
   }
   const cancel = () => void post(`/import/${id}/cancel`, {}).catch(() => {})
   const remove = () =>
@@ -3784,13 +3867,14 @@ export function ImportMain({
           {pending?.kind === 'form' && (
             <ReviewForm prompt={pending} onAnswer={(a) => void answer(pending, a).catch(() => refresh())} />
           )}
-          {pending?.kind === 'text' && job && (
+          {(pending?.kind === 'text' || pending?.kind === 'meeting-review') && job && (
             <CorrectionsExchange
+              key={pending.id}
               prompt={pending}
               d={d}
               job={job}
               history={history}
-              onAnswer={(a) => void answer(pending, a).catch(() => refresh())}
+              onAnswer={(a) => answer(pending, a)}
             />
           )}
           {pending?.kind === 'multiselect-at' && (

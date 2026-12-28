@@ -25,7 +25,7 @@ import { askSystemOne, askTypeSafe } from '#shared/ai/typesafe/systemOne.ts'
 import type { AIUsageRecord } from '#shared/ai/usageLog.ts'
 import { readSkyConfigFile } from '#shared/config/loader.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
-import { AGENT_PRIORITY, type DecisionTaskId } from '#universal/ai/tasks.ts'
+import { DECISION_MODEL_TASKS, type DecisionTaskId } from '#universal/ai/tasks.ts'
 
 /**
  * Central registry for decision model selection (sibling to models.ts).
@@ -164,7 +164,8 @@ export function decisionRoleProfile(role: DecisionRole = 'default', config = rea
 /** Decision tasks follow Background Decisions unless pinned to their own typed preset. */
 export function taskProfile(id: DecisionTaskId, config = readSkyConfigFile()?.parsed.ai): string {
   const choice = config?.taskAssignments?.[id]
-  return choice?.kind === 'preset' ? choice.value : decisionRoleProfile(AGENT_PRIORITY.role, config)
+  if (choice?.kind === 'preset') return choice.value
+  return decisionRoleProfile(DECISION_MODEL_TASKS.find((task) => task.id === id)!.role, config)
 }
 
 /** All decision profiles: the built-in defaults plus user profiles from config (config wins on a name clash). */

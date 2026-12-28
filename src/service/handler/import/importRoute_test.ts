@@ -1714,7 +1714,89 @@ test('voice memo category suggestions stream over SSE and preserve manual choice
   }
 })
 
-test('a transcript is categorized from its first words while the dialog is open', async () => {
+test('meeting review owns the category across corrections, a failed import and a restart', async () => {
+  const w = await world()
+  const slot = { when: '2031-04-05 09:30', title: 'Atlas planning', key: 'a'.repeat(64) }
+  const calendarCalls: unknown[] = []
+  const starts: unknown[] = []
+  const replies: unknown[] = []
+  let previews = 0
+  w.options.calendar = async (when, _readback, selected) => {
+    calendarCalls.push([when, selected])
+    return null
+  }
+  w.options.categorize = async () => {
+    previews++
+    return { category: 'Personal', confidence: 0.91 }
+  }
+  w.options.run = async function* (job) {
+    const fields = job.fields!
+    starts.push([fields.category, fields.categoryStated])
+    if (starts.length === 2) return { ok: true, file: FILED }
+    for (const id of ['draft', 'revised']) {
+      const pending = Promise.withResolvers<unknown>()
+      const picked = fields.categoryStated ? fields.category : null
+      yield {
+        type: 'prompt',
+        id,
+        reply: pending.resolve,
+        request: {
+          kind: 'meeting-review',
+          prompt: {
+            message: 'Any corrections?',
+            guess: picked ? null : { category: 'Personal', confidence: 0.98 },
+            picked,
+          },
+        },
+      }
+      replies.push(await pending.promise)
+    }
+    return { ok: false, message: 'Failed to write notes' }
+  }
+  const create = () => new Hono().route('/import', createImportRoutes(w.options))
+  const app = create()
+  const form = upload('atlas.vtt', VTT)
+  form.set('meeting', '1')
+  form.set('meetingWhen', slot.when)
+  form.set('meetingTitle', slot.title)
+  form.set('meetingKey', slot.key)
+  const { job } = (await (await app.request('/import', { method: 'POST', body: form })).json()) as { job: ImportJob }
+  const url = `/import/${job.id}`
+  const start = { kind: 'meeting', when: slot.when, whenStated: true }
+  await postJson(app, url + '/start', { ...start, category: 'Personal', categoryStated: false })
+  await events(await app.request(url + '/events'), every('prompt'))
+  const answer = async (promptId: string, value: unknown) =>
+    (await postJson(app, url + '/answer', { promptId, answer: value })).status
+  const missing = await answer('draft', { corrections: ' ' })
+  const invalid = await answer('draft', { corrections: '', category: 'Other' })
+  const edit = await answer('draft', { corrections: 'Change the title', category: 'Personal' })
+  await events(await app.request(url + '/events'), (e) => e.type === 'prompt' && e.prompt.id === 'revised')
+  const accept = await answer('revised', { corrections: '' })
+  await events(await app.request(url + '/events'), (e) => e.type === 'state' && e.state === 'failed')
+  const restarted = create()
+  await postJson(restarted, url + '/start', start)
+  await events(await restarted.request(url + '/events'), (e) => e.type === 'state' && e.state === 'done')
+  assert({
+    given: 'a selected calendar row and a confident Personal prediction at the write-up check',
+    should: 'skip the opening, reject missing or invalid choices and keep a manual answer through retry',
+    actual: [previews, calendarCalls, [missing, invalid, edit, accept], replies, starts],
+    expected: [
+      0,
+      [[slot.when, slot]],
+      [400, 400, 200, 200],
+      [
+        { corrections: 'Change the title', category: 'Personal' },
+        { corrections: '', category: 'Personal' },
+      ],
+      [
+        ['Professional', false],
+        ['Personal', true],
+      ],
+    ],
+  })
+})
+
+test('a video transcript is categorized from its first words while the dialog is open', async () => {
   const answers = [{ category: 'Personal' as const, confidence: 0.62 }, undefined, new Error('Unavailable')]
   const asked: unknown[] = []
   const seen: unknown[] = []
@@ -1729,7 +1811,7 @@ test('a transcript is categorized from its first words while the dialog is open'
     }
     const app = new Hono().route('/import', createImportRoutes(w.options))
     const { job } = (await (
-      await app.request('/import', { method: 'POST', body: upload('atlas.vtt', VTT) })
+      await app.request('/import', { method: 'POST', body: upload('atlas.vtt', CLIP) })
     ).json()) as { job: ImportJob }
     judged.resolve()
     const said = await events(await app.request(`/import/${job.id}/events`), (event) => event.type === 'category')
@@ -1748,7 +1830,7 @@ test('a transcript is categorized from its first words while the dialog is open'
         [true, null, false],
       ],
       {
-        opening: 'Jane Doe: Morning, everyone. Alex Chen: Shall we start with pricing?',
+        opening: "Hi everyone, here is this week's Atlas update. Pricing moved to the usage tier.",
         fileName: 'atlas.vtt',
         source: 'transcript',
       },
@@ -1756,31 +1838,33 @@ test('a transcript is categorized from its first words while the dialog is open'
   })
 })
 
-test("Import pressed before sky has judged the category files under sky's answer, or the person's own", async () => {
+test("Video import pressed before sky has judged the category files under sky's answer, or the person's own", async () => {
   const filed: unknown[] = []
-  for (const categoryStated of [false, true]) {
-    const w = await world()
-    const judged = Promise.withResolvers<{ category: 'Personal'; confidence: number }>()
-    w.options.categorize = () => judged.promise
-    const app = new Hono().route('/import', createImportRoutes(w.options))
-    const { job } = (await (
-      await app.request('/import', { method: 'POST', body: upload('atlas.vtt', VTT) })
-    ).json()) as { job: ImportJob }
-    await postJson(app, `/import/${job.id}/start`, {
-      kind: 'meeting',
-      when: '2026-01-27 09:31',
-      category: 'Professional',
-      categoryStated,
-    })
-    judged.resolve({ category: 'Personal', confidence: 0.97 })
-    await events(await app.request(`/import/${job.id}/events`), (e) => e.type === 'state' && e.state === 'done')
-    filed.push(w.runs.map((run) => run.fields?.category))
+  for (const transcript of [CLIP, VTT]) {
+    for (const categoryStated of [false, true]) {
+      const w = await world()
+      const judged = Promise.withResolvers<{ category: 'Personal'; confidence: number }>()
+      w.options.categorize = () => judged.promise
+      const app = new Hono().route('/import', createImportRoutes(w.options))
+      const { job } = (await (
+        await app.request('/import', { method: 'POST', body: upload('atlas.vtt', transcript) })
+      ).json()) as { job: ImportJob }
+      await postJson(app, `/import/${job.id}/start`, {
+        kind: 'video',
+        when: '2026-01-27 09:31',
+        category: 'Professional',
+        categoryStated,
+      })
+      judged.resolve({ category: 'Personal', confidence: 0.97 })
+      await events(await app.request(`/import/${job.id}/events`), (e) => e.type === 'state' && e.state === 'done')
+      filed.push(w.runs.map((run) => run.fields?.category))
+    }
   }
   assert({
-    given: 'a start before the answer, with the category untouched and with it picked',
+    given: 'an immediate start, including a switch from Meeting to Video before its preview request arrives',
     should: 'wait for the answer only where nobody picked one',
     actual: filed,
-    expected: [['Personal'], ['Professional']],
+    expected: [['Personal'], ['Professional'], ['Personal'], ['Professional']],
   })
 })
 
@@ -1790,10 +1874,12 @@ test('a cancelled run that comes back late never settles the run started after i
   w.options.categorize = () => judged.promise
   w.script.ask = ['text']
   const app = new Hono().route('/import', createImportRoutes(w.options))
-  const { job } = (await (await app.request('/import', { method: 'POST', body: upload('atlas.vtt', VTT) })).json()) as {
+  const { job } = (await (
+    await app.request('/import', { method: 'POST', body: upload('atlas.vtt', CLIP) })
+  ).json()) as {
     job: ImportJob
   }
-  const fields = { kind: 'meeting', when: '2026-01-27 09:31', category: 'Professional', categoryStated: false }
+  const fields = { kind: 'video', when: '2026-01-27 09:31', category: 'Professional', categoryStated: false }
   const statuses = [
     (await postJson(app, `/import/${job.id}/start`, fields)).status,
     (await postJson(app, `/import/${job.id}/cancel`, {})).status,
@@ -1851,7 +1937,9 @@ test('a restart stops waiting for a category that will never come', async () => 
   const w = await world()
   w.options.categorize = () => new Promise(() => {})
   const app = new Hono().route('/import', createImportRoutes(w.options))
-  const { job } = (await (await app.request('/import', { method: 'POST', body: upload('atlas.vtt', VTT) })).json()) as {
+  const { job } = (await (
+    await app.request('/import', { method: 'POST', body: upload('atlas.vtt', CLIP) })
+  ).json()) as {
     job: ImportJob
   }
   const reopened = new Hono().route('/import', createImportRoutes(w.options))

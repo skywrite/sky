@@ -193,34 +193,36 @@ test('a new chat default and Undo leave shared presets alone and refuse stale ch
   })
 })
 
-test('agent priorities follow the decision role unless pinned to a decision preset', async () => {
-  const config = structuredClone(CONFIG)
-  config.ai.decisionRoles = { default: 'default-subq-snap' }
-  const app = await appWith(hostWith(config).host)
-  const assign = async (kind: string, value: string) =>
-    (
-      await app.request('/settings/_api/tasks/agent-priority', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind, value }),
-      })
-    ).status
-  const current = () => decisionTaskProfile('agent-priority', config.ai)
-  assert({
-    given: 'a decision task, a language preset, an explicit pin and a reset',
-    should: 'reject the language model and pick up each valid change on the next run',
-    actual: [
-      current(),
-      await assign('preset', 'default-opus-5.6'),
-      await assign('preset', 'default-typesafe-jev'),
-      current(),
-      await assign('role', 'default'),
-      current(),
-      config.ai.taskAssignments,
-    ],
-    expected: ['default-subq-snap', 400, 200, 'default-typesafe-jev', 200, 'default-subq-snap', {}],
+for (const task of ['agent-priority', 'meeting-category'] as const) {
+  test(`${task} follows the decision role unless pinned to a decision preset`, async () => {
+    const config = structuredClone(CONFIG)
+    config.ai.decisionRoles = { default: 'default-subq-snap' }
+    const app = await appWith(hostWith(config).host)
+    const assign = async (kind: string, value: string) =>
+      (
+        await app.request(`/settings/_api/tasks/${task}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind, value }),
+        })
+      ).status
+    const current = () => decisionTaskProfile(task, config.ai)
+    assert({
+      given: 'a decision task, a language preset, an explicit pin and a reset',
+      should: 'reject the language model and pick up each valid change on the next run',
+      actual: [
+        current(),
+        await assign('preset', 'default-opus-5.6'),
+        await assign('preset', 'default-typesafe-jev'),
+        current(),
+        await assign('role', 'default'),
+        current(),
+        config.ai.taskAssignments,
+      ],
+      expected: ['default-subq-snap', 400, 200, 'default-typesafe-jev', 200, 'default-subq-snap', {}],
+    })
   })
-})
+}
 
 test('decision tasks follow Frontier at different efforts and respect model changes on the next call', async () => {
   const config = structuredClone(CONFIG)

@@ -291,6 +291,7 @@ function MeetingRow({
     onImportMeeting?.(files, {
       title: m.title,
       when: `${ymd} ${m.start}`,
+      key: m.classification?.key,
       ...(durationMinutes ? { durationMinutes } : {}),
     }),
   )

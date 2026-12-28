@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-21
+updated: 2026-12-28
 ---
 
 # Meeting from a file — the import
@@ -195,14 +195,26 @@ as the file's clock, which the pipeline resolves the words against and
 falls back on when they give no time. Either way the write-up says what
 was settled, and the check's time field shows it (`startArgs.ts`).
 
-It settles the **category** the same quiet way. The decision model judges it from the opening words
-(and a dropped file's name), and the `category` event always follows, empty when there was no answer.
-At `CATEGORY_CONFIDENCE_THRESHOLD` or above, or with no answer, it is a badge beside the title.
-Below it, the dialog asks and holds the import until the person picks.
-An import started before the answer waits for it and files under it, unless the person picked first (`categoryStated`).
+**Meeting category** belongs to the write-up check, before the day entry and action-item review.
+Greetings can dominate the opening of a work call.
+The decision model reads the prepared write-up and excerpts spread across the cleaned transcript.
+The selected calendar occurrence takes precedence over a match inferred from the clock.
+An ambiguous match contributes no attendees.
+Sky adds the explicit account label, event details, email domain comparisons and known participant relationships
+when available. Shared public email providers carry no weight.
+The provider event stays in memory. Only the suggestion and any prior choice travel with the review question.
 
-Four stops need the person, and each is the CLI's own prompt given a form:
-the names review (`form`), the write-up corrections (`text`, in a loop),
+The check asks for a choice below `CATEGORY_CONFIDENCE_THRESHOLD` and for every Personal suggestion,
+since Personal skips action-item review. Otherwise Professional is editable, including when the model is unavailable.
+The person can submit corrections first. A manual choice survives another round and a retry.
+
+Other imports with a category keep the opening and filename check in the dialog.
+Switching a meeting to Video or Message requests that preview on demand.
+A `category` event carries the result, empty when the model could not answer.
+An import started before the answer waits for it unless the person picked first (`categoryStated`).
+
+The review steps use the command's prompts.
+They include the names review (`form`), the write-up corrections (`meeting-review` or `text`, in a loop),
 the clarifying questions after a voice memo (`text`, one at a time under
 the `questions` stage: the words above each question, Skip answers
 nothing, Skip the rest answers null and ends them;
@@ -271,8 +283,9 @@ Completed imports show what was trashed with a **Put back** action (`POST /impor
 | `GET /import/audio-conversations?day=YYYY-MM-DD` | eligible saved audio conversations, with participants and a last-turn preview |
 | `GET /import/:id` | one job, plus the journal types the dialog offers and the saved answer about originals |
 | `GET /import/:id/events` | SSE: every event so far, then live until the job settles |
+| `POST /import/:id/category` | request an opening-based category preview after switching away from Meeting |
 | `POST /import/:id/start` | `{kind, when, whenStated?, dayStated?, category?, journalType?, fresh?, summary?, body?, tags?, fileOrder?, audioSpeakers?, to?, appendTo?, trashSource?, trashSourcePaths?, rememberTrashSource?}` — runs the door command; document notes require `summary`, accept a range in `when`, and accept semicolon-separated `tags`; `fileOrder` is the CAF group's complete ordered list of staged names, `audioSpeakers` who speaks in each by staged name, and `to` who a single new clip is to; `appendTo` selects a saved audio conversation; `trashSource` (and `trashSourcePaths` for ambiguous copies) moves verified copied originals to the OS Trash, and `rememberTrashSource` keeps that answer for later imports; `fresh` starts a transcript pipeline over; refused while another import of the same file runs |
-| `POST /import/:id/answer` | `{promptId, answer}` |
+| `POST /import/:id/answer` | `{promptId, answer}`, with `{corrections, category?}` for a meeting write-up |
 | `POST /import/:id/cancel`, `/remove` | abandon the run; forget the job and its file |
 | `POST /import/:id/restore-source` | put source file(s) moved to Trash by this import back in their original folder |
 | `POST /import/:id/undo` | undo an audio addition while its completed import and unchanged saved result remain available |

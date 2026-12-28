@@ -314,7 +314,7 @@ const server = createServer({
   referenceFiles,
   future: createFutureHost(config, env.toObject(), () => server.markdownStore, tracking.store),
   week: createWeekHost(config, env.toObject()),
-  imports: createImportHost(config, env.toObject()),
+  imports: createImportHost(config, env.toObject(), () => server.markdownStore?.people),
   // The day page knows the owner's mail by every address it uses, Gmail aliases included
   ownerAddresses,
   userDataDir: config.DIR_USER_DATA,

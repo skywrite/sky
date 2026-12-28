@@ -57,6 +57,13 @@ export interface CalendarMatch {
   relation: 'matches' | 'just-after'
 }
 
+/** The selected occurrence, distinct from a match inferred from the file's clock. */
+export interface MeetingSlot {
+  when: string
+  title: string
+  key?: string
+}
+
 /** What a run of the file would pick up at: the pipeline's record from an earlier run. */
 export interface Resume {
   /** The step, in the ladder's words: "Writing it up" */
@@ -116,6 +123,7 @@ export interface Tick {
 }
 
 export interface ImportJob {
+  meetingSlot?: MeetingSlot
   id: string
   file: StagedFile
   /** All screenshots or ordered audio turns in one conversation; older jobs have only `file`. */

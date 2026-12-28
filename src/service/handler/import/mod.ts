@@ -31,6 +31,7 @@ import { sourceFileName } from '../attachments/keep.ts'
 import { safeAttachmentName } from '../attachments/mod.ts'
 import { linkValues } from '../links/mod.ts'
 import type { ImportLinksHost } from '../links/types.ts'
+import { askMeetingCategory } from './categoryThreshold.ts'
 import { canTrashSourceFile, copiesToDayAttachments } from './copiesAttachment.ts'
 import {
   type CalendarMatch,
@@ -40,6 +41,7 @@ import {
   type JobRecord,
   JobStore,
   type Listen,
+  type MeetingSlot,
   progressLine,
   type PromptOnWire,
   type Resume,
@@ -114,7 +116,7 @@ export interface ImportRoutesOptions {
   /** The current notebook time for document and image-note capture. */
   captureWhen?: () => string
   /** The first minute of a recording, heard; absent or null when it cannot be */
-  listen?: (filePath: string, jobDir: string) => Promise<Listen | null>
+  listen?: (filePath: string, jobDir: string, meeting: boolean) => Promise<Listen | null>
   /** Decision-model category judgment for text-bearing imports (transcripts, .srt, .txt, dragged text). */
   categorize?: (input: {
     opening: string
@@ -124,7 +126,7 @@ export interface ImportRoutesOptions {
   /** The opening words of one CAF clip, so the person can tell the clips apart before naming who speaks */
   opening?: (filePath: string, jobDir: string) => Promise<string | null>
   /** A calendar event near the suggested when; absent or null when there is none */
-  calendar?: (when: string, readback: ReadBack) => Promise<CalendarMatch | null>
+  calendar?: (when: string, readback: ReadBack, slot?: MeetingSlot) => Promise<CalendarMatch | null>
   /**
    * The pipeline's run record for the file: its key, from the file's bytes
    * unless one is already known, and what an earlier run left to pick up.
@@ -167,6 +169,7 @@ const SELECTION_FILE = 'selection.txt'
 
 /** What a parked question is about, for the row. */
 function promptTitle(prompt: PromptOnWire): string {
+  if (prompt.kind === 'meeting-review') return 'Check the write-up'
   if (prompt.kind === 'form') return prompt.prompt.title
   return prompt.prompt.message.replace(/\s*\(.*\)\s*$/, '')
 }
@@ -539,6 +542,36 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
 
   const notFound = (c: { json: (body: unknown, status: 404) => Response }) => c.json({ message: 'no such import' }, 404)
 
+  const settleCategory = async (record: JobRecord, suggestion: CategoryGuess | null | undefined) => {
+    if (store.get(record.job.id) !== record) return
+    record.job.categoryPending = false
+    record.job.categorySuggestion = suggestion
+    store.emit(record, { type: 'category', suggestion: suggestion ?? null })
+    await store.persist(record.job)
+  }
+  const categorizePreview = (record: JobRecord, opening: string) => {
+    const { file, readback } = record.job
+    const fileName = readback.source === 'selection' ? undefined : (file.originalName ?? file.name)
+    if (!options.categorize) return
+    record.job.categoryPending = true
+    record.categorized = options
+      .categorize({ opening, fileName, source: readback.source })
+      .catch(() => undefined)
+      .then((suggestion) => settleCategory(record, suggestion ?? null))
+      .catch(() => {})
+  }
+
+  // Switching away from Meeting and pressing Import can race. Both requests share the same preview,
+  // including when the first words of a recording have not arrived yet.
+  const ensurePreview = async (record: JobRecord) => {
+    await record.categorized
+    const { job } = record
+    const opening = job.readback.opening ?? job.listen?.opening
+    if (store.get(job.id) !== record || !opening || job.categorySuggestion !== undefined) return
+    if (!job.categoryPending) categorizePreview(record, opening)
+    await record.categorized
+  }
+
   // A file arrives: staged, read back, and — for a recording — listened to.
   // Text dragged onto the day arrives as a `text` field instead, and is
   // staged as a file of its own.
@@ -559,6 +592,18 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
       }
     }
     const existingAttachment = body?.get('existing') === '1'
+    const meeting = body?.get('meeting') === '1'
+    const meetingWhen = body?.get('meetingWhen')
+    const meetingTitle = body?.get('meetingTitle')
+    const meetingKey = body?.get('meetingKey')
+    const meetingSlot: MeetingSlot | undefined =
+      meeting && typeof meetingWhen === 'string' && WHEN.test(meetingWhen) && typeof meetingTitle === 'string'
+        ? {
+            when: meetingWhen,
+            title: meetingTitle.slice(0, 512),
+            ...(typeof meetingKey === 'string' && /^[a-f0-9]{64}$/.test(meetingKey) ? { key: meetingKey } : {}),
+          }
+        : undefined
     const uploads = body?.getAll('file') ?? []
     if (!uploads.every((upload): upload is File => upload instanceof File)) {
       return c.json({ message: 'a file is required' }, 400)
@@ -771,7 +816,9 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
       )
     }
     const willListen = Boolean(!readback.refusal && options.listen && readback.source === 'audio')
+    const meetingFirst = readback.kinds.includes('meeting') && (meeting || readback.kinds[0] === 'meeting')
     const willCategorize = Boolean(
+      !meetingFirst &&
       !readback.refusal &&
       options.categorize &&
       readback.opening &&
@@ -783,6 +830,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
       file,
       files,
       readback,
+      ...(meetingFirst && meetingSlot ? { meetingSlot } : {}),
       listen: null,
       ...(willListen || willCategorize ? { categoryPending: true } : {}),
       calendar: null,
@@ -811,18 +859,11 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
 
     // Saving a job writes its folder, so an answer that comes after the dialog was cancelled would bring the import back.
     const removed = () => store.get(id) !== record
-    // Said even when there is no answer, so the dialog stops waiting for one.
-    const settleCategory = async (suggestion: CategoryGuess | null) => {
-      record.job.categoryPending = false
-      record.job.categorySuggestion = suggestion
-      store.emit(record, { type: 'category', suggestion })
-      await store.persist(record.job)
-    }
 
     if (!readback.refusal) {
       if (willListen && options.listen) {
         record.categorized = options
-          .listen(filePath, dir)
+          .listen(filePath, dir, meeting)
           .catch(() => null)
           .then(async (listen) => {
             if (removed()) return
@@ -831,22 +872,19 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
               store.emit(record, { type: 'listen', listen })
             }
             const judged = listen && (listen.category || listen.categoryConfidence !== undefined)
+            const deferred = meeting || listen?.kind === 'meeting'
             await settleCategory(
-              judged ? { category: listen.category ?? null, confidence: listen.categoryConfidence ?? 1 } : null,
+              record,
+              judged
+                ? { category: listen.category ?? null, confidence: listen.categoryConfidence ?? 1 }
+                : deferred
+                  ? undefined
+                  : null,
             )
           })
           .catch(() => {})
       }
-      if (willCategorize && options.categorize && readback.opening) {
-        const fileName = readback.source === 'selection' ? undefined : (file.originalName ?? file.name)
-        record.categorized = options
-          .categorize({ opening: readback.opening, fileName, source: readback.source })
-          .catch(() => undefined)
-          .then(async (suggestion) => {
-            if (!removed()) await settleCategory(suggestion ?? null)
-          })
-          .catch(() => {})
-      }
+      if (willCategorize && readback.opening) categorizePreview(record, readback.opening)
       // Each CAF clip is heard for its opening words, so the person names who
       // speaks in each by what it says, not by its file name.
       if (options.opening && audioConversation) {
@@ -865,9 +903,9 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
             .catch(() => {})
         }
       }
-      if (options.calendar && !audioConversation) {
+      if (options.calendar && !audioConversation && (!meeting || meetingSlot)) {
         void options
-          .calendar(suggestedWhen, readback)
+          .calendar(job.meetingSlot?.when ?? suggestedWhen, readback, job.meetingSlot)
           .then(async (calendar) => {
             if (!calendar || removed()) return
             record.job.calendar = calendar
@@ -879,6 +917,16 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     }
 
     return c.json({ job: summarize(job), options: dialogOptions() }, 201)
+  })
+
+  // A file offered as Meeting may be switched to Video or Message, which still use the preview.
+  app.post('/:id/category', async (c) => {
+    await loaded
+    const record = store.get(c.req.param('id'))
+    if (!record) return notFound(c)
+    const { job } = record
+    if (job.state === 'new' && job.readback.kinds.includes('meeting')) await ensurePreview(record)
+    return c.json({ ok: true })
   })
 
   app.get('/', async (c) => {
@@ -999,6 +1047,13 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     const body = await c.req.json().catch(() => null)
     const fields = parseStart(body, job)
     if (typeof fields === 'string') return c.json({ message: fields }, 400)
+    if (fields.kind === 'meeting' && (fields.categoryStated === false || body?.category === undefined)) {
+      // The category belongs to the write-up review. Never adopt an opening guess from another kind.
+      const previous =
+        job.fields?.kind === 'meeting' && job.fields.categoryStated !== false ? job.fields.category : null
+      fields.category = previous ?? 'Professional'
+      fields.categoryStated = Boolean(previous)
+    }
     if (fields.appendTo) {
       try {
         if (!options.audioConversations) throw new Error('Adding to a conversation is unavailable.')
@@ -1084,9 +1139,10 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
 
     // The run is one stream; each event lands on the job and goes out to the page.
     void (async (): Promise<RunOutcome> => {
-      if (fields.categoryStated === false) {
+      if (fields.kind !== 'meeting' && fields.categoryStated === false) {
         // Start can be pressed before sky has judged the category: the run takes the judgment, not a placeholder.
-        await record.categorized
+        if (fields.kind !== 'journal' && job.readback.kinds.includes('meeting')) await ensurePreview(record)
+        else await record.categorized
         fields.category = job.categorySuggestion?.category ?? fields.category
         if (abort.signal.aborted) return { ok: false, message: 'Cancelled.' }
       }
@@ -1149,9 +1205,33 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     const waiting = record.events.findLast((e) => e.type === 'prompt')
     const open = waiting?.type === 'prompt' && waiting.prompt.id === promptId && record.reply !== null
     if (!open || !record.reply) return c.json({ message: 'no question is waiting with that id' }, 404)
+    let answer = body?.answer ?? null
+    if (waiting.prompt.kind === 'meeting-review') {
+      const review = waiting.prompt.prompt
+      const fields = record.job.fields
+      if (
+        fields?.kind !== 'meeting' ||
+        !answer ||
+        typeof answer !== 'object' ||
+        !('corrections' in answer) ||
+        typeof answer.corrections !== 'string'
+      )
+        return c.json({ message: 'Review the meeting write-up before filing.' }, 400)
+      let chosen = review.picked
+      if ('category' in answer) {
+        if (answer.category !== 'Professional' && answer.category !== 'Personal')
+          return c.json({ message: 'Choose Professional or Personal for this meeting.' }, 400)
+        chosen = answer.category
+      }
+      const corrections = answer.corrections.trim()
+      if (!chosen && !corrections && askMeetingCategory(review))
+        return c.json({ message: 'Choose Professional or Personal before filing this meeting.' }, 400)
+      fields.category = chosen ?? 'Professional'
+      fields.categoryStated = Boolean(chosen)
+      answer = { corrections, category: fields.category }
+    }
     const reply = record.reply
     record.reply = null
-    const answer = body?.answer ?? null
     reply(answer)
     // The answer rides along, so a page opened later can still say what was decided.
     store.emit(record, { type: 'answered', id: promptId, answer })

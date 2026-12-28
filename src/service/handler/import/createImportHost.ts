@@ -9,12 +9,13 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { generateText } from 'ai'
 import { transcribeAudio } from '#commands/all/audio/transcript/lib/audio.ts'
 import { audioTurnsKey } from '#commands/all/audio/transcript/lib/audioTurns.ts'
 import { transcriptionUploadLimit } from '#commands/all/audio/transcript/lib/models.ts'
 import { peekTranscriptRun, sha256Of } from '#commands/all/audio/transcript/lib/transcriptRun.ts'
-import { checkDayMeetings, START_TOLERANCE_MINUTES } from '#commands/all/day/meeting/lib/meetingCheck.ts'
+import { fetchDayMeetings } from '#commands/all/google/calendar/lib/dayMeetings.ts'
 import {
   type AudioAppendUndo,
   listAudioConversations,
@@ -25,24 +26,27 @@ import type { MomentMediaDeps } from '#commands/all/moment/lib/fromMedia.ts'
 import MomentNewTask from '#commands/all/moment/new.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import type { CommandResult } from '#commands/lib/core/CommandResult.ts'
-import { runCommand, type RunEvent } from '#commands/lib/core/runCommand.ts'
+import { runCommand, type RunEvent, type RunOptions } from '#commands/lib/core/runCommand.ts'
 import { EventOutput } from '#commands/lib/output/EventOutput.ts'
 import { probeMedia, runFfmpeg } from '#lib/media/ffmpeg/mod.ts'
 import { imageSize } from '#lib/media/image/mod.ts'
 import { readAudioHeader } from '#lib/media/readAudioHeader.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
-import { decisionModel } from '#shared/ai/decisions.ts'
+import { decisionModel, decisionModelByProfile, taskProfile } from '#shared/ai/decisions.ts'
 import { aiModel } from '#shared/ai/models.ts'
 import type * as ConfigModule from '#shared/config.ts'
 import { loadSkyConfig } from '#shared/config/loader.ts'
 import { setConfigValue } from '#shared/config/write.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import { JournalTypes } from '#shared/models/Journal/mod.ts'
+import type PeopleStore from '#shared/models/Store/PeopleStore/mod.ts'
 import { dayDir, fetchNowSync } from '#shared/nbfs/mod.ts'
 import notebookTimeOf from '#shared/nbfs/notebookTimeOf.ts'
 import { Instant, PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { currentTimezoneIANA } from '#universal/dates/timezones/mod.ts'
-import type { CalendarMatch, ImportJob, ImportRoutesOptions, Listen, RunOutcome, StagedFile } from './mod.ts'
+import type { MeetingSlot } from './jobs.ts'
+import { meetingCategory, meetingEvent } from './meetingCategory.ts'
+import type { ImportJob, ImportRoutesOptions, Listen, RunOutcome, StagedFile } from './mod.ts'
 import { openJournals } from './openJournals.ts'
 import {
   isMediaMoment,
@@ -100,11 +104,6 @@ Which of these is it? Answer with exactly one word.
     .toLowerCase()
     .replace(/[^a-z]/g, '')
   return RECORDING_KINDS.includes(word as RecordingKind) ? (word as RecordingKind) : 'note'
-}
-
-function minutesOf(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number)
-  return h * 60 + m
 }
 
 /** The notebook's spelling of an instant. */
@@ -208,7 +207,11 @@ async function* runMomentFromMedia(
   return await pending
 }
 
-export function createImportHost(config: typeof ConfigModule, env: Record<string, string>): ImportRoutesOptions {
+export function createImportHost(
+  config: typeof ConfigModule,
+  env: Record<string, string>,
+  people?: () => PeopleStore | null | undefined,
+): ImportRoutesOptions {
   const secrets = new KeychainSecretsProvider()
 
   const read: ImportRoutesOptions['read'] = async ({ path: filePath, name, size }) => {
@@ -272,13 +275,12 @@ export function createImportHost(config: typeof ConfigModule, env: Record<string
     }
   }
 
-  const listen = async (filePath: string, jobDir: string): Promise<Listen | null> => {
+  const listen = async (filePath: string, jobDir: string, meeting: boolean): Promise<Listen | null> => {
     const heard = await hear(filePath, jobDir)
     if (!heard) return null
-    const [kind, guess] = await Promise.all([
-      classify(heard),
-      importCategory(decisionModel('default', { secrets }), heard),
-    ])
+    const kind = await classify(heard)
+    const guess =
+      meeting || kind === 'meeting' ? undefined : await importCategory(decisionModel('default', { secrets }), heard)
     return {
       kind,
       opening: opening(heard),
@@ -297,33 +299,31 @@ export function createImportHost(config: typeof ConfigModule, env: Record<string
     return heard ? opening(heard) : null
   }
 
-  const calendar = async (when: string, readback: ReadBack): Promise<CalendarMatch | null> => {
+  // Retain the provider event locally for review. Its description and addresses stay off the job and event stream.
+  const matches = new WeakMap<ReadBack, { when: string; match: Promise<ReturnType<typeof meetingEvent>> }>()
+  const lookup = (when: string, readback: ReadBack, slot?: MeetingSlot) => {
+    const cached = matches.get(readback)
+    if (cached?.when === when) return cached.match
+    const match = fetchDayMeetings(secrets, new PlainDate(when.slice(0, 10)), config.DIR_TIME)
+      .then(({ meetings }) => meetingEvent(meetings, when, slot, readback.source === 'audio'))
+      .catch(() => null)
+    matches.set(readback, { when, match })
+    return match
+  }
+  const calendar: ImportRoutesOptions['calendar'] = async (when, readback, slot) => {
     // A screenshot or a dragged text is a conversation, and an .srt a video,
     // not a meeting; and a dragged text's time is only when it was dropped.
     // The calendar has nothing to say about any of them.
     if (['image', 'srt', 'video', 'selection', 'document', 'imessage-audio'].includes(readback.source)) return null
-    const day = new PlainDate(when.slice(0, 10))
-    const start = minutesOf(when.slice(11))
-    const check = await checkDayMeetings(secrets, day, config.DIR_TIME)
-    const events = check.meetings.map((m) => m.event).filter((e) => !e.allDay && e.status !== 'cancelled')
-    const near = (a: number, b: number, tolerance: number) => Math.abs(a - b) <= tolerance
-    // A transcript starts when its meeting did; a memo is made after one ends.
-    const matched = events.find((e) => near(minutesOf(e.start.slice(11, 16)), start, START_TOLERANCE_MINUTES))
-    const justAfter =
-      readback.source === 'audio'
-        ? events.find((e) => {
-            const end = minutesOf(e.end.slice(11, 16))
-            return end <= start + START_TOLERANCE_MINUTES && end >= start - 45
-          })
-        : undefined
-    const event = matched ?? justAfter
-    if (!event) return null
+    const match = await lookup(when, readback, slot)
+    if (!match) return null
+    const { event, relation } = match
     return {
       title: event.title,
       start: event.start.slice(11, 16),
       end: event.end ? event.end.slice(11, 16) : null,
       who: event.attendees.filter((a) => !a.self).map((a) => a.name ?? a.email.split('@')[0]),
-      relation: matched ? 'matches' : 'just-after',
+      relation,
     }
   }
 
@@ -366,10 +366,42 @@ export function createImportHost(config: typeof ConfigModule, env: Record<string
       filePaths,
     )
     const serverContext = CommandContext.server(config, env)
+    const reviewCategory: RunOptions['meetingCategory'] = async (draft) => {
+      // A choice at the check survives corrections, retries and a restart. Older jobs have no stated flag.
+      if (fields.categoryStated !== false) return { picked: fields.category, guess: null }
+      try {
+        const when = draft.when?.replace('T', ' ').slice(0, 16) || fields.when
+        const slot = job.meetingSlot?.when === when ? job.meetingSlot : undefined
+        const useCalendar = !fields.dayStated && (job.readback.source !== 'selection' || Boolean(rawArgs.when))
+        const match = useCalendar
+          ? await Promise.race([lookup(when, job.readback, slot), delay(2500, null, { signal, ref: false })])
+          : null
+        signal.throwIfAborted()
+        const event = match?.event
+        const settings = loadSkyConfig()
+        const model = decisionModelByProfile(taskProfile('meeting-category', settings.ai), { secrets })
+        const guess = await meetingCategory(model, draft, {
+          event,
+          calendarTitle: slot?.title,
+          accountCategory: event && settings.google?.accountCategories?.[event.account.trim().toLowerCase()],
+          people: people?.(),
+          signal,
+        })
+        return { guess, picked: null }
+      } catch {
+        return { guess: null, picked: null }
+      }
+    }
     const result =
       command === 'moment:new' && isMediaMoment(job.readback.source, fields.kind)
         ? yield* runMomentFromMedia(serverContext, args, rawArgs, signal, mediaDeps)
-        : yield* runCommand(command, { context: serverContext, args, rawArgs, signal })
+        : yield* runCommand(command, {
+            context: serverContext,
+            args,
+            rawArgs,
+            signal,
+            meetingCategory: command === 'meeting:new' ? reviewCategory : undefined,
+          })
     const files = filedPaths(result.data, PlainDateTime.fromString(fields.when.slice(0, 16)), config)
     const file = files[0] ?? null
     if (!result.ok) return { ok: false, message: result.message ?? `${command} did not finish`, file, files }

@@ -1,6 +1,7 @@
 import {
   assignedPreset,
   assignmentFor,
+  MEETING_CATEGORY,
   taskEffort,
   TASK_GROUPS,
   TASK_ROLES,
@@ -8,6 +9,7 @@ import {
 } from '#universal/ai/tasks.ts'
 import type { ProfileRow, SettingsData } from '../settings.tsx'
 import { AgentPriorityAssignment } from './AgentPriorityAssignment.tsx'
+import { DecisionAssignment } from './DecisionAssignment.tsx'
 import { ModelAssignmentRow } from './ModelAssignmentRow.tsx'
 import { ModelIcon } from './ModelIcon.tsx'
 import { PhotosSettingsCard } from './PhotosSettingsCard.tsx'
@@ -59,6 +61,9 @@ export function TaskAssignmentsPane({
             )
           })}
           {label === 'Agents' && data.decisions && <AgentPriorityAssignment data={data} onSaved={onSaved} />}
+          {label === 'Summaries' && data.decisions && (
+            <DecisionAssignment task={MEETING_CATEGORY} data={data} onSaved={onSaved} />
+          )}
           {label === 'Documents' && <PhotosSettingsCard data={data} onSaved={onSaved} />}
         </section>
       ))}

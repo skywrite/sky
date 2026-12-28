@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-16
+updated: 2026-12-28
 ---
 
 # meeting:new — the action items
@@ -10,9 +10,10 @@ This command creates notebook meeting documents.
 
 `meeting:new` files a meeting from a transcript, a voice memo, or a text
 file (the pipeline itself is `commands/all/audio/transcript/docs/README.md`).
-Once the meeting is on disk it offers its action items for review,
-including an empty list where the person can add the first item. This page is about that step: what is offered, where an accepted
-item goes, and how the terminal and the web page ask.
+The [web import](../../../../service/handler/import/docs/README.md) settles the category at the write-up check.
+The same choice determines the day list and whether to offer action items, including when resuming a filed meeting.
+Once a Professional meeting is on disk, the command offers its action items for review,
+including an empty list where the person can add the first item.
 
 Profile curation uses the corrected transcript; its evidence and write rules
 live in [Person profiles](../../../../_shared-ts/models/Person/docs/README.md).

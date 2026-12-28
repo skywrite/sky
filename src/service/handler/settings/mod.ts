@@ -75,7 +75,7 @@ import {
 import { PODCAST_MODEL } from '#universal/ai/speech.ts'
 import {
   assignmentFor,
-  AGENT_PRIORITY,
+  DECISION_MODEL_TASKS,
   type DecisionTaskId,
   isTaskAssignment,
   MODEL_TASKS,
@@ -798,14 +798,15 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
 
   app.put('/tasks/:id', async (c) => {
     const choice: unknown = await c.req.json().catch(() => undefined)
-    if (c.req.param('id') === AGENT_PRIORITY.id) {
+    const decisionTask = DECISION_MODEL_TASKS.find((entry) => entry.id === c.req.param('id'))
+    if (decisionTask) {
       const reset =
         choice &&
         typeof choice === 'object' &&
         'kind' in choice &&
         choice.kind === 'role' &&
         'value' in choice &&
-        choice.value === AGENT_PRIORITY.role
+        choice.value === decisionTask.role
       let pin: TaskAssignment | null = null
       if (!reset) {
         if (
@@ -816,7 +817,7 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
           return c.json({ message: 'Choose an available decision preset or follow Background Decisions.' }, 400)
         pin = { kind: 'preset', value: choice.value }
       }
-      await options.writeTaskAssignment(AGENT_PRIORITY.id, pin)
+      await options.writeTaskAssignment(decisionTask.id, pin)
       return c.json({ ok: true })
     }
     const task = MODEL_TASKS.find((entry) => entry.id === c.req.param('id'))

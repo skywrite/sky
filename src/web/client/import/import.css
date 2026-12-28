@@ -1270,6 +1270,13 @@
   gap: 18px;
 }
 
+.sky-exchange-category {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--sky-text-2);
+}
+
 .sky-exchange-input {
   display: flex;
   align-items: center;
