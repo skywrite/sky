@@ -1,0 +1,89 @@
+/* Right-hand Split Canvas panel beside Sky Chat and Agent Chat. */
+
+.sky-split-canvas {
+  display: flex;
+  flex-direction: column;
+  width: min(56%, 720px);
+  min-width: 380px;
+  flex: none;
+  border-inline-start: 1px solid var(--sky-border-soft);
+  background: var(--sky-side);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sky-split-canvas-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+}
+
+.sky-split-canvas-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sky-split-canvas-title .mantine-Badge-root {
+  flex: none;
+}
+
+.sky-split-canvas-title h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-split-canvas-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.sky-split-canvas-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px;
+}
+
+.sky-split-canvas-surface {
+  border-radius: var(--sky-card-radius);
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-card);
+  box-shadow: var(--sky-card-shadow);
+  padding: 12px 18px 16px;
+}
+
+.sky-split-canvas-surface .sky-view-frame-wrap {
+  margin-top: 0;
+}
+
+.sky-split-canvas-foot {
+  padding: 12px 20px;
+  border-top: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (max-width: 1060px) {
+  .sky-split-canvas {
+    width: 100%;
+    min-width: 0;
+    border-inline-start: 0;
+    border-top: 1px solid var(--sky-border-soft);
+    max-height: 55vh;
+  }
+}

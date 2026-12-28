@@ -66,8 +66,10 @@ function buildSrcDoc(runtime: RuntimeBundle, compiled: string, colorScheme: 'lig
 }
 
 export interface ViewFrameProps {
-  /** Host API endpoint returning `CompiledViewPayload` (JSON). */
-  endpoint: string
+  /** Host API GET endpoint returning `CompiledViewPayload` (JSON). Mutually exclusive with `compileInput`. */
+  endpoint?: string
+  /** Inline Chat view payload compiled via `POST /apps/_api/compile`. */
+  compileInput?: { title?: string; code: string; data?: string }
   title?: string
   onAnswerChange?: (answer: ViewDraftAnswer | null) => void
   onUnavailable?: (reason: string) => void
@@ -79,7 +81,7 @@ export interface ViewFrameProps {
  * The iframe cannot access Sky's DOM, cookies, storage, or HTTP endpoints, and cannot issue outbound network
  * requests. It communicates solely via validated `postMessage` events (`answer`, `inspect`, `resize`).
  */
-export function ViewFrame({ endpoint, title, onAnswerChange, onUnavailable }: ViewFrameProps) {
+export function ViewFrame({ endpoint, compileInput, title, onAnswerChange, onUnavailable }: ViewFrameProps) {
   const colorScheme = useComputedColorScheme('light', { getInitialValueInEffect: true })
   const [bundle, setBundle] = useState<{ runtime: RuntimeBundle; payload: CompiledViewPayload } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -93,6 +95,9 @@ export function ViewFrame({ endpoint, title, onAnswerChange, onUnavailable }: Vi
   onAnswerChangeRef.current = onAnswerChange
   const onUnavailableRef = useRef(onUnavailable)
   onUnavailableRef.current = onUnavailable
+  const compileKey = compileInput
+    ? JSON.stringify([compileInput.title ?? '', compileInput.code, compileInput.data ?? ''])
+    : ''
 
   useEffect(() => {
     let active = true
@@ -100,16 +105,36 @@ export function ViewFrame({ endpoint, title, onAnswerChange, onUnavailable }: Vi
     setError(null)
     onAnswerChangeRef.current?.(null)
 
-    Promise.all([
-      loadRuntimeBundle(),
-      fetch(endpoint, { cache: 'no-store' }).then(async (response) => {
+    const fetchCompiled = (): Promise<CompiledViewPayload> => {
+      if (compileInput) {
+        return fetch('/apps/_api/compile', {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...(compileInput.title && { title: compileInput.title }),
+            code: compileInput.code,
+            ...(compileInput.data !== undefined && { data: compileInput.data }),
+          }),
+        }).then(async (response) => {
+          const json = await response.json().catch(() => null)
+          if (!response.ok || !json || typeof json.compiled !== 'string') {
+            throw new Error(json?.message || 'Interactive view unavailable.')
+          }
+          return json as CompiledViewPayload
+        })
+      }
+      if (!endpoint) return Promise.reject(new Error('No view source provided.'))
+      return fetch(endpoint, { cache: 'no-store' }).then(async (response) => {
         const json = await response.json().catch(() => null)
         if (!response.ok || !json || typeof json.compiled !== 'string') {
           throw new Error(json?.message || 'Interactive view unavailable.')
         }
         return json as CompiledViewPayload
-      }),
-    ])
+      })
+    }
+
+    Promise.all([loadRuntimeBundle(), fetchCompiled()])
       .then(([runtime, payload]) => {
         if (!active) return
         initialSchemeRef.current = schemeRef.current
@@ -125,7 +150,7 @@ export function ViewFrame({ endpoint, title, onAnswerChange, onUnavailable }: Vi
     return () => {
       active = false
     }
-  }, [endpoint])
+  }, [endpoint, compileKey])
 
   const srcDoc = useMemo(() => {
     if (!bundle) return undefined

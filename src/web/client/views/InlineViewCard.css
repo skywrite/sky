@@ -1,0 +1,123 @@
+/* Quiet inline view container inside Sky Chat and Agent Chat turns. */
+
+.sky-inline-view {
+  margin-top: 12px;
+  border-radius: var(--sky-card-radius);
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-card);
+  box-shadow: var(--sky-card-shadow);
+  overflow: hidden;
+}
+
+.sky-inline-view-chrome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--sky-side);
+  border-bottom: 1px solid var(--sky-border-soft);
+  flex-wrap: wrap;
+}
+
+.sky-inline-view-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sky-text-2);
+  min-width: 0;
+}
+
+.sky-inline-view-tag i {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--sky-workstream-mint-accent);
+  flex: none;
+}
+
+.sky-inline-view-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sky-inline-view-chip {
+  appearance: none;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  color: var(--sky-text-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  padding: 4px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.sky-inline-view-chip:hover:not(:disabled) {
+  background: var(--sky-hover);
+  color: var(--sky-text);
+}
+
+.sky-inline-view-chip[data-kept='true'] {
+  background: var(--sky-accent-soft);
+  border-color: color-mix(in srgb, var(--sky-accent) 40%, transparent);
+  color: var(--sky-accent);
+}
+
+.sky-inline-view-body {
+  padding: 6px 14px 10px;
+}
+
+.sky-inline-view-body .sky-view-frame-wrap {
+  margin-top: 4px;
+}
+
+.sky-inline-view-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--sky-border-soft);
+  background: var(--sky-side);
+}
+
+.sky-inline-view-error {
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 13px;
+  color: var(--sky-action-danger);
+}
+
+.sky-inline-view-pill {
+  appearance: none;
+  margin-top: 10px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--sky-accent) 42%, var(--sky-border-soft));
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sky-inline-view-pill-state {
+  font-size: 12.5px;
+  opacity: 0.85;
+  white-space: nowrap;
+}

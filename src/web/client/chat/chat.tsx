@@ -14,6 +14,7 @@ import {
 } from 'react'
 import type { TrashReviewRow } from '#commands/lib/chat/gmailTrashBatch.ts'
 import type { CalendarPreparedDraft } from '#lib/calendarScheduler/types.ts'
+import type { ViewDraftAnswer } from '#lib/views/schema.ts'
 import type { WriterModel } from '#lib/writingVoice/types.ts'
 import type { ThreadSettings } from '#service/handler/chat/mod.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
@@ -48,6 +49,8 @@ import { RunMade } from '../made/RunMade.tsx'
 import { focusRaisesKeyboard } from '../shell/focusRaisesKeyboard.ts'
 import { RailToggle } from '../shell/railToggle.tsx'
 import { useKeyboardFrame } from '../shell/useKeyboardFrame.ts'
+import { InlineViewCard } from '../views/InlineViewCard.tsx'
+import { SplitViewCanvas } from '../views/SplitViewCanvas.tsx'
 import { VoiceButton, VoiceStatus, VoiceTranscript } from '../voice/voice.tsx'
 import { writerLabel } from '../writing/writerLabel.ts'
 import { AttachButton } from './AttachButton.tsx'
@@ -72,6 +75,7 @@ import { ChatPlanBar, ChatPlanPanel } from './chatPlan.tsx'
 import { ChatRail, type ChatRailBranch } from './ChatRail.tsx'
 import { ChatSelectionMenu } from './chatSelection.tsx'
 import { QuestionMenu, UnwindNote, type UnwindNoteState, useUnwind } from './chatUnwind.tsx'
+import { type ChatRunView, viewsOfRuns } from './chatViews.ts'
 import { useChatVoice } from './chatVoice.ts'
 import { ComposerEditor, type ComposerEditorHandle } from './composerEditor.tsx'
 import { ChatControls, TemporaryControl } from './controls.tsx'
@@ -2273,6 +2277,10 @@ export function ThreadColumn({
   replyThreads = [],
   activeReplyId,
   replyMode = false,
+  expandedViewKey,
+  onExpandView,
+  onSubmitViewAnswer,
+  onOpenApp,
 }: {
   chat: Chat
   sendDisabled?: boolean
@@ -2287,6 +2295,10 @@ export function ThreadColumn({
   replyThreads?: ReplyThreadSummary[]
   activeReplyId?: string
   replyMode?: boolean
+  expandedViewKey?: string | null
+  onExpandView?: (view: ChatRunView) => void
+  onSubmitViewAnswer?: (answer: ViewDraftAnswer) => void
+  onOpenApp?: (href: string) => void
 }) {
   const { state, answer, branch } = chat
   const transcript = useRef<HTMLDivElement>(null)
@@ -2430,6 +2442,10 @@ export function ThreadColumn({
               unwindNote={unwinding.at === i ? unwinding.note : null}
               onUnwindConfirm={unwinding.confirm}
               onUnwindCancel={unwinding.cancel}
+              expandedViewKey={expandedViewKey}
+              onExpandView={onExpandView}
+              onSubmitViewAnswer={onSubmitViewAnswer}
+              onOpenApp={onOpenApp}
             />
             {replyMode && i === state.inherited - 1 && (
               <div className="sky-reply-divider">
@@ -2901,11 +2917,37 @@ export function ChatMain({
   const endable = started || state.interrupted !== null || draft.present
   const [panel, setPanel] = useState(false)
   const [planOpen, setPlanOpen] = useState(false)
+  const [expandedView, setExpandedView] = useState<ChatRunView | null>(null)
   const seenPlan = useRef<string | null>(null)
+  const lastViewKeyRef = useRef<string | null>(null)
   useEffect(() => {
     setPlanOpen(false)
+    setExpandedView(null)
     seenPlan.current = null
+    lastViewKeyRef.current = null
   }, [state.id])
+  // While Split Canvas is open, automatically follow a newer `render_view` produced by a follow-up turn.
+  const latestRunView = useMemo(() => viewsOfRuns(state.runs).at(-1) ?? null, [state.runs])
+  useEffect(() => {
+    if (!latestRunView) return
+    if (expandedView && lastViewKeyRef.current && latestRunView.key !== lastViewKeyRef.current) {
+      setExpandedView(latestRunView)
+    }
+    lastViewKeyRef.current = latestRunView.key
+  }, [latestRunView, expandedView])
+  const expandView = useCallback((view: ChatRunView) => {
+    setPanel(false)
+    setPlanOpen(false)
+    setActiveReply(null)
+    setExpandedView(view)
+  }, [])
+  const sendViewAnswer = useCallback(
+    (answer: ViewDraftAnswer) => {
+      if (state.phase !== 'idle') return
+      void chat.send(answer.text)
+    },
+    [chat, state.phase],
+  )
   useEffect(() => {
     if (!state.plan || seenPlan.current === state.id) return
     seenPlan.current = state.id
@@ -3138,6 +3180,10 @@ export function ChatMain({
                       onReplyThread={replyMode ? undefined : (point, draftId) => void openReply(point, draftId)}
                       replyThreads={replies}
                       activeReplyId={activeReply ?? undefined}
+                      expandedViewKey={expandedView?.key ?? null}
+                      onExpandView={expandView}
+                      onSubmitViewAnswer={sendViewAnswer}
+                      onOpenApp={onNavigate}
                     />
                     {replyError && (
                       <p className="sky-chat-file-error" role="alert">
@@ -3213,6 +3259,22 @@ export function ChatMain({
               }
             />
           </div>
+          {expandedView && !voiceMode && (
+            <SplitViewCanvas
+              key={expandedView.key}
+              title={expandedView.view.title}
+              compileInput={expandedView.view}
+              savePayload={{
+                title: expandedView.view.title,
+                ownerName: 'Sky',
+                code: expandedView.view.code,
+                data: expandedView.view.data,
+              }}
+              onClose={() => setExpandedView(null)}
+              onSubmitAnswer={sendViewAnswer}
+              onOpenApp={onNavigate}
+            />
+          )}
           {planOpen && state.plan && (
             <ChatPlanPanel
               id={state.id}
@@ -3315,6 +3377,10 @@ export function TurnView({
   onUnwindCancel,
   onContinue,
   onRetry,
+  expandedViewKey,
+  onExpandView,
+  onSubmitViewAnswer,
+  onOpenApp,
 }: {
   turn: Turn
   messageId?: string
@@ -3347,6 +3413,10 @@ export function TurnView({
   onUnwindCancel?: () => void
   onContinue?: () => void
   onRetry?: () => void
+  expandedViewKey?: string | null
+  onExpandView?: (view: ChatRunView) => void
+  onSubmitViewAnswer?: (answer: ViewDraftAnswer) => void
+  onOpenApp?: (href: string) => void
 }) {
   const userMessage = useMemo(() => {
     if (turn.role !== 'user') return null
@@ -3403,6 +3473,7 @@ export function TurnView({
     turn.content,
     runs?.map((run) => run.output),
   )
+  const runViews = useMemo(() => viewsOfRuns(runs), [runs])
   const modelName = turn.modelLabel ?? (turn.model ? (labelOf?.(turn.model) ?? turn.model) : undefined)
   const model = modelName && `${modelName}${turn.effort ? ` · ${effortLabel(turn.effort)}` : ''}`
   const replyActions = branch || onReplyThread || copyable
@@ -3450,6 +3521,23 @@ export function TurnView({
           )}
         </ObjectReply>
         <ChatImages images={images} />
+        {runViews.map((entry) => (
+          <InlineViewCard
+            key={entry.key}
+            title={entry.view.title}
+            compileInput={entry.view}
+            savePayload={{
+              title: entry.view.title,
+              ownerName: 'Sky',
+              code: entry.view.code,
+              data: entry.view.data,
+            }}
+            expanded={expandedViewKey === entry.key}
+            onExpand={onExpandView ? () => onExpandView(entry) : undefined}
+            onSubmitAnswer={onSubmitViewAnswer}
+            onOpenApp={onOpenApp}
+          />
+        ))}
         {!streaming && limit && !turn.error && (
           <div className="sky-turn-limit" role="status">
             <span>{limit}</span>
