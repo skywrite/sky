@@ -647,7 +647,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               : {}),
             send_message: messageTool.tool,
             google_email_trash_batch: trashBatch.tool,
-            render_view: createRenderViewTool(),
+            render_view: createRenderViewTool(undefined, chatDatasetLookup(config), true),
             ...createWritingVoiceTools(writingDrafts, {
               parentModel: session.resolvedModel,
               onModel: (callId, model) => onEvent({ type: 'tool-model', tool: 'me_voice', callId, model }),

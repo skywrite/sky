@@ -1,7 +1,9 @@
 import { tool } from 'ai'
 import { z } from 'zod'
+import { viewQuery, type ViewQuery } from '#lib/datasets/protocol.ts'
 import { AppSlug, type AppsStore, SkyAppInput } from './apps.ts'
 import { compileView } from './compile.ts'
+import { viewData, type ViewLookup } from './dataset.ts'
 import { AssignmentView } from './schema.ts'
 
 export const CHAT_VIEW_INSTRUCTIONS = `## Interactive Views (\`render_view\`)
@@ -68,6 +70,11 @@ const RenderViewInput = z.strictObject({
   title: z.string().trim().min(1).max(120),
   code: AssignmentView.shape.code,
   data: AssignmentView.shape.data,
+  dataset: viewQuery
+    .optional()
+    .describe(
+      'Optional query or aggregate. Use data.dataset.rows (plain values), matched and next. Apps refresh on open. Omit revision for live data.',
+    ),
 })
 
 export type RenderViewOutput = {
@@ -76,15 +83,20 @@ export type RenderViewOutput = {
     title: string
     code: string
     data?: string
+    dataset?: ViewQuery
   }
 }
 
-export function createRenderViewTool(onRendered?: (view: RenderViewOutput['view']) => void) {
+export function createRenderViewTool(
+  onRendered?: (view: RenderViewOutput['view']) => void,
+  lookup?: ViewLookup,
+  keepBinding = false,
+) {
   return tool({
     description:
       'Render an interactive React visualization inline in the conversation using @sky/view (charts, projections, progress rings, comparisons, or calculators). Compiles and validates TSX before showing.',
     inputSchema: RenderViewInput,
-    execute: async (input) => {
+    execute: async (input, options) => {
       const compiled = await compileView(input.code)
       if (!compiled.ok) {
         return {
@@ -92,10 +104,26 @@ export function createRenderViewTool(onRendered?: (view: RenderViewOutput['view'
           error: `View failed to compile: ${compiled.error} Fix the TSX imports/syntax and retry.`,
         }
       }
+      let data = input.data
+      if (input.dataset) {
+        const original = data ? JSON.parse(data) : {}
+        try {
+          const dataset = await viewData(lookup, input.dataset, options.abortSignal)
+          data = JSON.stringify({
+            ...(original && typeof original === 'object' && !Array.isArray(original) ? original : { value: original }),
+            dataset,
+          })
+          if (!AssignmentView.shape.data.safeParse(data).success)
+            return { ok: false as const, error: 'Select fewer rows or columns to fit this view.' }
+        } catch {
+          return { ok: false as const, error: 'Check the dataset query and access in Datasets.' }
+        }
+      }
       const view = {
         title: input.title,
         code: input.code,
-        ...(input.data !== undefined && { data: input.data }),
+        ...(data !== undefined && { data }),
+        ...(keepBinding && input.dataset && { dataset: input.dataset }),
       }
       onRendered?.(view)
       return { ok: true as const, view }
@@ -109,6 +137,11 @@ const SaveAppToolInput = z.strictObject({
   summary: SkyAppInput.shape.summary,
   code: AssignmentView.shape.code,
   data: AssignmentView.shape.data,
+  dataset: viewQuery
+    .optional()
+    .describe(
+      'Optional query or aggregate. Use data.dataset.rows (plain values), matched and next. Apps refresh on open. Omit revision for live data.',
+    ),
   photos: AssignmentView.shape.photos,
 })
 

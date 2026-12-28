@@ -3269,6 +3269,7 @@ export function ChatMain({
                 ownerName: 'Sky',
                 code: expandedView.view.code,
                 data: expandedView.view.data,
+                dataset: expandedView.view.dataset,
               }}
               onClose={() => setExpandedView(null)}
               onSubmitAnswer={sendViewAnswer}
@@ -3531,6 +3532,7 @@ export function TurnView({
               ownerName: 'Sky',
               code: entry.view.code,
               data: entry.view.data,
+              dataset: entry.view.dataset,
             }}
             expanded={expandedViewKey === entry.key}
             onExpand={onExpandView ? () => onExpandView(entry) : undefined}

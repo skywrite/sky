@@ -596,6 +596,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   app.route(
     '/apps/_api',
     createViewsRoutes({
+      datasets,
       apps: createAppsStore(path.join(userDataDir, 'state/apps')),
       trashDir: trashDir ?? defaultTrashDir(userDataDir),
       agents: options.agents,

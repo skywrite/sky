@@ -4,6 +4,7 @@ import { broker } from '#lib/agents/broker/dispatch.ts'
 import { policy, recent, savePolicy } from '#lib/agents/broker/state.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { sleepInput, trackingFixture } from '#lib/tracking/testHelpers.ts'
+import { createAppsStore, compileAppPayload } from '#lib/views/apps.ts'
 import { assert, test } from '#test'
 import { DatasetStore, noAccess, readOnly, type Column, type DatasetAction, type Receipt } from './mod.ts'
 
@@ -365,6 +366,38 @@ test('The broker checks pauses, revisions and grant changes on one-time dataset 
         JSON.stringify(await recent(local, 20)).includes('score'),
       ],
       expected: [false, false, 9, false],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('Saved apps resolve current dataset values on open and fail closed after revocation', async () => {
+  const f = await fixture()
+  try {
+    const { store } = f
+    const { id } = await store.importCsv({ name: 'Atlas', csv: 'score\n1\n', operationId: operationId() })
+    const apps = createAppsStore(join(f.root, 'apps'))
+    const saved = await apps.save({
+      source: 'chat',
+      title: 'Atlas',
+      code: 'export default function View({data}){return <p>{data.dataset.matched}</p>}',
+      dataset: { op: 'query', id },
+    })
+    const record = (await apps.get(saved.slug))!
+    const view = async () => {
+      const response = await compileAppPayload(record, undefined, (q) => store.read(q))
+      return response.ok ? (response.payload.data.dataset as { matched: number }).matched : null
+    }
+    const before = await view()
+    const { revision } = await store.read({ op: 'describe', id })
+    await store.execute({ op: 'append', id, revision, values: { score: 2 }, operationId: operationId() })
+    const failed = await compileAppPayload(record, undefined, (q) => store.read(q, agent))
+    assert({
+      given: 'a live binding',
+      should: 'reload its rows only for permitted readers',
+      actual: [before, await view(), failed.ok],
+      expected: [1, 2, false],
     })
   } finally {
     await f.dispose()

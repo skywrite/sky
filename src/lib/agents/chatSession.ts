@@ -190,9 +190,12 @@ export async function replyToOwner(
       },
     })
   }
-  tools.render_view = createRenderViewTool((view) => {
-    renderedView = view
-  })
+  tools.render_view = createRenderViewTool(
+    (view) => {
+      renderedView = view
+    },
+    guest ? brokerDatasetLookup : undefined,
+  )
   if (runtime?.apps && runtime?.owner) {
     tools.save_app = createSaveAppTool(runtime.apps, runtime.owner, (slug, title) => {
       savedApp = { slug, title }

@@ -1,9 +1,11 @@
 import { mkdir, readdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
+import { viewQuery, type ViewQuery } from '#lib/datasets/protocol.ts'
 import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { compileView } from './compile.ts'
+import { viewData, type ViewLookup } from './dataset.ts'
 import { AssignmentView, ViewPhotoRef } from './schema.ts'
 
 export const AppSlug = z
@@ -24,6 +26,7 @@ export const SkyAppInput = z.strictObject({
   source: z.enum(['agent', 'chat']).default('chat'),
   code: AssignmentView.shape.code,
   data: AssignmentView.shape.data,
+  dataset: viewQuery.optional(),
   photos: z.array(ViewPhotoRef).max(24).optional(),
 })
 export type SkyAppInput = z.infer<typeof SkyAppInput>
@@ -41,6 +44,7 @@ export const SkyAppRecord = z.strictObject({
   source: z.enum(['agent', 'chat']),
   code: AssignmentView.shape.code,
   data: AssignmentView.shape.data,
+  dataset: viewQuery.optional(),
   photos: z.array(ViewPhotoRef).max(24).optional(),
   createdAt: z.string().max(40),
   updatedAt: z.string().max(40),
@@ -48,7 +52,7 @@ export const SkyAppRecord = z.strictObject({
 })
 export type SkyAppRecord = z.infer<typeof SkyAppRecord>
 
-export const SkyAppSummary = SkyAppRecord.omit({ code: true, data: true, photos: true }).extend({
+export const SkyAppSummary = SkyAppRecord.omit({ code: true, data: true, dataset: true, photos: true }).extend({
   origin: z.enum(['kept', 'agent']).optional(),
 })
 export type SkyAppSummary = z.infer<typeof SkyAppSummary>
@@ -77,13 +81,19 @@ export function slugifyAppTitle(title: string): string {
   return base
 }
 
-export function appRevision(code: string, data?: string, photos?: readonly z.infer<typeof ViewPhotoRef>[]): string {
-  return hash(JSON.stringify([code, data ?? '', photos ?? []]))
+export function appRevision(
+  code: string,
+  data?: string,
+  photos?: readonly z.infer<typeof ViewPhotoRef>[],
+  dataset?: ViewQuery,
+): string {
+  return hash(JSON.stringify([code, data ?? '', photos ?? [], ...(dataset ? [dataset] : [])]))
 }
 
 export async function compileAppPayload(
-  app: Pick<SkyAppRecord, 'title' | 'code' | 'data' | 'photos'>,
+  app: Pick<SkyAppRecord, 'title' | 'code' | 'data' | 'photos' | 'dataset'>,
   resolvePhoto?: (folder: string, photoPath: string) => Promise<Buffer | Uint8Array | undefined>,
+  lookup?: ViewLookup,
 ): Promise<
   | {
       ok: true
@@ -110,6 +120,14 @@ export async function compileAppPayload(
       }
     } catch {
       return { ok: false, error: 'App data is not valid JSON.' }
+    }
+  }
+
+  if (app.dataset) {
+    try {
+      data.dataset = await viewData(lookup, app.dataset)
+    } catch {
+      return { ok: false, error: 'Could not refresh this dataset. Check its access and query in Datasets.' }
     }
   }
 
@@ -159,7 +177,7 @@ export function createAppsStore(dir: string, now: () => string = () => ZonedDate
       const record = await get(slug)
       if (!record) continue
       if (ownerKey && record.ownerKey !== ownerKey) continue
-      const { code: _c, data: _d, photos: _p, ...summary } = record
+      const { code: _c, data: _d, photos: _p, dataset: _dataset, ...summary } = record
       items.push(summary)
     }
     return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -181,10 +199,11 @@ export function createAppsStore(dir: string, now: () => string = () => ZonedDate
       source: input.source,
       code: input.code,
       ...(input.data !== undefined && { data: input.data }),
+      ...(input.dataset && { dataset: input.dataset }),
       ...(input.photos?.length && { photos: input.photos }),
       createdAt: existing?.createdAt ?? stamp,
       updatedAt: stamp,
-      revision: appRevision(input.code, input.data, input.photos),
+      revision: appRevision(input.code, input.data, input.photos, input.dataset),
     })
     await mkdir(dir, { recursive: true })
     await atomicWrite(fileFor(slug), JSON.stringify(record, null, 2))
