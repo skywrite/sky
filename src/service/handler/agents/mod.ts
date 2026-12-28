@@ -425,6 +425,7 @@ export function createAgentRoutes(
     }
     const identity = host.identity()
     if (key !== selfKey) {
+      if (input?.app) return c.json({ message: 'Send feedback from the app you reviewed.' }, 400)
       if (identity) return c.json({ message: 'Agents cannot message another notebook.' }, 403)
       if (input && c.req.header('accept') === chatStreamType)
         return streamReply(key, input.requestId, (observe) => chatRequest(host, key, input, cursor.data, observe))

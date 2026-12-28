@@ -906,6 +906,9 @@ and can read earlier reports by their stable IDs.
 ### Reviews in Apps
 
 A published app belongs to the assignment that called `save_app`. Sky supplies that link outside the model's input.
+The owner confirms plain text outside the sandbox. The guest rechecks the publication revision and assignment,
+then records a Chat receipt and item feedback using the same request ID.
+This leaves unrelated questions, preferences and action approvals untouched.
 
 Views and apps can reference linked folders and private workspace images using separate lists of photo IDs.
 The guest pins each workspace file at publication. When the owner opens a review, the guest resolves that publication,

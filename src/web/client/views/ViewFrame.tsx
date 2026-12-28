@@ -8,6 +8,7 @@ import './ViewFrame.css'
 
 export interface CompiledViewPayload {
   compiled: string
+  feedback?: { registration: string; revision: string; workId: string }
   data: Record<string, unknown>
   photos: Record<string, { src: string; alt?: string }>
   title?: string
@@ -79,6 +80,7 @@ export interface ViewFrameProps {
     theme?: DeckTheme
     sharedState?: Record<string, unknown>
   }
+  onFeedbackTarget?: (target: CompiledViewPayload['feedback']) => void
   onAnswerChange?: (answer: ViewDraftAnswer | null) => void
   onDeckChange?: (report: DeckReport) => void
   onSharedStateChange?: (key: string, value: unknown) => void
@@ -123,6 +125,7 @@ export function ViewFrame({
   renderMode = 'interactive',
   deckSync,
   onAnswerChange,
+  onFeedbackTarget,
   onDeckChange,
   onSharedStateChange,
   onCloseStage,
@@ -142,6 +145,8 @@ export function ViewFrame({
   renderModeRef.current = renderMode
   const deckSyncRef = useRef(deckSync)
   deckSyncRef.current = deckSync
+  const onFeedbackTargetRef = useRef(onFeedbackTarget)
+  onFeedbackTargetRef.current = onFeedbackTarget
   const onAnswerChangeRef = useRef(onAnswerChange)
   onAnswerChangeRef.current = onAnswerChange
   const onDeckChangeRef = useRef(onDeckChange)
@@ -161,6 +166,7 @@ export function ViewFrame({
     iframeReadyRef.current = false
     setBundle(null)
     setError(null)
+    onFeedbackTargetRef.current?.(undefined)
     onAnswerChangeRef.current?.(null)
 
     const fetchCompiled = (): Promise<CompiledViewPayload> => {
@@ -196,6 +202,7 @@ export function ViewFrame({
       .then(([runtime, payload]) => {
         if (!active) return
         initialSchemeRef.current = schemeRef.current
+        onFeedbackTargetRef.current?.(payload.feedback)
         setBundle({ runtime, payload })
       })
       .catch((err) => {

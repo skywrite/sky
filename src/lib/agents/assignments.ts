@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AssignmentView } from '#lib/views/schema.ts'
+import { AppSlug, AssignmentView } from '#lib/views/schema.ts'
 import { AssignmentPreview, HistorySchema, Id, WorkstreamSchema } from '#lib/workstreams/types.ts'
 import { questionCategories } from '#universal/agentRequests.ts'
 import { agentDocument, documentName } from './document.ts'
@@ -30,6 +30,7 @@ const revise = z.strictObject({
 })
 const steer = z.strictObject({
   action: z.literal('steer'),
+  app: AppSlug.optional(),
   ...review,
   feedback: note,
   viewAnswer: z.literal(true).optional(),
@@ -151,6 +152,7 @@ export type AssignmentReport = z.infer<typeof AssignmentReport>
 // The owner can share one document and, when replying, the work version they saw.
 // A model cannot supply a project identifier or any of the owner's review commands.
 export const AgentMessage = z.strictObject({
+  app: z.strictObject({ slug: AppSlug, revision: review.revision }).optional(),
   requestId: z.uuid(),
   text: z.string().trim().min(1).max(12000),
   document: agentDocument.optional(),

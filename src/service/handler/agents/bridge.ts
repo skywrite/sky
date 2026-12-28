@@ -154,10 +154,20 @@ export async function chatRequest(
   input?: AgentMessage,
   before?: string,
   observe?: ChatObserver,
+  registration?: string,
 ) {
   // Older hosts validate a strict report. Only request the extra image reference on the live page.
   const query = before ? '?before=' + encodeURIComponent(before) : '?latestImage=1'
-  return exchange(host, key, 'chat', AgentChat, input, query + '&documents=1&progress=1&reports=1', observe)
+  return exchange(
+    host,
+    key,
+    'chat',
+    AgentChat,
+    input,
+    query + '&documents=1&progress=1&reports=1',
+    observe,
+    registration,
+  )
 }
 
 /** Only the owner initiates requests. Neither caller can provide a URL, headers or a callback. */
@@ -169,12 +179,13 @@ async function exchange<T extends AssignmentReport>(
   input: AssignmentCommand | AgentMessage | undefined,
   query: string,
   observe?: ChatObserver,
+  registration?: string,
 ) {
-  const port = await host.assignmentPort(key)
+  const port = await host.assignmentPort(key, registration)
   const streaming = channel === 'chat' && observe && input && !('action' in input)
   if (input) void host.software?.prepare(key)
   if (input) void host.broker?.prepare(key)
-  if (channel === 'chat') await host.inference?.prepareChat(key, !!input)
+  if (channel === 'chat' && !(input && 'app' in input && input.app)) await host.inference?.prepareChat(key, !!input)
   const url = 'http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/' + channel
   const options = { redirect: 'error', signal: AbortSignal.timeout(15000) } as const
   let finish: ((reported: boolean, selected?: string) => Promise<void>) | undefined

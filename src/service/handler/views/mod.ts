@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import type { AgentsHost } from '#lib/agents/host.ts'
+import { AgentError, type AgentsHost } from '#lib/agents/host.ts'
 import type { DatasetStore } from '#lib/datasets/store.ts'
 import { AppSlug, compileAppPayload, type AppsStore, SkyAppInput, type SkyAppSummary } from '#lib/views/apps.ts'
 import { exportViewPdf } from '#lib/views/exportPdf.ts'
@@ -12,9 +12,9 @@ import {
   PresentationSessionKey,
   PresentationSyncEventSchema,
 } from '#lib/views/present.ts'
-import { AssignmentView } from '#lib/views/schema.ts'
+import { AssignmentView, ViewDraftAnswer } from '#lib/views/schema.ts'
 import { getThemeAsset } from '../../../web/bundle.ts'
-import { agentApp, agentApps } from '../agents/bridge.ts'
+import { agentApp, agentApps, chatRequest } from '../agents/bridge.ts'
 import { workspacePreviews } from '../agents/workspacePhotos.ts'
 import { trashFile } from '../attachments/keep.ts'
 
@@ -186,8 +186,57 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
         compiled.payload.photos,
         await workspacePreviews(host, key, { slug, revision }, record.work.workspacePhotos, registration),
       )
-    return compiled
+    return {
+      ...compiled,
+      payload: {
+        ...compiled.payload,
+        ...(registration && record.work && { feedback: { registration, revision, workId: record.work.id } }),
+      },
+    }
   }
+
+  const answer = z.strictObject({
+    registration: z.string().min(1).max(128),
+    revision: z.string().regex(/^[a-f0-9]{64}$/),
+    requestId: z.uuid(),
+    text: ViewDraftAnswer.shape.text,
+  })
+  app.post('/agent/:key/:slug/answer', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (!agents || agents.identity()) return c.json({ message: 'Only the owner can send feedback.' }, 403)
+    if (
+      !sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')) ||
+      c.req.header('content-type')?.split(';')[0]?.trim() !== 'application/json'
+    )
+      return c.json({ message: 'Send feedback from Sky.' }, 403)
+    const slug = AppSlug.safeParse(c.req.param('slug'))
+    const input = answer.safeParse(await c.req.json().catch(() => null))
+    if (!slug.success || !input.success) return c.json({ message: 'Check your selections and try again.' }, 400)
+    const key = c.req.param('key')
+    const { requestId, text, revision, registration } = input.data
+    try {
+      agents.requireOwner()
+      const result = await chatRequest(
+        agents,
+        key,
+        { requestId, text, app: { slug: slug.data, revision } },
+        undefined,
+        undefined,
+        registration,
+      )
+      const receipt = result.turns.find((turn) => turn.requestId === requestId && turn.text === text)
+      if (!receipt?.workId) throw new AgentError('The agent did not confirm saving your feedback. Retry to check.')
+      return c.json({ requestId, workId: receipt.workId })
+    } catch (error) {
+      return c.json(
+        {
+          message:
+            error instanceof AgentError ? error.message : 'Could not confirm your feedback. Check the agent and retry.',
+        },
+        409,
+      )
+    }
+  })
 
   app.get('/agent/:key/:slug/view', async (c) => {
     c.header('Cache-Control', 'private, no-store')

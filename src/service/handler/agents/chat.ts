@@ -99,6 +99,24 @@ export function guestChat(host: WorkstreamsRoutesOptions) {
     observe?: ChatObserver,
   ): Promise<Entry> {
     const { requestId, text, replyTo } = input
+    if (input.app) {
+      if (input.document || replyTo || input.asFeedback || input.viewAnswer || text.length > 4000)
+        throw new AgentError('Send only the selections shown in the app.')
+      const app = await apps.get(input.app.slug)
+      if (!app?.work || app.revision !== input.app.revision || app.ownerKey !== agent || app.source !== 'agent')
+        throw new AgentError('The app changed. Refresh it and review your selections before sending again.')
+      return {
+        digest,
+        turn: {
+          requestId,
+          text,
+          at: now(),
+          question: app.title,
+          reply: 'I saved your feedback for ' + app.title + '.',
+        },
+        pending: { action: 'steer', id: app.work.id, app: app.slug, revision: app.revision, feedback: text },
+      }
+    }
     const turns = completed(entries)
     const recent = turns.slice(-8)
     // Bound follow-up context to the latest attachment in the current chat window.

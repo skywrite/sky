@@ -15,8 +15,10 @@ import { addAgentLesson } from '#lib/agents/lessons.ts'
 import { workPolicy } from '#lib/agents/managedGuest.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
+import { createAppsStore } from '#lib/views/apps.ts'
 import {
   answersRequest,
+  canCommissionMission,
   assignmentBudget,
   cutOff,
   feedbackPickup,
@@ -423,6 +425,11 @@ export function guestAssignments(host: AssignmentHost) {
   // the exact sample or draft revision before saving any interpretation.
   async function interpret(input: AssignmentCommand | ChatHandoff, turnId?: string) {
     if (input.action !== 'steer' && input.action !== 'revise') return
+    if (input.action === 'steer' && input.app)
+      return {
+        direction: { scope: 'item' as const, answered: false, next: 'Use your selections in the app.' },
+        lesson: null,
+      }
     const work = await store.get(input.id)
     if (
       !work ||
@@ -439,6 +446,7 @@ export function guestAssignments(host: AssignmentHost) {
   }
 
   async function respond(
+    agent: string,
     input: Exclude<AssignmentCommand | ChatHandoff, { action: 'assign' }>,
     plan: Interpretation | undefined,
     turnId?: string,
@@ -454,14 +462,39 @@ export function guestAssignments(host: AssignmentHost) {
       )
     )
       return { id: work.id, wake: false }
-    const sampleCommand = input.action === 'steer' || input.action === 'choose' || input.action === 'dismiss'
+    // The app is a versioned feedback target independent of any open question or draft.
+    const appSlug = input.action === 'steer' ? input.app : undefined
+    const app = appSlug ? await createAppsStore(path.join(store.stateDir, 'apps')).get(appSlug) : undefined
+    if (appSlug) {
+      if (
+        !app ||
+        app.work?.id !== work.id ||
+        app.ownerKey !== agent ||
+        app.source !== 'agent' ||
+        app.revision !== input.revision
+      )
+        throw new AgentError('The app changed. Refresh it and review your selections before sending again.')
+      if (work.state === 'paused')
+        throw new AgentError('This assignment is paused. Resume it in Work before sending feedback.')
+      const grant = await store.getGrant(work.id)
+      if (
+        work.assignment.awaitingGoAhead ||
+        work.assignment.approvedDigest ||
+        work.assignment.initiativeSource === 'health' ||
+        !canCommissionMission(work) ||
+        grant.mode === 'off' ||
+        !grant.actionPolicies[draftActivity]
+      )
+        throw new AgentError('This assignment cannot accept feedback. Check its status in Work.')
+    }
+    const sampleCommand = (input.action === 'steer' && !app) || input.action === 'choose' || input.action === 'dismiss'
     const current = await describe(work, await assignmentsActive(), sampleCommand ? input.revision : undefined)
-    const expected = sampleCommand ? current.steeringRevision : current.revision
+    const expected = app?.revision ?? (sampleCommand ? current.steeringRevision : current.revision)
     const invitation = sampleCommand && current.invitations?.some((i) => i.revision === input.revision)
     if (
       input.revision !== expected ||
       ['approved', 'canceled'].includes(current.status) ||
-      (current.status === 'completed' && !invitation && input.action !== 'revise')
+      (current.status === 'completed' && !invitation && !app && input.action !== 'revise')
     )
       throw new AgentError(changed)
     const task = work.activities.find((a) => a.id === draftActivity)!
@@ -478,7 +511,7 @@ export function guestAssignments(host: AssignmentHost) {
       return { id: work.id, wake: !pause }
     }
     if (work.state === 'paused' && input.action !== 'cancel') throw new AgentError(changed)
-    if (assignment.progress && input.action !== 'dismiss') delete assignment.progress.waitForAction
+    if (!app && assignment.progress && input.action !== 'dismiss') delete assignment.progress.waitForAction
     let selection: { index: number; choice: 'research' | 'pass' } | undefined
     let resolved = false
     let reply = current.preview
@@ -549,10 +582,11 @@ export function guestAssignments(host: AssignmentHost) {
             (input.index + 1) +
             '. No purchase authorized.'
         } else {
-          if (!turnId || !current.steeringRevision) throw new AgentError(changed)
+          if (!turnId || (!app && !current.steeringRevision)) throw new AgentError(changed)
+          if (app) reply = app.title
           summary = input.feedback
         }
-        if (invitation && ['completed', 'review'].includes(current.status)) {
+        if ((invitation || app) && ['completed', 'review'].includes(current.status)) {
           delete assignment.completedDigest
           delete task.actionVerification
           task.state = 'ready'
@@ -560,7 +594,7 @@ export function guestAssignments(host: AssignmentHost) {
           work.state = 'active'
           delete work.sky.waitingFor
         }
-        wake = task.state === 'ready'
+        wake = task.state === 'ready' && !(app && assignment.progress?.waitForAction)
         break
       case 'retry':
       case 'revise':
@@ -597,18 +631,21 @@ export function guestAssignments(host: AssignmentHost) {
     }
     if (wake) delete assignment.resourceWait
     if (input.action === 'revise' || input.action === 'steer' || input.action === 'choose') {
-      task.notes = [task.notes, summary].filter(Boolean).join('\n\n')
+      const note = app ? `Feedback from app "${app.slug}" (selections only, no action approval):\n${summary}` : summary
+      task.notes = [task.notes, note].filter(Boolean).join('\n\n')
       if (task.notes.length > 24000)
         throw new AgentError('Start a fresh brief. This assignment has reached its feedback limit.')
     }
-    const requestTitle = invitation
-      ? current.preview?.question
-      : current.status === 'waiting' && !current.awaitingGoAhead
-        ? current.summary
-        : ['review', 'waiting', 'failed'].includes(current.status) ||
-            (input.action === 'cancel' && current.hasOpenInvitation)
-          ? current.openQuestion || current.title
-          : undefined
+    const requestTitle = app
+      ? app.title
+      : invitation
+        ? current.preview?.question
+        : current.status === 'waiting' && !current.awaitingGoAhead
+          ? current.summary
+          : ['review', 'waiting', 'failed'].includes(current.status) ||
+              (input.action === 'cancel' && current.hasOpenInvitation)
+            ? current.openQuestion || current.title
+            : undefined
     work.history.push({
       id: turnId ?? randomUUID(),
       actor: 'human',
@@ -628,8 +665,8 @@ export function guestAssignments(host: AssignmentHost) {
     } catch (error) {
       // A checkpoint can win the write race. Recheck the exact target and question under the
       // assignment lock, never rebase a draft decision or blindly overwrite another change.
-      if (retry && sampleCommand && error instanceof WorkstreamError && error.status === 409)
-        return respond(input, plan, turnId, false)
+      if (retry && (sampleCommand || app) && error instanceof WorkstreamError && error.status === 409)
+        return respond(agent, input, plan, turnId, false)
       throw error
     }
     if (input.action === 'revise' || input.action === 'steer') {
@@ -670,7 +707,7 @@ export function guestAssignments(host: AssignmentHost) {
       await store.initialize()
       const plan = await interpret(input, turnId)
       const { id, wake } = await withLock(path.join(store.stateDir, 'assignments.lock'), () =>
-        input.action === 'assign' ? acceptAssignment(host, input) : respond(input, plan, turnId),
+        input.action === 'assign' ? acceptAssignment(host, input) : respond(agent, input, plan, turnId),
       )
       // No request abort signal. Heartbeat owns recovery after a service restart.
       if ((wake || input.action === 'approve' || input.action === 'cancel') && (await assignmentsActive())) {

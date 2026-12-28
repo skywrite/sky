@@ -1173,6 +1173,84 @@ const appInput = {
   source: 'agent' as const,
 }
 
+test('A published app sends durable feedback to its assignment without another model call', async () => {
+  await withGuest(async ({ store, guest, assign, wakes }) => {
+    const id = await assign()
+    const other = await assign('Another brief')
+    await store.putRun({
+      id: 'atlas-question',
+      workstreamId: id,
+      status: 'completed',
+      trigger: 'context',
+      started: now,
+      summary: 'Some options',
+      artifactIds: [],
+      preview: { summary: 'Source material', question: 'Include a glossary?', report: 'A few options.' },
+    })
+    const original = await guest.details(id)
+    const apps = createAppsStore(path.join(store.stateDir, 'apps'))
+    const app = await apps.save(appInput, { id })
+    const chat = guestChat({
+      store,
+      now: () => now,
+      planDay: async (id) => (await store.get(id))!,
+      wakeAssignments: async () => {
+        wakes.push(1)
+      },
+      draft: async () => {
+        throw new Error('unexpected draft')
+      },
+    })
+    const text = 'Map A — keep. Map B — revise.'
+    const input = { requestId: randomUUID(), text, app: { slug: app.slug, revision: app.revision } }
+    const before = wakes.length
+    const receipt = await chat.send('atlas', input)
+    const next = await apps.save({ ...appInput, data: '{"round":2}' }, { id })
+    const retried = await chat.send('atlas', input)
+    const stale = await chat.send('atlas', { ...input, requestId: randomUUID() }).then(
+      () => false,
+      () => true,
+    )
+    const replaced = await chat.send('atlas', { ...input, text: 'Different selections' }).then(
+      () => false,
+      () => true,
+    )
+    const details = await guest.details(id)
+    const work = (await store.get(id))!
+    const notes = work.activities.find((a) => a.id === draftActivity)?.notes
+    const events = work.history.filter((h) => h.id === input.requestId)
+    const paused = await guest.submit('atlas', { action: 'pause', id, revision: details!.revision })
+    const onHold = await chat
+      .send('atlas', { ...input, requestId: randomUUID(), app: { slug: next.slug, revision: next.revision } })
+      .then(
+        () => false,
+        () => true,
+      )
+    assert({
+      given: 'a second assignment, a pending question, refresh, lost response and explicit pause',
+      should: 'record the item choices once, keep the question open and refuse stale or paused writes',
+      actual: [
+        receipt.turns[0]?.workId,
+        retried.turns.length,
+        events.length,
+        events[0]?.summary,
+        events[0]?.feedback?.answered,
+        notes?.includes(text),
+        (await store.get(other))!.history.some((h) => h.id === input.requestId),
+        original?.invitations?.length,
+        details?.invitations?.[0]?.revision === original?.invitations?.[0]?.revision,
+        wakes.length - before,
+        work.assignment?.approvedDigest,
+        stale,
+        replaced,
+        onHold,
+        paused.selected?.status,
+      ],
+      expected: [id, 1, 1, text, false, true, false, 1, true, 1, undefined, true, true, true, 'paused'],
+    })
+  })
+})
+
 test('An app or review can show only its exact published workspace photos under the current grant', async () => {
   await withGuest(async ({ root, store, assign, guest }) => {
     const id = await assign()

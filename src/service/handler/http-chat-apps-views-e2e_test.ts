@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
-import type { AgentChat } from '#lib/agents/assignments.ts'
+import sharp from 'sharp'
+import type { AgentChat, AgentMessage } from '#lib/agents/assignments.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
@@ -184,6 +185,41 @@ test(
       return c.json({ protocol: 1, agent: 'maya', app: record })
     })
 
+    const jpeg = await sharp({ create: { width: 36, height: 18, channels: 3, background: '#2277aa' } })
+      .jpeg()
+      .toBuffer()
+    const sent: AgentMessage[] = []
+    guestApp.get('/agents/_api/_self/workspace-photos', (c) => {
+      if (c.req.query('slug') !== 'atlas-map' || c.req.query('path')) return c.notFound()
+      return c.json({
+        protocol: 1,
+        agent: 'maya',
+        revision: c.req.query('revision'),
+        photos: [
+          { id: 'map', jpeg: jpeg.toString('base64') },
+          { id: 'extra', jpeg: jpeg.toString('base64') },
+        ],
+      })
+    })
+    guestApp.post('/agents/_api/_self/chat', async (c) => {
+      const input = await c.req.json<AgentMessage>()
+      sent.push(input)
+      if (sent.length === 1) return c.json({ message: 'Try again.' }, 409)
+      return c.json({
+        protocol: 1,
+        agent: 'maya',
+        items: [],
+        turns: [
+          {
+            requestId: input.requestId,
+            text: input.text,
+            reply: 'Feedback saved.',
+            workId: 'atlas',
+            at: '2026-04-01T10:00:00Z',
+          },
+        ],
+      })
+    })
     const guestServer = serve({ fetch: guestApp.fetch, port: 0, hostname: '127.0.0.1' })
     const guestPort = (guestServer.address() as { port: number }).port
 
@@ -204,7 +240,11 @@ test(
       identity: () => undefined,
       requireOwner: () => {},
       list: async () => ({ agents: [agentSummary], available: true }),
-      assignmentPort: async () => guestPort,
+      withAgent: async (_key: string, fn: (value: AgentSummary) => Promise<string>) => fn(agentSummary),
+      assignmentPort: async (_key: string, registration?: string) => {
+        if (registration && registration !== agentSummary.registration) throw new Error('Wrong agent')
+        return guestPort
+      },
       portrait: async () => null,
     } as unknown as AgentsHost
 
@@ -330,6 +370,66 @@ test(
         .waitFor()
       await maybeScreenshot(page, 'mobile-apps-detail.png', { animations: 'disabled' })
       const mobileDetailOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+
+      const review = await guestApps.save(
+        {
+          slug: 'atlas-map',
+          title: 'Atlas Map',
+          source: 'agent',
+          ownerKey: 'maya',
+          ownerName: 'Maya',
+          code: `
+          import {useSkyView} from '@sky/view'
+          export default function View({photos}) {
+            const {setAnswer}=useSkyView()
+            return <div>
+              {photos.map && <img src={photos.map.src} alt="Map preview" />}
+              {photos.extra && <p>Unexpected photo</p>}
+              <button onClick={()=>setAnswer({text:'Map A — keep',label:'Untrusted label'})}>Keep</button>
+            </div>
+          }
+        `,
+        },
+        { id: 'atlas', workspacePhotos: [{ id: 'map', path: 'example.jpg', version: 'a'.repeat(64) }] },
+      )
+      await page.goto(origin + '/agents/maya/apps/atlas-map')
+      const reviewFrame = page.frameLocator('.sky-app-detail iframe')
+      const width = await reviewFrame
+        .getByAltText('Map preview')
+        .evaluate((node) => (node as HTMLImageElement).naturalWidth)
+      await reviewFrame.getByRole('button', { name: 'Keep' }).click()
+      await page.locator('.sky-app-feedback').getByText('Map A — keep').waitFor()
+      const before = sent.length
+      const confirm = page.getByRole('button', { name: 'Send to Maya' })
+      await confirm.click()
+      await page.locator('.sky-app-feedback [role="alert"]').waitFor()
+      await confirm.click()
+      await page.getByText('Sent to Maya').waitFor()
+      const reviewTitle = await page.title()
+      const leaked = await reviewFrame.getByText('Unexpected photo').count()
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+      await page.goBack()
+      await page.locator('.sky-app-detail h1').filter({ hasText: 'Weekly Energy Cockpit' }).waitFor()
+      await page.goForward()
+      await page.locator('.sky-app-detail h1').filter({ hasText: 'Atlas Map' }).waitFor()
+      assert({
+        given: 'a sandboxed app, a failed delivery, retry and mobile history navigation',
+        should: 'display only published photos and send the visible answer once confirmed with a stable retry ID',
+        actual: [
+          width,
+          leaked,
+          before,
+          sent.length,
+          sent[0]?.requestId === sent[1]?.requestId,
+          sent[0]?.text,
+          sent[0]?.app?.revision === review.revision,
+          sent[0]?.app?.slug,
+          overflow,
+          reviewTitle.includes('Atlas Map'),
+          (await page.title()) === reviewTitle,
+        ],
+        expected: [36, 0, 0, 2, true, 'Map A — keep', true, 'atlas-map', false, true, true],
+      })
 
       await page.goto(`${origin}/agents/maya`)
       await page.locator('.sky-inline-view').waitFor()

@@ -4,7 +4,7 @@ import type { SkyAppSummary } from '#lib/views/apps.ts'
 import { inPlace } from '../shell/inPlace.ts'
 import { openChromelessStage, triggerBlobDownload } from '../views/deckSync.ts'
 import type { DeckReport, DeckTheme } from '../views/kit/context.ts'
-import { ViewFrame } from '../views/ViewFrame.tsx'
+import { AppStage } from './AppStage.tsx'
 import { PresenterConsole } from './PresenterConsole.tsx'
 import { formatAppUpdated, presentationSessionKey } from './routes.ts'
 import './AppDetail.css'
@@ -298,15 +298,14 @@ export function AppDetail({
               onEnd={() => setPresenting(false)}
             />
           ) : (
-            <div className="sky-app-detail-stage">
-              <ViewFrame
-                key={`${loaded.viewEndpoint}:${refreshTick}`}
-                endpoint={loaded.viewEndpoint}
-                title={loaded.summary.title}
-                onDeckChange={setDeckInfo}
-                onSharedStateChange={handleSharedStateChange}
-              />
-            </div>
+            <AppStage
+              key={`${loaded.viewEndpoint}:${refreshTick}`}
+              endpoint={loaded.viewEndpoint}
+              title={loaded.summary.title}
+              ownerName={isLive ? (ownerName ?? loaded.summary.ownerName ?? ownerKey) : undefined}
+              onDeckChange={setDeckInfo}
+              onSharedStateChange={handleSharedStateChange}
+            />
           )}
         </>
       )}

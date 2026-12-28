@@ -254,7 +254,7 @@ export async function superviseAssignment(
       const shared = new Set<string>()
       tools.share_progress = tool({
         description:
-          'Show the owner one early result and optionally ask for feedback in Chat and Work. Use a separate update for each batch of results. Include the table in report for linked photos or attach an interactive view. Keep working without waiting.',
+          'Show an early result in Chat and Work. Point to the app when it collects feedback, otherwise attach an interactive view. Avoid duplicate requests and continue independent work.',
         inputSchema: AssignmentPreview,
         execute: (preview) =>
           once(async () => {
@@ -488,6 +488,10 @@ export async function superviseAssignment(
     const instructions = [prompt, guidance]
     if (workspace) instructions.push(workspaceGuidance)
     if (tools.save_app) instructions.push(SAVE_APP_INSTRUCTIONS)
+    if (tools.read_app)
+      instructions.push(
+        'This version supports workspacePhotos and direct feedback in assignment apps. Recheck earlier limitations against the current tools. Refresh an older app once with save_app from this assignment to connect its answers. Preserve existing decisions.',
+      )
     const turn = await engine.runTurn({
       abortSignal: active,
       instructions,

@@ -1,0 +1,29 @@
+.sky-app-feedback {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding: 14px 0 4px;
+  margin-top: 16px;
+  background: var(--sky-bg);
+  border-top: 1px solid var(--sky-border-soft);
+  color: var(--sky-text-2);
+}
+
+.sky-app-feedback-text {
+  min-width: 0;
+  flex: 1 1 260px;
+  overflow-wrap: anywhere;
+}
+
+.sky-app-feedback-text p {
+  color: var(--sky-text);
+  font-size: 16px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  margin: 0;
+  max-height: 25vh;
+  overflow-y: auto;
+}
