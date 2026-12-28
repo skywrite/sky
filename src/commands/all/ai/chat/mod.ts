@@ -31,6 +31,8 @@ import { Command, CommandResult, Flag, whenNBTime } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { createTerminalTools } from '#lib/agents/terminal/mod.ts'
 import { chatCalendarTools } from '#lib/calendar/tools.ts'
+import { datasetMessage } from '#lib/datasets/store.ts'
+import { datasetTools, chatDatasetLookup, datasetApprovals, datasetApproval } from '#lib/datasets/tools.ts'
 import { legalReviewBrief, legalReviewContext } from '#lib/legalReview/chat.ts'
 import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { summarizeTranscript } from '#lib/notebook/enrich/summarize.ts'
@@ -682,6 +684,7 @@ export default class AiChatTask extends Command {
             ...createReadChatTool({ notebookDir: DIR_BASE }),
             ...createGroupLookupTool(DIR_BASE),
             ...chatCalendarTools(context.secrets),
+            ...datasetTools(chatDatasetLookup(context.config)),
             ...createPeopleByOrgTool({ notebookDir: DIR_BASE, contextTokens: hooks.researchContext?.contextTokens }),
             ...createMemoryTools({
               memoryDir: DIR_AI_MEMORY,
@@ -723,6 +726,7 @@ export default class AiChatTask extends Command {
                 output.log(colors.dim(`◦ ${toolDisplayName(toolName)} auto-approved — blessed file ${key}`))
               },
             }),
+            ...datasetApprovals,
             send_message: 'user-approval',
             google_email_trash_batch: 'user-approval',
           },
@@ -761,6 +765,17 @@ export default class AiChatTask extends Command {
             return { approved: true, reason: 'User approved this message.' }
           } catch (error) {
             return { approved: false, reason: sendProblem(error) }
+          }
+        }
+        if (Object.hasOwn(datasetApprovals, toolName)) {
+          try {
+            const lines = await datasetApproval(context.config, toolName, input)
+            output.log(lines!.join('\n'))
+            if ((await p.confirm({ message: 'Apply this dataset change?', initialValue: false })) === true)
+              return { approved: true, reason: 'Approved once.' }
+            return { approved: false, reason: 'Dataset change declined. Do not retry.' }
+          } catch (error) {
+            return { approved: false, reason: datasetMessage(error) }
           }
         }
         // A tool may scope approval to a stable key (e.g. the targeted

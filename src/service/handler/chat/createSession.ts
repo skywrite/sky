@@ -44,6 +44,8 @@ import { EventOutput, type OutputEvent } from '#commands/lib/output/EventOutput.
 import { createTerminalTools } from '#lib/agents/terminal/mod.ts'
 import { chatCalendarTools } from '#lib/calendar/tools.ts'
 import { CalendarSchedulerClient } from '#lib/calendarScheduler/client.ts'
+import { datasetMessage } from '#lib/datasets/store.ts'
+import { datasetTools, chatDatasetLookup, datasetApprovals, datasetApproval } from '#lib/datasets/tools.ts'
 import { createDecisionChat } from '#lib/decisionWizard/chat.ts'
 import { legalReviewBrief, legalReviewContext } from '#lib/legalReview/chat.ts'
 import { createLegalReviewer } from '#lib/legalReview/runtime.ts'
@@ -493,6 +495,10 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
         const { lines, approve } = await messageTool.prepare(raw, signal)
         return { card: { toolName, lines }, approve, revise: undefined }
       }
+      const datasetLines = await datasetApproval(config, toolName, raw).catch((e) => {
+        throw new ApprovalBlocked(datasetMessage(e))
+      })
+      if (datasetLines) return { card: { toolName, lines: datasetLines }, approve: async () => {}, revise: undefined }
       const input = withoutBlankStrings(raw)
       const sessionKey = getApprovalSessionKey(toolName)?.(input)
       const calendar =
@@ -671,6 +677,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
             ...createReadChatTool({ notebookDir: config.DIR_BASE, liveChats }),
             ...createGroupLookupTool(config.DIR_BASE),
             ...chatCalendarTools(context.secrets),
+            ...datasetTools(chatDatasetLookup(config)),
             ...createPeopleByOrgTool({
               notebookDir: config.DIR_BASE,
               contextTokens: hooks.researchContext?.contextTokens,
@@ -719,6 +726,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               context: tasks.context,
               isBlessed: (_toolName, key) => blessed.has(key),
             }),
+            ...datasetApprovals,
             send_message: 'user-approval',
             google_email_trash_batch: 'user-approval',
           },

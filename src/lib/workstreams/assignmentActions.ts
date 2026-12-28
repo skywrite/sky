@@ -27,6 +27,8 @@ function target(input: Action) {
     const { seller, product, variant, quantity, observedPrice } = input.listing
     return [seller, product, variant, quantity, observedPrice.minor, observedPrice.currency].filter(Boolean).join(' · ')
   }
+  if (input.op === 'dataset')
+    return input.request.op + ' · ' + ('id' in input.request ? input.request.id : 'new dataset')
   if ('target' in input) return input.target
   if (input.op === 'submit') return new URL(input.destination).origin
   if ('path' in input)
@@ -84,6 +86,7 @@ export function assignmentActions(
       }
       return result
     }
+    if (op.op === 'dataset' && !('operationId' in op.request)) return call(op, signal)
     if (
       [
         'accounts',

@@ -6,6 +6,7 @@ import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import * as config from '#config'
 import { brokerCalendarLookup, calendarTools } from '#lib/calendar/tools.ts'
+import { brokerDatasetLookup, datasetTools } from '#lib/datasets/tools.ts'
 import type { AppsStore } from '#lib/views/apps.ts'
 import {
   CHAT_VIEW_INSTRUCTIONS,
@@ -200,6 +201,10 @@ export async function replyToOwner(
   if (guest) {
     Object.assign(
       tools,
+      datasetTools((request) => {
+        activity('operationId' in request ? 'preparing' : 'reading')
+        return brokerDatasetLookup(request, signal)
+      }),
       calendarTools((request) => {
         activity('reading')
         return brokerCalendarLookup(request, signal)
