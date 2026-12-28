@@ -1,0 +1,44 @@
+.sky-calendar-list {
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+  overflow-wrap: anywhere;
+}
+.sky-calendar-list-intro,
+.sky-calendar-list-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+.sky-calendar-list-intro > span,
+.sky-calendar-list-text {
+  flex: 1 1 235px;
+  min-width: 0;
+}
+.sky-calendar-list h3 {
+  margin: 22px 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--sky-text);
+}
+.sky-calendar-list-row {
+  padding: 13px 0;
+  border-top: 1px solid var(--sky-border-soft);
+}
+.sky-calendar-list-text > div:first-child {
+  color: var(--sky-text);
+  font-weight: 500;
+  font-size: 17px;
+}
+.sky-calendar-list-dot {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 9px;
+  border-radius: 50%;
+  background: var(--sky-accent);
+}
+.sky-calendar-list [role='alert'] {
+  color: var(--sky-action-danger);
+}

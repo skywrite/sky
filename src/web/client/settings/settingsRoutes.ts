@@ -189,6 +189,7 @@ export function settingsSectionOf(path: string): SettingsSection | null {
 
 /** The connections that have a page of their own under Connections. */
 export const CONNECTION_PAGES = [
+  'calendars',
   'beeper',
   'google',
   'notion',
@@ -207,6 +208,7 @@ export type ConnectionPage = (typeof CONNECTION_PAGES)[number]
 
 /** Each page's name, for the browser tab */
 export const CONNECTION_PAGE_LABEL: Record<ConnectionPage, string> = {
+  calendars: 'Calendars',
   beeper: 'Beeper',
   google: 'Google',
   notion: 'Notion',

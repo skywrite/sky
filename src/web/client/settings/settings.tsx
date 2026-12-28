@@ -27,6 +27,7 @@ import { WritingVoicePane } from '../writing/writingVoice.tsx'
 import { AboutPane } from './AboutPane.tsx'
 import { AdvancedPane } from './AdvancedPane.tsx'
 import { AppearancePane } from './AppearancePane.tsx'
+import { CalendarList } from './CalendarList.tsx'
 import { CodingHarnessPane } from './CodingHarnessPane.tsx'
 import { ConnectionIcon } from './ConnectionIcon.tsx'
 import { ModelIcon } from './models/ModelIcon.tsx'
@@ -39,6 +40,7 @@ import { AboutMePane } from './settingsAboutMe.tsx'
 import { BeeperMain } from './settingsBeeper.tsx'
 import { Block, codePill, OnOff, refusalOf, Row, UNREACHABLE } from './settingsBlocks.tsx'
 import { BrowserAutomationMain } from './settingsBrowserAutomation.tsx'
+import { ConnectionPage } from './settingsConnectionPage.tsx'
 import { ConnectionsPane, TypeSafeMain } from './settingsConnections.tsx'
 import { DayReviewSettings } from './settingsDayReview.tsx'
 import { GoogleMain } from './settingsGoogle.tsx'
@@ -508,6 +510,18 @@ export function SettingsMain({
   if (section === 'browser-automation') return <BrowserAutomationMain navigate={navigate} back={back} />
   if (section === 'prompts') return <PromptsMain path={path} navigate={navigate} back={back} />
   if (section === 'connections' && connectionPageOf(path) === 'beeper') return <BeeperMain navigate={navigate} />
+  if (section === 'connections' && connectionPageOf(path) === 'calendars')
+    return (
+      <ConnectionPage
+        name="Calendars"
+        gives="See which calendars are available to Sky through your connected accounts."
+        navigate={navigate}
+      >
+        <Block>
+          <CalendarList navigate={navigate} />
+        </Block>
+      </ConnectionPage>
+    )
   if (section === 'connections' && connectionPageOf(path) === 'slack') return <SlackMain navigate={navigate} />
   if (section === 'connections' && connectionPageOf(path) === 'google')
     return <GoogleMain navigate={navigate} settings={data} onSettingsChanged={reload} />

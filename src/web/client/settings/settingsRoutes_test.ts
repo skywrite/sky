@@ -38,6 +38,7 @@ test('settings routes resolve canonical paths, legacy redirects, speech pages, c
         connectionPageOf(connectionHref('google')),
         connectionPageOf(connectionHref('beeper')),
         connectionPageOf(connectionHref('slack')),
+        connectionPageOf(connectionHref('calendars') + '/'),
         connectionPageOf('/settings/connections/unknown'),
       ],
       speech: [
@@ -69,7 +70,7 @@ test('settings routes resolve canonical paths, legacy redirects, speech pages, c
         'prompts',
         null,
       ],
-      connections: ['typesafe', 'google', 'beeper', 'slack', null],
+      connections: ['typesafe', 'google', 'beeper', 'slack', 'calendars', null],
       speech: ['file-transcription', 'voice-chat', 'podcasts', 'macwhisper', undefined],
       prompts: ['commands/all/summary/prompts/doc.prompt.md', 'a b/c.md', null],
     },

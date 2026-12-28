@@ -53,7 +53,7 @@ const ROWS: readonly HubRow[] = [
     id: 'resources',
     group: 'Access & Data',
     title: 'Resources',
-    description: 'Linked folders, shared collections and GitHub repositories',
+    description: 'Calendars, linked folders, shared collections and GitHub repositories',
     icon: 'folder',
     tone: 'mint',
   },
@@ -225,6 +225,8 @@ export function SettingsHub({
         if (colCount === undefined && repoCount === undefined) return { primary: 'Loading…' }
         const parts: string[] = []
         if (broker?.folderCount) parts.push(broker.folderCount + (broker.folderCount === 1 ? ' folder' : ' folders'))
+        if (broker?.calendarCount)
+          parts.push(broker.calendarCount + (broker.calendarCount === 1 ? ' calendar' : ' calendars'))
         if (colCount !== undefined) parts.push(colCount + (colCount === 1 ? ' collection' : ' collections'))
         if (repoCount !== undefined) parts.push(repoCount + (repoCount === 1 ? ' repo' : ' repos'))
         return {

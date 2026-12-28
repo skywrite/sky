@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import process from 'node:process'
 import { serve } from '@hono/node-server'
+import { calendarGrants } from '#lib/agents/calendars.ts'
 import { readOnly, type LinkedFolder } from '#lib/agents/folders/protocol.ts'
 import { AgentError, createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import type { InterviewReply, InterviewRequest } from '#lib/agents/interview.ts'
@@ -10,6 +11,7 @@ import { addAgentLesson, applyAgentLessonCommand, readAgentLessonsDocument } fro
 import { plans } from '#lib/agents/resources.ts'
 import type { SoftwareReport } from '#lib/agents/software/policy.ts'
 import { agentKey, pressRelations, type AgentSummary } from '#lib/agents/types.ts'
+import type { CalendarDirectory } from '#lib/calendar/protocol.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
@@ -425,10 +427,13 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
       (await post('/dictation/names')).status,
       (
         await Promise.all([
-          ...['profile', 'preview', 'repositories', 'restart', 'folders'].map((path) => post('/atlas/' + path)),
+          ...['profile', 'preview', 'repositories', 'restart', 'folders', 'calendars'].map((path) =>
+            post('/atlas/' + path),
+          ),
           post('/folders/pick'),
           post('/identity'),
           app.request(base + '/_api/atlas/folders'),
+          app.request(base + '/_api/atlas/calendars'),
         ])
       ).every((response) => response.status === 403),
       (await app.request(base + '/_api/atlas/usage')).status,
@@ -499,7 +504,43 @@ test(
       sourceAssignmentId: 'atlas-1',
       now: '2026-01-13 09:00',
     })
+    const directory: CalendarDirectory = {
+      calendars: [
+        {
+          id: 'a'.repeat(32),
+          calendarId: 'b'.repeat(32),
+          provider: 'Google',
+          account: 'jane@example.com',
+          name: 'Travel',
+          access: 'details',
+          primary: true,
+          role: 'owner',
+          timezone: 'UTC',
+          color: '#117799',
+        },
+        {
+          id: 'c'.repeat(32),
+          calendarId: 'b'.repeat(32),
+          provider: 'Google',
+          account: 'sam@example.com',
+          name: 'Travel',
+          access: 'availability',
+          primary: false,
+          role: 'freeBusyReader',
+          timezone: 'UTC',
+        },
+      ],
+      warnings: [],
+    }
     agents.workspace = {
+      async calendars(key, edit) {
+        if (key !== row.key) throw new AgentError('Wrong agent')
+        return {
+          ...directory,
+          registration: row.registration,
+          grants: await calendarGrants(root, row.registration, directory, edit),
+        }
+      },
       reportPhoto: async () => undefined,
       async lessons(key, command) {
         if (key !== row.key) throw new AgentError('Wrong agent')
@@ -680,6 +721,20 @@ test(
       await dialog.waitFor({ state: 'detached' })
       await maybeScreenshot(page, 'profile-phone.png')
       await page.getByRole('link', { name: /Resources/ }).click()
+      const access = page.getByLabel('Travel access through jane@example.com')
+      const shared = page.getByLabel('Travel access through sam@example.com')
+      assert({
+        given: 'an owned and a busy-only copy of a shared calendar',
+        should: 'start with both off and only offer permitted levels on each account',
+        actual: [
+          await access.inputValue(),
+          await shared.inputValue(),
+          await shared.locator('option').allTextContents(),
+        ],
+        expected: ['off', 'off', ['Off', 'Availability']],
+      })
+      await access.selectOption('details')
+      await page.getByText('Saved access to Travel.').waitFor()
       await button('Link folder').click()
       await dialog.getByText(/150 files · JPG/).waitFor()
       await dialog.getByLabel('Folder name').fill('Catalog')
@@ -693,6 +748,14 @@ test(
       await page.waitForFunction(() => location.pathname === '/agents/atlas/settings/resources')
       await page.reload()
       await folders.getByText('Catalog').waitFor()
+      assert({
+        given: 'a saved grant and a page reload',
+        should: 'retain the choice only on the selected account',
+        actual: [await access.inputValue(), await shared.inputValue()],
+        expected: ['details', 'off'],
+      })
+      await access.selectOption('off')
+      await page.getByText('Removed access to Travel.').waitFor()
       assert({
         given: 'a bookmarked Knowledge page and a direct reload',
         should: 'reopen Resources with the linked folder and current title',
@@ -766,6 +829,52 @@ test(
           8,
           20,
           true,
+        ],
+      })
+      let offline = false
+      await page.route('**/settings/_api/settings', (route) =>
+        route.fulfill({ json: { theme: 'light', textSize: 'default', experimental: {} } }),
+      )
+      await page.route('**/settings/_api/connections/calendars', (route) =>
+        offline ? route.fulfill({ status: 503 }) : route.fulfill({ json: directory }),
+      )
+      await page.goto(new URL('/settings/connections/calendars', url).href)
+      await page.getByText('Also connected through sam@example.com').waitFor()
+      const title = await page.title()
+      await page.goBack()
+      await page.waitForFunction(() => document.title.includes('Work · Nova'))
+      await page.goForward()
+      await page.getByText('Also connected through sam@example.com').waitFor()
+      assert({
+        given: 'a bookmarked Calendars page and back and forward navigation',
+        should: 'show both accounts in the directory, with a stable title and no agent controls',
+        actual: [
+          title.includes('Calendars'),
+          (await page.title()) === title,
+          await access.count(),
+          await page.locator('.sky-calendar-list section').count(),
+        ],
+        expected: [true, true, 0, 2],
+      })
+      await page.getByRole('button', { name: '‹ Connections' }).click()
+      await page.waitForFunction(() => document.title === 'sky · Connections')
+      directory.calendars = []
+      await page.getByRole('link', { name: 'Calendars', exact: true }).click()
+      const calendarList = page.locator('.sky-calendar-list')
+      const connect = calendarList.getByRole('link', { name: 'Connect Google' })
+      await connect.waitFor()
+      const target = await connect.getAttribute('href')
+      offline = true
+      await calendarList.getByRole('button', { name: 'Refresh' }).click()
+      await calendarList.getByRole('alert').waitFor()
+      assert({
+        given: 'a new user opening Calendars from Connections and a failed refresh',
+        should: 'keep the section title and offer the Google setup link',
+        actual: [await page.title(), target, await calendarList.getByRole('alert').innerText()],
+        expected: [
+          title,
+          '/settings/connections/google',
+          'Could not load calendars. Check the Google connection and retry.',
         ],
       })
     } finally {
@@ -1085,7 +1194,7 @@ test(
             brief,
             destination: 'agent',
             portraitSubject: 'man',
-            resources: ['folder', 'mkdir', 'move', 'purchasing'],
+            resources: ['folder', 'mkdir', 'move', 'purchasing', 'calendars'],
             question: done ? '' : question,
             choices: done ? [] : ['Ask me', 'Skip it'],
             multiple: false,
@@ -1138,6 +1247,7 @@ test(
       await main.getByText('Required Resources').waitFor()
       await main.getByText('Atlas samples').waitFor()
       await main.getByText('Purchasing', { exact: true }).waitFor()
+      await main.getByText(/Choose availability or event details for each calendar/).waitFor()
       await maybeScreenshot(page, 'agent-required-resources.png')
       const { role, personality } = brief
       assert({

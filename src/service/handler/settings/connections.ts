@@ -22,6 +22,8 @@ import type { SlackIssue } from '#commands/all/slack/lib/connection.ts'
 import type { SlackChannelsView } from '#commands/all/slack/pull/lib/status.ts'
 import type { BeeperPreview, HeldChat, LastRun } from '#lib/beeper/mod.ts'
 import { BEEPER_SECRETS_CATEGORY } from '#lib/beeper/secrets.ts'
+import { calendarDirectory } from '#lib/calendar/mod.ts'
+import { googleCalendars } from '#lib/calendar/providers/google.ts'
 import {
   type CloudSetupState,
   GOOGLE_CLOUD_SETUP_STEPS,
@@ -497,6 +499,14 @@ function restoreFailure(err: unknown): { message: string } {
 
 export function createConnectionsRoutes(host: ConnectionsHost): Hono {
   const app = new Hono()
+  app.get('/calendars', async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    try {
+      return c.json(await calendarDirectory(googleCalendars(host.secrets)))
+    } catch {
+      return c.json({ message: 'Could not load calendars. Check Google in Settings → Connections.' }, 503)
+    }
+  })
   let restoring: Promise<void> | undefined
   app.post('/restore', async (c) => {
     if (!host.secrets.restoreAccess) return c.json({ message: 'Interactive Keychain access is unavailable.' }, 503)

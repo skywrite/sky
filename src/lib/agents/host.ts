@@ -3,6 +3,8 @@ import { createServer } from 'node:net'
 import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
+import type { CalendarEdit } from '#lib/calendar/protocol.ts'
+import type { DiscoverCalendars } from '#lib/calendar/source.ts'
 import type { GuestRequests } from '#lib/involvement/guest.ts'
 import type { Involvement } from '#lib/involvement/owner.ts'
 import { missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
@@ -204,6 +206,7 @@ async function canGeneratePortrait() {
 }
 
 export type AgentsHostRuntime = {
+  calendars?: DiscoverCalendars
   findSmolvm: typeof findSmolvm
   lifecycle: typeof lifecycle
   machine: typeof machine
@@ -521,6 +524,20 @@ export function createAgentsHost(
     return { roots, vm, current }
   }
   const workspace = {
+    async calendars(key: string, edit?: CalendarEdit) {
+      const { calendarGrants, discoverOwnerCalendars, ownerDirectory } = await import('./calendars.ts')
+      const registration = await withAgent(key, async (record) => record.registration)
+      if (edit && edit.registration !== registration) throw new AgentError('This agent changed. Refresh Resources.')
+      const directory =
+        edit?.access === 'off'
+          ? { calendars: [], warnings: [] }
+          : await ownerDirectory(runtime.calendars ?? discoverOwnerCalendars)
+      return withAgent(key, async (record) => {
+        if (record.registration !== registration) throw new AgentError('This agent changed. Refresh Resources.')
+        const grants = await calendarGrants(config.agentRoots(key).DIR_SKY_LOCAL, registration, directory, edit)
+        return { ...directory, registration, grants }
+      })
+    },
     async pickFolder() {
       requireOwner()
       const { pickFolder } = await import('./folders/owner.ts')

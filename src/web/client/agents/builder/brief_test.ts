@@ -206,6 +206,18 @@ test('file suggestions describe gaps without changing actual folder grants', () 
   })
 })
 
+test('Calendar needs guide setup without granting access', () => {
+  const draft = { ...blank(), outcome: 'Review my calendar for travel each week.' }
+  const reply: InterviewReply = { ...proposal, resources: ['calendars'] }
+  const reviewed = { ...draft, turns: [{ reply, selected: [], text: '' }] }
+  assert({
+    given: 'a manual brief and a suggested calendar resource',
+    should: 'show the resource during review and leave calendar access out of the creation request',
+    actual: [...resourceNeeds(draft), ...resourceNeeds(reviewed), 'calendars' in build(reviewed, report).setup],
+    expected: ['calendars', 'calendars', false],
+  })
+})
+
 test('older drafts surface local folder requirements without another interview', () => {
   const d = { ...blank(), outcome: 'Move catalog images into new subfolders.' }
   const needs = resourceNeeds(d)

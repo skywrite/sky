@@ -31,6 +31,7 @@ import { planSchema } from '#lib/agents/resources.ts'
 import { softwareCommand } from '#lib/agents/software/policy.ts'
 import { agentKey, selfKey } from '#lib/agents/types.ts'
 import { WorkPolicy } from '#lib/agents/workPolicy.ts'
+import { calendarEdit } from '#lib/calendar/protocol.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
 import { AgentAppDetail, AgentAppsReport, AppSlug, compileAppPayload, createAppsStore } from '#lib/views/apps.ts'
 import { compileView } from '#lib/views/compile.ts'
@@ -211,6 +212,17 @@ export function createAgentRoutes(
     if (!c.req.header('content-type')?.startsWith('application/json'))
       return c.json({ message: 'Choose a folder in Resources.' }, 400)
     return c.json({ selection: await host.workspace.pickFolder() }, 200, { 'Cache-Control': 'private, no-store' })
+  })
+  app.on(['GET', 'POST'], '/:key/calendars', ownerOnly, standardLimit, async (c) => {
+    if (!host.workspace) return c.notFound()
+    const key = c.req.param('key')
+    c.header('Cache-Control', 'private, no-store')
+    if (c.req.method === 'GET') return c.json(await host.workspace.calendars(key))
+    const edit = calendarEdit.safeParse(await c.req.json().catch(() => null))
+    if (!c.req.header('content-type')?.startsWith('application/json') || !edit.success)
+      return c.json({ message: 'Check the selected calendar and permission. No access changed.' }, 400)
+    const { grants } = await host.workspace.calendars(key, edit.data)
+    return c.json({ grants })
   })
   app.on(['GET', 'POST'], '/:key/folders', ownerOnly, standardLimit, async (c) => {
     if (!host.workspace) return c.notFound()

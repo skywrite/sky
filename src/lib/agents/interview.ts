@@ -25,6 +25,7 @@ export const resources = z.array(
     'modify',
     'trash',
     'collections',
+    'calendars',
     'accounts',
     'repository',
     'purchasing',
@@ -51,7 +52,7 @@ export const progress = z.strictObject({
 export const interviewReply = z.strictObject({
   brief: proposal,
   portraitSubject: savedSubject.optional(),
-  resources: resources.max(11).optional(),
+  resources: resources.max(12).optional(),
   destination: z.enum(['agent', 'automation', 'chat']),
   reflection: sentence.max(500),
   question: z.string().trim().max(300),

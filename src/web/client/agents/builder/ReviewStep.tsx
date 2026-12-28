@@ -202,6 +202,12 @@ export function ReviewStep({
           <legend>{needs.size ? 'Required Resources' : 'Resources'}</legend>
           {showFolders && folders}
           {needs.has('collections') && collections}
+          {needs.has('calendars') && (
+            <p>
+              <strong>Calendars</strong> · Choose availability or event details for each calendar in the agent’s
+              Settings → Resources after creation.
+            </p>
+          )}
           {needs.has('purchasing') && (
             <p>
               <strong>Purchasing</strong> · Set up payment and approvals after creation.

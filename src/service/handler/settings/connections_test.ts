@@ -129,6 +129,26 @@ function hostWith(seed: Record<string, SecretEntry> = seeded()) {
 
 type App = ReturnType<typeof hostWith>['app']
 
+test('Calendar discovery distinguishes a fresh setup from an unavailable connection', async () => {
+  const { app, secrets } = hostWith({})
+  const empty = await app.request('/calendars')
+  await saveAccountTokens(secrets, 'jane@example.com', { refreshToken: VALUES.tokens, scopes: [GMAIL] })
+  const incomplete = await app.request('/calendars')
+  const body = (await incomplete.json()) as { warnings: string[] }
+  assert({
+    given: 'no connected accounts, followed by a Google connection without Calendar access',
+    should: 'return a private empty directory and actionable warnings without exposing credentials',
+    actual: [
+      empty.headers.get('cache-control'),
+      await empty.json(),
+      body.warnings.length,
+      body.warnings[0].includes('jane@example.com'),
+      JSON.stringify(body).includes(VALUES.tokens),
+    ],
+    expected: ['private, no-store', { calendars: [], warnings: [] }, 1, true, false],
+  })
+})
+
 const post = (app: App, url: string, body: unknown) =>
   Promise.resolve(app.request(url, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) }))
 

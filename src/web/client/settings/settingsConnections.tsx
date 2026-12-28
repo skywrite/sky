@@ -15,6 +15,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { request as agentsRequest } from '../agents/request.ts'
 import { AGENTS_HREF, agentSettingsHref } from '../agents/routes.ts'
 import { ExtensionConnectionRows } from '../extensions/ExtensionConnectionRows.tsx'
+import { inPlace } from '../shell/inPlace.ts'
 import { ConnectionIcon } from './ConnectionIcon.tsx'
 import { ModelIcon } from './models/ModelIcon.tsx'
 import { SendingPermission } from './SendingPermission.tsx'
@@ -911,6 +912,20 @@ export function ConnectionsPane({ navigate }: { navigate: (to: string) => void }
         </Block>
       )}
       {data && <AccountsBlock data={data} navigate={navigate} />}
+      <Block>
+        <Row
+          label={
+            <a
+              href={connectionHref('calendars')}
+              onClick={(e) => inPlace(e, () => navigate(connectionHref('calendars')))}
+            >
+              Calendars
+            </a>
+          }
+          sub="See primary and shared calendars across your accounts."
+          last
+        />
+      </Block>
       {managed.length > 0 && (
         <Block
           head="Agent Accounts"
