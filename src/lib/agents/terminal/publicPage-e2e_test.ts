@@ -172,3 +172,51 @@ test(
     }
   },
 )
+
+test('A page whose script never stops fails alone and Chromium reads the next page', { timeout: 60000 }, async () => {
+  const profile = await mkdtemp(join(tmpdir(), 'sky-public-busy-'))
+  const launch = chromium.launchPersistentContext.bind(chromium)
+  const home = 'https://catalog.example.org/'
+  let launches = 0
+  const mock = spyOn(chromium, 'launchPersistentContext').mockImplementation(async (dir, options) => {
+    launches += 1
+    const context = await launch(dir, {
+      ...options,
+      args: [...(options?.args ?? []), '--host-resolver-rules=MAP * ~NOTFOUND'],
+    })
+    await context.route('**/*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: route.request().url().endsWith('/busy')
+          ? '<title>Busy</title><p>Atlas</p><script>setTimeout(() => { for (;;); }, 50)</script>'
+          : '<title>Desk</title><p>Oak desk</p>',
+      }),
+    )
+    return context
+  })
+  const tool = browser.publicPageTool(
+    AbortSignal.timeout(50000),
+    profile,
+    async () => [{ address: '93.184.216.34' }],
+    60_000,
+    8000,
+  )
+  const read = (path: string) =>
+    tool.execute('visit', { url: home + path }, undefined, undefined, {} as never).then(
+      (result) => (result.content[0]?.type === 'text' ? JSON.parse(result.content[0].text).text : ''),
+      (error: Error) => JSON.parse(error.message).rule,
+    )
+  try {
+    assert({
+      given: 'a normal page, a page stuck in a script, and two more pages in one queue',
+      should: 'report only the stuck page and continue in a new browser',
+      actual: [await Promise.all(['desk', 'busy', 'desk', 'desk'].map(read)), launches],
+      expected: [['Oak desk', 'navigation', 'Oak desk', 'Oak desk'], 2],
+    })
+  } finally {
+    await browser.closePublicBrowser()
+    mock.mockRestore()
+    await rm(profile, { recursive: true, force: true })
+  }
+})

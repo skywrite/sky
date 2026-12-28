@@ -133,6 +133,9 @@ async function read(page: Page, target: URL, waitForText: string | undefined) {
 }
 
 const DEFAULT_IDLE_MS = 60_000
+// Navigation and text waits have their own limits, but a busy page can stall any other browser call.
+const READ_LIMIT_MS = 60_000
+const CLOSE_LIMIT_MS = 5000
 const denyAll = async () => false
 
 interface PublicBrowserSession {
@@ -156,6 +159,21 @@ function serialized<T>(work: () => Promise<T>): Promise<T> {
     () => undefined,
   )
   return run
+}
+
+/** Settle when the signal aborts, even if the browser never answers. The abandoned work must clean up after itself. */
+async function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let stop!: () => void
+  const aborted = new Promise<never>((_resolve, reject) => {
+    stop = () => reject(signal.reason)
+  })
+  signal.addEventListener('abort', stop, { once: true })
+  if (signal.aborted) stop()
+  try {
+    return await Promise.race([work, aborted])
+  } finally {
+    signal.removeEventListener('abort', stop)
+  }
 }
 
 function clearIdleTimer(): void {
@@ -201,7 +219,8 @@ async function launchPublicSession(profile: string, signal: AbortSignal): Promis
     })
     void (async () => {
       try {
-        await context?.close().catch(() => {})
+        // A stuck browser must not keep the lease. The next launch stops a leftover Chromium on this profile.
+        if (context) await untilAborted(context.close(), AbortSignal.timeout(CLOSE_LIMIT_MS)).catch(() => {})
         await display?.close().catch(() => {})
         await release().catch(() => {})
       } finally {
@@ -211,7 +230,8 @@ async function launchPublicSession(profile: string, signal: AbortSignal): Promis
     return cleanupPromise
   }
   const abortLaunch = () => {
-    void context?.close().catch(() => {})
+    // Setup may never settle, so release from here. A pending launch keeps the lease until it settles below.
+    if (context) void teardown()
   }
   signal.addEventListener('abort', abortLaunch, { once: true })
   try {
@@ -274,6 +294,7 @@ async function launchPublicSession(profile: string, signal: AbortSignal): Promis
       }
       void teardown()
     })
+    signal.throwIfAborted()
     ensureExitCleanup()
     return session
   } catch (error) {
@@ -302,15 +323,17 @@ async function openFreshPage(
     const stale = activeSession
     activeSession = undefined
     await stale.close()
+    // The read may have expired meanwhile. Do not touch a session that a later read has opened.
+    signal.throwIfAborted()
   }
-  if (activeSession) {
+  const warm = activeSession
+  if (warm) {
     try {
-      const page = await activeSession.context.newPage()
-      return { session: activeSession, page }
+      const page = await warm.context.newPage()
+      return { session: warm, page }
     } catch {
-      const dead = activeSession
-      activeSession = undefined
-      await dead.close()
+      // An expired read can fail here late, when a newer session is already active. Close only this one.
+      await warm.close()
     }
   }
   const session = await launchPublicSession(profile, signal)
@@ -328,24 +351,26 @@ async function openFreshPage(
 // payment sessions and the owner's browser. Only the managed guest registers this tool.
 async function readPublicPage(
   input: z.infer<typeof request>,
-  signal: AbortSignal,
+  canceled: AbortSignal,
   profile: string,
   resolve?: Resolve,
   idleMs = DEFAULT_IDLE_MS,
+  limitMs = READ_LIMIT_MS,
 ) {
-  signal.throwIfAborted()
+  canceled.throwIfAborted()
   const target = publicUrl(input.url)
-  return serialized(async () => {
-    signal.throwIfAborted()
-    clearIdleTimer()
+  const visit = async (signal: AbortSignal) => {
     const { session, page } = await openFreshPage(profile, signal)
     const abort = () => {
+      session.setAllowRequest(denyAll)
       void page.close().catch(() => {})
     }
     signal.addEventListener('abort', abort, { once: true })
     try {
       signal.throwIfAborted()
-      session.setAllowRequest(publicRequests(resolve))
+      const allow = publicRequests(resolve)
+      // Check the signal last, because a DNS lookup can outlive the read.
+      session.setAllowRequest(async (url, method) => (await allow(url, method)) && !signal.aborted)
       await session.attachGuard(page)
       signal.throwIfAborted()
       return await read(page, target, input.waitForText)
@@ -357,6 +382,25 @@ async function readPublicPage(
       else if (activeSession === session && !session.closed) armIdleTimer(idleMs)
       signal.throwIfAborted()
     }
+  }
+  return serialized(async () => {
+    canceled.throwIfAborted()
+    clearIdleTimer()
+    // The limit starts when this read reaches the front of the queue.
+    const expired = AbortSignal.timeout(limitMs)
+    const signal = AbortSignal.any([canceled, expired])
+    try {
+      return await untilAborted(visit(signal), signal)
+    } catch (error) {
+      if (!signal.aborted) throw error
+      await activeSession?.close()
+      canceled.throwIfAborted()
+      throw pageError(
+        'navigation',
+        target.hostname +
+          ' did not finish loading in time. Leave this lookup unverified and continue independent work.',
+      )
+    }
   })
 }
 
@@ -365,6 +409,7 @@ export function publicPageTool(
   profile = join(SKY_BROWSER_DIR, 'public-research'),
   resolve?: Resolve,
   idleMs = DEFAULT_IDLE_MS,
+  limitMs = READ_LIMIT_MS,
 ): ToolDefinition {
   return {
     name: 'read_public_page',
@@ -380,6 +425,7 @@ export function publicPageTool(
         profile,
         resolve,
         idleMs,
+        limitMs,
       )
       return { content: [{ type: 'text', text: JSON.stringify(result) }], details: { url: result.url } }
     },
