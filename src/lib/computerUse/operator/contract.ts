@@ -1,17 +1,14 @@
 import { z } from 'zod'
 import type { Evidence } from '../result.ts'
 
+// A Zod refinement keeps Unicode property escapes out of the computer_task schema sent to OpenAI.
+export function hasNoControlOrFormatCharacters(text: string) {
+  return !/[\p{Cc}\p{Cf}]/u.test(text)
+}
+
 // Descriptions come from the authorized window. No path, selector, key code, PID or screen point crosses this boundary.
-export const plain = z
-  .string()
-  .trim()
-  .min(1)
-  .max(160)
-  .regex(/^[^\p{Cc}\p{Cf}]+$/u)
-const value = z
-  .string()
-  .max(320)
-  .regex(/^[^\p{Cc}\p{Cf}]*$/u)
+export const plain = z.string().trim().min(1).max(160).refine(hasNoControlOrFormatCharacters)
+const value = z.string().max(320).refine(hasNoControlOrFormatCharacters)
 const ref = z.number().int().positive().max(160)
 export const mode = z.enum(['inspect', 'background', 'foreground'])
 export type Mode = z.infer<typeof mode>

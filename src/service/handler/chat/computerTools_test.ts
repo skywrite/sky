@@ -1,3 +1,4 @@
+import { asSchema } from 'ai'
 import { assert, test } from '#test'
 import { createComputerTools } from './computerTools.ts'
 import type { ToolRun } from './mod.ts'
@@ -7,6 +8,26 @@ import type { TaskIntent } from './taskAdmission.ts'
 
 const call = { toolCallId: 'native-1', messages: [], context: {} }
 const request = { objective: 'Which revision is open?', action: 'inspect' as const }
+test('computer_task keeps control and formatting checks local to Sky', async () => {
+  const plan = new ChatPlanController({ runs: () => [], at: () => 1, changed: async () => {} })
+  const tools = createComputerTools(plan, async () => ({ kind: 'workflow' }), {
+    host: { permissions: () => ({ inspect: true, operator: true }) },
+  })
+  const schema = asSchema(tools.computer_task!.inputSchema)
+  const accepts = async (label: string) =>
+    (await schema.validate!({ action: 'task', objective: 'Check the label', goals: [{ label }] })).success
+  assert({
+    given: 'computer access enabled in Chat',
+    should: 'omit Unicode regexes from the tool schema and still check nested labels',
+    actual: [
+      /\\[pP]\{/.test(JSON.stringify(await schema.jsonSchema)),
+      await accepts('Café'),
+      await accepts('A\u200bB'),
+    ],
+    expected: [false, true, false],
+  })
+})
+
 test('the native chat tool is gated and a checklist cannot grant access', async () => {
   const plan = new ChatPlanController({ runs: () => [], at: () => 1, changed: async () => {} })
   await plan.update(samplePlan())
