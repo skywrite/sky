@@ -162,6 +162,7 @@ test(
         'Projects',
         'Agents',
         'Apps',
+        'Datasets',
         'Money',
         'Collections',
         'People',
@@ -173,14 +174,15 @@ test(
       const desktopLinks = [...notebookLinks, 'Recurring']
       assert({
         given: 'More at the foot of the desktop sidebar',
-        should: 'keep Money in More, leave the primary sidebar and shortcuts clear of it and put Settings last',
+        should: 'keep Datasets and Money in More, leave both out of the primary sidebar and put Settings last',
         actual: [
+          await side.locator('.sky-side-scroll').getByText('Datasets', { exact: true }).count(),
           await side.locator('.sky-side-scroll').getByText('Money', { exact: true }).count(),
           await pins(),
           desktopRows.slice(0, desktopLinks.length),
           desktopRows.at(-1),
         ],
-        expected: [0, defaultShortcuts, desktopLinks, 'Settings'],
+        expected: [0, 0, defaultShortcuts, desktopLinks, 'Settings'],
       })
       await panel.getByRole('link', { name: 'Projects' }).click()
       await page.getByRole('heading', { name: 'What do you want to get done?' }).waitFor()

@@ -4,6 +4,7 @@ import type { RepositoryAction, RepositoryReport } from '#lib/agents/repositorie
 import type { AgentSummary } from '#lib/agents/types.ts'
 import type { Summary as CollectionSummary } from '../../../../service/handler/collections/types.ts'
 import { sharing, view as collectionHref } from '../../collections/api.ts'
+import { DatasetResources } from '../../datasets/DatasetResources.tsx'
 import { CalendarList } from '../../settings/CalendarList.tsx'
 import { LinkedFolders } from '../LinkedFolders.tsx'
 import { SettingsSheet } from './SettingsSheet.tsx'
@@ -71,11 +72,17 @@ export function KnowledgeSettings({
       <div className="sky-as-pane-head">
         <div>
           <h2>Resources</h2>
-          <p>Choose the calendars, folders, collections and repositories {agent.name} can use.</p>
+          <p>Choose the datasets, calendars, folders, collections and repositories {agent.name} can use.</p>
         </div>
       </div>
 
       <LinkedFolders key={agent.registration} agent={agent} />
+      <section className="sky-as-block" aria-label="Datasets">
+        <div className="sky-as-block-head">Datasets</div>
+        <div className="sky-as-block-pad">
+          <DatasetResources key={agent.registration} agent={agent} navigate={navigate} />
+        </div>
+      </section>
       <section className="sky-as-block" aria-label="Calendars">
         <div className="sky-as-block-head">Calendars</div>
         <div className="sky-as-block-pad">

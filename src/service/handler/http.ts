@@ -11,6 +11,7 @@ import { Hono } from 'hono'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { selfKey } from '#lib/agents/types.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
+import { DatasetStore } from '#lib/datasets/store.ts'
 import { createDictationNames, type DictationNames } from '#lib/dictation/names.ts'
 import type { SlackEmojiStore } from '#lib/emoji/mod.ts'
 import { createMoneyStore, type MoneyStore } from '#lib/money/store.ts'
@@ -55,6 +56,7 @@ import { type AutomationsRoutesOptions, createAutomationRoutes } from './automat
 import { type ChatRoutesOptions, createChatRoutes } from './chat/mod.ts'
 import { type ClockRoutesOptions, createClockRoutes } from './clock/mod.ts'
 import { collections } from './collections/mod.ts'
+import { createDatasetRoutes } from './datasets/mod.ts'
 import isDay from './day/isDay.ts'
 import { createDayRoutes } from './day/mod.ts'
 import { createReviewRoutes } from './day/review/routes.ts'
@@ -583,6 +585,13 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         automations,
       ),
     )
+
+  const datasets = new DatasetStore({ DIR_BASE: markdownBaseDir, DIR_USER_DATA: userDataDir }, options.tracking?.store)
+  app.route('/datasets/_api', createDatasetRoutes(datasets, options.agents))
+  for (const route of ['/datasets/_api', '/datasets/_api/*'])
+    app.all(route, (c) => c.json({ message: 'Not found.' }, 404))
+  for (const route of ['/datasets', '/datasets/*'])
+    app.get(route, (c) => (options.agents?.identity() ? c.redirect('/', 302) : c.html(renderAppHtml('sky · Datasets'))))
 
   app.route(
     '/apps/_api',

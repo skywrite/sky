@@ -15,6 +15,7 @@ function fromText(draft: Draft) {
   ].join('\n')
   if (/\b(?:buy|purchase|place (?:an? )?orders?)\b/i.test(text)) needs.add('purchasing')
   if (/\b(?:my|our|google|shared) calendars?\b/i.test(text)) needs.add('calendars')
+  if (/\b(?:datasets?|csv|sqlite|tracking metrics)\b/i.test(text)) needs.add('datasets')
   if (!/\b(?:(?:sub[- ]?)?folders?|director(?:y|ies))\b/i.test(text)) return needs
   if (
     /\b(?:mail|email|gmail|outlook|drive|dropbox|github|staff|company|no local) (?:folders?|director(?:y|ies))\b/i.test(

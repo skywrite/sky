@@ -7,6 +7,12 @@ const icons = {
       <circle cx="10" cy="11" r="2" />
     </>
   ),
+  datasets: (
+    <>
+      <ellipse cx="12" cy="5.5" rx="8" ry="3" />
+      <path d="M4 5.5v13c0 4 16 4 16 0v-13M4 12c0 4 16 4 16 0" />
+    </>
+  ),
   apps: (
     <>
       <rect x="3" y="4" width="18" height="16" rx="2.5" />

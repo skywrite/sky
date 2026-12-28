@@ -202,6 +202,12 @@ export function ReviewStep({
           <legend>{needs.size ? 'Required Resources' : 'Resources'}</legend>
           {showFolders && folders}
           {needs.has('collections') && collections}
+          {needs.has('datasets') && (
+            <p>
+              <strong>Datasets</strong> · Choose which records the agent can read, change or create in Settings →
+              Resources after creation.
+            </p>
+          )}
           {needs.has('calendars') && (
             <p>
               <strong>Calendars</strong> · Choose availability or event details for each calendar in the agent’s

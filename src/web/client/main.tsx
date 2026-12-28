@@ -26,6 +26,8 @@ import { SidebarChats } from './chat/SidebarChats.tsx'
 import { sidebarChatRows } from './chat/sidebarRows.ts'
 import { ClockAmbient, ClockMain, clockChanged, useClockNow } from './clock/clock.tsx'
 import { CollectionsMain } from './collections/CollectionsMain.tsx'
+import { DatasetsMain } from './datasets/DatasetsMain.tsx'
+import { datasetRouteOf } from './datasets/routes.ts'
 import { DayView, threadsChanged, useThreads } from './day/day.tsx'
 import type { ChatCloseNotice } from './day/dayChatClose.tsx'
 import { DayFilesMain, filesRouteOf, shortLabel } from './day/dayFiles.tsx'
@@ -264,6 +266,8 @@ function Canvas() {
   const isCollections = path === '/collections' || path.startsWith('/collections/')
   const agentRoute = agentRouteOf(path)
   const isAgents = agentRoute !== null
+  const datasetRoute = datasetRouteOf(path)
+  const isDatasets = datasetRoute !== null
   const appsRoute = appsRouteOf(path)
   const isApps = appsRoute !== null
   const guestWork = agent && agentRoute?.kind === 'agent' && agentRoute.key === agent.key && agentRoute.tab === 'work'
@@ -274,8 +278,8 @@ function Canvas() {
     if (agent && isAgents && !guestWork) go(SETTINGS_PAGES['about-me'].href, true)
   }, [isAgents, guestWork, go])
   useEffect(() => {
-    if (agent && (isMoney || isApps)) go('/', true)
-  }, [isMoney, isApps, go])
+    if (agent && (isMoney || isApps || isDatasets)) go('/', true)
+  }, [isMoney, isApps, isDatasets, go])
   // Only an agent has the Updates page. The owner's own updates are in About Sky.
   useEffect(() => {
     if (!agent && settingsSection === 'updates') go(SETTINGS_PAGES.about.href, true)
@@ -413,6 +417,7 @@ function Canvas() {
     placesRoute === null &&
     !isProjects &&
     !isAgents &&
+    !isDatasets &&
     !isApps &&
     !isMoney &&
     !isCollections &&
@@ -471,6 +476,7 @@ function Canvas() {
       isWhiteboard ||
       isProjects ||
       isAgents ||
+      isDatasets ||
       isApps ||
       isMoney ||
       isCollections ||
@@ -518,6 +524,7 @@ function Canvas() {
     isWhiteboard,
     isProjects,
     isAgents,
+    isDatasets,
     isApps,
     isMoney,
     isCollections,
@@ -722,6 +729,7 @@ function Canvas() {
       !url.pathname.startsWith('/thread/') &&
       !url.pathname.startsWith('/explorer/') &&
       !url.pathname.startsWith('/money') &&
+      !url.pathname.startsWith('/datasets') &&
       !url.pathname.startsWith('/apps') &&
       !isMadePath(url.pathname) &&
       !isWhiteboardPath(url.pathname) &&
@@ -1043,6 +1051,8 @@ function Canvas() {
               }
             />
           )
+        ) : datasetRoute ? (
+          !agent && <DatasetsMain route={datasetRoute} navigate={navigate} />
         ) : appsRoute ? (
           !agent && <AppsMain route={appsRoute} navigate={navigate} />
         ) : moneyRoute ? (
