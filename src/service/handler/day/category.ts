@@ -7,7 +7,7 @@ import isDay from './isDay.ts'
 import { bodyOf } from './itemContext.ts'
 
 export type ItemCategory = 'Personal' | 'Professional'
-type CategorizeItem = (text: string, signal?: AbortSignal) => Promise<ItemCategory>
+export type CategorizeItem = (text: string, signal?: AbortSignal) => Promise<ItemCategory>
 
 const questions = {
   day_category: choice(
@@ -35,7 +35,8 @@ export function createItemCategorizer(options: {
   }
 }
 
-const categorizeItem: CategorizeItem = (text, signal) => createItemCategorizer({ model: decisionModel() })(text, signal)
+export const categorizeItem: CategorizeItem = (text, signal) =>
+  createItemCategorizer({ model: decisionModel() })(text, signal)
 
 /** A draft suggestion only: no day file is read or written, and no planning lock is held. */
 export function createItemCategoryRoutes(categorize: CategorizeItem = categorizeItem): Hono {

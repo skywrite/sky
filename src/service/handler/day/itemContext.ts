@@ -7,6 +7,7 @@ import DayDocument from '#shared/models/Day/document/mod.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { PlainDate, type ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import type { CategorizeItem } from './category.ts'
 import isDay from './isDay.ts'
 import type { DayView } from './mod.ts'
 
@@ -35,6 +36,8 @@ export interface ItemRoutesOptions {
   writePlanning?: (file: string, content: string) => Promise<void>
   /** When true, summarized days allow late edits instead of returning 409 (default: false). */
   allowSummarizedEdits?: () => boolean
+  /** Test seam overriding automatic Professional/Personal category classification. */
+  categorizeItem?: CategorizeItem
 }
 
 /** The day file the request addresses, read — or the refusal to send instead. */

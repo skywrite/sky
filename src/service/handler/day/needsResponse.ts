@@ -24,6 +24,7 @@ import { Instant, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { createScoreLookup } from '../../scoring/contacts.ts'
 import type { Store } from '../../store.ts'
 import { beeperOutboxClient, openBeeperChat, outboxErrorFromBeeper } from '../outbox/beeper.ts'
+import { createNeedsResponseMoveRoutes, type NeedsResponseMoveOptions } from './needsResponseMove.ts'
 import { serviceReplies, registerReplies } from './replies.ts'
 
 export interface ServiceNeedsResponseHost extends NeedsResponseHost {
@@ -140,9 +141,10 @@ function checkSameOrigin(req: Request): string | null {
 }
 
 /** HTTP routes mounted under `/day` for the Today Needs Response section. */
-export function createNeedsResponseRoutes(host: NeedsResponseHost): Hono {
+export function createNeedsResponseRoutes(host: NeedsResponseHost, move?: NeedsResponseMoveOptions): Hono {
   const app = new Hono()
   if (host.replies) registerReplies(app, host.replies, checkSameOrigin)
+  if (move) app.route('/', createNeedsResponseMoveRoutes(host, move, checkSameOrigin))
 
   app.get('/needs-response', async (c) => {
     const result = await host.list()

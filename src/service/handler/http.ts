@@ -163,6 +163,7 @@ export interface HttpHandlerOptions {
   waitingOn?: WaitingSource
   todoPriority?: import('./day/mod.ts').DayRoutesOptions['todoPriority']
   reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
+  categorizeItem?: import('./day/mod.ts').DayRoutesOptions['categorizeItem']
   journal?: JournalOptions
   /** The automations page's host; absent, /automations/_api is not served */
   automations?: AutomationsRoutesOptions
@@ -459,6 +460,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         : undefined,
       todoPriority: options.todoPriority,
       reminderPriority: options.reminderPriority,
+      categorizeItem: options.categorizeItem,
       tagMenu: momentTagMenu,
       enrichMomentTags: options.media?.enrichMomentTags,
     }

@@ -499,6 +499,7 @@ export async function runWysiwygE2e(
     waitingOn?: import('./http.ts').HttpHandlerOptions['waitingOn']
     todoPriority?: import('./day/mod.ts').DayRoutesOptions['todoPriority']
     reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
+    categorizeItem?: import('./day/mod.ts').DayRoutesOptions['categorizeItem']
     journal?: import('./journal/mod.ts').JournalOptions
     /** Script an import's read-back and run when testing the day import flow */
     imports?:
@@ -605,6 +606,7 @@ export async function runWysiwygE2e(
           rank: async ({ tasks }) => tasks.map(() => 0),
           context: async () => [],
         },
+        categorizeItem: options.categorizeItem,
         journal: options.journal,
         dayReview: options.dayReview,
         remindersSettings: options.remindersSettings,

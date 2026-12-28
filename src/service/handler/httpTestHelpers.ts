@@ -58,6 +58,7 @@ export function createTestHttpApp(
     waitingOn?: import('./http.ts').HttpHandlerOptions['waitingOn']
     todoPriority?: import('./day/mod.ts').DayRoutesOptions['todoPriority']
     reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
+    categorizeItem?: import('./day/mod.ts').DayRoutesOptions['categorizeItem']
     journal?: import('./journal/mod.ts').JournalOptions
     collectionsService?: import('./http.ts').HttpHandlerOptions['collectionsService']
     agents?: import('#lib/agents/host.ts').AgentsHost
@@ -118,6 +119,7 @@ export function createTestHttpApp(
       rank: async ({ tasks }) => tasks.map(() => 0),
       context: async () => [],
     },
+    categorizeItem: options.categorizeItem ?? (async () => 'Professional'),
     journal: options.journal,
     agents: options.agents,
     collectionsService: options.collectionsService,

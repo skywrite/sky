@@ -42,6 +42,7 @@ import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../activity.ts'
 import { nextViewVersion, type ViewVersion } from '../../viewVersion.ts'
 import { formatDateLabel } from '../home/today.ts'
+import type { CategorizeItem } from './category.ts'
 import { editableRow } from './editingText.ts'
 import { createDayFilesRoutes, type DayFilesOptions } from './files.ts'
 import isDay from './isDay.ts'
@@ -99,6 +100,8 @@ export interface DayRoutesOptions {
   refreshSummary?: (ymd: string, signal: AbortSignal) => Promise<void>
   todoPriority?: Pick<DayPriorityOptions, 'rank' | 'context'>
   reminderPriority?: Pick<DayPriorityOptions, 'rank' | 'context'>
+  /** Test seam overriding automatic Professional/Personal category classification. */
+  categorizeItem?: CategorizeItem
   /** Live notebook tag vocabulary for Moment tag enrichment. */
   tagMenu?: () => TagCount[]
   /** Test seam overriding Moment tag enrichment. */
@@ -446,8 +449,37 @@ export function createDayRoutes(options: DayRoutesOptions): Hono {
       error instanceof WorkstreamError || error instanceof OutboxError ? error.status : 500,
     ),
   )
+  const itemOptions: ItemRoutesOptions = {
+    timeDir: options.timeDir,
+    markdownBaseDir: options.markdownBaseDir,
+    taskStateDir: taskStateDir(options),
+    stateDir: options.files ? path.join(options.files.userDataDir, 'day-planning') : undefined,
+    reminderState: options.reminders
+      ? {
+          stateDir: options.reminders.stateDir,
+          now: () => readClock(options) ?? new ZonedDateTime(),
+          expireDays: () => (options.reminders?.settings?.() ?? REMINDERS_DEFAULTS).expireDays,
+        }
+      : undefined,
+    writePlanning: options.writePlanning,
+    today: () => planningToday(options),
+    view: (ymd) => view(ymd),
+    workstreams: options.workstreams,
+    verificationChanged: options.verificationChanged,
+    dictation: options.dictation,
+    allowSummarizedEdits: () => (options.dayReviewSettings?.() ?? DAY_REVIEW_DEFAULTS).autoRefreshSummaries,
+    categorizeItem: options.categorizeItem,
+  }
   // Mounted before `/:ymd` so `/day/needs-response` never hits the date wildcard.
-  if (options.needsResponse) app.route('/', createNeedsResponseRoutes(options.needsResponse))
+  if (options.needsResponse)
+    app.route(
+      '/',
+      createNeedsResponseRoutes(options.needsResponse, {
+        ...itemOptions,
+        defaultDay: () => notebookToday(options).ymd,
+        categorize: options.categorizeItem,
+      }),
+    )
   else app.get('/needs-response', (c) => c.json({ items: [], lastScanAt: null }))
   app.get('/', async (c) => c.json(await view()))
   app.get('/:ymd', async (c) => {
@@ -522,29 +554,7 @@ export function createDayRoutes(options: DayRoutesOptions): Hono {
   }
 
   // The day view's writes to one item — checkbox, delete, undo — each answering with the fresh view.
-  app.route(
-    '/',
-    createItemRoutes({
-      timeDir: options.timeDir,
-      markdownBaseDir: options.markdownBaseDir,
-      taskStateDir: taskStateDir(options),
-      stateDir: options.files ? path.join(options.files.userDataDir, 'day-planning') : undefined,
-      reminderState: options.reminders
-        ? {
-            stateDir: options.reminders.stateDir,
-            now: () => readClock(options) ?? new ZonedDateTime(),
-            expireDays: () => (options.reminders?.settings?.() ?? REMINDERS_DEFAULTS).expireDays,
-          }
-        : undefined,
-      writePlanning: options.writePlanning,
-      today: () => planningToday(options),
-      view: (ymd) => view(ymd),
-      workstreams: options.workstreams,
-      verificationChanged: options.verificationChanged,
-      dictation: options.dictation,
-      allowSummarizedEdits: () => (options.dayReviewSettings?.() ?? DAY_REVIEW_DEFAULTS).autoRefreshSummaries,
-    }),
-  )
+  app.route('/', createItemRoutes(itemOptions))
   // The day's files: listed, served, kept from a drop, put back, removed.
   if (options.files) app.route('/', createDayFilesRoutes(options.files))
   // The day's schedule: the calendar's meetings against the notebook clock, for the rail.
