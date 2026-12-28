@@ -3,7 +3,14 @@ import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { AgentError, type AgentsHost } from '#lib/agents/host.ts'
 import type { DatasetStore } from '#lib/datasets/store.ts'
-import { AppSlug, compileAppPayload, type AppsStore, SkyAppInput, type SkyAppSummary } from '#lib/views/apps.ts'
+import {
+  AppSlug,
+  appSummary,
+  compileAppPayload,
+  type AppsStore,
+  SkyAppInput,
+  type SkyAppSummary,
+} from '#lib/views/apps.ts'
 import { exportViewPdf } from '#lib/views/exportPdf.ts'
 import {
   createPresentationHub,
@@ -103,10 +110,17 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
       if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
         return c.json({ message: 'Save apps from Sky.' }, 403)
       const parsed = SkyAppInput.safeParse(await c.req.json().catch(() => null))
-      if (!parsed.success) return c.json({ message: 'Check the app title and code before saving.' }, 400)
+      if (!parsed.success) {
+        const field = parsed.error.issues[0]?.path[0]
+        const message =
+          field === 'datasets' || field === 'dataset'
+            ? 'Check the dataset queries before saving. Each must be a query or aggregate with a dataset ID.'
+            : 'Check the app title and code before saving.'
+        return c.json({ message }, 400)
+      }
       try {
         const saved = await apps.save(parsed.data)
-        const { code: _c, data: _d, photos: _p, work: _work, dataset: _dataset, ...summary } = saved
+        const summary = appSummary(saved)
         return c.json({ app: { ...summary, origin: 'kept' } }, 201)
       } catch (error) {
         return c.json({ message: error instanceof Error ? error.message : 'Could not save app.' }, 422)
@@ -120,7 +134,7 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
     if (!slug.success) return c.json({ message: 'App not found.' }, 404)
     const record = await apps.get(slug.data)
     if (!record) return c.json({ message: 'App not found.' }, 404)
-    const { code: _c, data: _d, photos: _p, work: _work, dataset: _dataset, ...summary } = record
+    const summary = appSummary(record)
     return c.json({ app: { ...summary, origin: 'kept' } })
   })
 
@@ -164,7 +178,7 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets }: ViewsRou
     if (!slug.success) return c.json({ message: 'App not found.' }, 404)
     const detail = await agentApp(agents, key, slug.data).catch(() => null)
     if (!detail) return c.json({ message: 'App not found.' }, 404)
-    const { code: _c, data: _d, photos: _p, work: _work, dataset: _dataset, ...summary } = detail.app
+    const summary = appSummary(detail.app)
     return c.json({ app: { ...summary, ownerKey: key, origin: 'agent' } })
   })
 

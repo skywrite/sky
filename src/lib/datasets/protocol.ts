@@ -37,6 +37,7 @@ const cell = z.union([
 export const fields = z.record(columnName, cell)
 export type Values = z.infer<typeof fields>
 export type Row = { key: string; values: Values }
+export const DATASET_PAGE_BYTES = 256_000
 export const version = z.string().regex(/^[a-f0-9]{64}$/)
 const scope = { id: datasetId }
 const filter = z.strictObject({

@@ -1,12 +1,11 @@
 import { mkdir, readdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
-import { viewQuery, type ViewQuery } from '#lib/datasets/protocol.ts'
 import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
 import { Id } from '#lib/workstreams/types.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { compileView } from './compile.ts'
-import { viewData, type ViewLookup } from './dataset.ts'
+import { resolveViewData, staticAppData, viewBindings, type ViewBindings, type ViewLookup } from './dataset.ts'
 import { AppSlug, AssignmentView, distinctPhotos, photoRule, ViewPhotoRef, workspacePhotos } from './schema.ts'
 
 export { AppSlug }
@@ -24,7 +23,7 @@ export const SkyAppInput = z.strictObject({
   source: z.enum(['agent', 'chat']).default('chat'),
   code: AssignmentView.shape.code,
   data: AssignmentView.shape.data,
-  dataset: viewQuery.optional(),
+  ...viewBindings.shape,
   photos: z.array(ViewPhotoRef).max(24).optional(),
 })
 export type SkyAppInput = z.infer<typeof SkyAppInput>
@@ -43,7 +42,7 @@ const appRecord = z.strictObject({
   source: z.enum(['agent', 'chat']),
   code: AssignmentView.shape.code,
   data: AssignmentView.shape.data,
-  dataset: viewQuery.optional(),
+  ...viewBindings.shape,
   photos: z.array(ViewPhotoRef).max(24).optional(),
   createdAt: z.string().max(40),
   updatedAt: z.string().max(40),
@@ -56,11 +55,16 @@ export const SkyAppRecord = appRecord.refine(
 export type SkyAppRecord = z.infer<typeof SkyAppRecord>
 
 export const SkyAppSummary = appRecord
-  .omit({ work: true, code: true, data: true, dataset: true, photos: true })
+  .omit({ work: true, code: true, data: true, dataset: true, datasets: true, photos: true })
   .extend({
     origin: z.enum(['kept', 'agent']).optional(),
   })
 export type SkyAppSummary = z.infer<typeof SkyAppSummary>
+
+const summaryFields = z.object(SkyAppSummary.shape)
+export function appSummary(record: SkyAppRecord): SkyAppSummary {
+  return summaryFields.parse(record)
+}
 
 export const AgentAppsReport = z.strictObject({
   protocol: z.literal(1),
@@ -90,14 +94,24 @@ export function appRevision(
   code: string,
   data?: string,
   photos?: readonly z.infer<typeof ViewPhotoRef>[],
-  dataset?: ViewQuery,
+  dataset?: ViewBindings['dataset'],
   work?: SkyAppRecord['work'],
+  datasets?: ViewBindings['datasets'],
 ): string {
-  return hash(JSON.stringify([code, data ?? '', photos ?? [], ...(dataset ? [dataset] : []), ...(work ? [work] : [])]))
+  return hash(
+    JSON.stringify([
+      code,
+      data ?? '',
+      photos ?? [],
+      ...(dataset ? [dataset] : []),
+      ...(work ? [work] : []),
+      ...(datasets ? [{ datasets }] : []),
+    ]),
+  )
 }
 
 export async function compileAppPayload(
-  app: Pick<SkyAppRecord, 'title' | 'code' | 'data' | 'photos' | 'dataset'>,
+  app: Pick<SkyAppRecord, 'title' | 'code' | 'data' | 'photos' | keyof ViewBindings>,
   resolvePhoto?: (folder: string, photoPath: string) => Promise<Buffer | Uint8Array | undefined>,
   lookup?: ViewLookup,
 ): Promise<
@@ -115,27 +129,9 @@ export async function compileAppPayload(
   const compiled = await compileView(app.code)
   if (!compiled.ok) return { ok: false, error: compiled.error }
 
-  let data: Record<string, unknown> = {}
-  if (app.data) {
-    try {
-      const parsed = JSON.parse(app.data) as unknown
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        data = parsed as Record<string, unknown>
-      } else {
-        data = { value: parsed }
-      }
-    } catch {
-      return { ok: false, error: 'App data is not valid JSON.' }
-    }
-  }
-
-  if (app.dataset) {
-    try {
-      data.dataset = await viewData(lookup, app.dataset)
-    } catch {
-      return { ok: false, error: 'Could not refresh this dataset. Check its access and query in Datasets.' }
-    }
-  }
+  const result = await resolveViewData(app, lookup)
+  if (!result.ok) return result
+  const { data } = result
 
   const photos: Record<string, { src: string; alt?: string }> = {}
   if (app.photos?.length && resolvePhoto) {
@@ -183,8 +179,7 @@ export function createAppsStore(dir: string, now: () => string = () => ZonedDate
       const record = await get(slug)
       if (!record) continue
       if (ownerKey && record.ownerKey !== ownerKey) continue
-      const { code: _c, data: _d, photos: _p, work: _work, dataset: _dataset, ...summary } = record
-      items.push(summary)
+      items.push(appSummary(record))
     }
     return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
@@ -198,6 +193,7 @@ export function createAppsStore(dir: string, now: () => string = () => ZonedDate
     if (existing?.work && existing.work.id !== work?.id)
       throw new Error('This app belongs to another assignment. Refresh it there or choose a different slug.')
     const stamp = now()
+    const data = staticAppData(input)
     const record: SkyAppRecord = SkyAppRecord.parse({
       slug,
       title: input.title,
@@ -206,13 +202,14 @@ export function createAppsStore(dir: string, now: () => string = () => ZonedDate
       ...(input.ownerName && { ownerName: input.ownerName }),
       source: input.source,
       code: input.code,
-      ...(input.data !== undefined && { data: input.data }),
+      ...(data !== undefined && { data }),
       ...(input.dataset && { dataset: input.dataset }),
+      ...(input.datasets && { datasets: input.datasets }),
       ...(input.photos?.length && { photos: input.photos }),
       createdAt: existing?.createdAt ?? stamp,
       updatedAt: stamp,
       ...(work && { work }),
-      revision: appRevision(input.code, input.data, input.photos, input.dataset, work),
+      revision: appRevision(input.code, data, input.photos, input.dataset, work, input.datasets),
     })
     await mkdir(dir, { recursive: true })
     await atomicWrite(fileFor(slug), JSON.stringify(record, null, 2))

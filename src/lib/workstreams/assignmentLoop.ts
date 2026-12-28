@@ -324,7 +324,7 @@ export async function superviseAssignment(
                   photos: app.photos,
                   workspacePhotos: app.work?.workspacePhotos?.map(({ version: _version, ...ref }) => ref),
                 }
-              if (section === 'data') return { data: app.data, dataset: app.dataset }
+              if (section === 'data') return { data: app.data, dataset: app.dataset, datasets: app.datasets }
               return { title: app.title, summary: app.summary, code: app.code }
             }, true),
         })

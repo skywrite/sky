@@ -1,5 +1,5 @@
 import type { Column, ReadAction, Row, Values, ViewQuery } from './protocol.ts'
-import { viewQuery } from './protocol.ts'
+import { DATASET_PAGE_BYTES, viewQuery } from './protocol.ts'
 
 export class DatasetError extends Error {
   constructor(
@@ -165,7 +165,7 @@ export function selectRows(columns: Column[], rows: Row[], input: ViewQuery) {
         ? { key: row.key, values: Object.fromEntries(input.columns.map((name) => [name, row.values[name] ?? null])) }
         : row
     bytes += Buffer.byteLength(JSON.stringify(item))
-    if (bytes > 256_000) {
+    if (bytes > DATASET_PAGE_BYTES) {
       if (!output.length) throw new DatasetError('This record is large. Select fewer columns.', 413)
       break
     }

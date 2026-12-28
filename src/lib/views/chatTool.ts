@@ -1,12 +1,16 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import { viewQuery, type ViewQuery } from '#lib/datasets/protocol.ts'
 import type { AssignmentWorkspace } from '#lib/workstreams/assignmentWorkspace.ts'
 import { AppSlug, type AppsStore, SkyAppInput } from './apps.ts'
 import { compileView } from './compile.ts'
-import { viewData, type ViewLookup } from './dataset.ts'
+import { resolveViewData, viewBindings, type ViewLookup } from './dataset.ts'
 import { AssignmentView, distinctPhotos, photoRule, workspacePhotos } from './schema.ts'
 import { pinWorkspacePhotos } from './workspacePhotos.ts'
+
+const DATASET_VIEW_INSTRUCTIONS = `Use \`datasets\` for named reads, e.g. \`{"runs":{"id":"atlas","op":"query","limit":10},"total":{"id":"orbit","op":"aggregate","fn":"sum","column":"score"}}\`.
+Use the IDs from \`dataset_list\`. Each name can reference a different dataset or another query on the same dataset.
+Read plain values from \`data.datasets.runs.rows\` and \`data.datasets.total.rows[0].value\`. Check each page's \`matched\` and \`next\`.
+Omit \`revision\` for live Apps. Keep static settings in \`data\` and let Sky load the rows.`
 
 export const CHAT_VIEW_INSTRUCTIONS = `## Interactive Views (\`render_view\`)
 
@@ -21,6 +25,8 @@ Available \`@sky/view\` exports:
 - Decision & summary primitives: \`MetricStrip\`, \`Inspectable\`, \`OptionCards\`, \`DecisionList\`, \`OrderSummary\`, \`PhotoFocus\`, \`ReviewDeck\`.
 - Layout & controls: \`Stack\`, \`Group\`, \`SimpleGrid\`, \`Divider\`, \`Card\`, \`Text\`, \`Title\`, \`Badge\`, \`Alert\`, \`SegmentedControl\`, \`Slider\`, \`NumberInput\`, \`TextInput\`, \`Switch\`, \`formatUsd\`, \`formatUsdExact\`, \`formatNumber\`, \`useSkyView\`.
 - \`data\` must be a valid JSON string (optional). Never embed remote image URLs or \`fetch()\`. If the owner edits a view in Split Canvas, call \`render_view\` again with the updated TSX/data so the live canvas updates in place.
+
+${DATASET_VIEW_INSTRUCTIONS}
 
 Example (\`TimeSeriesChart\` with live projection + \`RingGauge\`):
 \`\`\`tsx
@@ -120,27 +126,21 @@ When the owner asks for a persistent dashboard, tracker, gallery, or ongoing wor
 (or when you refresh a standing App you maintain during Heartbeat or Work), call \`save_app\` with a stable URL
 \`slug\` (lowercase letters/numbers/hyphens, e.g. \`"weekly-cut-cockpit"\`), \`title\`, short \`summary\`, \`code\`
 (\`@sky/view\` TSX), optional JSON \`data\`, and optional linked-folder \`photos\`. Re-calling \`save_app\` with the
-same \`slug\` refreshes the live App in place without creating duplicates.`
+same \`slug\` refreshes the live App in place without creating duplicates.
+
+${DATASET_VIEW_INSTRUCTIONS}
+Sky reruns each query under your current access when the owner opens or refreshes the App.`
 
 const RenderViewInput = z.strictObject({
   title: z.string().trim().min(1).max(120),
   code: AssignmentView.shape.code,
   data: AssignmentView.shape.data,
-  dataset: viewQuery
-    .optional()
-    .describe(
-      'Optional query or aggregate. Use data.dataset.rows (plain values), matched and next. Apps refresh on open. Omit revision for live data.',
-    ),
+  ...viewBindings.shape,
 })
 
 export type RenderViewOutput = {
   ok: true
-  view: {
-    title: string
-    code: string
-    data?: string
-    dataset?: ViewQuery
-  }
+  view: z.infer<typeof RenderViewInput>
 }
 
 export function createRenderViewTool(
@@ -161,25 +161,18 @@ export function createRenderViewTool(
         }
       }
       let data = input.data
-      if (input.dataset) {
-        const original = data ? JSON.parse(data) : {}
-        try {
-          const dataset = await viewData(lookup, input.dataset, options.abortSignal)
-          data = JSON.stringify({
-            ...(original && typeof original === 'object' && !Array.isArray(original) ? original : { value: original }),
-            dataset,
-          })
-          if (!AssignmentView.shape.data.safeParse(data).success)
-            return { ok: false as const, error: 'Select fewer rows or columns to fit this view.' }
-        } catch {
-          return { ok: false as const, error: 'Check the dataset query and access in Datasets.' }
-        }
+      if (input.dataset || input.datasets) {
+        const result = await resolveViewData(input, lookup, options.abortSignal)
+        if (!result.ok) return result
+        data = JSON.stringify(result.data)
+        if (!AssignmentView.shape.data.safeParse(data).success)
+          return { ok: false as const, error: 'Select fewer rows or columns to fit this view.' }
       }
       const view = {
         title: input.title,
         code: input.code,
         ...(data !== undefined && { data }),
-        ...(keepBinding && input.dataset && { dataset: input.dataset }),
+        ...(keepBinding && viewBindings.parse(input)),
       }
       onRendered?.(view)
       return { ok: true as const, view }
@@ -194,11 +187,7 @@ const SaveAppToolInput = z
     summary: SkyAppInput.shape.summary,
     code: AssignmentView.shape.code,
     data: AssignmentView.shape.data,
-    dataset: viewQuery
-      .optional()
-      .describe(
-        'Optional query or aggregate. Use data.dataset.rows (plain values), matched and next. Apps refresh on open. Omit revision for live data.',
-      ),
+    ...viewBindings.shape,
     photos: AssignmentView.shape.photos,
     workspacePhotos,
   })

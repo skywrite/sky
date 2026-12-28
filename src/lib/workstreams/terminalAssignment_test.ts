@@ -2096,7 +2096,16 @@ test('A new attempt can read and republish the same assignment app', async () =>
     const apps = createAppsStore(join(store.stateDir, 'apps'))
     const slug = 'atlas-gallery'
     const code = 'export default function View({data}) { return <div>{data.name}</div> }'
-    const app = { slug, title: 'Gallery', code, data: '{"name":"Alder"}' }
+    const app = {
+      slug,
+      title: 'Gallery',
+      code,
+      data: '{"name":"Alder"}',
+      datasets: {
+        photos: { op: 'query', id: 'atlas-photos' },
+        count: { op: 'aggregate', id: 'atlas-ratings', fn: 'count' },
+      },
+    }
     const next = [
       step('first', 'save_app', app),
       step('handoff', 'save_progress', { summary: 'Shared the first result.', notes: 'Refresh the gallery.' }),
@@ -2121,11 +2130,13 @@ test('A new attempt can read and republish the same assignment app', async () =>
           first?.work?.id,
           first?.data,
           JSON.stringify(model.doStreamCalls[4]?.prompt).includes('Alder'),
+          JSON.stringify(model.doStreamCalls[4]?.prompt).includes('atlas-ratings'),
           latest?.data,
+          latest?.datasets,
           latest?.work?.id,
           (await apps.list()).length,
         ],
-        expected: [work.id, app.data, true, '{"name":"Birch"}', work.id, 1],
+        expected: [work.id, app.data, true, true, '{"name":"Birch"}', app.datasets, work.id, 1],
       })
     } finally {
       managed.mockRestore()

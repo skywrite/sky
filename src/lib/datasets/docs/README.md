@@ -65,6 +65,27 @@ Implement typed reads, revision checks, supported changes and recovery at the pr
 A remote provider can push filters and aggregates down while preserving the same row, null and paging semantics.
 Sky currently supports CSV, managed SQLite tables and Tracking.
 
-An inline View receives a bounded snapshot as `data.dataset.rows` with `matched`, `next` and `revision`.
-A saved App can store a query or aggregate and resolve it again when opened.
+## Apps and Views
+
+`render_view` and `save_app` accept a `datasets` object that maps names to queries or aggregates.
+For example, a dashboard can show recent trips alongside total distance across all trips and a separate target.
+
+```json
+{
+  "datasets": {
+    "trips": { "id": "atlas", "op": "query", "sort": "day", "descending": true, "limit": 10 },
+    "distance": { "id": "atlas", "op": "aggregate", "fn": "sum", "column": "km" },
+    "target": { "id": "goals", "op": "query", "columns": ["km"] }
+  }
+}
+```
+
+Each name has its own `rows`, `matched`, optional `next` and `revision`.
+Use `data.datasets.trips.rows` and `data.datasets.distance.rows[0].value` in the example above.
+The single `dataset` field still supplies `data.dataset`.
+Named results share the dataset page byte budget. Select the columns needed or aggregate larger histories.
+
+Inline Views show a snapshot. Saved Apps rerun each query on open and refresh. Omit `revision` to follow changes.
+The host checks each read under the same caller's current permissions and withholds the whole view if a read fails.
+An agent's inline snapshot carries no queries into owner Chat. Use `save_app` for a live agent dashboard.
 The sandbox receives values only. It has no database or broker handle.

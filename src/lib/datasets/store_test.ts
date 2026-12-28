@@ -5,6 +5,7 @@ import { policy, recent, savePolicy } from '#lib/agents/broker/state.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { sleepInput, trackingFixture } from '#lib/tracking/testHelpers.ts'
 import { createAppsStore, compileAppPayload } from '#lib/views/apps.ts'
+import { createSaveAppTool } from '#lib/views/chatTool.ts'
 import { assert, test } from '#test'
 import { DatasetStore, noAccess, readOnly, type Column, type DatasetAction, type Receipt } from './mod.ts'
 
@@ -378,9 +379,11 @@ test('Saved apps resolve current dataset values on open and fail closed after re
     const { store } = f
     const { id } = await store.importCsv({ name: 'Atlas', csv: 'score\n1\n', operationId: operationId() })
     const apps = createAppsStore(join(f.root, 'apps'))
+    const settings = '{ "unit": "points" }'
     const saved = await apps.save({
       source: 'chat',
       title: 'Atlas',
+      data: settings,
       code: 'export default function View({data}){return <p>{data.dataset.matched}</p>}',
       dataset: { op: 'query', id },
     })
@@ -396,8 +399,126 @@ test('Saved apps resolve current dataset values on open and fail closed after re
     assert({
       given: 'a live binding',
       should: 'reload its rows only for permitted readers',
-      actual: [before, await view(), failed.ok],
-      expected: [1, 2, false],
+      actual: [record.data, before, await view(), failed.ok],
+      expected: [settings, 1, 2, false],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('An agent can publish a dashboard with independent live queries and grants', async () => {
+  const f = await fixture()
+  try {
+    const { store, version, roots } = f
+    const channel = broker(
+      {
+        withAgent: async (_: string, fn: (a: typeof agent) => unknown) => fn(agent),
+      } as unknown as AgentsHost,
+      {
+        ...agent,
+        binary: '',
+        owner: f.root,
+        roots: { ...roots, DIR_SKY_LOCAL: join(f.root, 'local') },
+        datasetRoots: roots,
+      },
+    )
+    const grant = async (id: string, read: boolean) =>
+      store.editAccess({ op: 'grant', id, agent, rights: read ? readOnly : noAccess, version: await version() })
+    const source = async (name: string, csv: string) => {
+      const { id } = await store.importCsv({ name, csv, operationId: operationId() })
+      await grant(id, true)
+      return id
+    }
+    const distance = await source('Distance', 'km,route\n3,North\n5,West\n')
+    const effort = await source('Effort', 'score\n6\n8\n')
+    const fuel = await source('Fuel', 'grams\n40\n')
+    const apps = createAppsStore(join(f.root, 'apps'))
+    const save = createSaveAppTool(apps, { key: agent.key, name: 'Atlas' })
+    const input = {
+      slug: 'atlas-training',
+      title: 'Atlas Training',
+      code: 'export default function View({data}) {return <p>{data.datasets.effort.rows[0].value}</p>}',
+      data: '{"unit":"km","datasets":{"stale":{"rows":[]}}}',
+      datasets: {
+        runs: { op: 'query', id: distance, columns: ['km'], limit: 1, sort: 'km', descending: true },
+        effort: { op: 'aggregate', id: effort, column: 'score', fn: 'avg' },
+        fuel: { op: 'query', id: fuel },
+        total: { op: 'aggregate', id: distance, column: 'km', fn: 'sum' },
+      },
+    } satisfies Parameters<NonNullable<typeof save.execute>>[0]
+    await save.execute!(input, { toolCallId: 'demo', messages: [], context: {} })
+    const record = (await apps.get(input.slug))!
+    const open = () =>
+      compileAppPayload(
+        record,
+        undefined,
+        async (request) => (await channel.request({ op: 'dataset', request })).dataset,
+      )
+    const before = await open()
+    if (!before.ok) throw new Error(before.error)
+    const pages = before.payload.data.datasets as Record<
+      string,
+      { rows: unknown[]; matched: number; next?: number; revision: string }
+    >
+    assert({
+      given: 'three shared sources, two reads from one source and static settings',
+      should: 'save the queries privately and replace stale data with bounded, projected values for each name',
+      actual: [
+        record.datasets,
+        record.data,
+        'datasets' in (await apps.list())[0],
+        before.payload.data.unit,
+        Object.keys(pages),
+        pages.runs.rows,
+        pages.runs.matched,
+        pages.runs.next,
+        pages.runs.revision === pages.total.revision,
+        pages.effort.rows,
+        pages.fuel.rows,
+        pages.total.rows,
+      ],
+      expected: [
+        input.datasets,
+        '{"unit":"km"}',
+        false,
+        'km',
+        Object.keys(input.datasets),
+        [{ km: 5 }],
+        2,
+        1,
+        true,
+        [{ value: 7 }],
+        [{ grams: 40 }],
+        [{ value: 8 }],
+      ],
+    })
+    await store.execute({
+      op: 'append',
+      id: effort,
+      revision: pages.effort.revision,
+      values: { score: 4 },
+      operationId: operationId(),
+    })
+    const updated = await open()
+    await grant(effort, false)
+    const denied = await open()
+    const changed = await apps.save({
+      ...input,
+      source: 'agent',
+      ownerKey: agent.key,
+      datasets: { ...input.datasets, effort: { ...input.datasets.effort, fn: 'max' } },
+    })
+    assert({
+      given: 'one source changes, then loses its grant, then the agent modifies just its query',
+      should: 'refresh the aggregate, withhold the entire view on revocation and version the new query',
+      actual: [
+        updated.ok && (updated.payload.data.datasets as typeof pages).effort.rows,
+        !denied.ok && denied.error.includes('effort'),
+        'payload' in denied,
+        changed.revision !== record.revision,
+      ],
+      expected: [[{ value: 6 }], true, false, true],
     })
   } finally {
     await f.dispose()
