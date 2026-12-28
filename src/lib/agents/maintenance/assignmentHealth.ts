@@ -166,7 +166,7 @@ async function queue(
   if (
     (!testedRepair && !work.sky.error) ||
     work.history.some((entry) => entry.recoveryKey === key) ||
-    effortLimit(grant, runs, store.today()) ||
+    effortLimit(grant, runs, store.today(), work) ||
     resumeHold(work, now)
   )
     return

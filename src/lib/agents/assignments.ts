@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { AssignmentView } from '#lib/views/schema.ts'
-import { AssignmentPreview, Id, WorkstreamSchema } from '#lib/workstreams/types.ts'
+import { AssignmentPreview, HistorySchema, Id, WorkstreamSchema } from '#lib/workstreams/types.ts'
 import { questionCategories } from '#universal/agentRequests.ts'
 import { agentDocument, documentName } from './document.ts'
 import { ProductList } from './productReview.ts'
@@ -22,8 +22,18 @@ const assign = z.strictObject({
   brief: z.string().trim().min(1).max(12000),
   due: WorkstreamSchema.shape.due,
 })
-const revise = z.strictObject({ action: z.literal('revise'), ...review, feedback: note })
-const steer = z.strictObject({ action: z.literal('steer'), ...review, feedback: note })
+const revise = z.strictObject({
+  action: z.literal('revise'),
+  ...review,
+  feedback: note,
+  viewAnswer: z.literal(true).optional(),
+})
+const steer = z.strictObject({
+  action: z.literal('steer'),
+  ...review,
+  feedback: note,
+  viewAnswer: z.literal(true).optional(),
+})
 
 // Attachments enter the guest through the checked chat channel. A recovered handoff
 // can create or revise work. It cannot grant approval.
@@ -34,6 +44,7 @@ export type ChatHandoff = z.infer<typeof ChatHandoff>
 export const AssignmentCommand = z.discriminatedUnion('action', [
   assign,
   revise,
+  z.strictObject({ action: z.literal('boost'), ...review }),
   z.strictObject({ action: z.literal('approveApproach'), ...review }),
   z.strictObject({ action: z.literal('dismiss'), ...review }),
   z.strictObject({
@@ -54,12 +65,28 @@ const AssignmentTodo = z.strictObject({
   blockedBy: z.string().max(160).optional(),
 })
 
+const DailyLimit = z.strictObject({
+  revision: review.revision,
+  used: z.number().int().nonnegative(),
+  limit: z.number().int().positive().max(96),
+  resetOn: z.string().regex(/^\d{4}-\d\d-\d\d$/),
+  reserved: z.boolean(),
+  boostBy: z.number().int().min(0).max(5),
+})
+export type DailyLimit = z.infer<typeof DailyLimit>
 const Summary = z.strictObject({
   ...review,
   title: z.string().max(200),
   due: WorkstreamSchema.shape.due,
   status: z.enum(['queued', 'working', 'waiting', 'review', 'completed', 'approved', 'canceled', 'paused', 'failed']),
   summary: z.string().max(2400),
+  dailyLimit: DailyLimit.optional(),
+  feedbackStatus: z
+    .strictObject({
+      status: z.enum(['saved', 'working', 'received']),
+      direction: HistorySchema.shape.feedback,
+    })
+    .optional(),
   scheduleNote: z.string().max(400).optional(),
   resumeAt: z
     .string()
@@ -81,6 +108,7 @@ const Details = Summary.extend({
   draft: z.string().max(24000),
   // Active feedback is bound to the owner’s instructions. Only draft decisions use the full review revision.
   steeringRevision: review.revision.optional(),
+  acceptsViewAnswer: z.literal(true).optional(),
   preview: AssignmentPreview.optional(),
   view: AssignmentView.optional(),
   products: ProductList.optional(),
@@ -125,6 +153,7 @@ export const AgentMessage = z.strictObject({
   document: agentDocument.optional(),
   replyTo: z.strictObject(review).optional(),
   asFeedback: z.literal(true).optional(),
+  viewAnswer: z.literal(true).optional(),
 })
 export type AgentMessage = z.infer<typeof AgentMessage>
 

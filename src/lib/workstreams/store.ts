@@ -22,6 +22,7 @@ import { finishWorkstreamPurge, planWorkstreamPurge, readWorkstreamPurges, write
 import {
   ArtifactSchema,
   CreationOperationId,
+  DailyBoost,
   Id,
   RunSchema,
   SkySchema,
@@ -44,6 +45,7 @@ export type WorkstreamCreationOptions = { operationId?: string; identityTime?: s
 /** Files remain authoritative; discovery also handles folders renamed outside Sky. */
 export class WorkstreamStore {
   agentConfigFile?: string
+  interpretFeedback?: import('#lib/agents/feedback.ts').FeedbackInterpreter
   requestReviewer?: import('#lib/agents/requestReview.ts').RequestReviewer
   operationStatus?: (id: string) => Promise<import('#lib/agents/maintenance/health.ts').OperationStatus>
   /** Owner's private, pinned context for interactive project reviews. */
@@ -672,6 +674,9 @@ export class WorkstreamStore {
     Id.parse(id)
     const raw = await readOptional(path.join(this.stateDir, 'permissions', `${id}.json`))
     const settings = SkySchema.parse(raw ? JSON.parse(raw) : {})
+    const revision = hash(raw ?? '')
+    const extra = raw && (await readOptional(path.join(this.stateDir, id + '.limit.json')))
+    const dailyBoost = extra ? DailyBoost.parse(JSON.parse(extra)) : undefined
     return {
       mode: settings.mode,
       instruction: settings.instruction,
@@ -681,7 +686,8 @@ export class WorkstreamStore {
       decisionPolicies: settings.decisionPolicies,
       actionPolicies: settings.actionPolicies,
       ...(typeof settings.migratedFrom === 'string' && { migratedFrom: settings.migratedFrom }),
-      revision: hash(raw ?? ''),
+      revision,
+      ...(dailyBoost?.grant === revision && { dailyBoost }),
     }
   }
 
@@ -782,6 +788,8 @@ export class WorkstreamStore {
       // Keep the old restrictions in force until the new record and grant are both durable.
       const file = path.join(this.stateDir, 'permissions', `${id}.json`)
       if (!migrateFrom) await atomicWrite(file, JSON.stringify({ ...settings, mode: 'off' }))
+      // Re-enabling the same grant later today must not resurrect an old override.
+      if (previousGrant.dailyBoost) await atomicWrite(path.join(this.stateDir, id + '.limit.json'), '')
       const saved = await this.save(path.join(this.contentRoot, current.path), {
         ...current,
         sky: settings,

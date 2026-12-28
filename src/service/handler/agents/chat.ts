@@ -127,7 +127,13 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
           question:
             selected.preview && [selected.preview.summary, selected.preview.question].filter(Boolean).join('\n\n'),
         },
-        pending: { action: 'steer', id: selected.id, revision: selected.steeringRevision, feedback: text },
+        pending: {
+          action: 'steer',
+          id: selected.id,
+          revision: selected.steeringRevision,
+          feedback: text,
+          ...(input.asFeedback && input.viewAnswer && { viewAnswer: true }),
+        },
       }
     }
     if (input.asFeedback) {
@@ -298,6 +304,30 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
       if (entry.pending) {
         const receipt = await work.submit(agent, entry.pending, input.requestId)
         entry.turn.workId = receipt.selected!.id
+        const status = receipt.selected?.feedbackStatus
+        if (input.asFeedback && status?.direction) {
+          const { scope, next, answered } = status.direction
+          const target =
+            scope === 'item'
+              ? 'this result'
+              : scope === 'assignment'
+                ? 'the whole assignment'
+                : scope === 'preference'
+                  ? 'future work'
+                  : 'this project'
+          entry.turn.reply = [
+            'Feedback saved for ' + target + '.',
+            !answered && receipt.selected?.openQuestion ? 'The question remains open.' : '',
+            'Next step — ' + next,
+            receipt.selected?.dailyLimit
+              ? receipt.selected.dailyLimit.boostBy
+                ? 'The daily limit is reached. You can add runs in Work or wait for the reset.'
+                : 'Work can resume when the daily limit resets.'
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
+        }
         delete entry.pending
         await atomicWrite(file, JSON.stringify(entries))
       }

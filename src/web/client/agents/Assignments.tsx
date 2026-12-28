@@ -712,6 +712,7 @@ export function Assignments({
                             text: viewAnswer.text,
                             replyTo: { id: active.id, revision: activeView.revision },
                             asFeedback: true,
+                            viewAnswer: active.acceptsViewAnswer,
                           }).then((ok) => {
                             if (ok) setViewAnswer(null)
                           })
@@ -721,6 +722,7 @@ export function Assignments({
                             id: active.id,
                             revision: active.revision,
                             feedback: viewAnswer.text,
+                            viewAnswer: active.acceptsViewAnswer,
                           }).then((ok) => {
                             if (ok) setViewAnswer(null)
                           })

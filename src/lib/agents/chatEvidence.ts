@@ -77,6 +77,19 @@ export async function folderInventory(signal: AbortSignal) {
   return { folders, scope: 'Visible files only. Location does not prove research, delivery or purchase.' }
 }
 
+function scheduleEvidence({ scheduleNote, feedbackStatus, dailyLimit }: AssignmentSummary) {
+  return {
+    schedule: scheduleNote,
+    feedbackStatus,
+    dailyLimit: dailyLimit && {
+      used: dailyLimit.used,
+      limit: dailyLimit.limit,
+      resetOn: dailyLimit.resetOn,
+      reserved: dailyLimit.reserved,
+    },
+  }
+}
+
 export function chatEvidence(
   store: WorkstreamStore,
   assignments: {
@@ -124,7 +137,7 @@ export function chatEvidence(
           title: w.title,
           updated: w.updated,
           status: current.status,
-          schedule: current.scheduleNote,
+          ...scheduleEvidence(current),
           nextAttempt: current.resumeAt,
           hasOpenQuestion: current.hasOpenInvitation,
           waitingForAction: current.waitingForAction,
@@ -160,7 +173,7 @@ export function chatEvidence(
       title: work.title,
       updated: work.updated,
       status: current.status,
-      schedule: current.scheduleNote,
+      ...scheduleEvidence(current),
       brief: current.brief.slice(0, 2000),
       latest: current.summary,
       progress: work.assignment?.progress,

@@ -1,6 +1,7 @@
 import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output } from 'ai'
 import { z } from 'zod'
 import { withAgentAutonomy } from '#lib/agents/autonomyPrompt.ts'
+import { feedbackPlan, type FeedbackInterpreter } from '#lib/agents/feedback.ts'
 import { requestPlan } from '#lib/agents/requestPlan.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import {
@@ -112,7 +113,11 @@ export type WorkstreamProposer = (context: WorkstreamAIContext, signal?: AbortSi
 export type WorkstreamReporter = (context: WorkstreamAIContext, signal?: AbortSignal) => Promise<WorkstreamReport>
 export type ActionAssessor = (context: WorkstreamAIContext, signal?: AbortSignal) => Promise<ActionAssessment>
 
+export const interpretFeedback: FeedbackInterpreter = (context, signal) =>
+  generateOngoingWork('feedback', feedbackPlan, context, signal, { task: 'agent-feedback', cachePrompt: true })
+
 type OngoingPrompt =
+  | 'feedback'
   | 'review-requests'
   | 'review'
   | 'report'
@@ -172,6 +177,7 @@ const AssignmentResult = z.object({
 })
 
 export type AgentTaskId =
+  | 'agent-feedback'
   | 'agent-request-review'
   | 'agent-heartbeat'
   | 'agent-chat'

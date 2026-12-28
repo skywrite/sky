@@ -88,14 +88,55 @@ export function prerequisitesMet(activity: Activity, records: Workstream[]) {
 export const dailyEffortLimit =
   'Sky has reached today’s effort limit. Scheduled work can continue tomorrow after the daily limit resets.'
 
-/** Use the same limits and evidence gates for selection and under the project run lock. */
-export function effortLimit(grant: SkyGrant, runs: WorkstreamRun[], today: string) {
+// Only the first attempt after an actual owner reply gets priority. Retries,
+// automated rechecks and a restart cannot spend the same preference twice.
+export function ownerFeedback(work: Workstream) {
+  const last = work.history.findLast((h) => h.actor === 'human' && h.kind !== 'dismiss')
+  if (last && !last.proposalOnly && ['steer', 'choose', 'revise'].includes(last.kind) && !isHealthInvestigation(work))
+    return last
+}
+
+// Dismissing a different sample changes the run's ownerAction without
+// superseding the instructions or entitling them to a second priority run.
+export function feedbackPickup(work: Workstream, runs: WorkstreamRun[], owner: Workstream['history'][number]) {
+  const actions = new Set(
+    work.history
+      .slice(work.history.indexOf(owner))
+      .filter((h) => h.actor === 'human')
+      .map((h) => h.id),
+  )
+  return runs.find((r) => r.status !== 'nothing' && typeof r.ownerAction === 'string' && actions.has(r.ownerAction))
+}
+
+export function pendingFeedback(work: Workstream, runs: WorkstreamRun[]) {
+  const owner = ownerFeedback(work)
+  return !!owner && !feedbackPickup(work, runs, owner)
+}
+
+export function assignmentBudget(grant: SkyGrant, runs: WorkstreamRun[], today: string, work?: Workstream) {
   const day = today.slice(0, 10)
   const attempted = runs.filter((run) => run.status !== 'nothing')
-  if (grant.maxRunsTotal !== undefined && attempted.length >= grant.maxRunsTotal)
+  const used = attempted.filter((run) => (run.day ?? run.started.slice(0, 10)) === day).length
+  const limit = grant.dailyBoost?.day === day ? grant.dailyBoost.limit : grant.maxRunsPerDay
+  const remaining = grant.maxRunsTotal === undefined ? Infinity : grant.maxRunsTotal - attempted.length
+  // Keep the initial attempt and single-run grants useful. Only an ongoing
+  // assignment reserves its last slot, inside both owner-configured ceilings.
+  const reserved =
+    !!work?.assignment?.progress &&
+    !isHealthInvestigation(work) &&
+    limit > 1 &&
+    limit === grant.maxRunsPerDay &&
+    used === limit - 1 &&
+    !pendingFeedback(work, runs)
+  return { day, used, limit, remaining, reserved }
+}
+
+/** Use the same limits and evidence gates for selection and under the project run lock. */
+export function effortLimit(grant: SkyGrant, runs: WorkstreamRun[], today: string, work?: Workstream) {
+  const { remaining, used, limit, reserved } = assignmentBudget(grant, runs, today, work)
+  if (remaining <= 0)
     return 'Sky has reached the configured lifetime effort limit. Review its responsibility and limits to continue.'
-  if (attempted.filter((run) => (run.day ?? run.started.slice(0, 10)) === day).length >= grant.maxRunsPerDay)
-    return dailyEffortLimit
+  if (reserved || used >= limit) return dailyEffortLimit
 }
 
 /** A crash, a restart, the time limit or a model out of reach ended this attempt. One that failed has an error, which
@@ -113,11 +154,13 @@ export function snapshotPreview(preview: AssignmentPreview) {
 // Bind feedback to the immutable sample, independent of subsequent checkpoints and the final draft.
 export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
   const resolved = new Set(
-    work.history.filter((h) => h.invitation && (!h.selection || h.resolved)).map((h) => h.invitation),
+    work.history
+      .filter((h) => h.invitation && (!h.feedback || h.feedback.answered) && (!h.selection || h.resolved))
+      .map((h) => h.invitation),
   )
   const unique = new Set<string>()
   const lastReset = work.history.findLast(
-    (h) => h.actor === 'human' && !h.invitation && ['revise', 'steer'].includes(h.kind),
+    (h) => h.actor === 'human' && !h.invitation && !h.feedback && ['revise', 'steer'].includes(h.kind),
   )
   const owners = new Set(work.history.slice(lastReset ? work.history.indexOf(lastReset) : 0).map((h) => h.id))
   // Classifying an existing sample must not change the revision the owner is answering.
@@ -243,6 +286,10 @@ export function assignmentContext(work: Workstream, policy = defaultWorkPolicy) 
     initiativeSource: work.assignment?.initiativeSource,
     heartbeat: work.assignment?.heartbeat,
     initiativeNote: work.assignment?.initiativeNote,
+    ownerDirection: work.history
+      .filter((h) => h.actor === 'human' && (h.feedback || h.kind === 'steer'))
+      .slice(-6)
+      .map((h) => ({ ...(h.feedback ?? { scope: 'unclassified' }), feedback: h.summary, about: h.requestTitle })),
     productChoices: work.history.flatMap((h) =>
       h.selection
         ? [
@@ -257,7 +304,10 @@ export function assignmentContext(work: Workstream, policy = defaultWorkPolicy) 
     ),
     clarifications: work.history
       .filter(
-        (entry) => (entry.kind === 'revise' || entry.kind === 'steer' || entry.kind === 'choose') && entry.inReplyTo,
+        (entry) =>
+          (entry.kind === 'revise' || entry.kind === 'steer' || entry.kind === 'choose') &&
+          entry.inReplyTo &&
+          (entry.feedback ? entry.feedback.answered : entry.kind !== 'steer'),
       )
       .slice(-8)
       .map((entry) => ({ question: entry.inReplyTo?.slice(0, 3000), answer: entry.summary })),
@@ -293,6 +343,7 @@ export async function assignmentReview(
   sharedDocuments: SharedSource[] = [],
   checks?: AssignmentChecks,
   lessons = '',
+  newFeedback = false,
 ): Promise<
   WorkstreamReview &
     Pick<AssignmentAnswer, 'progress' | 'todos' | 'resource' | 'category' | 'view'> & { preview?: AssignmentPreview }
@@ -326,6 +377,7 @@ export async function assignmentReview(
           brief: work.intent,
           due: work.due,
           feedback: activity.notes,
+          newFeedback,
           outstandingQuestion: activity.waitingFor || recheck?.inReplyTo,
           recheck: recheck?.summary,
           previousDraft: previous?.content,

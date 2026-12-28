@@ -161,7 +161,7 @@ export async function revisitAssignment(
     grant.mode !== 'drive' ||
     grant.actionPolicies[draftActivity]?.activityTitle !== task.title ||
     !prerequisitesMet(task, records) ||
-    effortLimit(grant, await store.runs(work), store.today())
+    effortLimit(grant, await store.runs(work), store.today(), work)
   )
     return false
   const assignment = work.assignment!

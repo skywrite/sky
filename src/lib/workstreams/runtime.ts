@@ -41,6 +41,7 @@ export function createWorkstreamStore(config: typeof Config, storage = createWor
   store.readShared = (id, version, offset) => readShared(config.DIR_BASE, config.DIR_STATE, id, version, offset)
   store.sharedSources = (query, preferred) => collectionSources(config.DIR_BASE, config.DIR_STATE, query, preferred)
   if (config.HEADLESS && terminalGuest()) {
+    store.interpretFeedback = async (context, signal) => (await import('./ai.ts')).interpretFeedback(context, signal)
     store.requestReviewer = {
       build: async () => (await import('#lib/upgrade/git.ts')).gitText(config.DIR_CODE, 'rev-parse', 'HEAD'),
       review: async (context, signal) => (await import('./ai.ts')).reviewRequests(context, signal),

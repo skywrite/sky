@@ -480,7 +480,9 @@ The decision model scores urgency, importance, role fit, possible progress and t
 It sees bounded context from the agent’s own profile, goals, commitments, projects, recent decisions and relevant memory.
 That context helps order the work. The drafter still needs authorized evidence for each claim.
 
-Deadlines through tomorrow come first. If scoring fails, deadlines and request order break ties.
+The first eligible attempt after owner feedback takes priority over background scoring and the rotation.
+The saved run names the owner action it received, so a restart cannot spend the same priority twice.
+Otherwise deadlines through tomorrow come first. If scoring fails, deadlines and request order break ties.
 One ready assignment needs no scoring call.
 After each attempt, reread Projects so new evidence, cancellations, approvals and dependencies take effect.
 The guest saves scores, input fingerprints and waiting reasons under its project state directory.
@@ -871,6 +873,11 @@ The verified content hash is separate from an owner approval. Editing either res
 Standard defaults to 40 supervisor steps and four terminal missions per 20-minute attempt.
 The guest reads the attempt limits on each run. The project snapshots its daily budget at handoff
 (32 attempts by default). Its owner can adjust this limit in Projects.
+An ongoing assignment with more than one daily attempt reserves the last one for new feedback.
+Work and Needs You show the current count and reset date. The owner can add up to five runs for this assignment today.
+Extra runs are available immediately. They expire with the agent’s notebook day or a change of grant.
+A separate allowance bound to the grant avoids invalidating in-flight permission checks or renewing the lifetime budget.
+Chat and generated views cannot issue this command.
 The journal retains evidence across attempts and restarts. The supervisor sees the latest eight terminal reports
 and can read earlier reports by their stable IDs.
 
@@ -974,7 +981,10 @@ Ordinary replies stay in the conversation.
 For an active project, **Give feedback** in Chat or Work passes the exact text directly to the next step.
 The project records this as feedback, preserving its checkpoint, terminal history and permissions.
 An intervening checkpoint can advance the same work while the owner types.
-General guidance follows the current owner instructions. Feedback on a sample stays bound to that sample.
+The Agent feedback task separates the scope of a correction from whether it answers a sample’s question.
+The original wording stays with the sample. Broader corrections can change the plan and earlier results.
+An optional question needs an answer grounded in the owner’s words or an explicit selection to close through feedback.
+A generated view’s selections cannot teach a lasting preference. Neither the interpretation nor a reply grants approval.
 A pause or cancellation prevents further feedback.
 If a turn is already running, the next tool or commit check rejects the superseded result.
 The existing scheduler picks up the new instructions. No second worker or new project is needed.

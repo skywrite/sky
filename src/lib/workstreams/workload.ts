@@ -16,6 +16,7 @@ import {
   isAssignment,
   isHealthInvestigation,
   latestFirst,
+  pendingFeedback,
   prerequisitesMet,
   repairBaseline,
   repairIncident,
@@ -77,6 +78,7 @@ type Ready = {
   input: string
   grant: string
   evidence: string
+  feedback: boolean
   score?: Rating
   reason: string
 }
@@ -111,7 +113,7 @@ async function inspect(
     if (baseline !== undefined && waitingForRetry(await store.operationStatus(incident), baseline))
       return previous.summary
   }
-  const limit = effortLimit(grant, runs, today) ?? continueLimit(work, runs)
+  const limit = effortLimit(grant, runs, today, work) ?? continueLimit(work, runs)
   if (limit) {
     if (work.sky.error !== limit) await options.attention(work.id, limit)
     return limit
@@ -140,7 +142,7 @@ async function inspect(
     evidence,
   ])
   if (previous?.failed === input) return work.sky.error || 'Waiting for a retry or changed evidence.'
-  return { work, candidate, input, grant: grant.revision, evidence, reason: '' }
+  return { work, candidate, input, grant: grant.revision, evidence, feedback: pendingFeedback(work, runs), reason: '' }
 }
 
 async function prioritize(
@@ -152,6 +154,8 @@ async function prioritize(
   previous: State,
 ) {
   const { agent, store } = options
+  // Never wait on background scoring before responding to the owner.
+  const directed = ready.some((item) => item.feedback)
   const context = await workloadContext(store, agent.timeDir, today, agent.role, records)
   state.context = contextVersions(context)
   const changes = Object.keys(state.context).filter((k) => state.context[k] !== previous.context[k])
@@ -168,7 +172,7 @@ async function prioritize(
     if (prior?.key === key && (prior.score || prior.fallback)) {
       entry.score = prior.score
       entry.fallback = prior.fallback
-    } else if (ready.length > 1) missing.push(item)
+    } else if (!directed && ready.length > 1) missing.push(item)
   }
   for (let start = 0; start < missing.length; start += 8) {
     const batch = missing.slice(start, start + 8)
@@ -190,12 +194,15 @@ async function prioritize(
   for (const item of ready) {
     const entry = state.entries[item.work.id]
     item.score = entry.score
-    item.reason = entry.reason = priorityReason(item.candidate, entry.score, Boolean(entry.fallback))
+    item.reason = entry.reason = item.feedback
+      ? 'New feedback from the owner.'
+      : priorityReason(item.candidate, entry.score, Boolean(entry.fallback))
   }
   const tomorrow = new PlainDate(today).addDays(1).ymd
   const urgent = (item: Ready) => (item.candidate.due && item.candidate.due <= tomorrow ? item.candidate.due : '9999')
   ready.sort(
     (a, b) =>
+      Number(b.feedback) - Number(a.feedback) ||
       urgent(a).localeCompare(urgent(b)) ||
       (b.score?.value ?? 0) - (a.score?.value ?? 0) ||
       (a.candidate.due ?? '9999').localeCompare(b.candidate.due ?? '9999') ||
@@ -303,7 +310,9 @@ async function drain(options: Options) {
     // persisting turn counts across bounded passes so round-robin fairness holds across scans.
     const next = ready
       .filter((item) => !attempted.has(item.input))
-      .sort((a, b) => (turns.get(a.work.id) ?? 0) - (turns.get(b.work.id) ?? 0))[0]
+      .sort(
+        (a, b) => Number(b.feedback) - Number(a.feedback) || (turns.get(a.work.id) ?? 0) - (turns.get(b.work.id) ?? 0),
+      )[0]
     const timedOut =
       options.maxDurationMs !== undefined && attempted.size > 0 && nowMs() - startedAt >= options.maxDurationMs
     if (!next || timedOut || (options.limit !== undefined && attempted.size >= options.limit)) break

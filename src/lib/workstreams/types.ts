@@ -171,6 +171,13 @@ export const HistorySchema = z
     // A short label for the request this owner action settled. A reply can also contain the entire report.
     requestTitle: z.string().max(240).optional(),
     keepQuestion: z.boolean().optional(),
+    feedback: z
+      .object({
+        scope: z.enum(['item', 'assignment', 'preference', 'unclassified']),
+        next: z.string().max(400),
+        answered: z.boolean(),
+      })
+      .optional(),
     heldCategory: z.enum(questionCategories).optional(),
     requestChange: z
       .object({
@@ -418,7 +425,16 @@ export type SkySettings = z.infer<typeof SkySchema>
 export type SkyGrant = Pick<
   SkySettings,
   'mode' | 'instruction' | 'reviewEveryHours' | 'maxRunsPerDay' | 'maxRunsTotal' | 'decisionPolicies' | 'actionPolicies'
-> & { revision: string; migratedFrom?: string }
+> & { revision: string; migratedFrom?: string; dailyBoost?: z.infer<typeof DailyBoost> }
+
+// Kept alongside the protected grant. A temporary allowance must not change
+// the permission revision attached to pending actions and recovery evidence.
+export const DailyBoost = z.strictObject({
+  grant: z.string(),
+  day: WorkDate,
+  limit: z.number().int().positive().max(96),
+  offer: z.string(),
+})
 
 export type WorkstreamReport = {
   items: WorkstreamRecord[]

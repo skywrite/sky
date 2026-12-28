@@ -8,13 +8,18 @@ import type {
   AssignmentSummary,
   RequestRecord,
 } from '#lib/agents/assignments.ts'
+import { interpretOwnerFeedback } from '#lib/agents/feedback.ts'
 import { AgentError } from '#lib/agents/host.ts'
 import { describeFailure } from '#lib/agents/inference/rejection.ts'
-import { addAgentLesson, extractDurableFeedback } from '#lib/agents/lessons.ts'
+import { addAgentLesson } from '#lib/agents/lessons.ts'
 import { workPolicy } from '#lib/agents/managedGuest.ts'
-import { hash, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, withLock } from '#lib/outbox/files.ts'
+import { OutboxError } from '#lib/outbox/types.ts'
 import {
+  assignmentBudget,
   cutOff,
+  feedbackPickup,
+  ownerFeedback,
   dailyEffortLimit,
   draftActivity,
   isAssignment,
@@ -26,8 +31,8 @@ import {
 import { plannedTodos, readyTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
 import { acceptAssignment, agentProfile, proposedApproach } from '#lib/workstreams/handoff.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
-import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
-import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { DailyBoost, WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
+import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 
 type Projects = Pick<
@@ -63,7 +68,7 @@ export function assignmentHistory(work: Pick<WorkstreamRecord, 'id' | 'title' | 
       title = entry.inReplyTo || title
       reason = entry.summary
     } else {
-      if (entry.actor !== 'human') continue
+      if (entry.actor !== 'human' || entry.feedback?.answered === false) continue
       switch (entry.kind) {
         case 'approve':
           reason = 'You approved the draft.'
@@ -135,9 +140,16 @@ export function guestAssignments(projects: Projects) {
     const revision = hash(
       JSON.stringify(view ? [work.revision, draftId, rawDraft, view] : [work.revision, draftId, rawDraft]),
     )
+    const grant = await store.getGrant(work.id)
+    const owner = ownerFeedback(work)
     const needsRuns =
-      detailed || (running && task.state === 'ready') || (work.state === 'completed' && Boolean(completed) && !approved)
+      detailed ||
+      !!owner ||
+      (running && task.state === 'ready') ||
+      (work.state === 'completed' && Boolean(completed) && !approved)
     const runs = needsRuns ? await store.runs(work) : []
+    const pickup = owner && feedbackPickup(work, runs, owner)
+    const budget = assignmentBudget(grant, runs, store.today(), work)
     const activeRun = runs.find((run) => run.status === 'running')
     const previous = latestFirst(runs).at(0)
     const progress = work.assignment?.progress
@@ -150,7 +162,7 @@ export function guestAssignments(projects: Projects) {
     } else if (draftId && !rawDraft.trim()) {
       status = 'paused'
       summary = 'The latest draft is missing or unreadable. Restore it in the agent’s project before continuing.'
-    } else if (work.state === 'paused' || (await store.getGrant(work.id)).mode === 'off') {
+    } else if (work.state === 'paused' || grant.mode === 'off') {
       status = 'paused'
       summary = 'The project or Sky’s responsibility is paused. Review it in the agent’s Projects page.'
     } else if (approved && approved === hash(rawDraft) && work.state === 'completed') {
@@ -182,11 +194,7 @@ export function guestAssignments(projects: Projects) {
     } else if (previous?.phase === 'awaiting_recovery' || previous?.phase === 'checking_repair') {
       status = 'queued'
       summary = previous.summary
-    } else if (work.sky.error === dailyEffortLimit) {
-      status = 'queued'
-      scheduleNote = work.sky.error
-      summary = progress?.summary || (summary === scheduleNote ? 'No progress report yet.' : summary)
-    } else if (work.sky.error) {
+    } else if (work.sky.error && work.sky.error !== dailyEffortLimit) {
       status = 'failed'
       summary =
         previous?.modelFailure && previous.summary === work.sky.error
@@ -224,8 +232,38 @@ export function guestAssignments(projects: Projects) {
     const waitingForAction =
       status === 'queued' &&
       !!progress?.waitForAction &&
-      !work.sky.error &&
+      (!work.sky.error || work.sky.error === dailyEffortLimit) &&
       !readyTodos(work, undefined, () => true).length
+    let dailyLimit: AssignmentSummary['dailyLimit']
+    if (
+      active &&
+      status === 'queued' &&
+      !work.assignment?.awaitingGoAhead &&
+      !waitingForAction &&
+      previous?.phase !== 'awaiting_recovery' &&
+      previous?.phase !== 'checking_repair' &&
+      budget.remaining > 0 &&
+      (budget.used >= budget.limit || budget.reserved)
+    ) {
+      const { used, limit, remaining, reserved, day } = budget
+      const boostBy =
+        used > limit || grant.mode !== 'drive' || grant.actionPolicies[draftActivity]?.activityTitle !== task.title
+          ? 0
+          : Math.max(0, Math.min(5, 96 - limit, remaining - (limit - used)))
+      dailyLimit = {
+        used,
+        limit,
+        reserved,
+        boostBy,
+        resetOn: new PlainDate(day).addDays(1).ymd,
+        revision: hash(
+          JSON.stringify(['boost', work.id, work.assignment?.requestHash, grant.revision, day, used, limit, boostBy]),
+        ),
+      }
+      scheduleNote = reserved
+        ? 'Automatic work pauses until tomorrow. One run is reserved for your feedback.'
+        : dailyEffortLimit
+    }
     const invitation =
       sample === 'final'
         ? undefined
@@ -282,6 +320,15 @@ export function guestAssignments(projects: Projects) {
       status,
       summary: summary.slice(0, 2400),
       scheduleNote,
+      dailyLimit,
+      feedbackStatus:
+        owner && !['approved', 'canceled'].includes(status)
+          ? {
+              status: !pickup ? 'saved' : pickup.status === 'running' ? 'working' : 'received',
+              direction: owner.feedback,
+            }
+          : undefined,
+      acceptsViewAnswer: true,
       brief: work.intent,
       feedback: task.notes,
       draft,
@@ -316,7 +363,9 @@ export function guestAssignments(projects: Projects) {
         ? work.history.flatMap((h) => (h.invitation === invitation.revision && h.selection ? [h.selection] : []))
         : undefined,
       resumeAt:
-        status === 'queued' && !waitingForAction && progress && resumeHold(work, now()) ? progress.resumeAt : undefined,
+        status === 'queued' && !dailyLimit && !waitingForAction && progress && resumeHold(work, now())
+          ? progress.resumeAt
+          : undefined,
       todos: todoList.length ? todoList : undefined,
       attemptCount: attemptedCount > 0 ? attemptedCount : undefined,
       runStartedAt: detailed && activeRun ? activeRun.started.slice(0, 40) : undefined,
@@ -344,6 +393,7 @@ export function guestAssignments(projects: Projects) {
         feedback: _feedback,
         draft: _draft,
         steeringRevision: _steer,
+        acceptsViewAnswer: _acceptsViewAnswer,
         preview: _sample,
         view: _view,
         policy: _policy,
@@ -363,8 +413,64 @@ export function guestAssignments(projects: Projects) {
     return { agent, protocol: 1, items, selected }
   }
 
+  // This owner command is deliberately absent from ChatHandoff. Recompute the exact
+  // offer under both locks so stale tabs and transport retries cannot stack increments.
+  async function boost({ id, revision }: Extract<AssignmentCommand, { action: 'boost' }>) {
+    const stale = 'This daily limit changed. Refresh Work to check the current allowance.'
+    try {
+      return await withLock(
+        path.join(store.stateDir, id + '.run.lock'),
+        () =>
+          withLock(path.join(store.stateDir, 'write.lock'), async () => {
+            const work = await store.get(id)
+            if (!work || !isAssignment(work)) throw new AgentError(stale)
+            const grant = await store.getGrant(id)
+            const day = store.today().slice(0, 10)
+            if (grant.dailyBoost?.day === day && grant.dailyBoost.offer === revision) return { id, wake: false }
+            const current = await describe(work, (await projects.automation())?.status === 'active')
+            const offer = current.dailyLimit
+            if (!offer?.boostBy || offer.revision !== revision || store.today().slice(0, 10) !== day)
+              throw new AgentError(stale)
+            const allowance = DailyBoost.parse({
+              day,
+              grant: grant.revision,
+              offer: revision,
+              limit: offer.limit + offer.boostBy,
+            })
+            await atomicWrite(path.join(store.stateDir, id + '.limit.json'), JSON.stringify(allowance))
+            return { id, wake: true }
+          }),
+        false,
+      )
+    } catch (error) {
+      if (error instanceof OutboxError) throw new AgentError(stale)
+      throw error
+    }
+  }
+
+  type Interpretation = Awaited<ReturnType<typeof interpretOwnerFeedback>>
+  // Do not hold a notebook lock while waiting for a model. respond rechecks
+  // the exact sample or draft revision before saving any interpretation.
+  async function interpret(input: AssignmentCommand | ChatHandoff, turnId?: string) {
+    if (input.action !== 'steer' && input.action !== 'revise') return
+    const work = await store.get(input.id)
+    if (
+      !work ||
+      !isAssignment(work) ||
+      isHealthInvestigation(work) ||
+      work.assignment?.awaitingGoAhead ||
+      (turnId && work.history.some((entry) => entry.id === turnId))
+    )
+      return
+    const current = await describe(work, (await projects.automation())?.status === 'active', input.revision)
+    if ((input.action === 'steer' ? current.steeringRevision : current.revision) !== input.revision)
+      throw new AgentError(changed)
+    return interpretOwnerFeedback(current, input, store.interpretFeedback)
+  }
+
   async function respond(
-    input: Exclude<AssignmentCommand | ChatHandoff, { action: 'assign' }>,
+    input: Exclude<AssignmentCommand | ChatHandoff, { action: 'assign' | 'boost' }>,
+    plan: Interpretation | undefined,
     turnId?: string,
     retry = true,
   ): Promise<{ id: string; wake: boolean }> {
@@ -500,6 +606,7 @@ export function guestAssignments(projects: Projects) {
           assignment.retries++
           summary = 'Requested another attempt.'
         }
+        if (current.status === 'waiting' && plan?.direction.answered === false) break
         if (assignment.progress) assignment.progress.resumeAt = at
         delete assignment.completedDigest
         delete assignment.approvedDigest
@@ -533,6 +640,7 @@ export function guestAssignments(projects: Projects) {
       kind: input.action,
       at,
       summary,
+      ...(plan && { feedback: plan.direction }),
       ...(requestTitle && { requestTitle: requestTitle.slice(0, 240) }),
       ...(input.action === 'revise' && current.status === 'waiting' && { inReplyTo: current.summary }),
       ...(assignment.awaitingGoAhead && input.action === 'revise' && { proposalOnly: true }),
@@ -546,11 +654,11 @@ export function guestAssignments(projects: Projects) {
       // A checkpoint can win the write race. Recheck the exact target and question under the
       // assignment lock, never rebase a draft decision or blindly overwrite another change.
       if (retry && sampleCommand && error instanceof WorkstreamError && error.status === 409)
-        return respond(input, turnId, false)
+        return respond(input, plan, turnId, false)
       throw error
     }
     if (input.action === 'revise' || input.action === 'steer') {
-      const lesson = extractDurableFeedback(input.feedback)
+      const lesson = plan?.lesson
       if (lesson) {
         await addAgentLesson(store.notebookRoot, {
           lesson,
@@ -585,8 +693,13 @@ export function guestAssignments(projects: Projects) {
     },
     async submit(agent: string, input: AssignmentCommand | ChatHandoff, turnId?: string) {
       await store.initialize()
+      const plan = await interpret(input, turnId)
       const { id, wake } = await withLock(path.join(store.stateDir, 'assignments.lock'), () =>
-        input.action === 'assign' ? acceptAssignment(projects, input) : respond(input, turnId),
+        input.action === 'assign'
+          ? acceptAssignment(projects, input)
+          : input.action === 'boost'
+            ? boost(input)
+            : respond(input, plan, turnId),
       )
       // No request abort signal. The persisted project scan owns recovery after a service restart.
       if (
@@ -598,7 +711,14 @@ export function guestAssignments(projects: Projects) {
           // The runner records failures on the project; the scheduled scan can retry.
         })
       }
-      return report(agent, id, false, input.action === 'choose' ? input.revision : undefined)
+      return report(
+        agent,
+        id,
+        false,
+        input.action === 'choose' || (input.action === 'steer' && !plan?.direction.answered)
+          ? input.revision
+          : undefined,
+      )
     },
   }
 }

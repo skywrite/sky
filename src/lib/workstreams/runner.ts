@@ -40,6 +40,7 @@ import {
   isAssignment,
   isHealthInvestigation,
   lastOwnerAction,
+  pendingFeedback,
   lastPreview,
   snapshotPreview,
   latestFirst,
@@ -690,7 +691,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       if (assigned && trigger !== 'manual' && resumeHold(workstream, now))
         return nothing(id, now, trigger, 'Waiting for the next planned check.')
       const limit =
-        effortLimit(grant, runs, store.today()) ??
+        effortLimit(grant, runs, store.today(), workstream) ??
         (assigned && trigger !== 'manual' ? continueLimit(workstream, runs) : undefined)
       if (limit) {
         await attention(store, id, now, limit)
@@ -1082,6 +1083,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                 sharedDocuments,
                 guest ? checks : undefined,
                 lessons,
+                pendingFeedback(workstream, runs),
               )
             : undefined
           const proposal = WorkstreamReviewSchema.parse(

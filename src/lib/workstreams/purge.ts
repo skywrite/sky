@@ -101,6 +101,7 @@ export async function planWorkstreamPurge(
     directories.push(path.relative(root, directory))
   }
   await add('state', path.join(stateDir, 'permissions', `${work.id}.json`))
+  await add('state', path.join(stateDir, `${work.id}.limit.json`))
   await add('state', path.join(stateDir, `${work.id}.review.json`))
   await add('state', path.join(stateDir, `${work.id}.terminal.json`))
   await add('state', path.join(stateDir, `${work.id}.actions.json`))

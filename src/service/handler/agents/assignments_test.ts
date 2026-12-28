@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { MockLanguageModelV4 } from 'ai/test'
-import { AssignmentReport } from '#lib/agents/assignments.ts'
+import { AssignmentReport, ChatHandoff, AssignmentCommand } from '#lib/agents/assignments.ts'
 import { chatEvidence } from '#lib/agents/chatEvidence.ts'
 import type { ChatProgress } from '#lib/agents/chatStream.ts'
 import { addAgentLesson, readAgentLessons, readAgentLessonsDocument, saveAgentLessons } from '#lib/agents/lessons.ts'
@@ -14,7 +14,14 @@ import * as harness from '#lib/agents/terminal/pi.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import * as ai from '#lib/workstreams/ai.ts'
-import { assignmentLessons, assignmentReview, draftActivity, dailyEffortLimit } from '#lib/workstreams/assignment.ts'
+import {
+  assignmentBudget,
+  assignmentContext,
+  assignmentLessons,
+  assignmentReview,
+  draftActivity,
+  dailyEffortLimit,
+} from '#lib/workstreams/assignment.ts'
 import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
 import { assignmentWorkspace } from '#lib/workstreams/assignmentWorkspace.ts'
 import { proposedApproach } from '#lib/workstreams/handoff.ts'
@@ -147,6 +154,18 @@ test('A correction in Chat verifies newer work before answering, without targeti
   await withGuest(async ({ store, assign, guest, wakes }) => {
     const first = await assign('First sample')
     const later = await assign('Remaining samples')
+    const beforeLimit = (await store.get(later))!
+    await store.configureSky(later, { ...beforeLimit.sky, maxRunsPerDay: 1 }, beforeLimit.revision)
+    await store.putRun({
+      id: 'saved',
+      workstreamId: later,
+      trigger: 'context',
+      status: 'completed',
+      started: now,
+      day: today,
+      summary: 'Filed three samples.',
+      artifactIds: [],
+    })
     const current = (await store.get(later))!
     current.assignment!.initiativeSource = 'profile'
     current.assignment!.progress = {
@@ -269,6 +288,208 @@ test('A correction in Chat verifies newer work before answering, without targeti
     } finally {
       check.mockRestore()
       managed.mockRestore()
+      select.mockRestore()
+    }
+  })
+})
+
+test('A daily boost is scoped to one day, one project and an exact current owner offer', async () => {
+  await withGuest(async ({ store, assign, guest, wakes }) => {
+    const id = await assign()
+    const other = await assign('Earlier edition')
+    const first = (await store.get(id))!
+    const work = await store.configureSky(id, { ...first.sky, maxRunsPerDay: 1 }, first.revision)
+    const grant = await store.getGrant(id)
+    await store.putRun({
+      id: 'first',
+      workstreamId: id,
+      trigger: 'context',
+      status: 'completed',
+      started: now,
+      day: today,
+      artifactIds: [],
+      summary: 'One section',
+    })
+    const details = (await guest.details(id))!
+    const command = { action: 'boost', id, revision: details.dailyLimit!.revision } as const
+    const before = wakes.length
+    const wrong = await guest.submit('atlas', { ...command, id: other }).then(
+      () => false,
+      () => true,
+    )
+    const changed = AssignmentReport.parse(await guest.submit('atlas', command))
+    await guest.submit('atlas', command)
+    const updated = await store.getGrant(id)
+    const saved = await store.runs(work)
+    const tomorrow = '2026-01-14'
+    assert({
+      given: 'one exhausted grant, an unrelated project and a repeated owner click',
+      should: 'raise only today’s cap, wake once, and preserve the durable grant and all authority',
+      actual: [
+        details.dailyLimit,
+        wrong,
+        changed.selected?.dailyLimit,
+        changed.selected?.scheduleNote,
+        wakes.length - before,
+        grant.revision === updated.revision,
+        updated.maxRunsPerDay,
+        assignmentBudget(updated, saved, today).limit,
+        assignmentBudget(updated, saved, tomorrow).limit,
+        ChatHandoff.safeParse(command).success,
+        AssignmentCommand.safeParse({ ...command, limit: 40 }).success,
+      ],
+      expected: [
+        { used: 1, limit: 1, resetOn: tomorrow, reserved: false, boostBy: 5, revision: command.revision },
+        true,
+        undefined,
+        undefined,
+        1,
+        true,
+        1,
+        6,
+        1,
+        false,
+        false,
+      ],
+    })
+    const latest = (await store.get(id))!
+    await store.configureSky(id, { ...latest.sky, maxRunsPerDay: 1, maxRunsTotal: 3 }, latest.revision)
+    const capped = (await guest.details(id))!.dailyLimit!
+    const prior = await guest.submit('atlas', command).then(
+      () => false,
+      () => true,
+    )
+    const active = (await store.get(id))!
+    await store.configureSky(id, { ...active.sky, mode: 'off' }, active.revision)
+    const revoked = await guest.submit('atlas', { ...command, revision: capped.revision }).then(
+      () => false,
+      () => true,
+    )
+    assert({
+      given: 'a replaced grant, a lifetime ceiling and then a pause',
+      should: 'discard the boost, clamp the offer and reject stale commands',
+      actual: [capped.boostBy, prior, revoked, (await guest.details(id))?.dailyLimit],
+      expected: [2, true, true, undefined],
+    })
+  })
+})
+
+test('A correction changes the plan without answering an unrelated question or granting permissions', async () => {
+  await withGuest(async ({ store, guest, assign, root }) => {
+    const id = await assign()
+    const question = 'Which edition should I cite?'
+    const feedback = 'Use a table across all sections.'
+    const next = 'Reformat all sections and show one example.'
+    await store.putRun({
+      id: 'first',
+      workstreamId: id,
+      status: 'completed',
+      trigger: 'context',
+      started: now,
+      summary: 'Draft',
+      artifactIds: [],
+      preview: { summary: 'First section', question },
+    })
+    const revision = (await guest.details(id))!.steeringRevision!
+    store.interpretFeedback = async () => ({ scope: 'assignment', next, answerQuote: 'Not in the feedback.' })
+    const input = { action: 'steer', id, feedback, revision } as const
+    const change = (await guest.submit('atlas', input, randomUUID())).selected!
+    const context = assignmentContext((await store.get(id))!)
+    const history = await guest.requestHistory()
+    store.interpretFeedback = async () => {
+      throw new Error('Model unavailable')
+    }
+    const offline = (await guest.submit('atlas', { ...input, feedback: 'Keep the caption.' }, randomUUID())).selected!
+    store.interpretFeedback = async () => ({
+      scope: 'item',
+      next: 'Cite that edition.',
+      answerQuote: 'Use the revised edition.',
+    })
+    const answer = (await guest.submit('atlas', { ...input, feedback: 'Use the revised edition.' }, randomUUID()))
+      .selected!
+    assert({
+      given: 'a batch correction, an unavailable classifier and an explicit answer on the same sample',
+      should: 'retain the question until answered and never turn the correction into a global preference',
+      actual: [
+        change.feedbackStatus?.direction,
+        change.steeringRevision,
+        change.openQuestion,
+        context.clarifications,
+        history,
+        offline.openQuestion,
+        answer.openQuestion,
+        (await guest.requestHistory()).length,
+        (await readAgentLessons(root)).length,
+      ],
+      expected: [{ scope: 'assignment', next, answered: false }, revision, question, [], [], question, undefined, 1, 0],
+    })
+  })
+})
+
+test('A view response cannot teach a preference and only an explicit owner preference crosses assignments', async () => {
+  await withGuest(async ({ store, guest, assign, root }) => {
+    const id = await assign()
+    const feedback = 'Always give a short recap before the references.'
+    const next = 'Add a recap above the references.'
+    const model = new MockLanguageModelV4({
+      doGenerate: {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({ scope: 'preference', next, answerQuote: null, preferenceQuote: feedback }),
+          },
+        ],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: {
+          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 1, text: 1, reasoning: 0 },
+        },
+        warnings: [],
+      },
+    })
+    store.interpretFeedback = ai.interpretFeedback
+    const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    try {
+      await store.putRun({
+        id: 'sample',
+        workstreamId: id,
+        status: 'completed',
+        trigger: 'context',
+        started: now,
+        summary: 'Draft',
+        artifactIds: [],
+        preview: {
+          summary: 'Sample',
+          question: 'Which example?',
+          view: { code: 'export default function Sample(){return null}' },
+        },
+      })
+      const post = async (text: string, viewAnswer?: true) => {
+        const revision = (await guest.details(id))!.steeringRevision!
+        return (
+          await guest.submit('atlas', { action: 'steer', id, revision, feedback: text, viewAnswer }, randomUUID())
+        ).selected!
+      }
+      const choice = await post(feedback, true)
+      const before = await readAgentLessons(root)
+      const cropped = await post('For this assignment only, ' + feedback)
+      const actual = await post(feedback)
+      assert({
+        given: 'identical words in an interactive answer, a one-off exception and explicit future guidance',
+        should:
+          'skip interpretation of form labels, reject cropped evidence and learn only the owner’s durable instruction',
+        actual: [
+          choice.openQuestion,
+          choice.feedbackStatus?.direction?.scope,
+          before.length,
+          model.doGenerateCalls.length,
+          cropped.feedbackStatus?.direction?.scope,
+          actual.feedbackStatus?.direction?.scope,
+          (await readAgentLessons(root)).length,
+        ],
+        expected: [undefined, 'item', 0, 2, 'assignment', 'preference', 1],
+      })
+    } finally {
       select.mockRestore()
     }
   })

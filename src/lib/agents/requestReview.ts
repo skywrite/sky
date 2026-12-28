@@ -68,7 +68,11 @@ function evidenceFor(work: WorkstreamRecord, runs: WorkstreamRun[]) {
   )
   return work.history
     .flatMap((h, index) => {
-      const owner = h.actor === 'human' && ['revise', 'steer', 'choose'].includes(h.kind) && !h.proposalOnly
+      const owner =
+        h.actor === 'human' &&
+        ['revise', 'steer', 'choose'].includes(h.kind) &&
+        !h.proposalOnly &&
+        (!h.feedback || h.feedback.answered)
       if (!owner && !(h.actor === 'sky' && h.operationId && progress.has(h.operationId))) return []
       return [
         {

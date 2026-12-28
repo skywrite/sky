@@ -315,6 +315,7 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
     'agent-chat',
     'agent-supervise',
     'agent-verify',
+    'agent-feedback',
     'agent-request-review',
     'broker-auditor',
   ] as const
@@ -325,6 +326,7 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
     profiles: { atlas: { provider: 'ollama', model: 'sample-local' } },
     taskAssignments: {
       'agent-heartbeat': { kind: 'preset', value: 'atlas' },
+      'agent-feedback': { kind: 'preset', value: 'atlas' },
       'agent-request-review': { kind: 'preset', value: 'atlas' },
       'agent-verify': { kind: 'role', value: 'balanced' },
       'broker-auditor': { kind: 'preset', value: 'atlas' },
@@ -334,6 +336,7 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
   try {
     const modelId = (m: models.ResolvedModel['model']) => (typeof m === 'string' ? m : m.modelId)
     const heartbeatPinned = modelId(agentTaskModel('agent-heartbeat').model)
+    const feedbackPinned = modelId(agentTaskModel('agent-feedback').model)
     const reviewPinned = modelId(agentTaskModel('agent-request-review').model)
     const verifyBalanced = modelId(agentTaskModel('agent-verify').model)
     const auditorPinned = modelId(models.aiModelFor({ task: 'broker-auditor' }).model)
@@ -345,6 +348,7 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
     const cerebrasProbe = probeModel()
     aiConfig.roles!.reasoning = 'default-opus-5.6'
     aiConfig.taskAssignments = {}
+    const feedbackReset = modelId(agentTaskModel('agent-feedback').model)
     const reviewReset = modelId(agentTaskModel('agent-request-review').model)
     const heartbeatReset = modelId(agentTaskModel('agent-heartbeat').model)
     const auditorReset = modelId(models.aiModelFor({ task: 'broker-auditor' }).model)
@@ -440,6 +444,8 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
           'resolve task pins/roles/resets, cap probe tokens and effort safely, and attach Anthropic/OpenAI prompt cache breakpoints',
         actual: [
           registered,
+          feedbackPinned,
+          feedbackReset,
           reviewPinned,
           reviewReset,
           heartbeatPinned,
@@ -462,7 +468,9 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
           Boolean(verifySys?.providerOptions?.openai?.promptCacheBreakpoint),
         ],
         expected: [
-          ['reasoning', 'reasoning', 'reasoning', 'reasoning', 'reasoning', 'reasoning'],
+          ['reasoning', 'reasoning', 'reasoning', 'reasoning', 'balanced', 'reasoning', 'reasoning'],
+          'sample-local',
+          'claude-sonnet-5-6',
           'sample-local',
           'claude-opus-5-6',
           'sample-local',

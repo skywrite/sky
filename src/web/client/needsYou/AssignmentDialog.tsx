@@ -71,7 +71,7 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
 
   // The version shown is the version approved. If the work moved on meanwhile, the agent refuses.
   const submit = async (
-    command: Pick<AssignmentCommand, 'action'> & { feedback?: string; revision?: string },
+    command: Pick<AssignmentCommand, 'action'> & { feedback?: string; revision?: string; viewAnswer?: true },
     says: string,
   ) => {
     const id = details!.id
@@ -95,6 +95,7 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
         text,
         replyTo: { id: details.id, revision },
         asFeedback: true,
+        viewAnswer: hasActiveView && viewAnswer ? details.acceptsViewAnswer : undefined,
       }),
     })
     settled(says, href)
@@ -115,7 +116,7 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
               primary: true,
               run: () =>
                 submit(
-                  { action: 'revise', feedback: viewAnswer.text },
+                  { action: 'revise', feedback: viewAnswer.text, viewAnswer: details?.acceptsViewAnswer },
                   `${name} has your selections for “${details?.title}”.`,
                 ),
             },
@@ -174,13 +175,20 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
             effect: `${name} goes on as soon as it has your answer.`,
             primary: true,
             run: () =>
-              submit({ action: 'revise', feedback: resolvedAnswerText }, `${name} has your answer and goes on.`),
+              submit(
+                {
+                  action: 'revise',
+                  feedback: resolvedAnswerText,
+                  viewAnswer: hasActiveView && viewAnswer ? details?.acceptsViewAnswer : undefined,
+                },
+                `${name} received your response.`,
+              ),
           },
         ],
     invitation: [
       {
         label: hasActiveView && viewAnswer?.label ? viewAnswer.label : 'Send answer',
-        effect: `${name} applies your choices while continuing the assignment.`,
+        effect: `${name} receives your choices for the next run.`,
         primary: true,
         run: () =>
           submitInvitationFeedback(resolvedAnswerText, `${name} received your choices for “${details?.title}”.`),

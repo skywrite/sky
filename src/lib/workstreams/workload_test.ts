@@ -821,7 +821,7 @@ test('Projects drains ready work fairly without a timer, honors a daily budget a
     await f.put(path.join(f.book, 'me/about.md'), profile)
     await f.put(
       f.settings,
-      JSON.stringify({ agent: { name: 'Atlas', role: 'Writer', work: { minutes: 15, missions: 2, runsPerDay: 2 } } }),
+      JSON.stringify({ agent: { name: 'Atlas', role: 'Writer', work: { minutes: 15, missions: 2, runsPerDay: 3 } } }),
     )
     const id = await f.assign(second)
     await f.assign(first)
@@ -848,7 +848,84 @@ test('Projects drains ready work fairly without a timer, honors a daily budget a
       given: 'two ready assignments, one with more items than the daily budget',
       should: 'give both a turn, continue immediately, hold only until reset and resume without an owner retry',
       actual: [grant.maxRunsPerDay, held?.assignment?.progress?.notes, beforeReset, f.calls],
-      expected: [2, 'Continue with item 3', [second, first, second], [second, first, second, second]],
+      expected: [3, 'Continue with item 3', [second, first, second], [second, first, second, second]],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('An owner correction gets the reserved run before urgent background work without bypassing the daily cap', async () => {
+  const f = await fixture()
+  try {
+    await f.put(
+      f.settings,
+      JSON.stringify({ agent: { name: 'Atlas', role: 'Writer', work: { minutes: 15, missions: 2, runsPerDay: 2 } } }),
+    )
+    const id = await f.assign(third)
+    const report = guestAssignments({
+      store: f.store,
+      now: () => today + ' 08:00',
+      setup: async () => {},
+      automation: async () => ({ name: 'workstreams', status: 'active' }),
+      wakeAssignments: async () => {},
+      planDay: async () => (await f.store.get(id))!,
+      run: async () => {
+        throw new Error('The scheduler owns the run')
+      },
+    })
+    const inputs: ai.WorkstreamAIContext[] = []
+    f.execution.draft = async (context) => {
+      f.calls.push(String(context.title))
+      inputs.push(context)
+      return {
+        draft: '',
+        question: '',
+        summary: 'Reviewed another section.',
+        progress: { notes: 'Continue at the following section.' },
+      }
+    }
+    await f.scan()
+    const initial = (await report.details(id))!
+    await f.assign(second, today)
+    const feedback = 'Revisit every section and include its sources.'
+    f.store.interpretFeedback = async () => ({ scope: 'assignment', next: 'Check every source.' })
+    const saved = (
+      await report.submit('atlas', { action: 'steer', id, feedback, revision: initial.steeringRevision! }, randomUUID())
+    ).selected!
+    await f.scan(1)
+    const after = (await report.details(id))!
+    const scoring = f.requests.length
+    await f.scan(1)
+    assert({
+      given: 'a project with one run left, a higher scoring project due today and new owner guidance',
+      should: 'read the feedback first without scoring, then return to ordinary work at the hard ceiling',
+      actual: [
+        initial.dailyLimit?.reserved,
+        saved.dailyLimit,
+        saved.feedbackStatus?.status,
+        scoring,
+        f.calls,
+        inputs[1]?.feedback,
+        inputs[1]?.ownerDirection,
+        inputs.map((input) => input.newFeedback),
+        after.feedbackStatus?.status,
+        after.dailyLimit?.used,
+        after.dailyLimit?.reserved,
+      ],
+      expected: [
+        true,
+        undefined,
+        'saved',
+        0,
+        [third, third, second],
+        feedback,
+        [{ scope: 'assignment', answered: false, next: 'Check every source.', feedback, about: undefined }],
+        [false, true, false],
+        'received',
+        2,
+        false,
+      ],
     })
   } finally {
     await f.close()

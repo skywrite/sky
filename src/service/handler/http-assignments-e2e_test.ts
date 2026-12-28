@@ -1116,6 +1116,7 @@ test('a sample appears in Chat mid-run and guidance supersedes the old result wi
   const release = Promise.withResolvers<void>()
   const sample = { summary: 'First entry has two editions.', question: 'Would you like both editions listed?' }
   const feedback = 'Only the newest edition, with its publication year.'
+  store.interpretFeedback = async () => ({ scope: 'item', next: 'List the latest edition.', answerQuote: feedback })
   const { model, select } = simulatedModel(conversation[1], conversation[0], { ...conversation[2], intent: 'steer' })
   const inputs: Record<string, unknown>[] = []
   const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)

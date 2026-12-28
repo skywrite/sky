@@ -274,6 +274,14 @@ export const TASK_GROUPS = [
         prompt: 'lib/workstreams/prompts/assignment.prompt.md',
       },
       {
+        id: 'agent-feedback',
+        label: 'Agent feedback',
+        description: 'Interpret feedback on agent work and identify which question it answers',
+        instructions: 'Distinguish a change to one result, a change to the assignment and a lasting preference.',
+        role: 'balanced',
+        prompt: 'lib/workstreams/prompts/feedback.prompt.md',
+      },
+      {
         id: 'agent-request-review',
         label: 'Agent request review',
         description: 'Review outstanding questions and decisions against progress and owner feedback',
