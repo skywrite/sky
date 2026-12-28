@@ -680,3 +680,62 @@ test('An interrupted lookup on an old relay continues with inline history on a n
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('Stopping a run does not count its unfinished calls as tool failures', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'sky-stopped-run-'))
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const partial = { ...result, outcome: 'partial' as const }
+  const reason = new Error('Stopped by the owner.')
+  const attempt = async (stop: boolean) => {
+    const controller = new AbortController()
+    const failures: number[] = []
+    let calls = 0
+    const lookup = spyOn(browser, 'publicPageTool').mockReturnValue({
+      ...browser.publicPageTool(controller.signal),
+      execute: async () => {
+        if (++calls === 4 && stop) controller.abort(reason)
+        throw new Error('No page.')
+      },
+    })
+    try {
+      const outcome = await piSession(
+        {
+          provider: 'anthropic',
+          model,
+          network: async () =>
+            calls < 4
+              ? call('toolu_read_' + calls, 'read_public_page', { url: 'https://catalog.example.org/' })
+              : call('toolu_finish', 'finish_mission', partial),
+        },
+        root,
+        { objective: 'Check the desk.' },
+        controller.signal,
+        (_line, detail) => {
+          if (detail) failures.push(detail.failures)
+        },
+      ).catch((error: unknown) => {
+        // Only the stop itself may end the run. Any other error fails this test.
+        if (!stop || error !== reason) throw error
+        return 'stopped'
+      })
+      return { outcome, calls, failures }
+    } finally {
+      lookup.mockRestore()
+    }
+  }
+  try {
+    assert({
+      given: 'four failed reads, with and without the run being stopped during the last one',
+      should:
+        'return the partial report or the exact stop reason, and count every failure except the one caused by stopping',
+      actual: [await attempt(false), await attempt(true)],
+      expected: [
+        { outcome: partial, calls: 4, failures: [3, 4] },
+        { outcome: 'stopped', calls: 4, failures: [3] },
+      ],
+    })
+  } finally {
+    guest.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
+})

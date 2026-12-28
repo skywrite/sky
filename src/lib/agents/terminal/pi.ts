@@ -437,7 +437,9 @@ async function runSession<T>(
           fsyncSync(file)
           closeSync(file)
         }
-        if (event.type === 'tool_execution_end' && event.toolName !== end?.name) {
+        // Stopping the run also fails the calls still waiting. Those say nothing about the tool.
+        const stopped = signal.aborted && event.type === 'tool_execution_end' && event.isError
+        if (event.type === 'tool_execution_end' && event.toolName !== end?.name && !stopped) {
           lastFailed = event.isError
           observed ||= !lastFailed
           const before = failures.get(event.toolName) ?? 0
