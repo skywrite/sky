@@ -52,6 +52,7 @@ import { madeDir, MadeStore } from '#lib/made/store.ts'
 import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { summarizeTranscript } from '#lib/notebook/enrich/summarize.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
+import { CHAT_VIEW_INSTRUCTIONS, createRenderViewTool } from '#lib/views/chatTool.ts'
 import { WRITING_DRAFT_CHAT_INSTRUCTIONS, writingDraftList, writingDraftTools } from '#lib/writingVoice/draftChat.ts'
 import { createWritingDrafts } from '#lib/writingVoice/runtime.ts'
 import { createWritingVoiceTools } from '#lib/writingVoice/tools.ts'
@@ -140,6 +141,7 @@ export function webChatPromptParts(parts: {
 }): { instructions: string; referenceData?: string } {
   const instructions = [
     PLAN_INSTRUCTIONS,
+    CHAT_VIEW_INSTRUCTIONS,
     parts.liveChats ? LIVE_CHAT_INSTRUCTIONS : '',
     WRITING_DRAFT_CHAT_INSTRUCTIONS,
     parts.decision?.instructions ?? '',
@@ -638,6 +640,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               : {}),
             send_message: messageTool.tool,
             google_email_trash_batch: trashBatch.tool,
+            render_view: createRenderViewTool(),
             ...createWritingVoiceTools(writingDrafts, {
               parentModel: session.resolvedModel,
               onModel: (callId, model) => onEvent({ type: 'tool-model', tool: 'me_voice', callId, model }),

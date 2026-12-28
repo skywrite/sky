@@ -168,6 +168,8 @@ export const AgentTurn = z.strictObject({
   image: z
     .strictObject({ title: z.string().trim().min(1).max(160), status: z.enum(['creating', 'ready', 'failed']) })
     .optional(),
+  view: AssignmentView.optional(),
+  savedApp: z.strictObject({ slug: z.string().max(64), title: z.string().max(120) }).optional(),
   question: z.string().max(2400).optional(),
 })
 export type AgentTurn = z.infer<typeof AgentTurn>

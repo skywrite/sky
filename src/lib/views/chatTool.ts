@@ -1,0 +1,147 @@
+import { tool } from 'ai'
+import { z } from 'zod'
+import { AppSlug, type AppsStore, SkyAppInput } from './apps.ts'
+import { compileView } from './compile.ts'
+import { AssignmentView } from './schema.ts'
+
+export const CHAT_VIEW_INSTRUCTIONS = `## Interactive Views (\`render_view\`)
+
+When a visual chart, trend projection, progress ring, comparison, breakdown, or interactive "what-if" calculator
+answers the question faster and clearer than a wall of text, call \`render_view\` with concise TSX exporting
+\`default function View({ data })\` importing ONLY from \`'react'\` and \`'@sky/view'\`. Keep your text reply crisp
+(1–3 sentences) and let the live visualization carry the numbers.
+
+Available \`@sky/view\` exports:
+- Charts: \`TimeSeriesChart\` (\`data: [{ date: "YYYY-MM-DD", label?, ...numbers }]\`, \`series: [{ key, label, color?, dashed?, area? }]\`, \`projection?: [{ date, value }]\`, \`threshold?\`, \`format?: "usd" | "number" | "percent"\`, \`unit?\`, \`height?\`, \`caption?\`), \`BarChart\` (\`data: [{ label, fullLabel?, value, kind?: "total" | "delta" }]\`, \`mode?: "bar" | "waterfall"\`, \`format?\`, \`height?\`, \`caption?\`), \`RingGauge\` (\`items: [{ label, value, target, displayValue?, subtitle?, color? }]\`), \`SankeyChart\` (\`data: { nodes: [{ name }], links: [{ source, target, value }] }\`, \`unit?\`, \`height?\`).
+- Decision & summary primitives: \`MetricStrip\`, \`Inspectable\`, \`OptionCards\`, \`DecisionList\`, \`OrderSummary\`, \`PhotoFocus\`, \`ReviewDeck\`.
+- Layout & controls: \`Stack\`, \`Group\`, \`SimpleGrid\`, \`Divider\`, \`Card\`, \`Text\`, \`Title\`, \`Badge\`, \`Alert\`, \`SegmentedControl\`, \`Slider\`, \`NumberInput\`, \`TextInput\`, \`Switch\`, \`formatUsd\`, \`formatUsdExact\`, \`formatNumber\`, \`useSkyView\`.
+- \`data\` must be a valid JSON string (optional). Never embed remote image URLs or \`fetch()\`. If the owner edits a view in Split Canvas, call \`render_view\` again with the updated TSX/data so the live canvas updates in place.
+
+Example (\`TimeSeriesChart\` with live projection + \`RingGauge\`):
+\`\`\`tsx
+import { useMemo, useState } from 'react'
+import { MetricStrip, RingGauge, Slider, Stack, Text, TimeSeriesChart } from '@sky/view'
+
+export default function View({ data }) {
+  const [extraBurn, setExtraBurn] = useState(0)
+  const projection = useMemo(() => {
+    const start = data.actuals[data.actuals.length - 1]
+    const weeklyDrop = 1.1 + extraBurn / 3500
+    return [
+      { date: start.date, value: start.trend },
+      { date: '2026-05-01', value: Number((start.trend - weeklyDrop * 4).toFixed(1)) },
+      { date: '2026-06-01', value: Number((start.trend - weeklyDrop * 8).toFixed(1)) },
+    ]
+  }, [data.actuals, extraBurn])
+
+  return (
+    <Stack gap="md">
+      <MetricStrip items={data.metrics} />
+      <RingGauge items={data.rings} />
+      <Stack gap={4}>
+        <Text size="xs" c="dimmed">Extra weekly activity burn: +{extraBurn} kcal</Text>
+        <Slider min={0} max={2000} step={250} value={extraBurn} onChange={setExtraBurn} />
+      </Stack>
+      <TimeSeriesChart
+        data={data.actuals}
+        series={[{ key: 'trend', label: '7-day trend' }]}
+        projection={projection}
+        threshold={data.goalWeight}
+        format="number"
+        unit=" lb"
+        height={220}
+      />
+    </Stack>
+  )
+}
+\`\`\``
+
+export const SAVE_APP_INSTRUCTIONS = `## Living Apps (\`save_app\`)
+
+When the owner asks for a persistent dashboard, tracker, gallery, or ongoing workbench they can reopen anytime
+(or when you refresh a standing App you maintain during Heartbeat or Work), call \`save_app\` with a stable URL
+\`slug\` (lowercase letters/numbers/hyphens, e.g. \`"weekly-cut-cockpit"\`), \`title\`, short \`summary\`, \`code\`
+(\`@sky/view\` TSX), optional JSON \`data\`, and optional linked-folder \`photos\`. Re-calling \`save_app\` with the
+same \`slug\` refreshes the live App in place without creating duplicates.`
+
+const RenderViewInput = z.strictObject({
+  title: z.string().trim().min(1).max(120),
+  code: AssignmentView.shape.code,
+  data: AssignmentView.shape.data,
+})
+
+export type RenderViewOutput = {
+  ok: true
+  view: {
+    title: string
+    code: string
+    data?: string
+  }
+}
+
+export function createRenderViewTool(onRendered?: (view: RenderViewOutput['view']) => void) {
+  return tool({
+    description:
+      'Render an interactive React visualization inline in the conversation using @sky/view (charts, projections, progress rings, comparisons, or calculators). Compiles and validates TSX before showing.',
+    inputSchema: RenderViewInput,
+    execute: async (input) => {
+      const compiled = await compileView(input.code)
+      if (!compiled.ok) {
+        return {
+          ok: false as const,
+          error: `View failed to compile: ${compiled.error} Fix the TSX imports/syntax and retry.`,
+        }
+      }
+      const view = {
+        title: input.title,
+        code: input.code,
+        ...(input.data !== undefined && { data: input.data }),
+      }
+      onRendered?.(view)
+      return { ok: true as const, view }
+    },
+  })
+}
+
+const SaveAppToolInput = z.strictObject({
+  slug: AppSlug,
+  title: SkyAppInput.shape.title,
+  summary: SkyAppInput.shape.summary,
+  code: AssignmentView.shape.code,
+  data: AssignmentView.shape.data,
+  photos: AssignmentView.shape.photos,
+})
+
+export function createSaveAppTool(
+  apps: AppsStore,
+  owner: { key: string; name: string },
+  onSaved?: (slug: string, title: string) => void,
+) {
+  return tool({
+    description:
+      'Create or update a persistent Living App on your Apps tab (e.g. a dashboard, tracker, or visual workbench) using @sky/view TSX and JSON data. Reuse the same slug to refresh an existing app.',
+    inputSchema: SaveAppToolInput,
+    execute: async (input) => {
+      const compiled = await compileView(input.code)
+      if (!compiled.ok) {
+        return {
+          ok: false as const,
+          error: `App view failed to compile: ${compiled.error} Fix the TSX and retry.`,
+        }
+      }
+      const saved = await apps.save({
+        ...input,
+        ownerKey: owner.key,
+        ownerName: owner.name,
+        source: 'agent',
+      })
+      onSaved?.(saved.slug, saved.title)
+      return {
+        ok: true as const,
+        slug: saved.slug,
+        title: saved.title,
+        revision: saved.revision,
+      }
+    },
+  })
+}

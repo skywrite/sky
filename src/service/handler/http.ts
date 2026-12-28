@@ -19,6 +19,7 @@ import { planningDate } from '#lib/nbfs/taskDestination.ts'
 import { scoredTopicMenu } from '#lib/notebook/enrich/autoTag.ts'
 import { createGrammar } from '#lib/proofread/grammar.ts'
 import { createSpelling } from '#lib/proofread/spelling.ts'
+import { createAppsStore } from '#lib/views/apps.ts'
 import { Id as workId } from '#lib/workstreams/types.ts'
 import { dayReviewConfig, loadSkyConfig, proofreadConfig, remindersConfig } from '#shared/config/loader.ts'
 import type { DayReviewConfig } from '#shared/config/types.ts'
@@ -102,6 +103,7 @@ import { entriesOf } from './search/notebook.ts'
 import { createSettingsRoutes, type SettingsRoutesOptions } from './settings/mod.ts'
 import { createStreaksRoutes, type StreaksRoutesOptions } from './streaks/mod.ts'
 import { createTrackingRoutes, type TrackingRoutesOptions } from './tracking/mod.ts'
+import { createViewsRoutes } from './views/mod.ts'
 import {
   backlinksOf,
   COMPLETION_KINDS,
@@ -581,6 +583,23 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         automations,
       ),
     )
+
+  app.route(
+    '/apps/_api',
+    createViewsRoutes({
+      apps: createAppsStore(path.join(userDataDir, 'state/apps')),
+      trashDir: trashDir ?? defaultTrashDir(userDataDir),
+      agents: options.agents,
+    }),
+  )
+  app.all('/apps/_api', (c) => c.json({ message: 'Not found.' }, 404))
+  app.all('/apps/_api/*', (c) => c.json({ message: 'Not found.' }, 404))
+  app.get('/apps', (c) => c.html(renderAppHtml('sky · Apps')))
+  app.get('/apps/*', (c) =>
+    c.req.path === '/apps/_api' || c.req.path.startsWith('/apps/_api/')
+      ? c.json({ message: 'Not found.' }, 404)
+      : c.html(renderAppHtml('sky · Apps')),
+  )
 
   // The automations page's data: the status report, drafts, setup, and dictation. The page itself is /automations, below.
   if (automations) {

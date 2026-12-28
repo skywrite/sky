@@ -8,8 +8,11 @@ import { assignmentLimits, workPolicy } from '#lib/agents/managedGuest.ts'
 import { betweenUpdates } from '#lib/agents/software/activity.ts'
 import { delegateToTerminalAgent, terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { checked } from '#lib/agents/terminal/outcome.ts'
+import { agentKey } from '#lib/agents/types.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
+import { createAppsStore } from '#lib/views/apps.ts'
 import { modelsConnected, sharingModels } from '#shared/ai/sharedInference.ts'
+import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { ActionVerification } from './actionOutcome.ts'
@@ -437,6 +440,11 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Workstr
 
       // Only an owner request, a verified duty, or a later human revision can commission a mission.
       const guest = terminalGuest()
+      const guestIdentity = guest ? agentIdentity(readSkyConfigFile(store.agentConfigFile)?.parsed.agent) : undefined
+      const apps = guest && guestIdentity ? createAppsStore(path.join(store.stateDir, 'apps')) : undefined
+      const agentOwner = guestIdentity
+        ? { key: guestIdentity.folder ?? agentKey(guestIdentity.name), name: guestIdentity.name }
+        : undefined
       const preferences = workPolicy(store.agentConfigFile)
       const limits = guest ? assignmentLimits(store.agentConfigFile) : undefined
       const delegated = guest && !!grant.actionPolicies[draftActivity] && canCommissionMission(workstream)
@@ -575,6 +583,8 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Workstr
                     )
                   : undefined,
               steps: limits?.steps,
+              apps,
+              agentOwner,
               workPolicy: preferences,
               actions,
               preview: lastPreview(workstream, runs),

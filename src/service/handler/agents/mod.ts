@@ -1,3 +1,4 @@
+import * as path from 'node:path'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
@@ -31,6 +32,7 @@ import { softwareCommand } from '#lib/agents/software/policy.ts'
 import { agentKey, selfKey } from '#lib/agents/types.ts'
 import { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
+import { AgentAppDetail, AgentAppsReport, AppSlug, compileAppPayload, createAppsStore } from '#lib/views/apps.ts'
 import { compileView } from '#lib/views/compile.ts'
 import { Id, WorkstreamError } from '#lib/workstreams/types.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
@@ -40,7 +42,7 @@ import type { AutomationsRoutesOptions } from '../automations/mod.ts'
 import { createDictationRoutes } from '../day/dictation.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
-import { agentRequest, chatRequest, chatImage, updateRequest } from './bridge.ts'
+import { agentRequest, chatRequest, chatImage, chatView, updateRequest } from './bridge.ts'
 import { guestChat } from './chat.ts'
 import { streamReply } from './chatStream.ts'
 import { previewDocument } from './document.ts'
@@ -420,6 +422,12 @@ export function createAgentRoutes(
       // Older owners parse a strict turn schema.
       if (documents) report.acceptsDocuments = true
       else for (const turn of report.turns) delete turn.documentName
+      if (c.req.query('views') !== '1') {
+        for (const turn of report.turns) {
+          delete turn.view
+          delete turn.savedApp
+        }
+      }
       compatibleProgress(report, c.req.query())
       return AgentChat.parse(report)
     }
@@ -440,6 +448,60 @@ export function createAgentRoutes(
       'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'none'; sandbox",
     })
+  })
+  app.get('/:key/chat/:id/view', async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    c.header('Cross-Origin-Resource-Policy', 'same-origin')
+    c.header('X-Content-Type-Options', 'nosniff')
+    const { key, id } = c.req.param()
+    if (!AgentMessage.shape.requestId.safeParse(id).success) return c.notFound()
+    const identity = host.identity()
+    if (key === selfKey) {
+      if (!identity || !projects) return c.notFound()
+      const view = await guestChat(projects).view(id)
+      if (!view) return c.notFound()
+      const agent = identity.folder ?? agentKey(identity.name)
+      return c.json({ protocol: 1, agent, view })
+    }
+    if (identity) return c.notFound()
+    host.requireOwner()
+    const view = await chatView(host, key, id)
+    if (!view) return c.notFound()
+    const resolvePhoto = host.workspace
+      ? (folder: string, photoPath: string) => host.workspace!.reportPhoto(key, folder, photoPath)
+      : undefined
+    const compiled = await compileAppPayload(
+      {
+        title: view.title ?? 'Interactive View',
+        code: view.code,
+        data: view.data,
+        photos: view.photos,
+      },
+      resolvePhoto,
+    )
+    if (!compiled.ok) return c.json({ message: compiled.error }, 422)
+    return c.json(compiled.payload)
+  })
+  app.get('/_self/apps', async (c) => {
+    const identity = host.identity()
+    if (!identity || !projects) return c.notFound()
+    c.header('Cache-Control', 'no-store')
+    const agent = identity.folder ?? agentKey(identity.name)
+    const apps = createAppsStore(path.join(projects.store.stateDir, 'apps'))
+    const list = await apps.list()
+    return c.json(AgentAppsReport.parse({ protocol: 1, agent, apps: list }))
+  })
+  app.get('/_self/apps/:slug', async (c) => {
+    const identity = host.identity()
+    if (!identity || !projects) return c.notFound()
+    c.header('Cache-Control', 'no-store')
+    const slug = AppSlug.safeParse(c.req.param('slug'))
+    if (!slug.success) return c.notFound()
+    const agent = identity.folder ?? agentKey(identity.name)
+    const apps = createAppsStore(path.join(projects.store.stateDir, 'apps'))
+    const record = await apps.get(slug.data)
+    if (!record) return c.notFound()
+    return c.json(AgentAppDetail.parse({ protocol: 1, agent, app: record }))
   })
   app.get('/_self/maintenance', async (c) => {
     const identity = host.identity()

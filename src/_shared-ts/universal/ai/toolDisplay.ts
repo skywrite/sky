@@ -12,6 +12,8 @@ const TOOL_PRESENTATION: Readonly<Record<string, { displayName: string }>> = {
   google_email_trash: { displayName: 'Gmail Trash' },
   google_email_trash_batch: { displayName: 'Gmail Trash' },
   legal_review: { displayName: 'Legal Review' },
+  render_view: { displayName: 'Interactive View' },
+  save_app: { displayName: 'Save App' },
 }
 
 const ACRONYMS = new Set(['ai', 'api', 'dm', 'id', 'pdf', 'srt', 'url'])

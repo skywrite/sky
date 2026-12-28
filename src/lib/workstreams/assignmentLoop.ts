@@ -14,6 +14,7 @@ import {
   terminalDescription,
   terminalMission,
 } from '#lib/agents/terminal/mod.ts'
+import { createSaveAppTool, SAVE_APP_INSTRUCTIONS } from '#lib/views/chatTool.ts'
 import { compileView } from '#lib/views/compile.ts'
 import { AssignmentView } from '#lib/views/schema.ts'
 import { LINKED_FOLDER_IMAGE_LIMIT } from '#shared/models/Chat/ChatEngine/attachmentContext.ts'
@@ -286,6 +287,14 @@ export async function superviseAssignment(
           return { continuing: true }
         }),
     })
+    if (checks.apps && checks.agentOwner) {
+      const saveApp = createSaveAppTool(checks.apps, checks.agentOwner)
+      tools.save_app = tool({
+        description: saveApp.description,
+        inputSchema: saveApp.inputSchema,
+        execute: (input, opts) => once(() => Promise.resolve(saveApp.execute!(input, opts))),
+      })
+    }
   }
   if (workspace) {
     tools.save_note = tool({
@@ -419,9 +428,12 @@ export async function superviseAssignment(
     }),
   )
   try {
+    const instructions = [prompt, guidance]
+    if (workspace) instructions.push(workspaceGuidance)
+    if (tools.save_app) instructions.push(SAVE_APP_INSTRUCTIONS)
     const turn = await engine.runTurn({
       abortSignal: active,
-      instructions: workspace ? [prompt, guidance, workspaceGuidance] : [prompt, guidance],
+      instructions,
       tools,
       toolApproval: {},
       stopAfterStep: () => {

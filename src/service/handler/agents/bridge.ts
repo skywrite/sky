@@ -1,4 +1,4 @@
-import type { z } from 'zod'
+import { z } from 'zod'
 import { AgentChat, AssignmentReport, type AgentMessage, type AssignmentCommand } from '#lib/agents/assignments.ts'
 import { chatStreamType, ChatStreamError, readChatStream, type ChatObserver } from '#lib/agents/chatStream.ts'
 import { AgentError, type AgentsHost } from '#lib/agents/host.ts'
@@ -8,6 +8,8 @@ import { updateReview, type UpdateAnswer } from '#lib/agents/maintenance/review.
 import { selfKey } from '#lib/agents/types.ts'
 import { discussionReport } from '#lib/involvement/discussion.ts'
 import { pendingReport, reviewReport, receiptReport, type Decision } from '#lib/involvement/protocol.ts'
+import { AgentAppDetail, AgentAppsReport } from '#lib/views/apps.ts'
+import { AssignmentView } from '#lib/views/schema.ts'
 
 export async function readReport<T extends { agent: string }>(
   response: Response,
@@ -245,4 +247,49 @@ export async function chatImage(host: AgentsHost, key: string, requestId: string
   }
   const data = Buffer.concat(chunks)
   return isChatPng(data) ? data : null
+}
+
+/** List living apps maintained inside a running agent VM. Older guests return 404 → empty list. */
+export async function agentApps(host: AgentsHost, key: string) {
+  const port = await host.assignmentPort(key)
+  const response = await fetch('http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/apps', {
+    redirect: 'error',
+    signal: AbortSignal.timeout(3000),
+  })
+  if (response.status === 404) return { protocol: 1 as const, agent: key, apps: [] }
+  return readReport(response, key, AgentAppsReport, 256_000)
+}
+
+/** Fetch one living app record from a running agent VM for host-side compilation and photo proxying. */
+export async function agentApp(host: AgentsHost, key: string, slug: string) {
+  const port = await host.assignmentPort(key)
+  const response = await fetch(
+    'http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/apps/' + encodeURIComponent(slug),
+    {
+      redirect: 'error',
+      signal: AbortSignal.timeout(4000),
+    },
+  )
+  if (response.status === 404) return null
+  return readReport(response, key, AgentAppDetail, 256_000)
+}
+
+const ChatViewReport = z.strictObject({
+  protocol: z.literal(1),
+  agent: z.string().max(40),
+  view: AssignmentView,
+})
+
+/** Fetch one chat turn's interactive view from a running agent VM for host-side compilation. */
+export async function chatView(host: AgentsHost, key: string, requestId: string) {
+  const port = await host.assignmentPort(key)
+  const response = await fetch(
+    'http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/chat/' + encodeURIComponent(requestId) + '/view',
+    {
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+  if (response.status === 404) return null
+  return (await readReport(response, key, ChatViewReport, 256_000)).view
 }

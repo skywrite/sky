@@ -5,6 +5,14 @@ import { contextProducers } from '#commands/lib/chat/producers.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import * as config from '#config'
+import type { AppsStore } from '#lib/views/apps.ts'
+import {
+  CHAT_VIEW_INSTRUCTIONS,
+  createRenderViewTool,
+  createSaveAppTool,
+  SAVE_APP_INSTRUCTIONS,
+} from '#lib/views/chatTool.ts'
+import type { AssignmentView } from '#lib/views/schema.ts'
 import { agentTaskModel, chatInstructions, type WorkstreamAIContext } from '#lib/workstreams/ai.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import ChatSession from '#shared/models/Chat/ChatSession/mod.ts'
@@ -25,6 +33,8 @@ interface Runtime {
   inspect: InspectEvidence
   observe?: ChatObserver
   now: string
+  apps?: AppsStore
+  owner?: { key: string; name: string }
 }
 
 const action = z.strictObject({
@@ -51,12 +61,23 @@ function challenge(message: string) {
   ].some((pattern) => pattern.test(opening))
 }
 
+export type OwnerReply = {
+  intent: 'assign' | 'broker' | 'edit-image' | 'image' | 'reply' | 'revise' | 'steer'
+  reply: string
+  title: string
+  due: string
+  sources: number[]
+  imagePrompt?: string
+  view?: AssignmentView
+  savedApp?: { slug: string; title: string }
+}
+
 export async function replyToOwner(
   context: WorkstreamAIContext,
   signal: AbortSignal,
   readShared?: ReadShared,
   runtime?: Runtime,
-) {
+): Promise<OwnerReply> {
   const guest = terminalGuest()
   const { message, ...reference } = context
   const text = String(message ?? '{}')
@@ -66,6 +87,8 @@ export async function replyToOwner(
     observe?.({ type: 'activity', activity })
   const tools: ToolSet = {}
   let prepared: z.infer<typeof action> | undefined
+  let renderedView: AssignmentView | undefined
+  let savedApp: { slug: string; title: string } | undefined
   let invalid = false
   const disputed = !!runtime && challenge(text)
   let checkFailed = false
@@ -102,6 +125,8 @@ export async function replyToOwner(
     title: '',
     due: '',
     sources: [] as number[],
+    view: undefined as AssignmentView | undefined,
+    savedApp: undefined as { slug: string; title: string } | undefined,
   }
   if (checkFailed) return unconfirmed
   if (runtime) {
@@ -163,6 +188,14 @@ export async function replyToOwner(
       },
     })
   }
+  tools.render_view = createRenderViewTool((view) => {
+    renderedView = view
+  })
+  if (runtime?.apps && runtime?.owner) {
+    tools.save_app = createSaveAppTool(runtime.apps, runtime.owner, (slug, title) => {
+      savedApp = { slug, title }
+    })
+  }
   if (guest) {
     // Discovery counts against the broker limit. Reuse one lookup across steps and generation retries.
     let lookup: ReturnType<typeof requestBroker> | undefined
@@ -203,7 +236,15 @@ export async function replyToOwner(
     contextTokens: guest && runtime && baseDir === config.DIR_BASE ? 8000 : 0,
     producers: contextProducers(tasks),
     ambient: { today: { date: today.ymd, dayOfWeek: weekdayName(today.ymd) }, health: [], prices: [] },
-    systemPrompt: async () => (await chatInstructions()) + (guest ? '\n\n' + capability : ''),
+    systemPrompt: async () =>
+      [
+        await chatInstructions(),
+        guest ? capability : '',
+        CHAT_VIEW_INSTRUCTIONS,
+        runtime?.apps && runtime?.owner ? SAVE_APP_INSTRUCTIONS : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
     tools: async () => ({
       tools,
       toolApproval: {},
@@ -234,5 +275,7 @@ export async function replyToOwner(
     due: prepared?.due ?? '',
     sources: prepared?.sources ?? [],
     imagePrompt: prepared?.imagePrompt,
+    view: renderedView,
+    savedApp,
   }
 }

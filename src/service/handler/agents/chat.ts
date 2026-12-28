@@ -10,6 +10,7 @@ import { formatLessonsPrompt, readAgentLessons } from '#lib/agents/lessons.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
+import { createAppsStore } from '#lib/views/apps.ts'
 import { replyToOwner } from '#lib/workstreams/ai.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
@@ -50,6 +51,7 @@ function page(turns: AgentTurn[], before?: string) {
 export function guestChat(host: WorkstreamsRoutesOptions) {
   const { store, now = workstreamNow } = host
   const work = guestAssignments(host)
+  const apps = createAppsStore(path.join(store.stateDir, 'apps'))
   const file = path.join(store.stateDir, 'agent-chat.json')
 
   async function load() {
@@ -90,6 +92,7 @@ export function guestChat(host: WorkstreamsRoutesOptions) {
   }
 
   async function prepare(
+    agent: string,
     input: AgentMessage,
     entries: Entry[],
     digest: string,
@@ -145,6 +148,7 @@ export function guestChat(host: WorkstreamsRoutesOptions) {
     const signal = AbortSignal.timeout(165_000)
     const inspect = chatEvidence(store, work, turns)
     const profile = await work.profile()
+    const profileName = profile.match(/^name:\s*"([^"]+)"/m)?.[1] ?? agent
     const sharedDocuments = await store.sharedSources(text)
     const lessons = formatLessonsPrompt(await readAgentLessons(store.notebookRoot).catch(() => []))
     const result = await replyToOwner(
@@ -185,13 +189,20 @@ export function guestChat(host: WorkstreamsRoutesOptions) {
               ? store.readShared?.(id, version, offset)
               : undefined
         : undefined,
-      { store, turns, inspect, observe, now: now() },
+      { store, turns, inspect, observe, now: now(), apps, owner: { key: agent, name: profileName } },
     ).catch(() => {
       throw new AgentError(
         'The agent could not reply. Check shared model access and limits in Profile, or connect its Reasoning model in the agent’s notebook. Then resend.',
       )
     })
-    const turn: AgentTurn = { requestId, text, at: now(), reply: result.reply }
+    const turn: AgentTurn = {
+      requestId,
+      text,
+      at: now(),
+      reply: result.reply,
+      ...(result.view && { view: result.view }),
+      ...(result.savedApp && { savedApp: result.savedApp }),
+    }
     if (result.intent === 'broker') {
       if (!terminalGuest() || input.document || input.replyTo)
         return {
@@ -273,7 +284,7 @@ export function guestChat(host: WorkstreamsRoutesOptions) {
       if (entry && entry.digest !== digest)
         throw new AgentError('That message was already used. Refresh the conversation and resend your new text.')
       if (!entry) {
-        entry = await prepare(input, entries, digest, observe)
+        entry = await prepare(agent, input, entries, digest, observe)
         if (input.document) {
           entry.document = input.document
           entry.turn.documentName = input.document.name
@@ -333,5 +344,8 @@ export function guestChat(host: WorkstreamsRoutesOptions) {
     const asset = (await load()).find((entry) => entry.turn.requestId === requestId)?.image
     return asset ? readImage(store.contentRoot, asset.id).catch(() => null) : null
   }
-  return { report, send, image }
+  async function view(requestId: string) {
+    return (await load()).find((entry) => entry.turn.requestId === requestId)?.turn.view ?? null
+  }
+  return { report, send, image, view }
 }

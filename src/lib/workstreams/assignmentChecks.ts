@@ -4,6 +4,7 @@ import { rejectionFrom } from '#lib/agents/inference/rejection.ts'
 import { changeState } from '#lib/agents/maintenance/diagnosis.ts'
 import type { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
+import type { AppsStore } from '#lib/views/apps.ts'
 import { temporary, waitedEnough } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { verifyActionArtifact, type ActionVerification } from './actionOutcome.ts'
 import type { ActionAssessor } from './ai.ts'
@@ -39,6 +40,8 @@ export function assignmentChecks(options: {
   terminal?: AssignmentTerminal
   workspace?: AssignmentWorkspace
   actions?: AssignmentActions
+  apps?: AppsStore
+  agentOwner?: { key: string; name: string }
   workPolicy?: WorkPolicy
   steps?: number
   preview?: AssignmentPreview
@@ -91,6 +94,8 @@ export function assignmentChecks(options: {
   return {
     terminal,
     workspace: options.workspace,
+    apps: options.apps,
+    agentOwner: options.agentOwner,
     steps: options.steps,
     workPolicy: options.workPolicy,
     actions: options.actions,

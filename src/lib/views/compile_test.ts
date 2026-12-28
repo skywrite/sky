@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { assert, test } from '#test'
+import { CHAT_VIEW_INSTRUCTIONS } from './chatTool.ts'
 import { compileView, escapeInlineScript } from './compile.ts'
 import { AssignmentView } from './schema.ts'
 
@@ -129,6 +130,24 @@ test({ name: 'every TSX example in assignment.prompt.md compiles cleanly with co
     },
     expected: {
       count: 3,
+      errors: [],
+    },
+  })
+})
+
+test({ name: 'every TSX example in CHAT_VIEW_INSTRUCTIONS compiles cleanly with compileView' }, async () => {
+  const blocks = [...CHAT_VIEW_INSTRUCTIONS.matchAll(/```tsx\n([\s\S]*?)```/g)].map((match) => match[1]!)
+  const results = await Promise.all(blocks.map((code) => compileView(code)))
+
+  assert({
+    given: 'the TSX examples documented in CHAT_VIEW_INSTRUCTIONS',
+    should: 'include at least one example and compile cleanly without error',
+    actual: {
+      hasExample: blocks.length >= 1,
+      errors: results.flatMap((res, index) => (res.ok ? [] : [`Example ${index + 1}: ${res.error}`])),
+    },
+    expected: {
+      hasExample: true,
       errors: [],
     },
   })

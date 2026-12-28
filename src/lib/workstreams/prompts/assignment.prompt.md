@@ -153,9 +153,14 @@ Available `@sky/view` exports and key props:
 - `DecisionList`: `items: [{ id, title, subtitle?, price?, owner?, flag?, photoId?, meta? }]`, `choices`, `onChange`, `options?`.
 - `OrderSummary`: `title`, `retailer`, `variant?`, `photoId?`, `stockStatus?`, `stockColor?`, `lines: [{ label, value, inspect? }]`, `total`, `totalInspect?`, `flags?`, `note?`.
 - `MetricStrip`: `items: [{ label, value, tone?, hint?, inspect? }]`; `Inspectable`: `detail: { title, value, summary?, formula?, source?, checkedAt?, diff?: { label, before, after, note? } }`.
-- `TimeSeriesChart`: `data: [{ date: "YYYY-MM-DD", label?, ...numbers }]`, `series: [{ key, label, color?, dashed?, area? }]`, `threshold?`, `format?: "usd" | "number" | "percent"`, `height?`, `caption?`.
+- `TimeSeriesChart`: `data: [{ date: "YYYY-MM-DD", label?, ...numbers }]`, `series: [{ key, label, color?, dashed?, area? }]`, `projection?: [{ date, value }]`, `threshold?`, `format?: "usd" | "number" | "percent"`, `unit?`, `height?`, `caption?`.
 - `BarChart`: `data: [{ label, fullLabel?, value, kind?: "total" | "delta" }]`, `mode?: "bar" | "waterfall"`, `format?`, `height?`, `caption?`.
+- `RingGauge`: `items: [{ label, value, target, displayValue?, subtitle?, color? }]`; `SankeyChart`: `data: { nodes: [{ name }], links: [{ source, target, value }] }`, `unit?`, `height?`.
 - Layout & controls: `Stack`, `Group`, `SimpleGrid`, `Divider`, `Card`, `Text`, `Title`, `Badge`, `Alert`, `SegmentedControl`, `Slider`, `NumberInput`, `TextInput`, `Switch`, `formatUsd`, `formatUsdExact`, `formatNumber`.
+
+When `save_app` is available and the assignment calls for maintaining a standing dashboard, tracker, or gallery that
+the owner can reopen anytime, publish or refresh it with `save_app` using a stable `slug` (same `@sky/view` TSX +
+JSON `data` + optional linked-folder `photos`).
 
 ### Example 1 — Photo review batch (`share_progress` or `ask_owner`)
 
