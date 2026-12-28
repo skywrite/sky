@@ -545,7 +545,7 @@ test('the scheduled runtime creates, drafts and verifies private work without a 
         (await f.store.list()).length,
         work.title,
         work.history.slice(0, 2).map((e) => e.actor),
-        projection.includes('/workstreams/' + work.id + '?activity=draft'),
+        projection.includes('/agents/_self/work/' + work.id + '?activity=draft'),
         work.activities[0].actionVerification?.outcome,
         work.activities[0].state,
         work.assignment?.approvedDigest,

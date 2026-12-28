@@ -985,18 +985,18 @@ test('an owner handoff immediately wakes the same supervised queue without waiti
     await Promise.all(passes)
     const id = assigned.selected!.id
     const ready = await guest.details(id)
-    const focused = (await f.plan()).includes('/projects/' + id)
+    const focused = (await f.plan()).includes('/agents/_self/work/' + id + ')')
     await guest.submit('atlas', { action: 'approve', id, revision: ready!.revision })
     await Promise.all(passes)
     assert({
       given: 'a handoff followed by approval through the owner protocol',
-      should: 'draft once immediately, show the project on Today and clear its priority on approval',
+      should: 'draft once immediately, show the assignment on Today and clear its priority on approval',
       actual: [
         passes.length,
         ready?.status,
         f.calls,
         focused,
-        (await f.plan()).includes('/projects/' + id),
+        (await f.plan()).includes('/agents/_self/work/' + id + ')'),
         (await host.store.runs(id)).map((r) => r.trigger),
         (await guest.details(id))?.status,
       ],

@@ -48,7 +48,7 @@ function label(text: string) {
     .slice(0, 140)
 }
 
-/** The to-do alone owns the activity checkbox. Focus links open Projects and never complete the underlying task.
+/** The to-do alone owns the activity checkbox. Focus links open Work and never complete the underlying task.
  * Relinquish a row for the rest of the day if someone edits, checks or removes it. */
 export async function projectFocus(store: WorkstreamStore, timeDir: string, today: string, priorities: Focus[]) {
   const state = path.join(store.stateDir, 'agent-focus.json')
@@ -81,7 +81,7 @@ export async function projectFocus(store: WorkstreamStore, timeDir: string, toda
         work.activities.find((a) => a.id === draftActivity)?.participation.some((p) => p.day === today && p.removed)
       )
         continue
-      const target = '(/projects/' + work.id + ')'
+      const target = '(/agents/_self/work/' + work.id + ')'
       if (content.includes(target)) continue
       const raw = '[' + label(work.title) + ' · ' + label(reason) + ']' + target
       const restored = DayDocument.restoreItem(content, list, raw, Number.MAX_SAFE_INTEGER)

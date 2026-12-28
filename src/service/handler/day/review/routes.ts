@@ -77,17 +77,20 @@ export function createReviewRoutes(options: Options) {
           important && item.link && view.day.dayRelativePath
             ? daySourceHref(item.link.path, view.day.dayRelativePath)
             : null
+        const assignment = item.link?.path.startsWith('/agents/_self/work/') ? item.link.path : undefined
         const reviewItem: ReviewItem = {
           id: fingerprint(kind, [dayItemKey(item), item.revision]),
           kind,
           title: item.text,
           detail: important ? item.raw.split(/\r?\n/).slice(1).join('\n').trim() : item.list,
           address: { list: item.list, raw: item.raw, occurrence: item.occurrence, revision: item.revision },
-          href: item.workstream
-            ? `/projects/${encodeURIComponent(item.workstream.id)}`
-            : source?.startsWith('/')
-              ? source
-              : `/${ymd}?view=record`,
+          href:
+            assignment ??
+            (item.workstream
+              ? `/projects/${encodeURIComponent(item.workstream.id)}`
+              : source?.startsWith('/')
+                ? source
+                : `/${ymd}?view=record`),
           ...(important && { canCopy: !item.done && !item.workstream }),
           blocked:
             important && summaryBlocksEdits
@@ -95,7 +98,9 @@ export function createReviewRoutes(options: Options) {
               : summaryBlocksEdits
                 ? 'This day has a saved summary. Remove its summary to finish or bring tasks forward again.'
                 : item.workstream
-                  ? 'Finish or schedule this activity from its project.'
+                  ? assignment
+                    ? 'Open Work to check this assignment.'
+                    : 'Finish or schedule this activity from its project.'
                   : undefined,
         }
         if (important && item.done) completedMostImportant.push(reviewItem)

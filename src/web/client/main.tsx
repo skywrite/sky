@@ -10,7 +10,8 @@ import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { isMediaMoment } from '../../service/handler/import/readback.ts'
 import { AgentHeader } from './agents/AgentHeader.tsx'
 import { AgentsMain } from './agents/AgentsMain.tsx'
-import { agentRouteOf, legacyAgentPath } from './agents/routes.ts'
+import { Assignments } from './agents/Assignments.tsx'
+import { agentRouteOf, agentWorkHref, legacyAgentPath } from './agents/routes.ts'
 import { type Kept, undoKeep } from './attachments/files.tsx'
 import { AutomationDetail, AutomationsMain, AutomationsSideNav, NewAutomation } from './automations/automations.tsx'
 import { automationDetailHref, automationRouteOf, automationsHref, newAutomationHref } from './automations/routes.ts'
@@ -261,11 +262,13 @@ function Canvas() {
   const isCollections = path === '/collections' || path.startsWith('/collections/')
   const agentRoute = agentRouteOf(path)
   const isAgents = agentRoute !== null
+  const guestWork = agent && agentRoute?.kind === 'agent' && agentRoute.key === agent.key && agentRoute.tab === 'work'
+
   const moneyRoute = moneyRouteOf(path)
   const isMoney = moneyRoute !== null
   useEffect(() => {
-    if (agent && isAgents) go(SETTINGS_PAGES['about-me'].href, true)
-  }, [isAgents, go])
+    if (agent && isAgents && !guestWork) go(SETTINGS_PAGES['about-me'].href, true)
+  }, [isAgents, guestWork, go])
   useEffect(() => {
     if (agent && isMoney) go('/', true)
   }, [isMoney, go])
@@ -868,6 +871,18 @@ function Canvas() {
                 <SidebarIcon name="projects" />
                 <span>Projects</span>
               </button>
+              {agent && (
+                <a
+                  className="sky-thread sky-side-primary"
+                  data-active={guestWork}
+                  aria-current={guestWork ? 'page' : undefined}
+                  href={agentWorkHref(agent.key)}
+                  onClick={(event) => inPlace(event, () => navigate(agentWorkHref(agent.key)))}
+                >
+                  <SidebarIcon name="agents" />
+                  <span>Work</span>
+                </a>
+              )}
               {!agent && (
                 <button
                   type="button"
@@ -991,6 +1006,8 @@ function Canvas() {
           <WhiteboardMain search={search} navigate={navigate} />
         ) : isCollections ? (
           <CollectionsMain key={path + search} path={path} search={search} navigate={navigate} />
+        ) : guestWork ? (
+          <Assignments agent={agent} view="Work" ready selected={agentRoute.assignment} navigate={navigate} />
         ) : agentRoute ? (
           !agent && (
             <AgentsMain

@@ -9,6 +9,7 @@ import * as path from 'node:path'
 import type { YogaServerInstance } from 'graphql-yoga'
 import { Hono } from 'hono'
 import type { AgentsHost } from '#lib/agents/host.ts'
+import { selfKey } from '#lib/agents/types.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import { createDictationNames, type DictationNames } from '#lib/dictation/names.ts'
 import type { SlackEmojiStore } from '#lib/emoji/mod.ts'
@@ -18,6 +19,7 @@ import { planningDate } from '#lib/nbfs/taskDestination.ts'
 import { scoredTopicMenu } from '#lib/notebook/enrich/autoTag.ts'
 import { createGrammar } from '#lib/proofread/grammar.ts'
 import { createSpelling } from '#lib/proofread/spelling.ts'
+import { Id as workId } from '#lib/workstreams/types.ts'
 import { dayReviewConfig, loadSkyConfig, proofreadConfig, remindersConfig } from '#shared/config/loader.ts'
 import type { DayReviewConfig } from '#shared/config/types.ts'
 import { loadOwnerNames } from '#shared/models/AboutMe/loadOwnerNames.ts'
@@ -34,6 +36,7 @@ import {
   OFFLINE_WORKER,
   renderAppHtml as renderShell,
 } from '../../web/bundle.ts'
+import { agentRouteOf, agentWorkHref } from '../../web/client/agents/routes.ts'
 import { SETTINGS_PAGES, settingsSectionOf } from '../../web/client/settings/settingsRoutes.ts'
 import { API_HEADER, API_VERSION, BUILD_HEADER, SUPPORTED_QUEUES } from '../../web/protocol.ts'
 import { parseDocumentPageRequests, readDocumentPages } from '../context/document.ts'
@@ -1097,12 +1100,25 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     return c.html(renderAppHtml('sky · ' + (section ? SETTINGS_PAGES[section].label : 'Settings')))
   })
 
-  // /projects is every project; /projects/<id> opens one beside them.
+  // Older Day entries and bookmarks linked assignments through Projects.
+  app.get('/projects/:id', async (c, next) => {
+    if (options.agents?.identity() && options.workstreams) {
+      const id = workId.safeParse(c.req.param('id'))
+      if (id.success && (await options.workstreams.store.get(id.data))?.assignment)
+        return c.redirect(agentWorkHref(selfKey, id.data), 302)
+    }
+    await next()
+  })
+  // /projects is every project. /projects/<id> opens one beside them.
   app.on('GET', ['/projects', '/projects/', '/projects/*'], (c) => c.html(renderAppHtml('sky · Projects')))
   app.on('GET', ['/agents', '/agents/*'], (c) => {
     if (c.req.path === '/agents/_api' || c.req.path.startsWith('/agents/_api/'))
       return c.json({ message: 'Not found.' }, 404)
-    return options.agents?.identity() ? c.redirect('/settings/me', 302) : c.html(renderAppHtml('sky · Agents'))
+    if (!options.agents?.identity()) return c.html(renderAppHtml('sky · Agents'))
+    const route = agentRouteOf(c.req.path)
+    return route?.kind === 'agent' && route.key === selfKey && route.tab === 'work'
+      ? c.html(renderAppHtml('sky · Work'))
+      : c.redirect('/settings/me', 302)
   })
   app.on('GET', ['/money', '/money/*'], (c) => {
     if (c.req.path === '/money/_api' || c.req.path.startsWith('/money/_api/'))

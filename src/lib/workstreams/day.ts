@@ -8,7 +8,7 @@ import { draftActivity, isAssignment } from './assignment.ts'
 import type { WorkstreamStore } from './store.ts'
 import { WorkstreamError, type Activity, type WorkstreamRecord } from './types.ts'
 
-const REFERENCE = /\]\(\/workstreams\/([a-zA-Z0-9_-]+)\?activity=([a-zA-Z0-9_-]+)\)/
+const REFERENCE = /\]\(\/(?:workstreams|agents\/_self\/work)\/([a-zA-Z0-9_-]+)\?activity=([a-zA-Z0-9_-]+)\)/
 const LIST = 'Workstream Todos'
 const stamp = () => new ZonedDateTime().toUTC().normalize().plainDateTime.toString()
 
@@ -30,7 +30,8 @@ function checkedDay(day: string): PlainDate {
 
 function row(record: WorkstreamRecord, activity: Activity, title: string, done: boolean): string {
   const label = title.replace(/[\[\]\r\n]/g, ' ').trim()
-  const raw = `[${label}](/workstreams/${record.id}?activity=${activity.id})`
+  const base = isAssignment(record) ? '/agents/_self/work' : '/workstreams'
+  const raw = `[${label}](${base}/${record.id}?activity=${activity.id})`
   return done ? `~~${raw}~~` : raw
 }
 
@@ -260,7 +261,12 @@ export async function resolveWorkstreamDayItems<T extends LinkedDayItem>(
         ...item,
         text: title,
         done,
-        link: { title, path: `/projects/${record.id}?activity=${activity.id}` },
+        link: {
+          title,
+          path: isAssignment(record)
+            ? `/agents/_self/work/${record.id}`
+            : `/projects/${record.id}?activity=${activity.id}`,
+        },
         workstream: { id: record.id, activityId: activity.id, kind: activity.kind },
       })
     } catch (error) {

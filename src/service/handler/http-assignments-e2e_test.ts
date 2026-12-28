@@ -213,6 +213,7 @@ async function fixture(activity = false, maintenance?: Pick<AgentsHost, 'mainten
     AgentChat.parse(await (await owner.request('http://localhost' + chat + query)).json())
   return {
     guest,
+    guestURL: 'http://127.0.0.1:' + address.port,
     owner,
     host,
     root,
@@ -241,6 +242,88 @@ const photoReport = [
   '',
   '![Tracking](https://example.org/beacon) <img src="/beacon">',
 ].join('\n')
+
+test('Projects cannot list, run, pause or reconfigure agent assignments', async () => {
+  const { send, guest, get, store, close } = await fixture()
+  try {
+    const { id } = AssignmentReport.parse(await (await send(handoff())).json()).selected!
+    await get(id)
+    const work = (await store.get(id))!
+    const grant = await store.getGrant(id)
+    const base = '/workstreams/_api/'
+    const bookmark = await guest.request('/projects/' + id + '?activity=draft')
+    const list = (await (await guest.request(base + 'status')).json()) as { items: { id: string }[] }
+    const status = async (suffix: string, body: unknown) =>
+      (
+        await guest.request(base + id + suffix, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      ).status
+    assert({
+      given: 'a valid assignment ID and current revision',
+      should: 'keep the task and its controls in Work even on a direct project URL',
+      actual: [
+        bookmark.headers.get('location'),
+        list.items.some((entry) => entry.id === id),
+        (await guest.request(base + id)).status,
+        await status('/run', {}),
+        await status('/status', { revision: work.revision, state: 'paused' }),
+        await status('/sky', { revision: work.revision, settings: { mode: 'off' } }),
+        (await store.get(id))?.revision === work.revision,
+        (await store.getGrant(id)).revision === grant.revision,
+      ],
+      expected: ['/agents/_self/work/' + id, false, 404, 404, 404, 404, true, true],
+    })
+  } finally {
+    await close()
+  }
+})
+
+test(
+  {
+    name: 'The agent notebook opens Work directly and keeps its own status and title on navigation',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const { send, guestURL, get, close } = await fixture()
+    let browser
+    try {
+      const { id } = AssignmentReport.parse(await (await send(handoff())).json()).selected!
+      const detail = await get(id)
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage()
+      page.setDefaultTimeout(8000)
+      await page.goto(guestURL + '/agents/_self/work/' + id)
+      const work = page.getByRole('region', { name: 'Work with Atlas' })
+      const title = work.getByRole('heading', { name: detail.title })
+      await title.waitFor()
+      const direct = await page.title()
+      const controls = await work.getByRole('button', { name: /Pause work|Cancel assignment|Submit answer/ }).count()
+      await work.getByRole('link', { name: /All work/ }).click()
+      const row = work.getByRole('link', { name: new RegExp(detail.title) })
+      await row.waitFor()
+      const list = await page.title()
+      await row.click()
+      await title.waitFor()
+      await page.goBack()
+      await row.waitFor()
+      await page.goForward()
+      await title.waitFor()
+      assert({
+        given: 'a direct assignment link and navigation through the guest notebook',
+        should: 'show current results with no owner controls and restore the assignment title',
+        actual: [direct.includes(detail.title), controls, list.includes('Work'), await page.title()],
+        expected: [true, 0, true, direct],
+      })
+    } finally {
+      await browser?.close()
+      await close()
+    }
+  },
+)
 
 test('Only the owner can fetch a photo by revision and product row', async () => {
   const { owner, guest, host, send, get, close, execution } = await fixture()
@@ -684,7 +767,7 @@ test('an owner can hand off a brief once, answer a question, and approve exactly
         calls.length,
         calls[0]?.brief,
         JSON.stringify(calls).includes('Other private work'),
-        day.includes('/workstreams/' + id + '?activity=draft'),
+        day.includes('/agents/_self/work/' + id + '?activity=draft'),
         await readFile(path.join(store.stateDir, 'automations/workstreams.md'), 'utf8').then(
           () => true,
           () => false,
