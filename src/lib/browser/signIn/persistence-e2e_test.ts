@@ -100,6 +100,7 @@ test(
       let run = await launch()
       await run.callTool('browser_navigate', { url: `${origin}/login` })
       const signed = await run.callTool('sign_in', {})
+      await page.waitForURL(`${origin}/session`)
       assert({
         given: 'a first approved sign-in',
         should: 'complete once and save both kinds of cookie',
