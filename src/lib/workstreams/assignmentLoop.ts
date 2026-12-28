@@ -85,7 +85,9 @@ Include changed files, commands, results, outstanding checks and recovery instru
 Each mission starts fresh. Include just the needed prior facts, scope, safety constraints and expected checks.
 The most recent missions are in history. Read older reports via read_artifact with terminal-1 through terminal-{earlierMissions}.
 The last mission in history without a result was interrupted. Check its diagnostic and any partial effects.
-Resume it after the cause clears. Respect denials, continue independent work and never repeat an uncertain action.
+Use resume_terminal_mission to resume the saved job after the cause clears, before delegating a different objective.
+Check the latest owner feedback and permissions first. Never resume superseded instructions or repeat an uncertain action.
+Respect denials and continue independent work.
 For an investigation define what proves the answer and separate later remediation from the requested work.
 When the evidence already supports the requested answer, submit it. Do not delegate extra work just for detail.
 Never repeat a completed action. Recover prior work from mission history. Investigate a partial or contradictory
@@ -340,41 +342,63 @@ export async function superviseAssignment(
         inputSchema: installRequest,
         execute: (input) => once(() => installPackages(input, active)),
       })
+    const delegate = async (mission: z.infer<typeof terminalMission>) => {
+      if (rejectedMission)
+        return { success: false, diagnostic: rejectedMission.problem, error: rejectedMission.message }
+      // A changed objective has made no external call. Return the pending job to the
+      // supervisor in this turn instead of aborting the assignment with a tool error.
+      if (terminal.blockedByPending(mission))
+        return {
+          success: false,
+          error:
+            'A terminal job is unfinished. Check current scope and use resume_terminal_mission before starting another job.',
+          pending: terminal.pending(),
+        }
+      const reason = terminal.pauseReason()
+      if (reason) return { success: false, error: reason }
+      try {
+        const result = await terminal.delegate(mission, active)
+        return {
+          ...result,
+          success: result.outcome === 'completed',
+          remaining: terminal.remaining(),
+        }
+      } catch (error) {
+        // The model request was refused. The mission itself may already have had effects.
+        // Keep it in the journal, and let the supervisor work on unrelated ready to-dos.
+        if (
+          !(error instanceof ModelRejection) ||
+          !checks.hasReady() ||
+          !['external_reference', 'hosted_tool', 'payload', 'options', 'depth'].includes(error.problem.rule)
+        )
+          throw error
+        rejectedMission = error
+        return {
+          success: false,
+          diagnostic: error.problem,
+          error: error.message,
+          recovery:
+            'Leave this mission pending. Work on independent items and save progress. Do not replay its actions.',
+        }
+      }
+    }
+    if (terminal.pending()) {
+      tools.resume_terminal_mission = tool({
+        description:
+          'Continue the saved terminal job with its exact objective and constraints. Check partial effects first. Only use when the original objective still applies.',
+        inputSchema: z.strictObject({}),
+        execute: () =>
+          once(async () => {
+            const pending = terminal.pending()
+            if (!pending) return { success: false, error: 'No resumable mission.' }
+            return delegate(pending)
+          }),
+      })
+    }
     tools.delegate_to_terminal_agent = tool({
       description: terminalDescription,
       inputSchema: terminalMission,
-      execute: (mission) =>
-        once(async () => {
-          if (rejectedMission)
-            return { success: false, diagnostic: rejectedMission.problem, error: rejectedMission.message }
-          const reason = terminal.pauseReason()
-          if (reason) return { success: false, error: reason }
-          try {
-            const result = await terminal.delegate(mission, active)
-            return {
-              ...result,
-              success: result.outcome === 'completed',
-              remaining: terminal.remaining(),
-            }
-          } catch (error) {
-            // The model request was refused. The mission itself may already have had effects.
-            // Keep it in the journal, and let the supervisor work on unrelated ready to-dos.
-            if (
-              !(error instanceof ModelRejection) ||
-              !checks.hasReady() ||
-              !['external_reference', 'hosted_tool', 'payload', 'options', 'depth'].includes(error.problem.rule)
-            )
-              throw error
-            rejectedMission = error
-            return {
-              success: false,
-              diagnostic: error.problem,
-              error: error.message,
-              recovery:
-                'Leave this mission pending. Work on independent items and save progress. Do not replay its actions.',
-            }
-          }
-        }),
+      execute: (mission) => once(() => delegate(mission)),
     })
   }
   const engine = new ChatEngine({

@@ -18,7 +18,7 @@ import { assignmentActions } from '#lib/workstreams/assignmentActions.ts'
 import { readyTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
 import { strandedByRestart } from '#lib/workstreams/modelCheck.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
-import { assignmentTerminal } from '#lib/workstreams/terminalAssignment.ts'
+import { assignmentTerminal, unfinishedMission } from '#lib/workstreams/terminalAssignment.ts'
 import type { SkyGrant, WorkstreamRecord, WorkstreamRun } from '#lib/workstreams/types.ts'
 import { sharedModelReady } from '#shared/ai/sharedInference.ts'
 import { repairableRequest } from '../inference/rejection.ts'
@@ -90,7 +90,7 @@ function diagnose(item: Candidate, inline: boolean) {
     record('stalled', sample.subject, recent.length)
 }
 
-// Projects may finish several batches between heartbeats. Follow the exact failed run,
+// An agent may finish several batches between heartbeats. Follow the exact failed run,
 // including any interrupted terminal job, through later clean checkpoints of this assignment.
 function observeRetry(item: Candidate, watched: { run: string; kind?: AssignmentProblem['kind']; incident: string }) {
   const { sample, runs, work, grant } = item
@@ -152,7 +152,7 @@ async function afterRepair(store: WorkstreamStore, repair: WorkstreamRecord) {
 }
 
 /** A scheduled retry changes the input fingerprint and renews the unfinished mission once.
- * It grants no new authority. The normal Projects worker checks current evidence and budgets again. */
+ * It grants no new authority. The agent worker checks current evidence and budgets again. */
 async function queue(
   store: WorkstreamStore,
   item: Candidate,
@@ -160,11 +160,11 @@ async function queue(
   now: string,
   key: string,
   reason: string,
-  testedRepair = false,
+  verifiedRecovery = false,
 ) {
   const { work, grant, runs } = item
   if (
-    (!testedRepair && !work.sky.error) ||
+    (!verifiedRecovery && !work.sky.error) ||
     work.history.some((entry) => entry.recoveryKey === key) ||
     effortLimit(grant, runs, store.today(), work) ||
     resumeHold(work, now)
@@ -254,9 +254,9 @@ export async function checkAssignments(
         (work.assignment!.progress?.waitForAction && !readyTodos(work, undefined, () => true).length) ||
         work.assignment!.completedDigest ||
         work.assignment!.approvedDigest ||
+        work.assignment!.awaitingGoAhead ||
         !canCommissionMission(work) ||
-        !prerequisitesMet(task, records) ||
-        last.ownerAction !== lastOwnerAction(work)
+        !prerequisitesMet(task, records)
       )
         continue
       if (
@@ -265,6 +265,33 @@ export async function checkAssignments(
         !grant.actionPolicies[draftActivity]
       )
         continue
+      // Older supervisors aborted a whole attempt if the model proposed a new objective
+      // while its previous job was unfinished. Wake the supervisor once per saved job.
+      // It must reconcile the job with current instructions before continuing it.
+      if (last.status === 'failed' && last.error === unfinishedMission && !last.modelFailure) {
+        const journal = assignmentTerminal(store, work, grant.revision, undefined, true)
+        const { key, missions } = await journal.recover()
+        if (journal.pending() && !missions.at(-1)?.diagnostic) {
+          const recovery = hash(
+            JSON.stringify(['pending', key, missions.length, grant.revision, lastOwnerAction(work)]),
+          )
+          const result = await queue(
+            store,
+            item,
+            active,
+            now,
+            recovery,
+            'Checking the unfinished terminal job against the latest instructions.',
+            true,
+          )
+          if (result) {
+            queued.push(result)
+            sample.pending = true
+            continue
+          }
+        }
+      }
+      if (last.ownerAction !== lastOwnerAction(work)) continue
       const issue = last.modelFailure?.rule
       const quota = issue === 'daily_requests' || issue === 'daily_images'
       const inline = last.status === 'failed' && (await blockedInlineRead(store, item))

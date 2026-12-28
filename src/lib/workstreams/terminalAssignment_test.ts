@@ -6,6 +6,8 @@ import { APICallError, simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import * as broker from '#lib/agents/broker/client.ts'
 import { failure, ModelRejection } from '#lib/agents/inference/rejection.ts'
+import { operationalMonitor } from '#lib/agents/maintenance/health.ts'
+import { recoverAssignments } from '#lib/agents/recovery.ts'
 import * as activity from '#lib/agents/software/activity.ts'
 import * as jobs from '#lib/agents/terminal/jobs.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
@@ -23,7 +25,7 @@ import { assignmentChecks } from './assignmentChecks.ts'
 import { updateProjectTodos } from './assignmentProgress.ts'
 import { runWorkstream } from './runner.ts'
 import type { WorkstreamStore } from './store.ts'
-import { assignmentTerminal } from './terminalAssignment.ts'
+import { assignmentTerminal, unfinishedMission } from './terminalAssignment.ts'
 import type { WorkstreamRecord, WorkstreamRun } from './types.ts'
 
 const mission = {
@@ -88,6 +90,112 @@ function multiStep(calls: { id: string; toolName: string; input: unknown }[]) {
     }),
   }
 }
+
+test('An interrupted terminal job survives a conflicting objective, a saved correction and a restart', async () => {
+  await fixture(async (store, work, grant) => {
+    const jobsSeen: string[] = []
+    const journal = assignmentTerminal(
+      store,
+      work,
+      grant,
+      async (_mission, _signal, _report, key) => {
+        jobsSeen.push(key!)
+        throw new Error('Interrupted')
+      },
+      true,
+    )
+    await journal.delegate(mission, AbortSignal.timeout(5000)).catch(() => undefined)
+    const failure = await journal.delegate(followUp, AbortSignal.timeout(5000)).catch((error: Error) => error.message)
+    await store.putRun({
+      id: 'legacy-failure',
+      workstreamId: work.id,
+      status: 'failed',
+      trigger: 'scheduled',
+      started: now,
+      sequence: 1,
+      ownerAction: work.history[0].id,
+      summary: unfinishedMission,
+      error: unfinishedMission,
+      grantRevision: grant,
+      artifactIds: [],
+    })
+    work.sky!.error = unfinishedMission
+    work.history.push({
+      id: 'correction',
+      actor: 'human',
+      kind: 'steer',
+      at: now,
+      summary: 'Check the original format first.',
+    })
+    await store.put(work, work.revision)
+    const monitor = operationalMonitor(store.stateDir)
+    const check = (enabled: boolean) =>
+      recoverAssignments(
+        store,
+        now,
+        async () => enabled,
+        async () => undefined,
+        monitor,
+      )
+    const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    const run = spyOn(terminal, 'delegateToTerminalAgent').mockImplementation(async (...args) => {
+      jobsSeen.push(args[3]!)
+      return done
+    })
+    const select = spyOn(models, 'aiModel').mockReturnValue({
+      model: new MockLanguageModelV4({
+        doStream: [
+          step('wrong', 'delegate_to_terminal_agent', followUp),
+          step('continue', 'resume_terminal_mission', {}),
+          step('saved', 'save_progress', { summary: report, notes: 'Check the remaining reader.' }),
+        ],
+      }),
+    })
+    try {
+      const paused = await check(false)
+      const first = await check(true)
+      const second = await check(true)
+      const resumed = await runWorkstream({ store, id: work.id, now, trigger: 'scheduled' })
+      const saved = (await store.get(work.id))!
+      assert({
+        given: 'a previous supervisor failed before continuing an unfinished job and owner guidance arrived',
+        should: 'respect a pause, recheck once, refuse a new objective and continue only the saved job in place',
+        actual: [
+          failure,
+          paused.queued.length,
+          first.queued.length,
+          second.queued.length,
+          resumed.status,
+          saved.assignment?.progress?.notes,
+          saved.assignment?.retries,
+          saved.history.filter((h) => h.retryOf === 'legacy-failure').length,
+          (await store.getGrant(work.id)).revision === grant,
+          run.mock.calls.map((call) => call[0]),
+          jobsSeen.length,
+          jobsSeen[0] === jobsSeen[1],
+        ],
+        expected: [
+          unfinishedMission,
+          0,
+          1,
+          0,
+          'completed',
+          'Check the remaining reader.',
+          1,
+          1,
+          true,
+          [mission],
+          2,
+          true,
+        ],
+      })
+    } finally {
+      select.mockRestore()
+      run.mockRestore()
+      guest.mockRestore()
+    }
+  })
+})
 
 test('A change of coding budget preserves earlier mission evidence', async () => {
   await fixture(async (store, work, grant) => {

@@ -60,6 +60,7 @@ function storedReceipt(saved: unknown, work: WorkstreamRecord, key: string): Rec
   return { key: parsed.key, missions, ...(feedback && { revision: feedback }) }
 }
 
+export const unfinishedMission = 'Resume the unfinished terminal mission before starting a different one.'
 const retry = 'Select Retry to continue it. The terminal agent checks for partial changes first.'
 const stopped = 'Terminal work stopped before reporting. ' + retry
 const normalize = (text: string) =>
@@ -71,7 +72,7 @@ const normalize = (text: string) =>
 
 export type AssignmentTerminal = ReturnType<typeof assignmentTerminal>
 
-/** The project run lock serializes this journal. New attempts renew the mission budget,
+/** The assignment lock serializes this journal. New attempts renew the mission budget,
  * but only a new brief resets the record of what happened.
  * Write the pending mission before starting it. Generation retries recover its result, never its effects.
  * A mission without a result waits for the owner's Retry unless the last attempt was cut off and can resume. */
@@ -151,6 +152,14 @@ export function assignmentTerminal(
       }
     },
     pauseReason,
+    pending() {
+      const last = data.missions.at(-1)
+      if (last && !last.result) return last.mission
+    },
+    blockedByPending(mission: TerminalMission) {
+      const last = data.missions.at(-1)
+      return !!last && !last.result && normalize(last.mission.objective) !== normalize(mission.objective)
+    },
     async remember(draft: string, feedback: string) {
       await recover()
       await check()
@@ -200,7 +209,7 @@ export function assignmentTerminal(
         const reason = pauseReason()
         if (reason) throw new WorkstreamError(reason)
         if (last && !last.result && normalize(last.mission.objective) !== normalize(mission.objective))
-          throw new WorkstreamError('Resume the unfinished terminal mission before starting a different one.')
+          throw new WorkstreamError(unfinishedMission)
         if (last && !last.result) missions.pop() // cut off, or retried by the owner
         const job = data.key + '-' + missions.length // the same place in the journal, so this continues its work
         const entry: Receipt['missions'][number] = {
