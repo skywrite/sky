@@ -131,8 +131,9 @@ export function TimeSeriesChart({
         xDataKey="chartDate"
         aspectRatio=""
         style={{ height }}
-        margin={{ top: 16, right: hasProjection ? 64 : 20, bottom: 32, left: 64 }}
+        margin={{ top: hasProjection ? 24 : 16, right: hasProjection ? 64 : 20, bottom: 32, left: 64 }}
         yDomains={yDomains}
+        yDomainTween={false}
         animationDuration={0}
         enterTransition={INSTANT}
       >

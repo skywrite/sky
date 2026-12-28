@@ -43,6 +43,11 @@ export const SKY_VIEW_EXPORTS = [
   'BarChart',
   'RingGauge',
   'SankeyChart',
+  // Interactive Slide Decks
+  'SlideDeck',
+  'Slide',
+  'SlideMetrics',
+  'useDeckState',
   // Layout & interactive controls (Mantine)
   'Alert',
   'Badge',

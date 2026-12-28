@@ -2,6 +2,7 @@ import '@mantine/core/styles.css'
 import '@bklit/ui/styles.css'
 import '../shell/tokens.css'
 import './kit/kit.css'
+import './kit/SlideDeck.css'
 import {
   Alert,
   Badge,
@@ -27,7 +28,15 @@ import type { SkyViewExportName } from '#lib/views/exports.ts'
 import type { ViewDraftAnswer, ViewInspectorDetail } from '#lib/views/schema.ts'
 import { skyTheme } from '../shell/theme.ts'
 import { BarChart } from './kit/BarChart.tsx'
-import { SkyViewContext, type SkyViewPhoto, useSkyView } from './kit/context.ts'
+import {
+  type DeckReport,
+  type DeckTheme,
+  SkyViewContext,
+  type SkyViewPhoto,
+  useDeckState,
+  useSkyView,
+  type ViewRenderMode,
+} from './kit/context.ts'
 import { DecisionList } from './kit/DecisionList.tsx'
 import { formatNumber, formatUsd, formatUsdExact } from './kit/format.ts'
 import { Inspectable } from './kit/Inspectable.tsx'
@@ -38,9 +47,19 @@ import { PhotoFocus } from './kit/PhotoFocus.tsx'
 import { ReviewDeck } from './kit/ReviewDeck.tsx'
 import { RingGauge } from './kit/RingGauge.tsx'
 import { SankeyChart } from './kit/SankeyChart.tsx'
+import { Slide, SlideDeck, SlideMetrics } from './kit/SlideDeck.tsx'
 import { TimeSeriesChart } from './kit/TimeSeriesChart.tsx'
 
 type GuestComponent = ComponentType<{ data: Record<string, unknown>; photos: Record<string, SkyViewPhoto> }>
+
+interface PrintInitPayload {
+  colorScheme?: 'light' | 'dark'
+  data?: Record<string, unknown>
+  photos?: Record<string, SkyViewPhoto>
+  renderMode?: ViewRenderMode
+  deckTheme?: DeckTheme
+  sharedState?: Record<string, unknown>
+}
 
 const skyViewKit: Record<SkyViewExportName, unknown> = {
   useSkyView,
@@ -55,6 +74,10 @@ const skyViewKit: Record<SkyViewExportName, unknown> = {
   BarChart,
   RingGauge,
   SankeyChart,
+  SlideDeck,
+  Slide,
+  SlideMetrics,
+  useDeckState,
   Alert,
   Badge,
   Card,
@@ -83,6 +106,7 @@ declare global {
       }
     | undefined
   var __SKY_MOUNT_VIEW__: ((ViewComponent: GuestComponent) => void) | undefined
+  var __SKY_VIEW_PRINT_INIT__: PrintInitPayload | undefined
 }
 
 globalThis.__SKY_VIEW_MODULES__ = {
@@ -92,7 +116,9 @@ globalThis.__SKY_VIEW_MODULES__ = {
 }
 
 function post(message: Record<string, unknown>) {
-  window.parent.postMessage(message, '*')
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage(message, '*')
+  }
 }
 
 class ViewErrorBoundary extends Component<{ children: ReactNode }, { message: string | null }> {
@@ -114,14 +140,49 @@ class ViewErrorBoundary extends Component<{ children: ReactNode }, { message: st
   }
 }
 
+function isRenderMode(val: unknown): val is ViewRenderMode {
+  return (
+    val === 'interactive' ||
+    val === 'stage' ||
+    val === 'presenter-current' ||
+    val === 'presenter-next' ||
+    val === 'print'
+  )
+}
+
+function isDeckTheme(val: unknown): val is DeckTheme {
+  return val === 'keynote' || val === 'editorial' || val === 'sky'
+}
+
 function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
   const { setColorScheme } = useMantineColorScheme()
-  const [initialized, setInitialized] = useState(false)
-  const [data, setData] = useState<Record<string, unknown>>({})
-  const [photos, setPhotos] = useState<Record<string, SkyViewPhoto>>({})
+  const printInit = globalThis.__SKY_VIEW_PRINT_INIT__
+  const [initialized, setInitialized] = useState(Boolean(printInit))
+  const [data, setData] = useState<Record<string, unknown>>(printInit?.data ?? {})
+  const [photos, setPhotos] = useState<Record<string, SkyViewPhoto>>(printInit?.photos ?? {})
+  const [renderMode, setRenderMode] = useState<ViewRenderMode>(printInit?.renderMode ?? 'interactive')
+  const [deckSync, setDeckSync] = useState<{
+    index?: number
+    theme?: DeckTheme
+    sharedState: Record<string, unknown>
+  }>({
+    theme: printInit?.deckTheme,
+    sharedState: printInit?.sharedState ?? {},
+  })
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
+    document.body.dataset.skyViewMode = renderMode
+  }, [renderMode])
+
+  useEffect(() => {
+    if (printInit) {
+      if (printInit.colorScheme === 'dark' || printInit.colorScheme === 'light') {
+        setColorScheme(printInit.colorScheme)
+        document.documentElement.setAttribute('data-mantine-color-scheme', printInit.colorScheme)
+      }
+      return
+    }
     const onMessage = (event: MessageEvent) => {
       const msg = event.data as Record<string, unknown> | null
       if (!msg || typeof msg !== 'object') return
@@ -136,23 +197,44 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
         if (msg.photos && typeof msg.photos === 'object' && !Array.isArray(msg.photos)) {
           setPhotos(msg.photos as Record<string, SkyViewPhoto>)
         }
+        if (isRenderMode(msg.renderMode)) setRenderMode(msg.renderMode)
+        setDeckSync({
+          index: typeof msg.deckIndex === 'number' ? msg.deckIndex : undefined,
+          theme: isDeckTheme(msg.deckTheme) ? msg.deckTheme : undefined,
+          sharedState:
+            msg.sharedState && typeof msg.sharedState === 'object' && !Array.isArray(msg.sharedState)
+              ? (msg.sharedState as Record<string, unknown>)
+              : {},
+        })
         setInitialized(true)
       } else if (msg.type === 'sky-view:theme' && (msg.colorScheme === 'dark' || msg.colorScheme === 'light')) {
         setColorScheme(msg.colorScheme)
         document.documentElement.setAttribute('data-mantine-color-scheme', msg.colorScheme)
+      } else if (msg.type === 'sky-view:deck-sync') {
+        setDeckSync((prev) => ({
+          index: typeof msg.index === 'number' ? msg.index : prev.index,
+          theme: isDeckTheme(msg.theme) ? msg.theme : prev.theme,
+          sharedState:
+            msg.sharedState && typeof msg.sharedState === 'object' && !Array.isArray(msg.sharedState)
+              ? { ...prev.sharedState, ...(msg.sharedState as Record<string, unknown>) }
+              : prev.sharedState,
+        }))
+        if (isRenderMode(msg.renderMode)) setRenderMode(msg.renderMode)
       }
     }
     window.addEventListener('message', onMessage)
     post({ type: 'sky-view:ready' })
     return () => window.removeEventListener('message', onMessage)
-  }, [setColorScheme])
+  }, [setColorScheme, printInit])
 
   useEffect(() => {
+    if (renderMode === 'stage' || renderMode === 'print') return
     const node = containerRef.current
     if (!node) return
     const report = () => {
       const rectHeight = node.getBoundingClientRect().height
-      const height = Math.ceil(Math.max(rectHeight, node.scrollHeight, document.body.scrollHeight)) + 22
+      const pad = renderMode === 'presenter-current' || renderMode === 'presenter-next' ? 0 : 22
+      const height = Math.ceil(Math.max(rectHeight, node.scrollHeight, document.body.scrollHeight)) + pad
       if (height > 0) post({ type: 'sky-view:resize', height })
     }
     report()
@@ -164,7 +246,7 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
       cancelAnimationFrame(raf)
       observer.disconnect()
     }
-  }, [initialized])
+  }, [initialized, renderMode])
 
   const setAnswer = useCallback((answer: ViewDraftAnswer) => {
     post({ type: 'sky-view:answer', answer })
@@ -178,10 +260,41 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
     post({ type: 'sky-view:inspect', detail })
   }, [])
 
+  const reportDeck = useCallback((report: DeckReport) => {
+    post({ type: 'sky-view:deck', report })
+  }, [])
+
+  const setSharedValue = useCallback((key: string, value: unknown) => {
+    setDeckSync((prev) => ({ ...prev, sharedState: { ...prev.sharedState, [key]: value } }))
+    post({ type: 'sky-view:shared-state', key, value })
+  }, [])
+
+  const downloadSvg = useCallback((filename: string, svg: string) => {
+    post({ type: 'sky-view:download-svg', filename, svg })
+  }, [])
+
+  const requestCloseStage = useCallback(() => {
+    post({ type: 'sky-view:close-stage' })
+  }, [])
+
   return (
     <div ref={containerRef} id="sky-view-root">
       {initialized && (
-        <SkyViewContext.Provider value={{ data, photos, setAnswer, clearAnswer, inspect }}>
+        <SkyViewContext.Provider
+          value={{
+            data,
+            photos,
+            renderMode,
+            deckSync,
+            setAnswer,
+            clearAnswer,
+            inspect,
+            reportDeck,
+            setSharedValue,
+            downloadSvg,
+            requestCloseStage,
+          }}
+        >
           <ViewErrorBoundary>
             <ViewComponent data={data} photos={photos} />
           </ViewErrorBoundary>
