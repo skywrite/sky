@@ -5,6 +5,7 @@ import { contextProducers } from '#commands/lib/chat/producers.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import * as config from '#config'
+import { brokerCalendarLookup, calendarTools } from '#lib/calendar/tools.ts'
 import type { AppsStore } from '#lib/views/apps.ts'
 import {
   CHAT_VIEW_INSTRUCTIONS,
@@ -197,6 +198,13 @@ export async function replyToOwner(
     })
   }
   if (guest) {
+    Object.assign(
+      tools,
+      calendarTools((request) => {
+        activity('reading')
+        return brokerCalendarLookup(request, signal)
+      }),
+    )
     // Discovery counts against the broker limit. Reuse one lookup across steps and generation retries.
     let lookup: ReturnType<typeof requestBroker> | undefined
     tools.list_linked_folders = tool({

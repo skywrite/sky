@@ -1695,6 +1695,63 @@ test('An autonomous role permits broker tools for a standing duty, never for ins
   }
 })
 
+test('Heartbeat considers changed calendar plans without repeatedly planning for an unchanged agenda', async () => {
+  const f = await fixture()
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  const trip = {
+    calendar: 'one',
+    event: 'leg',
+    title: 'Flight AB123',
+    start: day + 'T08:30:00Z',
+    end: day + 'T10:00:00Z',
+    allDay: false,
+    busy: false,
+    status: 'confirmed',
+    type: 'fromGmail',
+    url: 'https://example.com/event',
+  }
+  let events = [trip]
+  let available = true
+  const poll = spyOn(brokerClient, 'requestBroker').mockImplementation(async (input) => {
+    if ((input as { op: string }).op !== 'calendar.preview') return { ok: true, message: 'No folders.' }
+    if (!available) return { ok: false, message: 'Offline.' }
+    return { ok: true, message: 'Ready.', calendar: { calendars: [], warnings: [], timezone: 'UTC', events } }
+  })
+  try {
+    await f.scan('07:00')
+    await f.scan('07:05')
+    available = false
+    await f.scan('07:10')
+    available = true
+    events = [{ ...trip, start: day + 'T08:45:00Z' }]
+    await f.scan('07:15')
+    await f.scan('07:20')
+    events = []
+    await f.scan('07:25')
+    await f.scan('07:30')
+    assert({
+      given: 'a free flight, a transient outage, a changed departure and a cancellation',
+      should: 'review only the three observed versions and keep source links out of the planning preview',
+      actual: plan.mock.calls.map(([input]) => [
+        input.clock,
+        JSON.stringify(input.calendar).includes(trip.title),
+        JSON.stringify(input.calendar).includes(trip.url),
+      ]),
+      expected: [
+        [day + ' 07:00', true, false],
+        [day + ' 07:15', true, false],
+        [day + ' 07:25', false, false],
+      ],
+    })
+  } finally {
+    poll.mockRestore()
+    guest.mockRestore()
+    plan.mockRestore()
+    await f.close()
+  }
+})
+
 test('Heartbeat checks explicit hourly duties and changes to monitored folders without planning on idle ticks', async () => {
   const f = await fixture()
   const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
@@ -3041,7 +3098,9 @@ test('A folder link starts a standing responsibility without an assignment, even
         checks,
         plan.mock.calls.length,
         plan.mock.calls[1][0].linkedFolders,
-        poll.mock.calls.every(([request]) => (request as { changes: string }).changes === 'links'),
+        poll.mock.calls
+          .filter(([request]) => (request as { op: string }).op === 'folders')
+          .every(([request]) => (request as { changes: string }).changes === 'links'),
         (await f.store.list()).length,
         work.id === first,
         work.sky!.mode,

@@ -32,6 +32,54 @@ import * as terminal from './terminal/mod.ts'
 
 const agent = { name: 'Atlas', role: 'Writer' }
 
+test('managed agent Chat reads a trip through the broker without starting work', async () => {
+  const input = { from: '2030-05-01', through: '2030-05-01', timezone: 'UTC' }
+  const model = new MockLanguageModelV4({
+    doStream: [chatStep({ name: 'calendar_search', input }), chatStep('Checked.')],
+  })
+  const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const request = spyOn(broker, 'requestBroker').mockResolvedValue({
+    ok: true,
+    message: 'Read.',
+    calendar: {
+      calendars: [],
+      warnings: [],
+      events: [
+        {
+          calendar: 'sample',
+          event: 'leg',
+          title: 'Flight AB123',
+          busy: false,
+          allDay: false,
+          start: '2030-05-01T06:00:00Z',
+          end: '2030-05-01T13:00:00Z',
+          status: 'confirmed',
+          type: 'fromGmail',
+        },
+      ],
+    },
+  })
+  try {
+    const answer = await replyToOwner({ message: 'Are my flights on the calendar?' }, AbortSignal.timeout(5000))
+    const result = model.doStreamCalls[1]?.prompt.find((part) => part.role === 'tool')
+    assert({
+      given: 'a managed agent answering a calendar question',
+      should: 'make a single read with the supplied range and show the model the nonblocking flight',
+      actual: [
+        answer.intent,
+        request.mock.calls.map(([body]) => body),
+        JSON.stringify(result).includes('Flight AB123'),
+      ],
+      expected: ['reply', [{ op: 'calendar', request: { ...input, op: 'calendar.search' } }], true],
+    })
+  } finally {
+    request.mockRestore()
+    guest.mockRestore()
+    select.mockRestore()
+  }
+})
+
 test('managed agent Chat can check folder access without reading a file or starting an assignment', async () => {
   const lookup = () => chatStep({ name: 'list_linked_folders', input: {} })
   const reply = () => chatStep('Checked.')

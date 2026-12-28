@@ -42,6 +42,7 @@ import CommandService from '#commands/lib/core/CommandService.ts'
 import { commandNameToToolName } from '#commands/lib/jsonSchema.ts'
 import { EventOutput, type OutputEvent } from '#commands/lib/output/EventOutput.ts'
 import { createTerminalTools } from '#lib/agents/terminal/mod.ts'
+import { chatCalendarTools } from '#lib/calendar/tools.ts'
 import { CalendarSchedulerClient } from '#lib/calendarScheduler/client.ts'
 import { createDecisionChat } from '#lib/decisionWizard/chat.ts'
 import { legalReviewBrief, legalReviewContext } from '#lib/legalReview/chat.ts'
@@ -669,6 +670,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
             ),
             ...createReadChatTool({ notebookDir: config.DIR_BASE, liveChats }),
             ...createGroupLookupTool(config.DIR_BASE),
+            ...chatCalendarTools(context.secrets),
             ...createPeopleByOrgTool({
               notebookDir: config.DIR_BASE,
               contextTokens: hooks.researchContext?.contextTokens,

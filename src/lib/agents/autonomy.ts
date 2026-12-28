@@ -2,6 +2,7 @@ import * as path from 'node:path'
 import { z } from 'zod'
 import type { AutomationInvocation } from '#commands/lib/core/CommandContext.ts'
 import type * as Config from '#config'
+import type { CalendarResult } from '#lib/calendar/protocol.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
 import { Initiative, InitiativeResponseError, planInitiative } from '#lib/workstreams/ai.ts'
@@ -61,7 +62,8 @@ const Checkpoint = z.object({
   reviewedDuties: z.boolean(),
   nextDuty: z.string().optional(),
   occasion: z.string().optional(),
-  occasionTrigger: z.enum(['schedule', 'nextDuty', 'folders']).optional(),
+  occasionTrigger: z.enum(['schedule', 'nextDuty', 'folders', 'calendar']).optional(),
+  calendarVersion: digest.optional(),
   folderVersion: digest.optional(),
   projects: digest.optional(),
   seen: z.record(z.string(), digest),
@@ -177,6 +179,7 @@ export type InitiativeHost = AssignmentHost & {
   assignmentsActive?: () => Promise<boolean>
   probeResource?: ResourceProbe
   monitor?: OperationalMonitor
+  calendar?: () => Promise<CalendarResult | undefined>
   folders?: (
     monitorFiles: boolean,
   ) => Promise<{ version: string; counts?: { readable: number; files?: number; topLevel?: number } } | undefined>
@@ -334,6 +337,7 @@ function beginReview(
     occasion: keepOccasion ? saved.occasion : undefined,
     occasionTrigger: keepOccasion ? saved.occasionTrigger : undefined,
     folderVersion: sameScope ? saved.folderVersion : undefined,
+    calendarVersion: sameScope ? saved.calendarVersion : undefined,
     projects: sameScope ? saved.projects : undefined,
     pending: sameScope ? saved.pending : undefined,
     pendingHealth: sameScope ? saved.pendingHealth : undefined,
@@ -589,6 +593,28 @@ async function applyDecision(
   return result.id
 }
 
+// Pass a bounded agenda to the planner. Only the fingerprint belongs in its checkpoint.
+function agenda(result?: CalendarResult) {
+  if (!result?.events || (!result.events.length && result.warnings.length)) return
+  return {
+    from: result.from,
+    through: result.through,
+    timezone: result.timezone,
+    partial: Boolean(result.next || result.warnings.length),
+    events: result.events.map(({ title, start, end, location, allDay, busy, response, status, possibleDuplicate }) => ({
+      title: title.slice(0, 160),
+      start,
+      end,
+      location: location?.slice(0, 120),
+      allDay,
+      busy,
+      response,
+      status,
+      possibleDuplicate,
+    })),
+  }
+}
+
 async function reviewInitiative(
   host: InitiativeHost,
   agent: AgentIdentity,
@@ -650,6 +676,16 @@ async function reviewInitiative(
     review.occasionTrigger = schedule ? 'schedule' : 'nextDuty'
   }
   let foldersChanged = false
+  const calendar = review.pending ? undefined : agenda(await host.calendar?.().catch(() => undefined))
+  if (calendar) {
+    const observed = hash(JSON.stringify(calendar))
+    if (observed !== review.calendarVersion && (calendar.events.length || review.calendarVersion)) {
+      review.reviewedDuties = false
+      review.occasion = clock + '-' + observed
+      review.occasionTrigger = 'calendar'
+    }
+    review.calendarVersion = observed
+  }
   let linkedFolders: Awaited<ReturnType<NonNullable<InitiativeHost['folders']>>>
   if (!review.pending) {
     linkedFolders = await host.folders?.(workPolicy(store.agentConfigFile).monitorFolders).catch(() => undefined)
@@ -698,7 +734,10 @@ async function reviewInitiative(
   const documents = [...changedNotes, ...sharedDocuments, ...incomingMessages]
   if (!review.pending && !review.retryAt && review.reviewedDuties && (!documents.length || !startsAvailable)) {
     // Remember the removal even on an idle check so a reopened item becomes visible again.
-    if (saved && (removedNote || saved.folderVersion !== review.folderVersion)) {
+    if (
+      saved &&
+      (removedNote || saved.folderVersion !== review.folderVersion || saved.calendarVersion !== review.calendarVersion)
+    ) {
       review.summary = saved.summary
       await save()
     }
@@ -733,6 +772,7 @@ async function reviewInitiative(
           reviewDuties: !review.reviewedDuties,
           startsAvailable,
           foldersChanged,
+          ...(calendar && { calendar }),
           linkedFolders: linkedFolders?.counts,
           workPolicy: workPolicy(store.agentConfigFile),
         },
@@ -908,6 +948,12 @@ export function runHeartbeat(
       assignmentsActive: async () => (await readHeartbeat(config, invocation?.name))?.status === 'active',
       monitor: config.HEADLESS && terminalGuest() ? operationalMonitor(config.DIR_SKY_LOCAL) : undefined,
       probeResource: options?.probeResource,
+      calendar: async () => {
+        if (!terminalGuest()) return
+        const timezone = config.TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone
+        const result = await requestBroker({ op: 'calendar.preview', timezone }, AbortSignal.timeout(15000))
+        return result.ok ? result.calendar : undefined
+      },
       folders: async (monitorFiles) => {
         if (!terminalGuest()) return
         const result = await requestBroker(

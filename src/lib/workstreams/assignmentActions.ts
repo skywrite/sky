@@ -93,6 +93,8 @@ export function assignmentActions(
         'folders',
         'folder.list',
         'folder.read',
+        'calendar',
+        'calendar.preview',
         'purchasing.capabilities',
       ].includes(op.op)
     )

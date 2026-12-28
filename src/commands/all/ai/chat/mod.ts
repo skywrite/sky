@@ -30,6 +30,7 @@ import { createWebTools } from '#commands/lib/chat/webTools.ts'
 import { Command, CommandResult, Flag, whenNBTime } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { createTerminalTools } from '#lib/agents/terminal/mod.ts'
+import { chatCalendarTools } from '#lib/calendar/tools.ts'
 import { legalReviewBrief, legalReviewContext } from '#lib/legalReview/chat.ts'
 import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { summarizeTranscript } from '#lib/notebook/enrich/summarize.ts'
@@ -680,6 +681,7 @@ export default class AiChatTask extends Command {
             ...fileTools,
             ...createReadChatTool({ notebookDir: DIR_BASE }),
             ...createGroupLookupTool(DIR_BASE),
+            ...chatCalendarTools(context.secrets),
             ...createPeopleByOrgTool({ notebookDir: DIR_BASE, contextTokens: hooks.researchContext?.contextTokens }),
             ...createMemoryTools({
               memoryDir: DIR_AI_MEMORY,

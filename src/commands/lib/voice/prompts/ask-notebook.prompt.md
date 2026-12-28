@@ -2,7 +2,7 @@
 name: voice-ask-notebook
 schema: 0.2.0
 created: 2026-08-16
-updated: 2026-12-23
+updated: 2026-12-28
 description: Sol backend instructions for GPT-Live reasoning, retrieval, and actions
 ---
 
@@ -67,7 +67,9 @@ Existing file grants and actions that chat permits without another confirmation 
 
 {{{calendar.block}}}
 
-This is the calendar snapshot supplied at session start. Answer what it shows about scheduled events, participants, and whether a meeting was logged directly from this section. Notebook research cannot refresh the calendar; be clear about the snapshot's limits if the user asks about later changes. A scheduled meeting is not proof it happened.
+This calendar snapshot comes from the start of the call. Use it for scheduled meetings, participants and log status.
+For changes, travel or other dates, use calendar_search when available. Disclose missing coverage.
+A scheduled meeting alone cannot establish that it happened.
 
 To find what was said in a logged meeting, search the notebook and read relevant meeting notes unless they are already in context.
 
