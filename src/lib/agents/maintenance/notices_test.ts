@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { writeJson } from '#lib/jobs/files.ts'
 import { installation } from '#lib/upgrade/state.ts'
-import { serviceStatusRoutes } from '#service/health.ts'
 import { assert, test } from '#test'
 import { recent } from '../broker/state.ts'
 import { operationalMonitor } from './health.ts'
@@ -49,30 +48,21 @@ test('A recurring failure with no Heartbeat escalates once and a verified recove
         reads++
         return report()
       })
-    const route = serviceStatusRoutes({
-      install,
-      reload: () => ({ pending: null, holding: [] }),
-      slackIssues: async () => [],
-      beeperNotice: () => null,
-      agentNotices: () => notices.alerts(),
-    }).get('/service/status')!
-    const status = async () =>
-      ((await (await route(new Request('http://localhost/service/status'))).json()) as { data: { agents?: unknown[] } })
-        .data.agents
+    const states = () => notices.items(agent)?.map((item) => item.state)
     await fail()
     await fail()
     await fail()
     await check()
-    const early = await status()
+    const early = states()
     now += 16 * minute
     await check()
-    const alert = await status()
+    const alert = notices.items(agent)
     await check()
     const checked = reads
     await fail()
     notices = maintenanceNotices()
     await check()
-    const again = await status()
+    const again = states()
     now += minute
     await monitor.startDay(
       day,
@@ -83,32 +73,30 @@ test('A recurring failure with no Heartbeat escalates once and a verified recove
     const history = await recent(owner)
     assert({
       given: 'a recurring day failure, background polls, a host restart, more attempts and a saved start time',
-      should: 'allow repair time, show one redacted sidebar notice and log each transition only once',
+      should: 'allow repair time, show one redacted maintenance issue and log each transition only once',
       actual: [
         early,
-        alert?.length,
+        alert?.map((item) => item.state),
         JSON.stringify(alert).includes('EBADF'),
-        again?.length,
+        again,
         checked,
-        await status(),
         history.map((item) => [item.status, item.evidence]),
         JSON.stringify(history).includes('private diagnostics'),
-        notices.items(agent)?.[0].state,
+        states(),
       ],
       expected: [
-        undefined,
-        1,
+        ['checking'],
+        ['blocked'],
         true,
-        1,
+        ['blocked'],
         2,
-        undefined,
         [
           ['complete', 'reported'],
           ['review', 'reported'],
           ['started', 'reported'],
         ],
         false,
-        'verified',
+        ['verified'],
       ],
     })
   })
@@ -200,16 +188,18 @@ test('The owner notices a persistent guest outage without inventing recovery evi
     const check = (at: number, state: 'online' | 'offline' | 'stopped' | 'exhausted') =>
       notices.refresh(agent, local, at * minute, state, async () => undefined)
     await check(1, 'offline')
-    const early = notices.alerts()
+    const items = () => notices.items(agent) ?? []
+    const early = items()
     notices = maintenanceNotices()
     await check(11, 'offline')
-    const lost = notices.alerts()
+    const lost = items()
     await check(12, 'online')
-    const back = notices.alerts()
+    const back = items()
     await check(13, 'exhausted')
-    const blocked = notices.alerts()
+    const blocked = items()
     await check(14, 'stopped')
-    await notices.refresh({ ...agent, registration: 'second' }, local, 15 * minute, 'online', async () => undefined)
+    const replacement = { ...agent, registration: 'second' }
+    await notices.refresh(replacement, local, 15 * minute, 'online', async () => undefined)
     assert({
       given: 'an outage through an owner restart, a returning older guest, a restart limit and a deliberate stop',
       should: 'surface only actionable failures and keep a replacement agent free of stale alerts',
@@ -218,7 +208,7 @@ test('The owner notices a persistent guest outage without inventing recovery evi
         lost.length,
         back,
         blocked.length,
-        notices.alerts(),
+        notices.items(replacement),
         (await recent(local)).map((item) => item.status),
       ],
       expected: [[], 1, [], 1, [], ['review', 'review']],

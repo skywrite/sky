@@ -174,7 +174,6 @@ const customRoutes = serviceStatusRoutes({
   reload: reload.status,
   slackIssues: () => slackConnection.issues(),
   beeperNotice: () => beeperNoticeNow,
-  agentNotices: () => agents.notices?.() ?? [],
   operationalIssues:
     guestMonitor &&
     (async () => [...(await operationalIssues(config.DIR_SKY_LOCAL)), ...(await recoveryIssues(config.DIR_SKY_LOCAL))]),

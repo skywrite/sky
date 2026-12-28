@@ -2282,7 +2282,7 @@ test('Only the owner can change shared model access for an agent', async () => {
 
 test(
   {
-    name: 'A maintenance notice opens the private report and keeps the owner’s decision through refreshes',
+    name: 'An agent maintenance decision stays out of the sidebar and opens from the agent',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 40000,
   },
@@ -2316,7 +2316,9 @@ test(
             data: {
               pending: null,
               holding: [],
-              agents: answers.length ? [] : [{ key: 'atlas', name: 'Atlas', message }],
+              // An older host can still include agent alerts alongside actual service notices.
+              update: { id: 'test', phase: 'failed', message: 'Example service issue.' },
+              agents: [{ key: 'atlas', name: 'Atlas', message, workId: 'sample-repair' }],
             },
           },
         }),
@@ -2337,9 +2339,10 @@ test(
         })
       })
       const base = 'http://127.0.0.1:' + addr.port
-      await page.goto(base + '/agents')
-      const sidebar = page.getByRole('link', { name: 'Review maintenance' }).first()
-      await sidebar.click()
+      await page.goto(base + '/agents/atlas')
+      await page.getByText('Example service issue.').waitFor()
+      const duplicates = await page.locator('.sky-restart').filter({ hasText: 'Atlas' }).count()
+      await page.getByRole('link', { name: 'Review maintenance' }).click()
       const card = page.getByRole('region', { name: 'Maintenance' })
       await card.waitFor()
       const title = await page.title()
@@ -2358,14 +2361,15 @@ test(
       const href = await card.getByRole('link', { name: 'View repair report' }).getAttribute('href')
       const images = await card.locator('img').count()
       await page.goBack()
-      await page.waitForFunction(() => document.title === 'sky · Agents')
+      await page.waitForFunction(() => document.title === 'sky · Chat · Atlas · Agents')
       await page.goForward()
       await page.waitForFunction(() => document.title === 'sky · Software & Updates · Atlas · Agents')
       assert({
-        given: 'an owner opening a decision from the sidebar, reloading evidence and answering from Settings',
-        should: 'read on demand, keep text inert and the reply intact, and preserve links and navigation titles',
-        actual: [title, lazy, kept, answers, fits, href, images, await page.title()],
+        given: 'an older service and an owner opening a decision from the agent, reloading and answering from Settings',
+        should: 'omit the duplicate alert, read on demand, keep the reply intact and preserve links and titles',
+        actual: [duplicates, title, lazy, kept, answers, fits, href, images, await page.title()],
         expected: [
+          0,
           'sky · Software & Updates · Atlas · Agents',
           0,
           answer,

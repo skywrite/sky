@@ -1189,14 +1189,14 @@ test('The host reads maintenance from the registered VM and clears notices when 
     vm.port_mappings = []
     await check(0)
     await check(10)
-    const unverified = host.notices()
+    const items = async () => (await host.list()).agents[0]?.maintenance ?? []
+    const unverified = await items()
     delete vm.port_mappings
     await check(11)
     await check(11)
-    const sidebar = host.notices()
-    const profile = (await host.list()).agents[0]?.maintenance
+    const profile = await items()
     await host.control(key, 'stop')
-    const stopped = host.notices()
+    const stopped = await items()
     await check(20)
     assert({
       given: 'a changed port mapping, its restoration, repeated polls and a deliberate stop',
@@ -1204,13 +1204,13 @@ test('The host reads maintenance from the registered VM and clears notices when 
       actual: [
         unverified[0]?.message.includes('could not verify'),
         reads,
-        sidebar[0]?.workId,
-        profile?.[0]?.message === sidebar[0]?.message,
+        profile[0]?.workId,
+        profile[0]?.state,
         stopped,
-        host.notices(),
+        await items(),
         starts,
       ],
-      expected: [true, [[operations[0].port, key]], 'repair', true, [], [], []],
+      expected: [true, [[operations[0].port, key]], 'repair', 'decision', [], [], []],
     })
   } finally {
     await close()
@@ -1242,7 +1242,7 @@ test('Proposal polling shares the verified mapping and a failed exchange cannot 
     assert({
       given: 'a mismatched VM, an old guest and repeated requests after a guest upgrade',
       should: 'use only confirmed registrations, share the polling interval and keep maintenance healthy',
-      actual: [polls, host.notices()],
+      actual: [polls, (await host.list()).agents[0]?.maintenance ?? []],
       expected: [[expected, expected], []],
     })
   } finally {

@@ -63,12 +63,6 @@ export interface MaintenanceItem {
   target?: string
   open?: 'automations' | 'settings/about'
 }
-export interface AgentNotice {
-  key: string
-  name: string
-  message: string
-  workId?: string
-}
 export interface AgentSummary extends AgentBrief {
   workPolicy?: WorkPolicy
   maintenance?: MaintenanceItem[]

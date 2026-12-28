@@ -639,14 +639,6 @@ export function createAgentsHost(
   const host = {
     workspace,
     identity,
-    notices: () => {
-      try {
-        requireOwner()
-        return maintenance.alerts()
-      } catch {
-        return []
-      }
-    },
     requireOwner,
     withAgent,
     async prepare() {
@@ -861,10 +853,9 @@ export function createAgentsHost(
   hostRef = host as { inference?: AgentInference }
   return host
 }
-export type AgentsHost = Omit<ReturnType<typeof createAgentsHost>, 'workspace' | 'notices'> & {
+export type AgentsHost = Omit<ReturnType<typeof createAgentsHost>, 'workspace'> & {
   involvement?: Involvement
   requests?: GuestRequests
-  notices?: ReturnType<typeof createAgentsHost>['notices']
   maintenance?: (agent: string) => Promise<MaintenanceReport>
   reviewUpdate?: (agent: string, id: string, input?: UpdateAnswer) => Promise<UpdateReview | undefined>
   workspace?: ReturnType<typeof createAgentsHost>['workspace']

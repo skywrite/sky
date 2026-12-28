@@ -425,8 +425,9 @@ The report carries incident IDs, states, timestamps, attempt counts, known failu
 The host writes the descriptions. Terminal output, owner replies and model text stay out of automatic notices.
 Older guests can still be monitored for availability without supporting this report.
 
-**Agents → Profile → Maintenance** shows active incidents and recent verified recoveries.
-The sidebar links directly to Work for a repair decision, or to Profile for an update or VM problem.
+**Needs You** shows decisions and blocked incidents once, using the question in Work when one is available.
+The agent's **Software & Updates → Maintenance** shows active incidents and recent verified recoveries.
+The global service sidebar stays focused on Sky itself.
 An unanswered question, a blocked recovery or an exhausted restart budget needs attention immediately.
 Allow 15 minutes for an investigation to start, an hour for assigned work or an update reply to progress,
 and ten minutes for a missing service or unreadable report.

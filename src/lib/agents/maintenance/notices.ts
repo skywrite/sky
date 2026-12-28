@@ -1,10 +1,10 @@
 import { join } from 'node:path'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
-import type { AgentNotice, AgentSummary, MaintenanceItem } from '../types.ts'
+import type { AgentSummary, MaintenanceItem } from '../types.ts'
 import type { Incident, MaintenanceReport } from './report.ts'
 
 const minute = 60_000
-type Registration = Pick<AgentSummary, 'key' | 'name' | 'registration'>
+type Registration = Pick<AgentSummary, 'key' | 'registration'>
 type Saved = { registration: string; items: MaintenanceItem[]; offlineSince?: number }
 export type Reachability = 'online' | 'offline' | 'exhausted' | 'credentials' | 'stopped'
 export type ReadMaintenance = (port: number, key: string) => Promise<MaintenanceReport | undefined>
@@ -84,10 +84,9 @@ function describe(item: Incident): MaintenanceItem {
   return { id, at, state, message, ...(workId && { workId }), ...(target && { target }), ...(open && { open }) }
 }
 
-/** The host owns delivery. Polling the sidebar never contacts a VM or appends history.
- * Only stable transitions are logged, even across an owner service restart. */
+/** Log stable transitions only once, even across an owner service restart. */
 export function maintenanceNotices() {
-  const current = new Map<string, Saved & { name: string; checked: number }>()
+  const current = new Map<string, Saved & { checked: number }>()
   const lookup = (record: Registration) => {
     const saved = current.get(record.key)
     return saved?.registration === record.registration ? saved : undefined
@@ -114,14 +113,6 @@ export function maintenanceNotices() {
     items(record: Registration) {
       return lookup(record)?.items
     },
-    alerts(): AgentNotice[] {
-      const notices: AgentNotice[] = []
-      for (const [key, { name, items }] of current) {
-        const action = items.find((item) => item.state === 'decision' || item.state === 'blocked')
-        if (action) notices.push({ key, name, message: action.message, workId: action.workId })
-      }
-      return notices
-    },
     async refresh(
       record: Registration,
       local: string,
@@ -129,13 +120,10 @@ export function maintenanceNotices() {
       state: Reachability,
       read: () => Promise<MaintenanceReport | undefined>,
     ) {
-      const { key, name, registration } = record
+      const { key, registration } = record
       if (state === 'stopped') return stopped(key, local)
       const cached = lookup(record)
-      if (cached && state === 'online' && cached.offlineSince === undefined && now - cached.checked < minute) {
-        cached.name = name
-        return
-      }
+      if (cached && state === 'online' && cached.offlineSince === undefined && now - cached.checked < minute) return
       const file = join(local, 'maintenance-report.json')
       const saved = await readJson<Saved>(file).catch(() => undefined)
       const previous = saved?.registration === registration && Array.isArray(saved.items) ? saved : undefined
@@ -164,8 +152,8 @@ export function maintenanceNotices() {
         items.unshift({ id: 'offline', at: offlineSince, state: 'blocked', message })
       }
       const next: Saved = { registration, items, ...(unavailable && { offlineSince }) }
-      // An Activity or storage failure should not hide a current decision from the sidebar.
-      current.set(key, { ...next, name, checked: now })
+      // An Activity or storage failure should not hide a current decision from Needs You.
+      current.set(key, { ...next, checked: now })
       if ((previous || items.length || unavailable) && JSON.stringify(previous) !== JSON.stringify(next)) {
         const { logEvent } = await import('../broker/state.ts')
         for (const item of items) {

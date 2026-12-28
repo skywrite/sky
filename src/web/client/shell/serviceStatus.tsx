@@ -8,11 +8,8 @@
 
 import { Button } from '@mantine/core'
 import { useEffect, useState } from 'react'
-import type { AgentNotice } from '#lib/agents/types.ts'
-import { agentSettingsHref, agentWorkHref } from '../agents/routes.ts'
 
 interface Status {
-  agents?: AgentNotice[]
   update?: { id: string; phase: string; message: string }
   pending: { since: number; reasons: string[]; files: string[] } | null
   holding: string[]
@@ -86,19 +83,10 @@ export function RestartPending({ status }: { status: Status | null }) {
   }
 
   const update = status?.update?.phase === 'updated' ? undefined : status?.update
-  if (!status?.pending && !status?.slack && !status?.beeper && !status?.agents?.length && !update) return null
+  if (!status?.pending && !status?.slack && !status?.beeper && !update) return null
   const waitingOn = [...new Set(status?.holding ?? [])].map((label) => ACTIVITY_LABELS[label] ?? label).join(', ')
   return (
     <>
-      {status?.agents?.map(({ key, name, message, workId }) => (
-        <div key={key} className="sky-restart" role="status">
-          <div className="sky-restart-label">{name} needs you</div>
-          <div className="sky-restart-waiting">{message}</div>
-          <a href={workId ? agentWorkHref(key, workId) : agentSettingsHref(key, 'software')}>
-            {workId ? 'Review repair' : 'Review maintenance'}
-          </a>
-        </div>
-      ))}
       {update && (
         <div className="sky-restart" role="status">
           <div className="sky-restart-label">
