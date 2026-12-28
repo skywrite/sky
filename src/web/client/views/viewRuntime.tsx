@@ -36,6 +36,8 @@ import { OptionCards } from './kit/OptionCards.tsx'
 import { OrderSummary } from './kit/OrderSummary.tsx'
 import { PhotoFocus } from './kit/PhotoFocus.tsx'
 import { ReviewDeck } from './kit/ReviewDeck.tsx'
+import { RingGauge } from './kit/RingGauge.tsx'
+import { SankeyChart } from './kit/SankeyChart.tsx'
 import { TimeSeriesChart } from './kit/TimeSeriesChart.tsx'
 
 type GuestComponent = ComponentType<{ data: Record<string, unknown>; photos: Record<string, SkyViewPhoto> }>
@@ -51,6 +53,8 @@ const skyViewKit: Record<SkyViewExportName, unknown> = {
   Inspectable,
   TimeSeriesChart,
   BarChart,
+  RingGauge,
+  SankeyChart,
   Alert,
   Badge,
   Card,
@@ -148,7 +152,7 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
     if (!node) return
     const report = () => {
       const rectHeight = node.getBoundingClientRect().height
-      const height = Math.ceil(Math.max(rectHeight, node.scrollHeight, document.body.scrollHeight)) + 12
+      const height = Math.ceil(Math.max(rectHeight, node.scrollHeight, document.body.scrollHeight)) + 22
       if (height > 0) post({ type: 'sky-view:resize', height })
     }
     report()

@@ -38,9 +38,11 @@ export const SKY_VIEW_EXPORTS = [
   'OrderSummary',
   'MetricStrip',
   'Inspectable',
-  // Charts (@bklit/ui)
+  // Charts (@bklit/ui + Mantine rings)
   'TimeSeriesChart',
   'BarChart',
+  'RingGauge',
+  'SankeyChart',
   // Layout & interactive controls (Mantine)
   'Alert',
   'Badge',

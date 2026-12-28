@@ -672,6 +672,54 @@ body {
   color: var(--sky-dim);
 }
 
+/* RingGauge */
+.sky-vk-rings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.sky-vk-ring-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+}
+
+.sky-vk-ring-pct {
+  display: block;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-vk-ring-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sky-vk-ring-label {
+  font-size: 12px;
+  color: var(--sky-dim);
+}
+
+.sky-vk-ring-val {
+  font-size: 15.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-vk-ring-sub {
+  font-size: 12px;
+  color: var(--sky-dim);
+}
+
 @media (max-width: 640px) {
   .sky-vk-deck-grid {
     grid-template-columns: 1fr;
