@@ -105,15 +105,32 @@ export function NeedsList({
 
   const { reload, setAside, bringBack } = needsYou
   const settled = useCallback(
-    (says: string, href?: string) => {
+    (says: string, href?: string, undo?: () => Promise<unknown>) => {
       if (!held) return
-      settle(held, { says: { text: says, names: held.line.names }, href })
-      if (isOpen(held.id)) close()
+      const id = held.id
+      settle(held, {
+        says: { text: says, names: held.line.names },
+        href,
+        ...(undo
+          ? {
+              undo: {
+                label: 'Undo',
+                run: async () => {
+                  await undo()
+                  await reload()
+                  reopen(id)
+                },
+              },
+            }
+          : {}),
+      })
+      if (isOpen(id)) close()
       // A reply went to the newest message. It answers the ones that asked the same before it.
-      if (held.type === 'message' && held.repeats) void setAside(held, 'done').catch(reload)
+      // Actions with their own undo (such as moving to Today) already cleared any repeats on the server.
+      if (!undo && held.type === 'message' && held.repeats) void setAside(held, 'done').catch(reload)
       else void reload()
     },
-    [held, settle, isOpen, close, setAside, reload],
+    [held, settle, isOpen, close, setAside, reload, reopen],
   )
   const putAside = async (how: AsideReason, says: string, undo?: () => Promise<unknown>) => {
     if (!held) return

@@ -623,3 +623,106 @@ test(
     }
   },
 )
+
+test(
+  {
+    name: 'Needs You moves a waiting message to Reminders or To-dos with Undo and opens Today',
+    timeout: 60000,
+  },
+  async (t) => {
+    const f = await replyFixture()
+    const today = 'time/' + dayFile(replyDay)
+    try {
+      await runWysiwygE2e(
+        t,
+        {
+          initialMarkdown:
+            '---\nstarted: 08:00\ntz: UTC\n---\n\n## Professional Todos\n\n- Review Atlas\n\n## Reminders\n\n- Stretch at lunch\n',
+          file: today,
+          files: { 'people/Jane-Doe.md': '---\nname: Jane Doe\n---\n' },
+          tempPrefix: 'needs-you-move-',
+          day: true,
+          store: true,
+          people: true,
+          now: new ZonedDateTime({ date: replyDay.ymd, time: '10:24', timezone: 'UTC' }),
+          needsResponse: { ...f.host, refreshIfStale: () => {} },
+          categorizeItem: async () => 'Personal',
+          needsYou: {
+            read: async (asks) =>
+              asks.map(({ id }) =>
+                id.endsWith('abc12')
+                  ? {
+                      kind: 'response',
+                      line: '{from} asked about the launch brief',
+                      people: [],
+                      due: null,
+                      answers: [],
+                    }
+                  : { kind: 'response', line: '{from} has two questions', people: [], due: null, answers: [] },
+              ),
+            find: async () => [],
+          },
+        },
+        async ({ page, origin, file, errors }) => {
+          page.setDefaultTimeout(8000)
+          const row = (text: string) => page.locator('.sky-ny-row').filter({ hasText: text })
+          const settled = page.locator('.sky-ny-done')
+          const dialog = page.locator('.mantine-Modal-content')
+
+          await page.goto(origin + '/needs-you')
+          await row('launch brief').getByRole('button', { name: 'Reply', exact: true }).click()
+          await dialog.getByRole('button', { name: 'Move to Reminders', exact: true }).click()
+          await dialog.waitFor({ state: 'hidden' })
+          const reminderSettled = settled.filter({ hasText: 'Moved Jane Doe to Reminders.' })
+          await reminderSettled.waitFor()
+          const fileAfterReminder = await readFile(file, 'utf8')
+
+          // Undo brings Jane Doe back to Needs You and removes the reminder from Today.
+          await reminderSettled.getByRole('button', { name: 'Undo', exact: true }).click()
+          await row('launch brief').waitFor()
+          const fileAfterUndo = await readFile(file, 'utf8')
+
+          // Move Jane Doe to To-dos (Personal) and follow Open to Today.
+          await row('launch brief').getByRole('button', { name: 'Reply', exact: true }).click()
+          await dialog.getByRole('button', { name: 'Move to To-dos', exact: true }).click()
+          await dialog.waitFor({ state: 'hidden' })
+          const todoSettled = settled.filter({ hasText: 'Moved Jane Doe to Personal To-dos.' })
+          await todoSettled.waitFor()
+          const janeLinkHref = await todoSettled
+            .getByRole('link', { name: 'Jane Doe', exact: true })
+            .getAttribute('href')
+          await todoSettled.getByRole('link', { name: 'Open', exact: true }).click()
+          await page
+            .locator('.sky-block', { has: page.locator('.sky-block-head', { hasText: 'To-dos' }) })
+            .getByText('Reply to Jane Doe', { exact: false })
+            .waitFor()
+          const fileAfterTodo = await readFile(file, 'utf8')
+
+          assert({
+            given: 'moving a message from Needs You to Reminders, undoing, and moving to To-dos',
+            should: 'write and undo the day file cleanly, link the sender and Today, and show the new To-do on Today',
+            actual: {
+              wroteReminder: fileAfterReminder.includes('Reply to Jane Doe'),
+              undidReminder: !fileAfterUndo.includes('Reply to Jane Doe'),
+              janeLinkHref,
+              wrotePersonalTodo:
+                fileAfterTodo.includes('## Personal Todos') && fileAfterTodo.includes('Reply to Jane Doe'),
+              remainingWaiting: (await f.host.list()).items.map((i) => i.sender),
+              errors,
+            },
+            expected: {
+              wroteReminder: true,
+              undidReminder: true,
+              janeLinkHref: '/people/jane-doe',
+              wrotePersonalTodo: true,
+              remainingWaiting: ['Alex Chen'],
+              errors: [],
+            },
+          })
+        },
+      )
+    } finally {
+      await f.dispose()
+    }
+  },
+)

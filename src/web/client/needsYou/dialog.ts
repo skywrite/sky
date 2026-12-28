@@ -21,7 +21,7 @@ export interface DialogProps<T extends Need['type']> {
   close: () => void
   navigate: (path: string) => void
   /** The work was done through its own page's route: say so on the row, and read the list again */
-  settled: (says: string, href?: string) => void
+  settled: (says: string, href?: string, undo?: () => Promise<unknown>) => void
   /** Take it off the page, with a way back. `undo` first takes back what was done along the way. */
   setAside: (how: AsideReason, says: string, undo?: () => Promise<unknown>) => Promise<void>
 }
