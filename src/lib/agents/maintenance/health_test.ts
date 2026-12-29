@@ -298,3 +298,18 @@ test('An unreadable guest status degrades health without exposing the diagnostic
     })
   })
 })
+
+test('A scheduled handoff defers health to the real Heartbeat worker', async () => {
+  await fixture(async (local) => {
+    const monitor = operationalMonitor(local)
+    for (let i = 0; i < 3; i++) await monitor.heartbeat('atlas', true)
+    const failed = await operationalIssues(local)
+    await monitor.heartbeat('atlas', false)
+    assert({
+      given: 'repeated detached failures followed by a successful turn',
+      should: 'record and clear the same Heartbeat incident',
+      actual: [failed.map((item) => item.component), await operationalIssues(local)],
+      expected: [['heartbeat'], []],
+    })
+  })
+})

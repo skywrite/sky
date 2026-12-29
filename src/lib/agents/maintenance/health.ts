@@ -369,6 +369,12 @@ export function operationalMonitor(local: string, now = epochMillisecondsNow) {
       }
       await change((s) => observe(s, { component: 'day-start', day }, false, now()))
     },
+    // A detached Heartbeat reports its own outcome. Its scheduler pass only acknowledged the wake.
+    async heartbeat(name: string, failed: boolean) {
+      await change((s) =>
+        observe(s, { component: 'heartbeat', source: hash(name), command: hash('agent:heartbeat') }, failed, now()),
+      )
+    },
     async automation(job: JobRecord<PassSummary> | null, launchFailed = false) {
       if (!launchFailed && (!job || job.status === 'running')) return
       await change((s) => {

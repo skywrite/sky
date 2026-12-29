@@ -1,4 +1,5 @@
 import * as path from 'node:path'
+import type { AutomationInvocation } from '#commands/lib/core/CommandContext.ts'
 import * as config from '#config'
 import {
   attention,
@@ -10,6 +11,9 @@ import { runAgentWorkload, type AgentWorkload } from '#lib/agents/work/workload.
 import { createProcessJob } from '#lib/jobs/mod.ts'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { runHeartbeat, type HeartbeatResult } from './autonomy.ts'
+import { readHeartbeat } from './heartbeat.ts'
+import { operationalMonitor } from './maintenance/health.ts'
 import { managedGuest } from './managedGuest.ts'
 import { migrateAgentState, PartialAgentUpgrade } from './migrations.ts'
 import { createAssignmentRuntime } from './work/runtime.ts'
@@ -62,7 +66,12 @@ export async function runAgentAssignments(
 }
 
 type WakeTrigger = 'context' | 'scheduled'
-type Wake = { now: string; stateDir: string; trigger: WakeTrigger }
+type Wake = {
+  now: string
+  stateDir: string
+  trigger: WakeTrigger
+  heartbeat?: { revision: string; invocation?: Omit<AutomationInvocation, 'now'> & { now: string } }
+}
 
 async function processWake(runtime: ReturnType<typeof createAssignmentRuntime>, now: string, trigger: WakeTrigger) {
   if (!(await runtime.agentWorkload()?.enabled())) return
@@ -80,10 +89,65 @@ export function wakeAgentWork(
   return processWake(runtime ?? createAssignmentRuntime(local), now, trigger)
 }
 
-export default async function runWake({ now, stateDir, trigger }: Wake) {
+/** Hand the wake to the same worker as chat and feedback. Never occupy the Automations process for a tool turn. */
+export async function dispatchHeartbeat(
+  local: typeof config,
+  now: string,
+  invocation?: AutomationInvocation,
+  trigger: WakeTrigger = 'scheduled',
+): Promise<HeartbeatResult> {
+  const job = managedGuest() && (await readHeartbeat(local, invocation?.name))
+  if (!job || job.status !== 'active')
+    return runHeartbeat(local, now, invocation, undefined, {
+      wakeAssignments: () => wakeAgentWork(local, now),
+    })
+  const worker = assignmentWorker(local)
+  const wake = await worker.start(now, trigger, {
+    revision: job.revision,
+    invocation: invocation && { ...invocation, now: invocation.now.toString() },
+  })
+  if (wake.status === 'failed') throw new Error('Could not start the agent worker.')
+  return {
+    outcome: 'nothing',
+    deferred: true,
+    message:
+      wake.input.now === now && wake.input.heartbeat
+        ? 'The agent is working. See Heartbeat for progress.'
+        : 'The agent is already working. Saved changes remain available on its next turn.',
+  }
+}
+
+export default async function runWake({ now, stateDir, trigger, heartbeat }: Wake) {
   if (workstreamStoragePaths(config).stateDir !== stateDir)
     throw new Error('The agent workspace changed before work could start.')
-  return (await processWake(createAssignmentRuntime(config), now, trigger))?.outcome ?? 'inactive'
+  const runtime = createAssignmentRuntime(config)
+  if (!heartbeat) return (await processWake(runtime, now, trigger))?.outcome ?? 'inactive'
+  const invocation = heartbeat.invocation
+  const job = await readHeartbeat(config, invocation?.name)
+  if (!managedGuest() || job?.status !== 'active' || job.revision !== heartbeat.revision) return 'inactive'
+  const monitor = operationalMonitor(config.DIR_SKY_LOCAL)
+  let accepted = false
+  try {
+    const result = await runHeartbeat(
+      config,
+      now,
+      invocation && { ...invocation, now: new PlainDateTime(invocation.now) },
+      runtime.store,
+      {
+        wakeAssignments: async () => {
+          accepted = true
+        },
+      },
+    )
+    if (!result.deferred) await monitor.heartbeat(job.name, false)
+    return result.outcome
+  } catch (error) {
+    await monitor.heartbeat(job.name, true)
+    throw error
+  } finally {
+    // Never enqueue a second copy of this worker. Existing grants and interrupted attempts retain their own checks.
+    if (accepted || trigger === 'context') await processWake(runtime, now, trigger)
+  }
 }
 
 /** The time budget applies between attempts. A single attempt may take much longer
@@ -92,7 +156,8 @@ export function assignmentWorker(local: typeof config) {
   const { stateDir } = workstreamStoragePaths(local)
   const worker = guestJob<Wake, Awaited<ReturnType<typeof runWake>>>(local, 'agent-work', import.meta.url)
   return {
-    start: (now: string, trigger: WakeTrigger = 'scheduled') => worker.start({ now, stateDir, trigger }),
+    start: (now: string, trigger: WakeTrigger = 'scheduled', heartbeat?: Wake['heartbeat']) =>
+      worker.start({ now, stateDir, trigger, heartbeat }),
     wait: worker.wait,
   }
 }

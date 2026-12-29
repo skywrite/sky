@@ -1,6 +1,6 @@
 import { Command, CommandResult, type CommandArgs, type CommandDescription } from '#commands/mod.ts'
-import { runHeartbeat, type HeartbeatResult } from '#lib/agents/autonomy.ts'
-import { wakeAgentWork } from '#lib/agents/worker.ts'
+import type { HeartbeatResult } from '#lib/agents/autonomy.ts'
+import { dispatchHeartbeat } from '#lib/agents/worker.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
 
 declare module '#commands/lib/core/CommandTypesRegistry.ts' {
@@ -23,9 +23,7 @@ export default class AgentHeartbeat extends Command {
       const maintenance = await maintainGuest(context.automation?.name)
       const result: HeartbeatResult = maintenance
         ? { ...maintenance, deferred: true }
-        : await runHeartbeat(context.config, now, context.automation, undefined, {
-            wakeAssignments: () => wakeAgentWork(context.config, now),
-          })
+        : await dispatchHeartbeat(context.config, now, context.automation)
       context.output.log(result.message)
       return CommandResult.success(result, result.message)
     } catch (error) {
