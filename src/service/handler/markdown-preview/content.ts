@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { withMarkdownWrite } from '#lib/nbfs/withMarkdownWrite.ts'
 import { atomicWrite } from '#lib/outbox/files.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
+import type { OwnerSnapshot } from '#shared/models/Markdown/Store/owner.ts'
 
 export interface MarkdownContentSnapshot {
   content: string
@@ -22,8 +23,10 @@ export class MarkdownSaveConflictError extends Error {
   }
 }
 
-export async function readMarkdownContent(filePath: string): Promise<MarkdownContentSnapshot> {
-  const content = await readTextFile(filePath)
+export async function readMarkdownContent(filePath: string, owner?: OwnerSnapshot): Promise<MarkdownContentSnapshot> {
+  // Never reopen an owner path on disk. It must belong to this exact view of the mount.
+  const content = owner ? owner.files.get(filePath)?.content : await readTextFile(filePath)
+  if (content === undefined) throw Object.assign(new Error('Markdown file not found'), { code: 'ENOENT' })
   const version = computeMarkdownVersion(content)
   return { content, version }
 }

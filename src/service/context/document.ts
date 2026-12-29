@@ -14,11 +14,13 @@ import {
   type DocumentPageResult,
   pageOf,
 } from '#shared/models/AI/DocumentPages/mod.ts'
+import type { OwnerSnapshot } from '#shared/models/Markdown/Store/owner.ts'
 
 /** Answer every request in order. A path outside the notebook or a missing file is an error for that request only. */
 export async function readDocumentPages(
   baseDir: string,
   requests: DocumentPageRequest[],
+  files?: OwnerSnapshot['files'],
 ): Promise<DocumentPageResult[]> {
   const root = path.resolve(baseDir)
   const results: DocumentPageResult[] = []
@@ -29,10 +31,8 @@ export async function readDocumentPages(
       continue
     }
     const rel = path.relative(root, abs)
-    let raw: string
-    try {
-      raw = await readTextFile(abs)
-    } catch {
+    const raw = files ? files.get(abs)?.content : await readTextFile(abs).catch(() => undefined)
+    if (raw === undefined) {
       results.push({ path: rel, error: `No document at ${rel}.` })
       continue
     }

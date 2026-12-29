@@ -1,7 +1,9 @@
 import { Hono } from 'hono'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
+import type { OwnerNotebook } from '#shared/models/Markdown/Store/owner.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { notebookScope } from '../notebookScope.ts'
 import { type PeopleIndex, profileHref } from '../people/types.ts'
 import { searchAllNotebook, validSearchFilter } from './notebook.ts'
 import type { SearchResponse, SearchResult, SearchScoring } from './types.ts'
@@ -27,6 +29,7 @@ async function withProfilePages(
 }
 
 export function createSearchRoutes(options: {
+  ownerNotebook?: OwnerNotebook
   store: MarkdownStore | null
   base: string
   roots: string[]
@@ -36,27 +39,44 @@ export function createSearchRoutes(options: {
   profiles?: { index(): Promise<PeopleIndex> } | null
 }) {
   const routes = new Hono()
-  routes.get('/', async (c) => {
-    if (!options.store) return c.json({ message: 'The notebook search is still loading. Try again shortly.' }, 503)
+  routes.get('/', notebookScope(options.ownerNotebook), async (c) => {
+    const owner = c.get('owner')
+    const store = owner ? owner.store : options.store
+    if (!store) return c.json({ message: 'The notebook search is still loading. Try again shortly.' }, 503)
     const integer = (name: string, fallback: number, maximum: number) => {
       const value = Number(c.req.query(name) ?? fallback)
       return Number.isFinite(value) ? Math.max(0, Math.min(maximum, Math.trunc(value))) : fallback
     }
     let today: PlainDate
     try {
-      today = options.today?.() ?? fetchNowSync().plainDateTime.plainDate
+      today = owner ? PlainDate.today() : (options.today?.() ?? fetchNowSync().plainDateTime.plainDate)
     } catch {
       today = PlainDate.today()
     }
-    const response = searchAllNotebook(options.store, options.base, (c.req.query('q') ?? '').trim().slice(0, 500), {
-      roots: options.roots,
-      today,
-      scoring: options.scoring,
-      kind: validSearchFilter(c.req.query('kind') ?? ''),
-      sort: c.req.query('sort'),
-      offset: integer('offset', 0, 1_000_000),
-      limit: Math.max(1, integer('limit', 40, 100)),
-    })
+    const response = searchAllNotebook(
+      store,
+      owner?.baseDir ?? options.base,
+      (c.req.query('q') ?? '').trim().slice(0, 500),
+      {
+        roots: owner?.dirs ?? options.roots,
+        today,
+        scoring: owner ? undefined : options.scoring,
+        kind: validSearchFilter(c.req.query('kind') ?? ''),
+        sort: c.req.query('sort'),
+        offset: integer('offset', 0, 1_000_000),
+        limit: Math.max(1, integer('limit', 40, 100)),
+      },
+    )
+    // The app's editing links point into self. Return scoped document paths only for the owner.
+    if (owner) {
+      const withoutLink = ({ href: _href, ...result }: SearchResult) => result
+      return c.json({
+        ...response,
+        day: response.day?.relativePath ? withoutLink(response.day) : undefined,
+        results: response.results.map(withoutLink),
+        dayItems: response.dayItems.map(withoutLink),
+      })
+    }
     return c.json(options.profiles ? await withProfilePages(response, options.profiles) : response)
   })
   return routes

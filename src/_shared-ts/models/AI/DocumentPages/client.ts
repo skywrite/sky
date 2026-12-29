@@ -8,7 +8,9 @@
 
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { PORT_SERVER } from '#shared/config.ts'
+import type { NotebookScope } from '#shared/config/notebookRoots.ts'
 import { fetchWithConnectRetry } from '#shared/models/Chat/ChatContext/fetchContext.ts'
+import { notebookResponseError, notebookUrl } from '#shared/models/Markdown/notebookRequest.ts'
 import type { DocumentPageRequest, DocumentPageResult } from './mod.ts'
 
 /** Requests per HTTP call — bounds one response to a few MB of page text. */
@@ -20,16 +22,21 @@ export type DocumentPageFetcher = (requests: DocumentPageRequest[]) => Promise<D
 export async function fetchDocumentPages(
   requests: DocumentPageRequest[],
   source = 'ai:research',
+  scope: NotebookScope = 'self',
 ): Promise<DocumentPageResult[]> {
   const results: DocumentPageResult[] = []
   for (let i = 0; i < requests.length; i += BATCH) {
-    results.push(...(await fetchBatch(requests.slice(i, i + BATCH), source)))
+    results.push(...(await fetchBatch(requests.slice(i, i + BATCH), source, scope)))
   }
   return results
 }
 
-async function fetchBatch(requests: DocumentPageRequest[], source: string): Promise<DocumentPageResult[]> {
-  const url = `http://localhost:${PORT_SERVER}/context/document`
+async function fetchBatch(
+  requests: DocumentPageRequest[],
+  source: string,
+  scope: NotebookScope,
+): Promise<DocumentPageResult[]> {
+  const url = notebookUrl(`http://localhost:${PORT_SERVER}/context/document`, scope)
   const failAll = async (message: string): Promise<DocumentPageResult[]> => {
     console.warn(`[${source}] ${message}`)
     await logAIError({ source, stage: 'context:document', message })
@@ -45,6 +52,8 @@ async function fetchBatch(requests: DocumentPageRequest[], source: string): Prom
   } catch (err) {
     return failAll(`notebook service unreachable at ${url}: ${(err as Error).message}`)
   }
+  const scopeError = notebookResponseError(url, resp)
+  if (scopeError) return failAll(scopeError)
   if (!resp.ok) {
     const body = await resp.text().catch(() => '')
     return failAll(`document pages failed (${resp.status} ${resp.statusText}): ${body.slice(0, 200)}`)

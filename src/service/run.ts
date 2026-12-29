@@ -45,6 +45,7 @@ import { routeAISDKWarningsToLog } from '#shared/ai/errorLog.ts'
 import * as config from '#shared/config.ts'
 import { dayReviewConfig, loadSkyConfig, remindersConfig } from '#shared/config/loader.ts'
 import { beginEvent, configureLogging, logger } from '#shared/log.ts'
+import { OwnerNotebook } from '#shared/models/Markdown/Store/owner.ts'
 import { env, exit } from '#shared/sys/mod.ts'
 import { configureTiming } from '#shared/timing/log.ts'
 import { Instant, instantNow, PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -266,6 +267,7 @@ const server = createServer({
   upgrading,
   port: config.PORT_SERVER as number,
   markdownDirs: config.DIRS_MARKDOWN,
+  ownerNotebook: new OwnerNotebook(config.notebookRoots('owner')),
   paths: {
     people: config.DIR_PEOPLE,
     peopleOld: config.DIR_PEOPLE_OLD,

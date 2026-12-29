@@ -7,17 +7,19 @@
  * Used by both run.ts (production) and server.ts (testing).
  */
 
+import * as path from 'node:path'
 import { createSchema, createYoga, type YogaServerInstance } from 'graphql-yoga'
 import { readTextFileSync } from '#shared/fs/mod.ts'
 import { createDomainResolvers } from '#shared/models/DomainCollection/query/resolvers/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
+import type { OwnerSnapshot } from '#shared/models/Markdown/Store/owner.ts'
 import { recipientPriorities } from '#shared/models/Person/priorities.ts'
 import {
   MarkdownSaveConflictError,
   readMarkdownContent,
   saveMarkdownContent,
 } from '../handler/markdown-preview/content.ts'
-import { resolveMarkdownPreviewRequest } from '../handler/markdown-preview/request.ts'
+import { isPathWithinRoots, resolveMarkdownPreviewRequest } from '../handler/markdown-preview/request.ts'
 import { createScoreLookup } from '../scoring/contacts.ts'
 import type { Store } from '../store.ts'
 import * as resolvers from './resolvers/mod.ts'
@@ -26,9 +28,8 @@ import * as resolvers from './resolvers/mod.ts'
  * The directory scope for the document read/write resolvers — the same
  * base + allowlist the docs editor's REST content API is gated by, so the
  * two write paths can never disagree about what is editable. `path` values
- * are relative to baseDir, which in production is the notebook root: the
- * exact form every DomainCollection query returns, so a queried document's
- * path feeds straight back into documentContent/saveDocument.
+ * are relative to baseDir. Owner reads also accept an absolute result from
+ * a DomainCollection query after normalizing it against the mounted root.
  */
 export interface DocumentRoots {
   baseDir: string
@@ -47,17 +48,48 @@ export interface GraphQLContext {
 const dcSchemaPath = new URL('../../_shared-ts/models/DomainCollection/query/schema.graphql', import.meta.url).pathname
 const dcSchema = readTextFileSync(dcSchemaPath)
 
-/**
- * GraphQL type definitions for the notebook service.
- *
- * Base: DomainCollection master schema (schema.graphql) — all document types,
- * filter inputs, and rich queries (meetings, messages, people, orgs, etc.)
- *
- * Extensions: Legacy queries for VSCode autocomplete, score types, convenience
- * single-item lookups, and WebSocket subscriptions.
- */
-export const typeDefs = `
+// Owner requests get only these queries. Write operations, subscriptions and the
+// service's machine-local autocomplete and activity indexes are exclusive to self.
+const readTypeDefs = `
 ${dcSchema}
+
+extend type Query {
+  # Convenience single-item lookups
+  person(name: String!): Person
+  recipientPriorities(recipient: String!): String
+  org(name: String!): Org
+  project(name: String!): Project
+
+  # Convenience list-all queries
+  allPeople: [Person!]!
+  allOrgs: [Org!]!
+  allProjects: [Project!]!
+
+  # Ref resolution (for DocumentLinkProvider Cmd+Click)
+  resolveRefs(refs: [String!]!, year: Int, month: Int, sourceFilePath: String): [ResolvedRef!]!
+
+  # Raw document read with the version handle saveDocument's conflict check needs.
+  # Null when no file exists at the path; errors on paths outside the notebook scope.
+  documentContent(path: String!): DocumentContent
+}
+
+# version is an unsigned 32-bit content hash — Float because GraphQL Int is signed 32-bit.
+type DocumentContent {
+  path: String!
+  content: String!
+  version: Float!
+}
+
+type ResolvedRef {
+  ref: String!
+  path: String
+  type: String!
+}
+
+`
+
+export const typeDefs = `
+${readTypeDefs}
 
 type PersonWithScore {
   name: String!
@@ -88,31 +120,6 @@ extend type Query {
   peopleWithScores: [PersonWithScore!]!
   organizationsWithScores: [OrgWithScore!]!
   tagsWithScores: [TagWithScore!]!
-
-  # Convenience single-item lookups
-  person(name: String!): Person
-  recipientPriorities(recipient: String!): String
-  org(name: String!): Org
-  project(name: String!): Project
-
-  # Convenience list-all queries
-  allPeople: [Person!]!
-  allOrgs: [Org!]!
-  allProjects: [Project!]!
-
-  # Ref resolution (for DocumentLinkProvider Cmd+Click)
-  resolveRefs(refs: [String!]!, year: Int, month: Int, sourceFilePath: String): [ResolvedRef!]!
-
-  # Raw document read with the version handle saveDocument's conflict check needs.
-  # Null when no file exists at the path; errors on paths outside the notebook scope.
-  documentContent(path: String!): DocumentContent
-}
-
-# version is an unsigned 32-bit content hash — Float because GraphQL Int is signed 32-bit.
-type DocumentContent {
-  path: String!
-  content: String!
-  version: Float!
 }
 
 type SaveDocumentResult {
@@ -132,12 +139,6 @@ type Mutation {
   saveDocument(path: String!, content: String!, version: Float, force: Boolean): SaveDocumentResult!
 }
 
-type ResolvedRef {
-  ref: String!
-  path: String
-  type: String!
-}
-
 type Subscription {
   tagsUpdated: [String!]!
   peopleUpdated: [String!]!
@@ -148,22 +149,26 @@ type Subscription {
 }
 `
 
-/**
- * Create GraphQL resolvers bound to store instances.
- */
-export function createResolvers(
-  store: Store,
-  markdownStore: MarkdownStore | null,
-  docRoots: DocumentRoots | null = null,
-) {
-  /** Gate a document path exactly the way the REST content API does. */
-  const resolveDocPath = (fileParam: string): { filePath: string; relativePath: string } => {
-    if (!docRoots) throw new Error('Document API unavailable: no markdown roots configured')
-    const resolved = resolveMarkdownPreviewRequest(fileParam, undefined, docRoots.baseDir, docRoots.dirs)
-    if (!resolved.ok) throw new Error(resolved.message)
-    return resolved.value
-  }
+function resolveDocPath(docRoots: DocumentRoots | null, fileParam: string) {
+  if (!docRoots) throw new Error('Document API unavailable: no markdown roots configured')
+  const resolved = resolveMarkdownPreviewRequest(fileParam, undefined, docRoots.baseDir, docRoots.dirs)
+  if (!resolved.ok) throw new Error(resolved.message)
+  return resolved.value
+}
 
+function notebookQueries(
+  source:
+    | OwnerSnapshot
+    | {
+        store: MarkdownStore | null
+        roots: DocumentRoots | null
+        scoreFor: (name: string) => number
+      },
+) {
+  const markdownStore = source.store
+  const owner = 'files' in source ? source : undefined
+  const docRoots = 'roots' in source ? source.roots : source
+  const scoreFor = 'scoreFor' in source ? source.scoreFor : undefined
   // DomainCollection resolvers wrap a snapshot (a derived copy) of the
   // MarkdownStore. dcVersion records which store version the copy was built
   // from; liveDc() compares it to the live version on every read and rebuilds
@@ -183,7 +188,7 @@ export function createResolvers(
   const liveDc = () => {
     if (!markdownStore) return null
     if (!dc || dcVersion !== markdownStore.version) {
-      dc = createDomainResolvers(markdownStore, { scoreFor: createScoreLookup(store) })
+      dc = createDomainResolvers(markdownStore, { scoreFor })
       dcVersion = markdownStore.version
     }
     return dc
@@ -221,6 +226,90 @@ export function createResolvers(
   } satisfies Record<keyof ReturnType<typeof createDomainResolvers>, unknown>
 
   return {
+    // DomainCollection queries — exhaustiveness enforced on dcDelegates above
+    ...dcDelegates,
+
+    // Convenience single-item lookups
+    person: (_: unknown, { name }: { name: string }) => {
+      const results = liveDc()?.people({ where: { name } }) ?? []
+      return results[0] ?? null
+    },
+    recipientPriorities: (_: unknown, { recipient }: { recipient: string }) =>
+      markdownStore ? recipientPriorities(recipient, markdownStore.people.getAll()) : null,
+    org: (_: unknown, { name }: { name: string }) => {
+      const results = liveDc()?.orgs({ where: { name } }) ?? []
+      return results[0] ?? null
+    },
+    project: (_: unknown, { name }: { name: string }) => {
+      const results = liveDc()?.projects({ where: { name } }) ?? []
+      return results[0] ?? null
+    },
+
+    // Convenience list-all queries. "All" means all: these serve as
+    // indexes (the CLI's people index for profile subject discovery), so
+    // the runaway cap that guards a bare `people {}` query must not apply
+    // — it silently kept the first 500 profiles of a larger notebook and
+    // hid the rest from every consumer, with no truncation reported.
+    allPeople: () => liveDc()?.people({ limit: Infinity }) ?? [],
+    allOrgs: () => liveDc()?.orgs({ limit: Infinity }) ?? [],
+    allProjects: () => liveDc()?.projects({ limit: Infinity }) ?? [],
+
+    // Ref resolution
+    resolveRefs: (_: unknown, args: { refs: string[]; year?: number; month?: number; sourceFilePath?: string }) => {
+      if (!markdownStore) return []
+      const sourceFilePath =
+        docRoots && args.sourceFilePath ? path.resolve(docRoots.baseDir, args.sourceFilePath) : args.sourceFilePath
+      const context = {
+        ...(args.year != null ? { year: args.year, month: args.month } : {}),
+        ...(sourceFilePath ? { sourceFilePath } : {}),
+      }
+      return args.refs.map((ref) => {
+        if (
+          docRoots &&
+          sourceFilePath &&
+          ref.startsWith('./') &&
+          (!isPathWithinRoots(sourceFilePath, docRoots.dirs) ||
+            !isPathWithinRoots(path.resolve(path.dirname(sourceFilePath), ref), docRoots.dirs))
+        ) {
+          return { ref, type: 'unresolved', path: null }
+        }
+        const resolved = markdownStore.resolve(ref, context)
+        return {
+          ref: resolved.raw,
+          path: 'path' in resolved ? resolved.path : null,
+          type: resolved.type,
+        }
+      })
+    },
+
+    // Raw document read — same gate and version semantics as the REST
+    // content API, so a version read here is valid currency for either
+    // write path. Null on a missing file; scope violations throw.
+    documentContent: async (_: unknown, { path: fileParam }: { path: string }) => {
+      const { filePath, relativePath } = resolveDocPath(
+        docRoots,
+        owner && path.isAbsolute(fileParam) ? path.relative(owner.baseDir, fileParam) : fileParam,
+      )
+      try {
+        const snapshot = await readMarkdownContent(filePath, owner)
+        return { path: relativePath, content: snapshot.content, version: snapshot.version }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null
+        throw err
+      }
+    },
+  }
+}
+
+/**
+ * Create GraphQL resolvers bound to store instances.
+ */
+export function createResolvers(
+  store: Store,
+  markdownStore: MarkdownStore | null,
+  docRoots: DocumentRoots | null = null,
+) {
+  return {
     Query: {
       // Legacy resolvers (string arrays for VSCode autocomplete)
       peopleNames: () => Array.from(store.people).toSorted(),
@@ -231,64 +320,7 @@ export function createResolvers(
       organizationsWithScores: () => store.getOrganizationsWithScores(),
       tagsWithScores: () => store.getTagsWithScores(),
 
-      // DomainCollection queries — exhaustiveness enforced on dcDelegates above
-      ...dcDelegates,
-
-      // Convenience single-item lookups
-      person: (_: unknown, { name }: { name: string }) => {
-        const results = liveDc()?.people({ where: { name } }) ?? []
-        return results[0] ?? null
-      },
-      recipientPriorities: (_: unknown, { recipient }: { recipient: string }) =>
-        markdownStore ? recipientPriorities(recipient, markdownStore.people.getAll()) : null,
-      org: (_: unknown, { name }: { name: string }) => {
-        const results = liveDc()?.orgs({ where: { name } }) ?? []
-        return results[0] ?? null
-      },
-      project: (_: unknown, { name }: { name: string }) => {
-        const results = liveDc()?.projects({ where: { name } }) ?? []
-        return results[0] ?? null
-      },
-
-      // Convenience list-all queries. "All" means all: these serve as
-      // indexes (the CLI's people index for profile subject discovery), so
-      // the runaway cap that guards a bare `people {}` query must not apply
-      // — it silently kept the first 500 profiles of a larger notebook and
-      // hid the rest from every consumer, with no truncation reported.
-      allPeople: () => liveDc()?.people({ limit: Infinity }) ?? [],
-      allOrgs: () => liveDc()?.orgs({ limit: Infinity }) ?? [],
-      allProjects: () => liveDc()?.projects({ limit: Infinity }) ?? [],
-
-      // Ref resolution
-      resolveRefs: (_: unknown, args: { refs: string[]; year?: number; month?: number; sourceFilePath?: string }) => {
-        if (!markdownStore) return []
-        const context = {
-          ...(args.year != null ? { year: args.year, month: args.month } : {}),
-          ...(args.sourceFilePath ? { sourceFilePath: args.sourceFilePath } : {}),
-        }
-        return args.refs.map((ref) => {
-          const resolved = markdownStore.resolve(ref, context)
-          return {
-            ref: resolved.raw,
-            path: 'path' in resolved ? resolved.path : null,
-            type: resolved.type,
-          }
-        })
-      },
-
-      // Raw document read — same gate and version semantics as the REST
-      // content API, so a version read here is valid currency for either
-      // write path. Null on a missing file; scope violations throw.
-      documentContent: async (_: unknown, { path: fileParam }: { path: string }) => {
-        const { filePath, relativePath } = resolveDocPath(fileParam)
-        try {
-          const snapshot = await readMarkdownContent(filePath)
-          return { path: relativePath, content: snapshot.content, version: snapshot.version }
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null
-          throw err
-        }
-      },
+      ...notebookQueries({ store: markdownStore, roots: docRoots, scoreFor: createScoreLookup(store) }),
     },
 
     Mutation: {
@@ -299,7 +331,7 @@ export function createResolvers(
         _: unknown,
         args: { path: string; content: string; version?: number | null; force?: boolean | null },
       ) => {
-        const { filePath, relativePath } = resolveDocPath(args.path)
+        const { filePath, relativePath } = resolveDocPath(docRoots, args.path)
         try {
           const snapshot = await saveMarkdownContent(
             filePath,
@@ -428,12 +460,29 @@ export function createYogaInstance(
   markdownStore: MarkdownStore | null = null,
   docRoots: DocumentRoots | null = null,
 ): YogaServerInstance<object, object> {
+  return notebookYoga(createSchema({ typeDefs, resolvers: createResolvers(store, markdownStore, docRoots) }))
+}
+
+const ownerServers = new WeakMap<OwnerSnapshot, YogaServerInstance<object, object>>()
+
+export function ownerYoga(snapshot: OwnerSnapshot): YogaServerInstance<object, object> {
+  let yoga = ownerServers.get(snapshot)
+  if (!yoga) {
+    yoga = notebookYoga(
+      createSchema({
+        typeDefs: readTypeDefs,
+        resolvers: { Query: notebookQueries(snapshot) },
+      }),
+    )
+    ownerServers.set(snapshot, yoga)
+  }
+  return yoga
+}
+
+function notebookYoga(schema: ReturnType<typeof createSchema>): YogaServerInstance<object, object> {
   return createYoga({
     graphqlEndpoint: '/graphql',
-    schema: createSchema({
-      typeDefs,
-      resolvers: createResolvers(store, markdownStore, docRoots),
-    }),
+    schema,
     plugins: [truncationExtensionsPlugin],
     // The HTTP app decides which requests arrive (localRequest.ts); GraphQL adds no cross-origin headers.
     cors: false,

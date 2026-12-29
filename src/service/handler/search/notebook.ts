@@ -197,6 +197,13 @@ export function entriesOf(store: MarkdownStore, base: string): Entry[] {
     [store.time.getAll(), 'note'],
     [store.library.getAll(), 'library'],
     [store.ai.getAll(), 'note'],
+    // A mounted view may contain only an about page, a group or custom folders.
+    ...(store.scope === 'owner'
+      ? ([
+          [store.groups.getAll(), 'note'],
+          [store.other.getAll(), 'note'],
+        ] as const)
+      : []),
   ] as const
   // A place opens on its page, by the ref no other record claims
   const placeRefs = new Map(

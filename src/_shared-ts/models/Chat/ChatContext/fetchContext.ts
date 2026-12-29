@@ -7,8 +7,9 @@
  */
 
 import { logAIError } from '#shared/ai/errorLog.ts'
-import { PORT_SERVER } from '#shared/config.ts'
+import { type NotebookScope, PORT_SERVER } from '#shared/config.ts'
 import type { Document } from '#shared/models/Markdown/mod.ts'
+import { notebookResponseError, notebookUrl } from '#shared/models/Markdown/notebookRequest.ts'
 import { contextDocument } from './chatCard.ts'
 
 // A service restart unbinds :9999 for up to ~70s — launchd takes 20-45s to
@@ -48,8 +49,9 @@ export async function fetchWithConnectRetry(url: string, init: RequestInit): Pro
 export async function fetchContextFromServer(
   query: string,
   depth = 1,
+  scope: NotebookScope = 'self',
 ): Promise<Array<{ doc: Document; path: string }>> {
-  const url = `http://localhost:${PORT_SERVER}/context`
+  const url = notebookUrl(`http://localhost:${PORT_SERVER}/context`, scope)
   let resp: Response
   try {
     resp = await fetchWithConnectRetry(url, {
@@ -57,6 +59,8 @@ export async function fetchContextFromServer(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query, depth }),
     })
+    const scopeError = notebookResponseError(url, resp)
+    if (scopeError) throw new Error(scopeError)
   } catch (err) {
     const message = `notebook service unreachable at ${url}: ${(err as Error).message}`
     console.warn(`[ai:chat] ${message}`)

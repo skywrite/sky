@@ -1,6 +1,6 @@
 ---
 created: 2026-09-05
-updated: 2026-12-23
+updated: 2026-12-29
 ---
 
 # The service process
@@ -129,6 +129,29 @@ Every day response, including mutation replies, carries a service instance and s
 That ordering prevents a slow old read or save response from replacing a newer snapshot.
 A service restart changes the instance, so the old process's replies cannot overtake the new one.
 Background failures retain the last view and retry; reconnect and activation bypass retry backoff.
+
+## Scoped notebook requests
+
+Omitting `scope` selects [the agent's own notebook](../../../docs/public/nbfs.md#notebook-scopes-inside-an-agent).
+Use `?scope=owner` on `/graphql`, `/context`, `/context/document`, `/docs/_api/content/*`,
+`/docs/_api/search` or `/search/_api` to read the mounted view.
+A missing mount returns 503. Unknown or repeated scopes return 400.
+Clients check the `X-Sky-Notebook-Scope: owner` response header because older services silently ignore the parameter.
+
+```sh
+sky markdown:sel --server --scope owner --graphql '{ dailySummaries(limit: 3) { date path day { path } } }' --json
+```
+
+Scope applies to the entire request, including nested relationships, ref resolution and search.
+An owner summary or journal can have a null `day` when the matching day file is private.
+The owner schema shares the document queries and omits mutations, subscriptions and self's contact ranking indexes.
+An owner path returned by GraphQL can be passed to `documentContent` with the same scope.
+Research tools keep an `owner:` prefix on citations so that a follow-up read stays in the right notebook.
+
+The service reconciles the visible Markdown files at request time, reusing unchanged text.
+It publishes a complete index for each changed view and drops the cached view on a failed scan.
+Reads use the selected snapshot throughout the request, including document pages.
+The mount controls visibility and must enforce read-only access for other processes.
 
 ## Document text for models comes from the service
 

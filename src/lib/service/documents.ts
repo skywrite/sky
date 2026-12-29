@@ -10,8 +10,9 @@
  * conflict with the current snapshot, never a silent overwrite.
  */
 
-import { DIR_BASE, PORT_SERVER } from '#shared/config.ts'
+import { DIR_BASE, type NotebookScope, PORT_SERVER } from '#shared/config.ts'
 import { fetchWithConnectRetry } from '#shared/models/Chat/ChatContext/fetchContext.ts'
+import { notebookResponseError, notebookUrl } from '#shared/models/Markdown/notebookRequest.ts'
 import type { PersonIndexEntry } from '#shared/models/Person/subjects.ts'
 import type { DocumentIO, DocumentSaveResult, DocumentSnapshot } from '#shared/models/Person/write.ts'
 
@@ -26,14 +27,22 @@ export function toNotebookRelative(path: string, base: string = DIR_BASE): strin
   return path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path
 }
 
-async function gql<T>(query: string, variables?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+async function gql<T>(
+  query: string,
+  variables?: Record<string, unknown>,
+  signal?: AbortSignal,
+  scope: NotebookScope = 'self',
+): Promise<T> {
   const request = signal ? fetch : fetchWithConnectRetry
-  const resp = await request(GRAPHQL_URL, {
+  const url = notebookUrl(GRAPHQL_URL, scope)
+  const resp = await request(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ query, variables }),
     signal,
   })
+  const scopeError = notebookResponseError(url, resp)
+  if (scopeError) throw new Error(scopeError)
   if (!resp.ok) throw new Error(`notebook service /graphql returned ${resp.status}`)
   const json = (await resp.json()) as { data?: T; errors?: Array<{ message: string }> }
   if (json.errors && json.errors.length > 0) throw new Error(json.errors[0].message)
@@ -59,8 +68,8 @@ export async function fetchRecipientPriorities(recipient: string, signal?: Abort
 }
 
 /** A document's current text, or null when no file exists at the path. */
-export async function readServiceDocument(path: string): Promise<string | null> {
-  const snapshot = await readSnapshot(path)
+export async function readServiceDocument(path: string, scope: NotebookScope = 'self'): Promise<string | null> {
+  const snapshot = await readSnapshot(path, scope)
   return snapshot?.content ?? null
 }
 
@@ -72,8 +81,8 @@ const SAVE_MUTATION = `mutation($path: String!, $content: String!, $version: Flo
   }
 }`
 
-async function readSnapshot(path: string): Promise<DocumentSnapshot | null> {
-  const data = await gql<{ documentContent: DocumentSnapshot | null }>(READ_QUERY, { path })
+async function readSnapshot(path: string, scope: NotebookScope = 'self'): Promise<DocumentSnapshot | null> {
+  const data = await gql<{ documentContent: DocumentSnapshot | null }>(READ_QUERY, { path }, undefined, scope)
   return data.documentContent
 }
 

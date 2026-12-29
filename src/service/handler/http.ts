@@ -29,8 +29,9 @@ import type { DayReviewConfig } from '#shared/config/types.ts'
 import { loadOwnerNames } from '#shared/models/AboutMe/loadOwnerNames.ts'
 import { createChatActivityReader } from '#shared/models/Chat/ChatStore/dayActivity.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
+import type { OwnerNotebook } from '#shared/models/Markdown/Store/owner.ts'
 import { fetchNow, fetchNowSync } from '#shared/nbfs/mod.ts'
-import { type PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import {
   APP_ICONS,
   APP_ICONS_DIR,
@@ -45,6 +46,7 @@ import { SETTINGS_PAGES, settingsSectionOf } from '../../web/client/settings/set
 import { API_HEADER, API_VERSION, BUILD_HEADER, SUPPORTED_QUEUES } from '../../web/protocol.ts'
 import { parseDocumentPageRequests, readDocumentPages } from '../context/document.ts'
 import { resolveContext } from '../context/mod.ts'
+import { ownerYoga } from '../graphql/schema.ts'
 import * as jsend from '../jsend.ts'
 import { createContactLookup, createScoreLookup } from '../scoring/contacts.ts'
 import type { Store } from '../store.ts'
@@ -92,6 +94,7 @@ import { createAgentAsk } from './needsYou/agents.ts'
 import { createNeedsYouHost, type NeedsYouOptions } from './needsYou/host.ts'
 import { createNeedsYouRoutes } from './needsYou/mod.ts'
 import { profileLinks } from './needsYou/rows.ts'
+import { notebookScope } from './notebookScope.ts'
 import { type OutboxRoutesOptions, createOutboxRoutes } from './outbox/mod.ts'
 import { createPeopleRoutes } from './people/mod.ts'
 import { createPeopleStore } from './people/store.ts'
@@ -103,7 +106,7 @@ import { createProofreadRoutes, type ProofreadRoutesOptions } from './proofread/
 import { createRecurringRoutes } from './recurring/mod.ts'
 import { RecurringStore } from './recurring/store.ts'
 import { createSearchRoutes } from './search/mod.ts'
-import { entriesOf } from './search/notebook.ts'
+import { entriesOf, searchAllNotebook } from './search/notebook.ts'
 import { createSettingsRoutes, type SettingsRoutesOptions } from './settings/mod.ts'
 import { createStreaksRoutes, type StreaksRoutesOptions } from './streaks/mod.ts'
 import { createTrackingRoutes, type TrackingRoutesOptions } from './tracking/mod.ts'
@@ -139,6 +142,7 @@ export interface HttpHandlerOptions {
   yoga: YogaServerInstance<object, object>
   /** MarkdownStore for context resolution (null if not ready) */
   markdownStore: MarkdownStore | null
+  ownerNotebook?: OwnerNotebook
   /** Base notebook directory that preview paths are relative to */
   markdownBaseDir: string
   /** Directories containing markdown files that can be previewed */
@@ -394,8 +398,10 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   )
 
   // GraphQL HTTP queries (WebSocket upgrades handled at server level)
-  app.all('/graphql', async (c) => {
-    return await yoga.handleRequest(c.req.raw, {})
+  const scoped = notebookScope(options.ownerNotebook)
+  app.all('/graphql', scoped, async (c) => {
+    const owner = c.get('owner')
+    return await (owner ? ownerYoga(owner) : yoga).handleRequest(c.req.raw, {})
   })
 
   // Chat over HTTP: a session per thread, each turn streamed as SSE — and
@@ -745,8 +751,10 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   // Context resolution endpoint (GraphQL query + relationship traversal).
   // People come ranked by interaction score, each with a line on how much you're in touch.
   const contextScores = { scoreFor: createScoreLookup(options.store), contactOf: createContactLookup(options.store) }
-  app.post('/context', async (c) => {
-    if (!markdownStore) {
+  app.post('/context', scoped, async (c) => {
+    const owner = c.get('owner')
+    const selected = owner ? owner.store : markdownStore
+    if (!selected) {
       return c.json(jsend.fail({ message: 'MarkdownStore not ready' }), 503)
     }
 
@@ -756,7 +764,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         return c.json(jsend.fail({ message: 'Missing required field: query' }), 400)
       }
 
-      const result = await resolveContext(query, depth, markdownStore, contextScores)
+      const result = await resolveContext(query, depth, selected, owner ? {} : contextScores)
       return c.json(jsend.success(result))
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -767,7 +775,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   // Pages of a document's text for a model: HTML comments stripped, offsets in
   // that text, stamped with its digest. The one reader every model-facing
   // tool pages through (see service/docs/README.md).
-  app.post('/context/document', async (c) => {
+  app.post('/context/document', scoped, async (c) => {
+    const owner = c.get('owner')
     let body: unknown
     try {
       body = await c.req.json()
@@ -781,7 +790,9 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         400,
       )
     }
-    return c.json(jsend.success({ pages: await readDocumentPages(markdownBaseDir, requests) }))
+    return c.json(
+      jsend.success({ pages: await readDocumentPages(owner?.baseDir ?? markdownBaseDir, requests, owner?.files) }),
+    )
   })
 
   // Custom routes (e.g., /site-html in production)
@@ -842,15 +853,21 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   })
 
   // The file's data API. The file pages themselves are the explorer's; see below.
-  app.get('/docs/_api/content/*', async (c) => {
+  app.get('/docs/_api/content/*', scoped, async (c) => {
+    const owner = c.get('owner')
     const fileParam = decodeRoutePath(c.req.url, '/docs/_api/content/')
-    const previewRequest = resolveMarkdownPreviewRequest(fileParam, undefined, markdownBaseDir, markdownDirs)
+    const previewRequest = resolveMarkdownPreviewRequest(
+      fileParam,
+      undefined,
+      owner?.baseDir ?? markdownBaseDir,
+      owner?.dirs ?? markdownDirs,
+    )
     if (!previewRequest.ok) {
       return c.json({ message: previewRequest.message }, previewRequest.status)
     }
 
     try {
-      const snapshot = await readMarkdownContent(previewRequest.value.filePath)
+      const snapshot = await readMarkdownContent(previewRequest.value.filePath, owner)
       if (c.req.query('meta') === '1') {
         return c.json({
           relativePath: previewRequest.value.relativePath,
@@ -1002,7 +1019,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     }),
   )
 
-  app.put('/docs/_api/content/*', async (c) => {
+  app.put('/docs/_api/content/*', scoped, async (c) => {
+    if (c.get('owner')) return c.json({ message: 'The owner notebook is read-only. No changes were saved.' }, 403)
     const fileParam = decodeRoutePath(c.req.url, '/docs/_api/content/')
     const previewRequest = resolveMarkdownPreviewRequest(fileParam, undefined, markdownBaseDir, markdownDirs)
     if (!previewRequest.ok) {
@@ -1061,6 +1079,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   app.route(
     '/search/_api',
     createSearchRoutes({
+      ownerNotebook: options.ownerNotebook,
       store: markdownStore,
       base: markdownBaseDir,
       roots: markdownDirs,
@@ -1070,14 +1089,30 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   )
   app.get('/search', (c) => c.html(renderAppHtml('sky · Search')))
 
-  app.get('/docs/_api/search', (c) => {
-    if (!markdownStore) {
-      return c.json({ message: 'Search index not ready' }, 503)
-    }
-
+  app.get('/docs/_api/search', scoped, (c) => {
+    const owner = c.get('owner')
     const query = (c.req.query('q') ?? '').trim()
     const limitRaw = Number(c.req.query('limit') ?? '20')
     const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 50) : 20
+
+    if (owner) {
+      const { results } = searchAllNotebook(owner.store, owner.baseDir, query, {
+        today: PlainDate.today(),
+        limit,
+        roots: owner.dirs,
+      })
+      return c.json({
+        query,
+        results: results.map(({ relativePath, title, kind, date, snippet }) => ({
+          relativePath,
+          title,
+          kind,
+          date,
+          snippet,
+        })),
+      })
+    }
+    if (!markdownStore) return c.json({ message: 'Search index not ready' }, 503)
 
     let today: PlainDate | undefined
     try {

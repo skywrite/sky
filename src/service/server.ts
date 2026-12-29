@@ -40,6 +40,7 @@ import type { Tailnet } from '#lib/tailscale/identity.ts'
 import { beginEvent, logger } from '#shared/log.ts'
 import { executeQuery } from '#shared/models/DomainCollection/query/execute.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
+import type { OwnerNotebook } from '#shared/models/Markdown/Store/owner.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { hold } from './activity.ts'
 import { createYogaInstance } from './graphql/schema.ts'
@@ -143,6 +144,7 @@ export interface ServerOptions {
   referenceDate?: PlainDate
   /** Configuration for MarkdownStore (enables rich document queries) */
   markdownStoreConfig?: MarkdownStoreConfig
+  ownerNotebook?: OwnerNotebook
   /** Custom Slack workspace emoji catalog and local image cache */
   slackEmoji?: SlackEmojiStore
 }
@@ -322,6 +324,7 @@ export function createServer(options: ServerOptions): Server {
       collectionsService: collectionService,
       store,
       yoga,
+      ownerNotebook: options.ownerNotebook,
       markdownStore,
       markdownBaseDir,
       markdownDirs,
