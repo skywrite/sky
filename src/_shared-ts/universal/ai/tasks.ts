@@ -275,21 +275,12 @@ export const TASK_GROUPS = [
         role: 'reasoning',
       },
       {
-        id: 'agent-heartbeat',
-        label: 'Agent Heartbeat',
-        description: 'Heartbeat initiative planning',
-        instructions: 'Review duties, shared documents and notebook changes to decide whether to start an assignment.',
+        id: 'agent-turn',
+        label: 'Agent turns',
+        description: 'Chat, Heartbeat, app feedback and reminders',
+        instructions: 'Respond to the owner, act on the brief and continue from saved work with the agent’s tools.',
         role: 'reasoning',
-        prompt: 'lib/workstreams/prompts/initiative.prompt.md',
-      },
-      {
-        id: 'agent-chat',
-        label: 'Agent chat',
-        description: 'Owner-to-agent chat',
-        instructions:
-          'Reply to owner messages, inspect linked folders or shared documents, and route work to assignments or the broker.',
-        role: 'reasoning',
-        prompt: 'lib/workstreams/prompts/agent-chat.prompt.md',
+        prompt: 'lib/agents/prompts/turn.prompt.md',
       },
       {
         id: 'agent-supervise',

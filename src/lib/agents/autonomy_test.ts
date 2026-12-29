@@ -2,6 +2,7 @@ import { spyOn } from 'bun:test'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { MockLanguageModelV4 } from 'ai/test'
 import { withDayNotebook } from '#commands/all/day/_testNotebook.ts'
 import DayStart from '#commands/all/day/start.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
@@ -28,15 +29,20 @@ import runDueAutomations from '#lib/automations/runDue.ts'
 import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { installation } from '#lib/upgrade/state.ts'
+import { guestChat } from '#service/handler/agents/chat.ts'
 import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
+import * as models from '#shared/ai/models.ts'
 import * as sharedInference from '#shared/ai/sharedInference.ts'
 import { dayFile, readDay } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
+import { chatStep } from '#test/agentChatModel.ts'
 import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { blank, build } from '../../web/client/agents/builder/brief.ts'
-import { runHeartbeat } from './autonomy.ts'
+import { agentMemory } from './agentTurn.ts'
+import { heartbeatPlanning, runHeartbeat } from './autonomy.ts'
 import * as brokerClient from './broker/client.ts'
 import { deliver } from './broker/delivery.ts'
+import { chatEvidence } from './chatEvidence.ts'
 import { receivedIndex } from './collectionSources.ts'
 import { agentHeartbeatSetup, readHeartbeat } from './heartbeat.ts'
 import { createAgentsHost } from './host.ts'
@@ -3314,6 +3320,621 @@ test('An unchanged standing brief gets another look when the sample project fini
     })
   } finally {
     plan.mockRestore()
+    await f.close()
+  }
+})
+
+const folder = '07010000-0000-4000-8000-000000000001'
+const createFolder = { name: 'linked_folders', input: { request: { op: 'folder.mkdir', folder, path: 'Proofs' } } }
+const finishTurn = (summary: string, resume = false) => ({ name: 'finish_turn', input: { summary, resume } })
+const event = (text: string) => ({
+  turn: { requestId: crypto.randomUUID(), at: day + ' 09:05', text, reply: 'Saved.' },
+})
+
+async function directFixture(...steps: Parameters<typeof chatStep>[0][]) {
+  const f = await fixture()
+  const model = new MockLanguageModelV4({ doStream: steps.map((step) => chatStep(step)) })
+  const managed = spyOn(guestMode, 'managedGuest').mockReturnValue(true)
+  const selection = spyOn(models, 'aiModel').mockReturnValue({ model })
+  const broker = spyOn(brokerClient, 'requestBroker').mockResolvedValue({ ok: true, message: 'Available.' })
+  const tick = (time: string) => runHeartbeat(f.local, day + ' ' + time, undefined, f.runtime().store)
+  const feedback = (entries: unknown[]) =>
+    writeFile(path.join(f.store.stateDir, 'agent-chat.json'), JSON.stringify(entries))
+  return {
+    ...f,
+    model,
+    selection,
+    broker,
+    tick,
+    feedback,
+    close: async () => {
+      broker.mockRestore()
+      selection.mockRestore()
+      managed.mockRestore()
+      await f.close()
+    },
+  }
+}
+
+test('A guest acts from its brief and resumes its own files and receipts with no assignment support', async () => {
+  const f = await directFixture(
+    { name: 'save_note', input: { note: 'Proofs checked against the list.' } },
+    createFolder,
+    { name: 'delegate_to_terminal_agent', input: { objective: 'Verify the local proofs.' } },
+    finishTurn('Verify the proofs on the next pass.', true),
+    createFolder,
+    { name: 'resume_terminal_mission', input: {} },
+    {
+      name: 'workspace',
+      input: { request: { op: 'write', path: 'proof.md', content: 'Use blue for the final copy.' } },
+    },
+    finishTurn('Verified the proofs and recorded the requested color.'),
+  )
+  const terminalRun = spyOn(terminal, 'delegateToTerminalAgent')
+    .mockRejectedValueOnce(new Error('Interrupted.'))
+    .mockResolvedValue({
+      outcome: 'completed',
+      report: 'Checked.',
+      evidence: ['Read file.'],
+      checks: ['Verified.'],
+      changes: [],
+      outstanding: [],
+    })
+  const cleanup = spyOn(jobs, 'closeJob').mockResolvedValue()
+  const create = spyOn(Object.getPrototypeOf(f.store), 'create').mockRejectedValue(
+    new Error('Assignments unavailable.'),
+  )
+  const policy = (initiative: boolean) =>
+    writeFile(
+      f.identity,
+      JSON.stringify({
+        agent: {
+          ...JSON.parse(configuredAgent({ initiative })).agent,
+          work: { minutes: 1, missions: 1, checksPerDay: 1 },
+        },
+      }),
+    )
+  try {
+    await policy(true)
+    const first = await f.tick('09:00')
+    await policy(false)
+    await f.feedback([event('Use blue for the final copy.'), { ...event('Still being saved.'), pending: {} }])
+    const second = await f.tick('09:10')
+    await f.tick('09:15')
+    const context = JSON.stringify(f.model.doStreamCalls[4]?.prompt)
+    const memory = JSON.stringify(await agentMemory(f.store))
+    const id = terminalRun.mock.calls[0]?.[3]
+    const planning = await heartbeatPlanning(
+      f.store,
+      { name: 'Atlas', role: 'Press relations' },
+      (await readHeartbeat(f.local))!,
+    )
+    assert({
+      given: 'a fresh role, one discovery check, an interrupted mission, new feedback and discovery then switched off',
+      should:
+        'resume the same job with committed feedback, avoid duplicate effects and save progress without creating Work',
+      actual: [
+        first.outcome,
+        second.outcome,
+        create.mock.calls.length,
+        (await f.store.list()).length,
+        f.broker.mock.calls.filter(([input]) => (input as { op: string }).op === 'folder.mkdir').length,
+        !!id,
+        terminalRun.mock.calls.length,
+        id === terminalRun.mock.calls[1]?.[3],
+        cleanup.mock.calls.length,
+        context.includes(responsibility),
+        context.includes('Proofs checked'),
+        context.includes('Use blue'),
+        context.includes('Still being saved.'),
+        memory.includes('proof.md'),
+        memory.includes('Proofs'),
+        f.model.doStreamCalls.length,
+        planning.checks,
+        planning.starts,
+        planning.lastReview?.summary,
+      ],
+      expected: [
+        'acted',
+        'acted',
+        0,
+        0,
+        1,
+        true,
+        2,
+        true,
+        1,
+        true,
+        true,
+        true,
+        false,
+        true,
+        true,
+        8,
+        1,
+        0,
+        'Verified the proofs and recorded the requested color.',
+      ],
+    })
+  } finally {
+    create.mockRestore()
+    cleanup.mockRestore()
+    terminalRun.mockRestore()
+    await f.close()
+  }
+})
+
+test('A quiet direct Heartbeat wakes for a committed app choice and the next agent-selected duty', async () => {
+  const f = await directFixture(
+    finishTurn('No work due.'),
+    {
+      name: 'finish_turn',
+      input: { summary: 'Choice noted.', resume: false, nextDuty: { on: day, at: '11:30' } },
+    },
+    finishTurn('Checked.'),
+  )
+  try {
+    await f.tick('09:00')
+    await f.tick('09:05')
+    await f.feedback([{ ...event('Selected the second proof.'), appReceipt: true }])
+    await f.tick('09:10')
+    await f.tick('11:25')
+    const count = f.model.doStreamCalls.length
+    await f.tick('11:30')
+    const context = JSON.stringify(f.model.doStreamCalls[1]?.prompt)
+    assert({
+      given: 'unchanged intervals, an app receipt and an explicit return time',
+      should: 'let the agent choose when to return without requiring a new assignment or polling the model when idle',
+      actual: [
+        count,
+        context.includes('Selected the second proof.'),
+        context.includes('Current event: app-feedback'),
+        JSON.stringify(f.model.doStreamCalls[2]?.prompt).includes('Current event: reminder'),
+        f.model.doStreamCalls.length,
+        (await f.store.list()).length,
+      ],
+      expected: [2, true, true, true, 3, 0],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('A pause during direct work stops later tools and an owner review setting retains the proposal path', async () => {
+  const f = await directFixture(
+    { name: 'linked_folders', input: { request: { op: 'folder.list', folder } } },
+    {
+      name: 'track_work',
+      input: { quote: responsibility, title: task.title, objective: task.objective, summary: 'Review this first.' },
+    },
+  )
+  try {
+    const charter = await readFile(f.charter, 'utf8')
+    f.broker.mockImplementation(async (request) => {
+      if ((request as { op: string }).op === 'folder.list')
+        await writeFile(f.charter, charter.replace('status: active', 'status: paused'))
+      return { ok: true, message: 'Read.' }
+    })
+    await f.tick('09:00').catch(() => undefined)
+    await f.tick('09:10')
+    await writeFile(f.identity, configuredAgent({ checkFirst: true }))
+    await writeFile(f.charter, charter)
+    const proposal = await f.tick('09:20')
+    const saved = proposal.id && (await f.store.get(proposal.id))
+    const ops = f.broker.mock.calls.map(([input]) => (input as { op: string }).op)
+    assert({
+      given: 'the owner pauses a running turn, then enables approval before new work',
+      should: 'interrupt work, avoid the write, and require an actual proposal before starting',
+      actual: [
+        ops.includes('folder.list'),
+        ops.includes('folder.mkdir'),
+        f.model.doStreamCalls.at(-1)?.tools?.some((t) => t.name === 'track_work'),
+        f.model.doStreamCalls
+          .at(-1)
+          ?.tools?.some((t) => t.name === 'linked_folders' || t.name === 'delegate_to_terminal_agent'),
+        !!saved && saved.assignment?.awaitingGoAhead,
+      ],
+      expected: [true, false, true, false, true],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('A broker wait is independent of direct work and check limits, including on an upgraded guest', async () => {
+  const f = await directFixture(
+    createFolder,
+    { name: 'save_note', input: { note: 'Checked all other proofs.' } },
+    finishTurn('One folder request is pending.'),
+    finishTurn('The folder was created.'),
+  )
+  try {
+    const prior = await waitingProject(f, 'Atlas delivery', 'Which proof should we deliver?')
+    const reference = crypto.randomUUID()
+    let state = 'pending'
+    f.broker.mockImplementation(async (request) => {
+      const { op } = request as { op: string }
+      if (op === 'folder.mkdir' || op === 'review.status') return { ok: true, reference, state, message: 'Recorded.' }
+      return { ok: true, message: 'Available.' }
+    })
+    await writeFile(
+      f.identity,
+      JSON.stringify({
+        agent: { ...JSON.parse(guestConfig).agent, work: { minutes: 1, missions: 1, checksPerDay: 1 } },
+      }),
+    )
+    await f.tick('10:00')
+    await f.tick('10:05')
+    const waiting = f.model.doStreamCalls.length
+    state = 'completed'
+    await f.tick('10:10')
+    await f.tick('10:15')
+    const original = await f.store.get(prior.id)
+    assert({
+      given: 'an existing owner question and a broker request, with discovery exhausted',
+      should: 'save independent work, poll a pending reference quietly and wake once when the receipt changes',
+      actual: [
+        waiting,
+        f.model.doStreamCalls.length,
+        JSON.stringify(f.model.doStreamCalls[3]?.prompt).includes(reference),
+        original?.activities[0].waitingFor,
+        (await f.store.list()).length,
+        f.broker.mock.calls.filter(([input]) => (input as { op: string }).op === 'folder.mkdir').length,
+        JSON.stringify(await agentMemory(f.store)).includes('all other proofs'),
+      ],
+      expected: [3, 4, true, 'Which proof should we deliver?', 1, 1, true],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('A direct turn can opt into a tracked deliverable while the existing worker keeps its grant', async () => {
+  const f = await directFixture({
+    name: 'track_work',
+    input: { title: task.title, objective: task.objective, quote: responsibility, summary: 'Prepare a tracked draft.' },
+  })
+  try {
+    let wakes = 0
+    const result = await runHeartbeat(f.local, day + ' 10:00', undefined, f.store, {
+      wakeAssignments: async () => {
+        wakes++
+      },
+    })
+    const record = result.id && (await f.store.get(result.id))
+    assert({
+      given: 'the agent chooses to track a distinct deliverable and cites the brief',
+      should: 'use the normal checked handoff exactly once',
+      actual: [result.outcome, !!record && record.title, wakes, (await f.store.list()).length],
+      expected: ['acted', task.title, 1, 1],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Existing work retains its wake when the direct model fails', async () => {
+  const f = await directFixture()
+  try {
+    await acceptAssignment(
+      { store: f.store, planDay: async (id) => (await f.store.get(id))!, now: () => day + ' 08:00' },
+      { requestId: 'atlas-draft', title: 'Atlas draft', brief: responsibility },
+    )
+    let wakes = 0
+    const failed = await runHeartbeat(f.local, day + ' 10:00', undefined, f.store, {
+      wakeAssignments: async () => {
+        wakes++
+      },
+    }).then(
+      () => false,
+      () => true,
+    )
+    assert({
+      given: 'a model that cannot complete a new Heartbeat turn',
+      should: 'retain the error and deliver the accepted assignment to its existing worker',
+      actual: [failed, wakes, (await f.store.list()).length],
+      expected: [true, 1, 1],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Chat can inspect direct progress and files with no assignment', async () => {
+  const f = await directFixture(
+    { name: 'workspace', input: { request: { op: 'write', path: 'proof.txt', content: 'Atlas proof is blue.' } } },
+    finishTurn('Saved the first proof.', true),
+  )
+  try {
+    await f.tick('10:00')
+    const inspect = chatEvidence(f.runtime().store, { details: async () => undefined, summaries: async () => [] }, [])
+    const work = await inspect({ source: 'work' }, AbortSignal.timeout(2000))
+    const file = await inspect({ source: 'workspace', path: 'proof.txt' }, AbortSignal.timeout(2000))
+    assert({
+      given: 'a fresh chat with an unfinished responsibility and an empty assignment list',
+      should: 'see the agent’s update and read the saved evidence',
+      actual: [
+        JSON.stringify(work).includes('Saved the first proof.'),
+        JSON.stringify(file).includes('Atlas proof is blue.'),
+        (await f.store.list()).length,
+      ],
+      expected: [true, true, 0],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('New feedback during a running turn interrupts stale actions and reaches the next Heartbeat', async () => {
+  const f = await directFixture(
+    { name: 'linked_folders', input: { request: { op: 'folder.list', folder } } },
+    createFolder,
+    finishTurn('Changed the plan.'),
+  )
+  try {
+    f.broker.mockImplementation(async (request) => {
+      if ((request as { op: string }).op === 'folder.list')
+        await f.feedback([event('Keep proofs in the existing folder.')])
+      return { ok: true, message: 'Read.' }
+    })
+    const interrupted = await f.tick('10:00')
+    // A canceled model step may have requested its next tool already. Start the next turn with a fresh model.
+    const next = new MockLanguageModelV4({ doStream: [chatStep(finishTurn('Changed the plan.'))] })
+    f.selection.mockReturnValue({ model: next })
+    await f.tick('10:05')
+    assert({
+      given: 'the owner changes instructions while a tool is running',
+      should: 'prevent a stale folder mutation and include the feedback on the next turn',
+      actual: [
+        interrupted.deferred,
+        f.broker.mock.calls.some(([request]) => (request as { op: string }).op === 'folder.mkdir'),
+        JSON.stringify(next.doStreamCalls[0]?.prompt).includes('Keep proofs in the existing folder.'),
+      ],
+      expected: [true, false, true],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('An unavailable optional Work record returns control to the agent with the original budget', async () => {
+  const f = await directFixture(
+    {
+      name: 'track_work',
+      input: { title: task.title, objective: task.objective, quote: responsibility, summary: 'Track this draft.' },
+    },
+    { name: 'save_note', input: { note: 'Checked the draft against the source.' } },
+    finishTurn('Saved the result in my own notes.'),
+  )
+  const create = spyOn(Object.getPrototypeOf(f.store), 'create').mockRejectedValue(new Error('Read-only.'))
+  try {
+    const failed = await f.tick('10:00')
+    const next = await f.tick('10:05')
+    const planning = await heartbeatPlanning(
+      f.store,
+      { name: 'Atlas', role: 'Press relations' },
+      (await readHeartbeat(f.local))!,
+    )
+    assert({
+      given: 'the agent requested tracking but no record could be written',
+      should: 'explain the failed tool, let the next turn choose another approach and avoid charging a start',
+      actual: [
+        failed.deferred,
+        JSON.stringify(f.model.doStreamCalls[1]?.prompt).includes('No assignment was created.'),
+        next.outcome,
+        create.mock.calls.length,
+        planning.starts,
+        (await f.store.list()).length,
+      ],
+      expected: [true, true, 'acted', 1, 0, 0],
+    })
+  } finally {
+    create.mockRestore()
+    await f.close()
+  }
+})
+
+test('One agent continues a Chat tool turn on Heartbeat and streams the result back in Chat', async () => {
+  const f = await directFixture(
+    { name: 'save_note', input: { note: 'Use the revised headline.' } },
+    createFolder,
+    finishTurn('I’ll check the proof next.', true),
+    createFolder,
+    { name: 'save_note', input: { note: 'Headline verified in the proof.' } },
+    finishTurn('Verified the headline.'),
+    'The headline was verified.',
+  )
+  try {
+    await writeFile(f.identity, configuredAgent({ initiative: false }))
+    const deliveries: string[] = []
+    const chat = guestChat({
+      store: f.store,
+      heartbeat: () => readHeartbeat(f.local),
+      wakeAgent: async () => {
+        deliveries.push('continue')
+      },
+      now: () => day + ' 10:00',
+      planDay: async () => {
+        throw new Error('No tracked work')
+      },
+    })
+    const request = { requestId: crypto.randomUUID(), text: 'Save the headline change and check the proof.' }
+    const first = await chat.send('atlas', request)
+    await chat.send('atlas', request)
+    await f.tick('10:05')
+    await f.tick('10:10')
+    let streamed = ''
+    await chat.send('atlas', { requestId: crypto.randomUUID(), text: 'What did you find?' }, (update) => {
+      if (update.type === 'text-delta') streamed += update.text
+    })
+    await f.tick('10:15')
+    const calls = f.model.doStreamCalls
+    const prompts = calls.map(({ prompt }) => JSON.stringify(prompt))
+    const tools = [
+      'save_note',
+      'workspace',
+      'agent_broker',
+      'linked_folders',
+      'delegate_to_terminal_agent',
+      'inspect_state',
+      'finish_turn',
+    ]
+    assert({
+      given: 'a direct request, a lost reply, discovery off and a new worker instance for each turn',
+      should: 'share the prompt, tools, history, receipts and workspace without extra turns or repeated effects',
+      actual: [
+        first.turns[0]?.reply,
+        deliveries,
+        calls.length,
+        calls.every((call) => tools.every((name) => call.tools?.some((t) => t.name === name))),
+        prompts.every((p) => p.includes('Chat, Heartbeat, reminders and app feedback')),
+        prompts[0]?.includes('Current event: chat'),
+        prompts[3]?.includes('Current event: heartbeat'),
+        prompts[3]?.includes(request.text),
+        prompts[3]?.includes('Use the revised headline.'),
+        prompts[6]?.includes('Headline verified in the proof.'),
+        streamed,
+        f.broker.mock.calls.filter(([input]) => (input as { op: string }).op === 'folder.mkdir').length,
+        (await f.store.list()).length,
+      ],
+      expected: [
+        'I’ll check the proof next.',
+        ['continue'],
+        7,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        'The headline was verified.',
+        1,
+        0,
+      ],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('A pause after a direct Chat effect leaves a resumable receipt without replaying the request', async () => {
+  const f = await directFixture(createFolder, createFolder, finishTurn('Verified the original receipt.'))
+  try {
+    const original = await readFile(f.charter, 'utf8')
+    await writeFile(f.identity, configuredAgent({ initiative: false }))
+    let effects = 0
+    f.broker.mockImplementation(async (request) => {
+      if ((request as { op: string }).op === 'folder.mkdir') {
+        effects++
+        await writeFile(f.charter, original.replace('status: active', 'status: paused'))
+      }
+      return { ok: true, message: 'Recorded.' }
+    })
+    const chat = guestChat({
+      store: f.store,
+      heartbeat: () => readHeartbeat(f.local),
+      now: () => day + ' 08:00',
+      planDay: async () => {
+        throw new Error('Unexpected tracking')
+      },
+    })
+    const input = { requestId: crypto.randomUUID(), text: 'Create the proofs folder.' }
+    const receipt = await chat.send('atlas', input)
+    const retry = await chat.send('atlas', input)
+    await f.tick('08:05')
+    const before = f.model.doStreamCalls.length
+    await writeFile(f.charter, original)
+    await f.tick('08:10')
+    await f.tick('08:15')
+    assert({
+      given: 'a pause after the broker succeeded but before the agent could confirm, then a retry and resume',
+      should: 'acknowledge the interruption, stay paused and check the original receipt on the next turn',
+      actual: [
+        receipt.turns[0]?.reply.includes('interrupted'),
+        retry.turns.length,
+        before,
+        effects,
+        f.model.doStreamCalls.length,
+        JSON.stringify(f.model.doStreamCalls[1]?.prompt).includes(input.text),
+      ],
+      expected: [true, 1, 1, 1, 3, true],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('A Day reminder and a scheduled return share tools and progress beyond a discovery limit', async () => {
+  const f = await directFixture(
+    { name: 'save_note', input: { note: 'Checked the first proof.' } },
+    {
+      name: 'finish_turn',
+      input: { summary: 'Check the second proof later.', resume: false, nextDuty: { on: day, at: '10:00' } },
+    },
+    finishTurn('Both proofs checked.'),
+  )
+  try {
+    await mkdir(path.dirname(f.dayPath), { recursive: true })
+    await writeFile(f.dayPath, '## Reminders\n\n- Check the latest proof.\n')
+    await writeFile(
+      f.identity,
+      JSON.stringify({
+        agent: { ...JSON.parse(guestConfig).agent, work: { minutes: 1, missions: 1, checksPerDay: 1 } },
+      }),
+    )
+    await f.tick('09:00')
+    await f.tick('09:55')
+    const before = f.model.doStreamCalls.length
+    await f.tick('10:00')
+    await f.tick('10:05')
+    const prompts = f.model.doStreamCalls.map(({ prompt }) => JSON.stringify(prompt))
+    assert({
+      given: 'a reminder in the notebook and an explicit return time after using the last discovery check',
+      should: 'continue at the chosen time, sharing the note without additional polling or an assignment',
+      actual: [
+        before,
+        prompts.length,
+        prompts.every((p) => p.includes('Current event: reminder')),
+        prompts[0]?.includes('Check the latest proof.'),
+        prompts[2]?.includes('Checked the first proof.'),
+        (await f.store.list()).length,
+      ],
+      expected: [2, 3, true, true, true, 0],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('A burst of decisions survives answered Chat messages and an edited brief', async () => {
+  const f = await directFixture(finishTurn('First group reconciled.'), finishTurn('All decisions reconciled.'))
+  try {
+    await writeFile(f.identity, configuredAgent({ initiative: false }))
+    const decisions = Array.from({ length: 13 }, (_, i) => ({
+      ...event('Proof choice #' + i + '.'),
+      appReceipt: true,
+      appFeedback: true,
+    }))
+    const answers = Array.from({ length: 15 }, () => ({ ...event('Any progress?'), answered: true }))
+    await f.feedback([decisions[0], ...answers, ...decisions.slice(1)])
+    await f.tick('09:00')
+    await f.tick('09:05')
+    await writeFile(f.profile, responsibility + '\nKeep the existing proof numbers.')
+    await f.tick('09:10')
+    const prompts = f.model.doStreamCalls.map(({ prompt }) => JSON.stringify(prompt))
+    assert({
+      given: 'more than one turn of app feedback, intervening Chat and a subsequent role edit with discovery disabled',
+      should: 'deliver decisions in order without treating historical selections as new work after the edit',
+      actual: [
+        prompts.length,
+        prompts[0]?.includes('Proof choice #0.'),
+        prompts[0]?.includes('Proof choice #12.'),
+        prompts[1]?.includes('Proof choice #12.'),
+      ],
+      expected: [2, true, false, true],
+    })
+  } finally {
     await f.close()
   }
 })

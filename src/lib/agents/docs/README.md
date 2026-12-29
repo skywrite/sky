@@ -270,20 +270,40 @@ Turning initiative off skips discovery and still follows up on accepted work.
 Every agent can choose how to pursue the requested outcome inside the VM.
 The broker, network policy, machine limits, pauses and owner instructions constrain the applicable actions.
 
+Chat, Heartbeat, app feedback and reminders use one [agent turn](../agentTurn.ts) in the managed VM.
+The [session](../chatSession.ts) loads the same instructions, model, conversation, workspace, receipts and coding jobs.
+A Heartbeat is the agent taking a turn on its own.
+Chat streams the response to the owner. Independent turns record an update and can choose a future check.
+The [worker](../worker.ts) runs those turns outside the Automations process.
+An unchanged wait uses no model call. Continuing a turn consumes no discovery check or assignment start.
+
+One guest lock protects tools that can change the agent’s files or action history.
+Chat can still inspect progress while the worker holds the lock.
+The guest records the request before a direct Chat tool can act and marks an independent turn unfinished before acting.
+On restart the agent can check uncertain broker actions and continue the interrupted coding job.
+An app choice is delivered only after its receipt and the corresponding feedback are both saved.
+The guest rechecks that context before using a tool and after its result, including pauses or intervening feedback.
+
+Use a tracked handoff for a deliverable in Work, a required approach review or eligible follow-up on an
+existing assignment. These keep their own grants, holds, action journals and verification rules.
+When approval before starting is enabled, Heartbeat can propose work without exposing execution tools.
+The worker still picks up accepted work if a new turn fails or discovery is unavailable.
+
 The builder saves preferences separately from the text of the role.
 Start review applies at handoff. A planner-requested proposal must cite an instruction in the profile or Heartbeat.
 Only **Approve approach** on a current proposal releases an owner hold. A reply revises the proposal.
 Final review and checkout preferences are read on each attempt. Existing decisions remain open.
 A preference can never grant a resource, authorize a purchase on its own or override a stricter owner instruction.
-The agent’s **Heartbeat** tab shows the schedule, recent checks, and the planner’s daily limits.
+The agent’s **Heartbeat** tab shows the schedule, progress, recent checks and any configured daily limits.
 Select a check to see its outcome. **Configure** edits the same automation in the agent’s notebook.
 Grouped schedules and older agents use the notebook’s **Automations** editor.
 For example, “When a shared brief confirms a launch date, prepare a private announcement for my review.”
-Heartbeat uses the agent’s **Reasoning** model. Share any needed collections separately.
+**Agent turns** in **Settings → AI → Models → By Task** defaults to **Reasoning**.
+An existing Chat selection carries over, followed by the Heartbeat selection if Chat had none.
+Share any needed collections separately.
 **Work** shows results and links to **Heartbeat**.
 
-Heartbeat handles discovery, continuation and recovery.
-Chat and feedback can wake the same agent worker immediately.
+Chat and app feedback can start a continuation immediately.
 Pausing Heartbeat stops scheduled checks and new attempts. Pause individual assignments in **Work**.
 **Run now** can check for duties while paused. Accepted work waits for Heartbeat to resume.
 Projects supply context. An agent can act on a delegated task without a project schedule.
@@ -335,7 +355,7 @@ Optional limits in **Machine & Work Limits** retain the day's counts across chan
 Continuing an assignment consumes no new start. Recovery runs even if discovery fails or has used its allowance.
 All model requests count toward shared usage when enabled.
 
-The model receives a structural schema. Heartbeat checks field limits locally and gives one immediate
+For proposal-only checks the model receives a structural schema. Heartbeat checks field limits locally and gives one immediate
 correction attempt with the affected fields and constraints. Rejected values and unknown keys stay out of the feedback.
 If the plan still fails validation, the next planning check receives the correction as well.
 For invalid plans and temporary model failures, the first retry is eligible after two minutes.
@@ -343,7 +363,7 @@ The delay doubles on each failed check up to an hour. The existing schedule dete
 Pending handoffs keep their original decision and use the longer delay.
 Shared access or quota refusals remain visible in health. They cannot start a local repair of the access policy.
 
-A scheduled duty needs a passage from the role or the Heartbeat instructions.
+A proposal to track a scheduled duty needs a passage from the role or the Heartbeat instructions.
 Work prompted by Heartbeat instructions, a notebook item or a verified delivery must also cite the role responsibility.
 The original notebook entry is checked again before handoff. It cannot grant terminal access or authorize a purchase.
 The brief records the reason and passages. The planner’s description cannot serve as evidence for the draft.
@@ -368,7 +388,7 @@ It also observes the scheduled worker, automation settings and run history, and 
 Three consecutive failed attempts against the same operation appear in `/health` and `sky agent:maintenance --health`.
 Repeated polls of a worker result count once. A quiet minute leaves a job’s failure count alone.
 A deferred check can record other work, including starting an investigation, without clearing the original failure.
-A valid plan with no work due counts as a successful check.
+The detached worker reports the actual outcome to the monitor. A valid check with no work due counts as a success.
 A successful retry clears the failure. Day failures apply only to the current local date.
 
 The service keeps counts, timestamps and known error codes in `~/.sky/agent-health.json` across restarts.
@@ -376,7 +396,9 @@ It excludes raw errors and uses a digest to distinguish automations without copy
 Keep this state independent of the notebook and skip both Today links and focus rows for repairs.
 The failing operation can be the write to that very page.
 
-An active Heartbeat can open one repair in Work per incident, subject to any owner limit on starts.
+The agent gets operational issues during its turn.
+For an incident involving a tracked assignment, Heartbeat can open one isolated repair in Work,
+subject to any owner limit on starts.
 For assignments the monitor groups matching failures by digests of the affected assignments and attempts.
 A failed assignment can already be held indefinitely, so one hard failure can warrant diagnosis.
 Repeated tool failures, identical progress and interrupted attempts require three observations.
@@ -1096,14 +1118,13 @@ The guest records the command before applying it so a retry can reuse the same r
 Chat can initiate assignments, supply feedback and create private images.
 Only explicit controls can approve, cancel or retry work.
 
-The assignment protocol owns the commitment.
-The guest snapshots its current `me/about.md` and creates an assignment linked to Today.
+For a tracked commitment the guest snapshots its current `me/about.md` and creates an assignment linked to Today.
 Work keeps the grant, progress, draft versions and decisions.
 Projects and assignments share the Markdown store, revision checks, writer lock and Today links.
 The Projects service has no execution hooks.
-Only the [assignment store](../work/store.ts) handles grants, journals and verified results.
+The [assignment store](../work/store.ts) handles grants, journals and verified results for tracked work.
 [Heartbeat](../autonomy.ts) coordinates discovery and recovery.
-Both Heartbeat and immediate handoffs wake the [agent worker](../worker.ts), which selects only assignments.
+Both Heartbeat and immediate handoffs wake the [agent worker](../worker.ts).
 They share a queue and lock so a second wake cannot run the same assignment twice.
 Linked projects can provide evidence and prerequisites without becoming jobs.
 Closing the chat leaves accepted work running.

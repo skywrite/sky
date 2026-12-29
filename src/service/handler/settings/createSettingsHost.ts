@@ -115,6 +115,12 @@ export function createSettingsHost(money?: MoneyStore): SettingsRoutesOptions {
       return Promise.resolve()
     },
     writeTaskAssignment: async (id, assignment) => {
+      if (id === 'agent-turn') {
+        const saved = readSkyConfigFile()?.parsed.ai?.taskAssignments
+        for (const key of ['agent-chat', 'agent-heartbeat']) {
+          if (saved && Object.hasOwn(saved, key)) removeConfigValue(['ai', 'taskAssignments', key])
+        }
+      }
       const path = ['ai', 'taskAssignments', id]
       if (assignment) setConfigValue(path, assignment)
       else if (readSkyConfigFile()?.parsed.ai?.taskAssignments?.[id] !== undefined) removeConfigValue(path)

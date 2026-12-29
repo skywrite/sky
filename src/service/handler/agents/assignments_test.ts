@@ -1,5 +1,6 @@
 import { spyOn } from 'bun:test'
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
@@ -1212,7 +1213,19 @@ test('One-click feedback is a receipt scoped to the original assignment across a
     })
     const apps = createAppsStore(path.join(store.stateDir, 'apps'))
     const app = await apps.save(appInput, { id })
-    const chat = guestChat({ store, now: () => now, planDay: async (key) => (await store.get(key))! })
+    const dispatched: unknown[] = []
+    const chat = guestChat({
+      store,
+      now: () => now,
+      planDay: async (key) => (await store.get(key))!,
+      wakeAssignments: async () => {
+        dispatched.push('early')
+      },
+      wakeAgent: async () => {
+        const saved = JSON.parse(readFileSync(path.join(store.stateDir, 'agent-chat.json'), 'utf8')).at(-1)
+        dispatched.push([saved.turn.requestId, saved.turn.workId, saved.pending, saved.appFeedback])
+      },
+    })
     const event = (value: string | null) => {
       const item = { id: 'cedar', title: 'Cedar', value }
       return {
@@ -1226,7 +1239,8 @@ test('One-click feedback is a receipt scoped to the original assignment across a
     await apps.save({ ...appInput, data: '{"round":2}' }, { id })
     const receipt = await chat.send('atlas', keep)
     const retry = await chat.send('atlas', keep)
-    await chat.send('atlas', event(null))
+    const undo = event(null)
+    await chat.send('atlas', undo)
     const work = (await store.get(id))!
     const events = work.history.filter((it) => it.appDecision)
     const report = await guest.report('atlas', id)
@@ -1240,6 +1254,7 @@ test('One-click feedback is a receipt scoped to the original assignment across a
       given: 'delivery after republishing, a lost receipt, undo, and a mismatched assignment',
       should: 'remember the original version, leave unrelated questions and Chat intact and grant no authority',
       actual: [
+        dispatched,
         receipt.turns[0]?.workId,
         retry.turns[0]?.requestId,
         events.map((it) => it.appDecision),
@@ -1253,6 +1268,10 @@ test('One-click feedback is a receipt scoped to the original assignment across a
         rejected,
       ],
       expected: [
+        [
+          [keep.requestId, id, undefined, true],
+          [undo.requestId, id, undefined, true],
+        ],
         id,
         keep.requestId,
         ['Keep', null].map((value) => ({ slug: app.slug, id: 'cedar', title: 'Cedar', value })),

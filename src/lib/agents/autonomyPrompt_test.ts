@@ -359,8 +359,7 @@ test('Heartbeat corrects individual fields without echoing rejected text, extra 
 
 test('Agent AI tasks register in By Task, resolve runtime overrides, cache prompts and use a lightweight liveness probe', async () => {
   const ids = [
-    'agent-heartbeat',
-    'agent-chat',
+    'agent-turn',
     'agent-supervise',
     'agent-verify',
     'agent-feedback',
@@ -373,7 +372,7 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
     roles: { reasoning: 'default-opus-5.6', balanced: 'default-sonnet-5.6' },
     profiles: { atlas: { provider: 'ollama', model: 'sample-local' } },
     taskAssignments: {
-      'agent-heartbeat': { kind: 'preset', value: 'atlas' },
+      'agent-turn': { kind: 'preset', value: 'atlas' },
       'agent-feedback': { kind: 'preset', value: 'atlas' },
       'agent-request-review': { kind: 'preset', value: 'atlas' },
       'agent-verify': { kind: 'role', value: 'balanced' },
@@ -383,12 +382,11 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
   const settings = spyOn(config, 'readSkyConfigFile').mockReturnValue({ text: '{}', parsed: { ai: aiConfig } })
   try {
     const modelId = (m: models.ResolvedModel['model']) => (typeof m === 'string' ? m : m.modelId)
-    const heartbeatPinned = modelId(agentTaskModel('agent-heartbeat').model)
+    const heartbeatPinned = modelId(agentTaskModel('agent-turn').model)
     const feedbackPinned = modelId(agentTaskModel('agent-feedback').model)
     const reviewPinned = modelId(agentTaskModel('agent-request-review').model)
     const verifyBalanced = modelId(agentTaskModel('agent-verify').model)
     const auditorPinned = modelId(models.aiModelFor({ task: 'broker-auditor' }).model)
-    const chatDefault = modelId(agentTaskModel('agent-chat').model)
     const opusProbe = probeModel()
     aiConfig.roles!.reasoning = 'atlas'
     const localProbe = probeModel()
@@ -398,7 +396,7 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
     aiConfig.taskAssignments = {}
     const feedbackReset = modelId(agentTaskModel('agent-feedback').model)
     const reviewReset = modelId(agentTaskModel('agent-request-review').model)
-    const heartbeatReset = modelId(agentTaskModel('agent-heartbeat').model)
+    const heartbeatReset = modelId(agentTaskModel('agent-turn').model)
     const auditorReset = modelId(models.aiModelFor({ task: 'broker-auditor' }).model)
 
     const usage = {
@@ -505,7 +503,6 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
           heartbeatPinned,
           verifyBalanced,
           auditorPinned,
-          chatDefault,
           heartbeatReset,
           auditorReset,
           opusProbe.maxOutputTokens,
@@ -522,7 +519,7 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
           Boolean(verifySys?.providerOptions?.openai?.promptCacheBreakpoint),
         ],
         expected: [
-          ['reasoning', 'reasoning', 'reasoning', 'reasoning', 'balanced', 'reasoning', 'reasoning'],
+          ['reasoning', 'reasoning', 'reasoning', 'balanced', 'reasoning', 'reasoning'],
           'sample-local',
           'claude-sonnet-5-6',
           'sample-local',
@@ -530,7 +527,6 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
           'sample-local',
           'claude-sonnet-5-6',
           'sample-local',
-          'claude-opus-5-6',
           'claude-opus-5-6',
           'claude-opus-5-6',
           16,

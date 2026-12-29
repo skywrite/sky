@@ -55,6 +55,7 @@ import ChatEngine, {
   type ApprovalHandler,
   type ChatEngineEvent,
   type ModelInvoker,
+  type RunTurnOptions,
   type ToolApprovalConfig,
   timeStampLine,
   TurnError,
@@ -276,6 +277,9 @@ export interface ChatSessionOptions {
   model: ResolvedModel
   /** A stable key for this conversation — OpenAI's prompt cache key; see ChatEngineOptions.cacheKey. */
   cacheKey?: string
+  /** A caller can end a tool turn with a structured result instead of generating another message. */
+  stopAfterStep?: RunTurnOptions['stopAfterStep']
+  maxSteps?: number
   /**
    * What the thread sent before a restart, read from beside its snapshot (ChatStore/autosave.ts).
    * A restored thread sends it again instead of rendering its prompts afresh, so the providers'
@@ -554,6 +558,7 @@ export default class ChatSession {
     this.engine = new ChatEngine({
       model: opts.model,
       cacheKey: opts.cacheKey,
+      maxSteps: opts.maxSteps,
       approvalHandler: opts.approvalHandler,
       onEvent: (event) => {
         if (event.type === 'context-adjusted') this.context.recordTurnAdjustment(event.adjustment)
@@ -1231,6 +1236,7 @@ export default class ChatSession {
       if (!abortSignal?.aborted) this.emit({ type: 'model-start' })
 
       const result = await this.engine.runTurn({
+        stopAfterStep: this.opts.stopAfterStep,
         abortSignal,
         research: this.research,
         shouldYield: this.shouldYield,

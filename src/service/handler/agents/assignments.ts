@@ -712,14 +712,18 @@ export function guestAssignments(host: AssignmentHost) {
       if (!item || !isAssignment(item)) return undefined
       return describe(item, await assignmentsActive(), sample)
     },
-    async submit(agent: string, input: AssignmentCommand | ChatHandoff, turnId?: string) {
+    async submit(agent: string, input: AssignmentCommand | ChatHandoff, turnId?: string, deferWake = false) {
       await store.initialize()
       const plan = await interpret(input, turnId)
       const { id, wake } = await withLock(path.join(store.stateDir, 'assignments.lock'), () =>
         input.action === 'assign' ? acceptAssignment(host, input) : respond(agent, input, plan, turnId),
       )
       // No request abort signal. Heartbeat owns recovery after a service restart.
-      if ((wake || input.action === 'approve' || input.action === 'cancel') && (await assignmentsActive())) {
+      if (
+        !deferWake &&
+        (wake || input.action === 'approve' || input.action === 'cancel') &&
+        (await assignmentsActive())
+      ) {
         // Closing one assignment frees the worker for other eligible work.
         const pending = host.wakeAssignments?.(wake ? id : undefined)
         void pending?.catch(() => {

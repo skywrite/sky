@@ -31,6 +31,7 @@ import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
 import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { prepareTurn, runAgentTurn, scheduledRuntime, turnCheckpoint, turnDuty, turnLock } from './agentTurn.ts'
 import { requestBroker } from './broker/client.ts'
 import { changedDocuments, digest, type SharedSource } from './collectionSources.ts'
 import { changedMessages, type DeliveredMessage } from './deliveredMessages.ts'
@@ -44,7 +45,7 @@ import {
   type OperationalIssue,
   type OperationalMonitor,
 } from './maintenance/health.ts'
-import { assignmentLimits, workPolicy } from './managedGuest.ts'
+import { assignmentLimits, managedGuest, workPolicy } from './managedGuest.ts'
 import { migrateAgentState } from './migrations.ts'
 import {
   canRevisit,
@@ -74,6 +75,7 @@ const Checkpoint = z.object({
   planRetry: z.object({ attempts: z.number().int().positive(), feedback: z.string().max(500).optional() }).optional(),
   modelHold: modelFailure.optional(),
   revisit: z.record(z.string(), z.string()).default({}),
+  turn: turnCheckpoint.optional(),
   pending: z.object({ decision: Initiative, version: digest.optional() }).optional(),
   pendingHealth: z.object({ id: digest, message: z.string().max(600), retryAt: z.string().optional() }).optional(),
 })
@@ -103,6 +105,11 @@ const atLimit = (review: Checkpoint, store: AssignmentStore) => {
 async function checkpoint(dir: string) {
   const raw = await readOptional(reviewFile(dir))
   return raw === undefined ? undefined : Checkpoint.parse(JSON.parse(raw))
+}
+
+export async function lastAgentUpdate(store: AssignmentStore) {
+  const saved = await checkpoint(store.stateDir)
+  if (saved?.turn) return { checkedAt: saved.checkedAt, summary: saved.summary, unfinished: saved.turn.resume }
 }
 
 const waiting = 'This agent waits for your request before starting new work.'
@@ -151,13 +158,18 @@ export async function initiativeStatus(
   if (job.status !== 'active') return job.status === 'paused' ? paused : expired
   const profile = await agentProfile(store).catch(() => undefined)
   if (!profile) return 'Add a role and responsibilities in the agent’s Settings → About Me.'
+  const review = await checkpoint(store.stateDir)
+  if (
+    review?.scope === scopeOf(agent, profile, job, store) &&
+    review.turn &&
+    !workPolicy(store.agentConfigFile).checkFirst
+  )
+    return review.summary.slice(0, 800)
   if (!workPolicy(store.agentConfigFile).initiative) {
-    const review = await checkpoint(store.stateDir)
     if (review?.scope === scopeOf(agent, profile, job, store) && review.pendingHealth?.retryAt)
       return review.summary.slice(0, 800)
     return waiting
   }
-  const review = await checkpoint(store.stateDir)
   if (review?.scope !== scopeOf(agent, profile, job, store))
     return empty ? 'Heartbeat will check the agent’s responsibilities on its next run.' : undefined
   if (atLimit(review, store) && review.day === store.today() && !review.pending && !review.pendingHealth)
@@ -184,6 +196,7 @@ export type InitiativeHost = AssignmentHost & {
   ) => Promise<{ version: string; counts?: { readable: number; files?: number; topLevel?: number } } | undefined>
   notes?: () => Promise<SharedSource[]>
   issues?: () => Promise<OperationalIssue[] | undefined>
+  act?: typeof runAgentTurn
   plan?: typeof planInitiative
 }
 
@@ -338,6 +351,7 @@ function beginReview(
     folderVersion: sameScope ? saved.folderVersion : undefined,
     calendarVersion: sameScope ? saved.calendarVersion : undefined,
     projects: sameScope ? saved.projects : undefined,
+    turn: saved?.turn,
     pending: sameScope ? saved.pending : undefined,
     pendingHealth: sameScope ? saved.pendingHealth : undefined,
     retryAt: sameScope ? saved.retryAt : undefined,
@@ -350,6 +364,7 @@ function beginReview(
 
 type Decision = z.infer<typeof Initiative>
 type ReviewInput = {
+  optionalTracking?: boolean
   profile: string
   heartbeat: string
   clock: string
@@ -375,13 +390,13 @@ async function investigate(
   host: InitiativeHost,
   { profile, heartbeat, review, save }: Omit<ReviewInput, 'documents' | 'clock'>,
   current: () => Promise<boolean>,
+  issues: OperationalIssue[] | undefined,
 ): Promise<HeartbeatResult | undefined> {
   if (
     !host.issues ||
     (!review.pendingHealth && review.starts >= (assignmentLimits(host.store.agentConfigFile).startsPerDay ?? Infinity))
   )
     return
-  const issues = await host.issues()
   if (!issues) return
   const { store } = host
   const pending = review.pendingHealth
@@ -453,6 +468,8 @@ async function investigate(
     return result.wake ? { outcome: 'acted' as const, message: review.summary, id: result.id } : quiet(review.summary)
   })
 }
+
+class TrackingUnavailable extends WorkstreamError {}
 
 async function applyDecision(
   host: InitiativeHost,
@@ -584,7 +601,21 @@ async function applyDecision(
       askFirst,
       note: sourceNote(source, task.quote),
     },
-  )
+  ).catch(async (error) => {
+    // A failed optional record must not become a required handoff. Preserve the reservation if a
+    // write could have landed, so recovery can complete its original grant and Today link.
+    if (
+      input.optionalTracking &&
+      !askFirst &&
+      !prior &&
+      !(await store.getByCreationOperation(operation)) &&
+      !(await store.report()).errors.length
+    )
+      throw new TrackingUnavailable(
+        'Could not add “' + task.title + '” to Work. No assignment was created. Continue from saved files.',
+      )
+    throw error
+  })
   if (source) review.seen[source.id] = source.version
   // Revisit standing duties until the planner is done. A shared source has its own change trigger.
   review.reviewedDuties = !!source
@@ -631,36 +662,59 @@ async function reviewInitiative(
   const { invocation } = host
   const clock = invocation?.now.toString() ?? now
   const review = beginReview(saved, scope, today, now, clock)
-  const save = () => atomicWrite(reviewFile(dir), JSON.stringify(review))
+  const save = () => atomicWrite(reviewFile(dir), JSON.stringify(review), { sync: true })
+  const policy = workPolicy(store.agentConfigFile)
+  const limits = assignmentLimits(store.agentConfigFile)
+  // Changing discovery preferences cannot strand existing work. A different brief cannot inherit its authority.
+  const duty = turnDuty(agent, profile, job)
+  const previous = review.turn?.duty === duty ? review.turn : undefined
+  const act = job.status === 'active' && !review.pending ? host.act : undefined
+  const turn = act ? await prepareTurn(store, duty, review.turn) : undefined
+  const due = !!(turn && previous && review.nextDuty && review.nextDuty <= clock)
+  const resuming = turn?.resuming || due
+  const issues = job.status === 'active' ? await host.issues?.().catch(() => undefined) : undefined
   const current = async () => {
     const identity = host.identity()
+    const live = await host.heartbeat()
     return (
       identity?.name === agent.name &&
       identity.role === agent.role &&
       scopeOf(identity, profile, job, store) === scope &&
-      (await host.heartbeat())?.revision === job.revision
+      live?.status === job.status &&
+      live.revision === job.revision
     )
   }
-  if (job.status === 'active') {
-    const health = await investigate(host, { profile, heartbeat: job.brief, review, save }, current)
+  // Tracked incidents retain the monitor's isolated repair grant and verification on the original assignment.
+  if (
+    job.status === 'active' &&
+    (!turn || review.pendingHealth || issues?.some((issue) => issue.component === 'assignment'))
+  ) {
+    const health = await investigate(
+      host,
+      { profile, heartbeat: job.brief, review, save },
+      current,
+      turn && !review.pendingHealth ? issues?.filter((issue) => issue.component === 'assignment') : issues,
+    )
     if (health) {
       if (health.outcome === 'acted') await wakeAssignments(host)
       // Starting an investigation must not verify the very failure it is about to inspect.
       return { ...health, deferred: true }
     }
   }
-  if (!workPolicy(store.agentConfigFile).initiative) {
+  if (!policy.initiative && !resuming) {
     return deferred(waiting)
   }
   if (!invocation?.manual && review.retryAt && review.retryAt > now) {
     const reason = review.modelHold ? describeFailure(review.modelHold) : (review.planRetry?.feedback ?? saved?.summary)
     return deferred('Waiting to retry. ' + reason)
   }
-  const { checksPerDay, startsPerDay } = assignmentLimits(store.agentConfigFile)
+  const { checksPerDay, startsPerDay } = limits
   const startsAvailable = review.starts < (startsPerDay ?? Infinity)
   if (
     !review.pending &&
-    (review.checks >= (checksPerDay ?? Infinity) || (!startsAvailable && !(await store.list()).some(canRevisit)))
+    !resuming &&
+    (review.checks >= (checksPerDay ?? Infinity) ||
+      (!turn && !startsAvailable && !(await store.list()).some(canRevisit)))
   ) {
     return deferred(limitReached)
   }
@@ -709,9 +763,19 @@ async function reviewInitiative(
         ((a.state !== 'queued' && a.state !== 'working') || a.draft !== 'ready' || a.pendingAction),
     )
     .sort((a, b) => a.id.localeCompare(b.id))
-  const version = hash(JSON.stringify([projects, stopped]))
+  const version = hash(JSON.stringify(turn ? [projects, stopped, issues?.map(({ id }) => id)] : [projects, stopped]))
   if (review.projects !== version) review.reviewedDuties = false
-  const notes = (await host.notes?.()) ?? []
+  // Optional discovery inputs can fail independently of an unfinished turn. Never replace missing grants
+  // or an unreadable owner profile with defaults.
+  const unavailable: string[] = []
+  function missingSource(name: string) {
+    return (error: unknown) => {
+      if (!resuming) throw error
+      unavailable.push(name)
+      return []
+    }
+  }
+  const notes = (await host.notes?.().catch(missingSource('notebook'))) ?? []
   // A dated note can disappear between days. Keep the shared delivery history independent.
   const activeNotes = new Set(notes.map((note) => note.id))
   let removedNote = false
@@ -728,10 +792,16 @@ async function reviewInitiative(
     .filter((note) => review.seen[note.id] !== note.version)
     .sort((a, b) => Number(b.id === pendingId) - Number(a.id === pendingId))
     .slice(0, 16)
-  const sharedDocuments = await host.changes(review.seen)
-  const incomingMessages = (await host.messages?.(review.seen)) ?? []
+  const sharedDocuments = await host.changes(review.seen).catch(missingSource('shared documents'))
+  const incomingMessages = (await host.messages?.(review.seen).catch(missingSource('incoming messages'))) ?? []
   const documents = [...changedNotes, ...sharedDocuments, ...incomingMessages]
-  if (!review.pending && !review.retryAt && review.reviewedDuties && (!documents.length || !startsAvailable)) {
+  if (turn && (resuming || turn.changed)) review.reviewedDuties = false
+  if (
+    !review.pending &&
+    !review.retryAt &&
+    review.reviewedDuties &&
+    (!documents.length || (!turn && !startsAvailable))
+  ) {
     // Remember the removal even on an idle check so a reopened item becomes visible again.
     if (
       saved &&
@@ -750,33 +820,99 @@ async function reviewInitiative(
     delete review.retryAt
     let decision = review.pending?.decision
     if (!decision) {
-      review.checks++
+      const context = {
+        today,
+        profile,
+        role: agent.role,
+        heartbeat: job.brief,
+        schedule,
+        assignments,
+        projects,
+        notebookItems: changedNotes,
+        clock,
+        sharedDocuments,
+        incomingMessages,
+        ...(review.planRetry?.feedback && { previousPlanFeedback: review.planRetry.feedback }),
+        ...(lessonsPrompt ? { lessons: lessonsPrompt } : {}),
+        reviewDuties: !review.reviewedDuties,
+        startsAvailable,
+        foldersChanged,
+        ...(calendar && { calendar }),
+        linkedFolders: linkedFolders?.counts,
+        workPolicy: policy,
+      }
+      const discovery = policy.initiative && review.checks < (checksPerDay ?? Infinity)
+      if (!resuming) review.checks++
       await save()
-      planning = AbortSignal.timeout(60_000)
-      decision = await (host.plan ?? planInitiative)(
-        {
-          today,
-          profile,
-          role: agent.role,
-          heartbeat: job.brief,
-          schedule,
-          assignments,
-          projects,
-          notebookItems: changedNotes,
-          clock,
-          sharedDocuments,
-          incomingMessages,
-          ...(review.planRetry?.feedback && { previousPlanFeedback: review.planRetry.feedback }),
-          ...(lessonsPrompt ? { lessons: lessonsPrompt } : {}),
-          reviewDuties: !review.reviewedDuties,
-          startsAvailable,
-          foldersChanged,
-          ...(calendar && { calendar }),
-          linkedFolders: linkedFolders?.counts,
-          workPolicy: workPolicy(store.agentConfigFile),
-        },
-        planning,
-      )
+      if (act && turn) {
+        const currentTurn = async () =>
+          (await current()) &&
+          (await turn.events.current()) &&
+          (await agentProfile(store)) === profile &&
+          JSON.stringify(assignmentLimits(store.agentConfigFile)) === JSON.stringify(limits)
+        planning = AbortSignal.timeout(limits.minutes * 60_000)
+        let worked = false
+        const reminder = due || changedNotes.some(({ title }) => /reminders$/i.test(title))
+        const result = await act({
+          event: turn.events.app ? 'app-feedback' : reminder ? 'reminder' : 'heartbeat',
+          runtime: await scheduledRuntime(host, agent, now, turn.events),
+          readShared: store.readShared,
+          duty,
+          store,
+          actions: turn.actions,
+          signal: planning,
+          current: currentTurn,
+          context: {
+            ...context,
+            agent,
+            recentEvents: turn.events.recent,
+            unavailable,
+            issues,
+            previousUpdate: previous?.summary,
+            nextDuty: review.nextDuty,
+            resuming,
+            discovery,
+          },
+          // Persist before the first effect. An abrupt stop must leave a runnable turn even with no new events.
+          started: async () => {
+            if (worked) return
+            review.turn = {
+              cursor: review.turn?.cursor,
+              ...previous,
+              duty,
+              resume: true,
+              summary: previous?.summary ?? '',
+            }
+            review.summary = 'Working on the brief.'
+            await save()
+            worked = true
+          },
+        })
+        if (!(await currentTurn()))
+          return deferred('Heartbeat changed. Saved work will be checked on the next active turn.')
+        if (!result.task) {
+          review.reviewedDuties = false
+          await applyDecision(
+            host,
+            { profile, heartbeat: job.brief, documents, clock, review, save },
+            { task: null, summary: result.summary, nextDuty: result.nextDuty },
+            recordsBefore,
+          )
+          review.turn = turn.record(result.summary, result.resume)
+          review.projects = version
+          delete review.planRetry
+          delete review.modelHold
+          await save()
+          return worked ? { outcome: 'acted', message: result.summary } : quiet(result.summary)
+        }
+        if (!discovery && !result.task.continueId) throw new WorkstreamError(policy.initiative ? limitReached : waiting)
+        // An explicit request to track work uses the same source, grant and duplicate checks as a proposal.
+        review.reviewedDuties = false
+        decision = { summary: result.summary, task: result.task }
+      } else {
+        planning = AbortSignal.timeout(60_000)
+        decision = await (host.plan ?? planInitiative)(context, planning)
+      }
       planning = undefined
     }
     const outcome = await withLock(assignmentLock(dir), async () => {
@@ -784,6 +920,7 @@ async function reviewInitiative(
       const records = await store.list()
       if (
         store.today() !== today ||
+        (turn && !(await turn.events.current())) ||
         profile !== (await agentProfile(store)) ||
         JSON.stringify(await host.changes(review.seen)) !== JSON.stringify(sharedDocuments) ||
         JSON.stringify((await host.messages?.(review.seen)) ?? []) !== JSON.stringify(incomingMessages) ||
@@ -797,11 +934,12 @@ async function reviewInitiative(
       }
       const id = await applyDecision(
         host,
-        { profile, heartbeat: job.brief, documents, clock, review, save },
+        { profile, heartbeat: job.brief, documents, clock, review, save, optionalTracking: !!turn },
         decision,
         records,
       )
       review.projects = version
+      if (turn) review.turn = turn.record(review.summary, false)
       delete review.pending
       delete review.planRetry
       delete review.modelHold
@@ -811,6 +949,19 @@ async function reviewInitiative(
     if (outcome.outcome === 'acted') await wakeAssignments(host)
     return outcome
   } catch (error) {
+    if (turn && error instanceof TrackingUnavailable) {
+      delete review.pending
+      review.starts = Math.max(0, review.starts - 1)
+      review.summary = error.message
+      review.turn = turn.record(review.summary, true)
+      await save()
+      return deferred(review.summary)
+    }
+    if (turn && (!(await current()) || !(await turn.events.current()))) {
+      review.summary = 'Instructions or feedback changed. I’ll check the saved work on the next active Heartbeat.'
+      await save()
+      return deferred(review.summary)
+    }
     const refusal = rejectionFrom(error)
     review.modelHold = refusal && !refusal.retryable && !repairableRequest(refusal) ? refusal : undefined
     const sharedModelsConnecting =
@@ -825,7 +976,7 @@ async function reviewInitiative(
     } else if (refusal) {
       review.summary = describeFailure(refusal)
     } else if (sharedModelsConnecting) {
-      review.checks = Math.max(0, review.checks - 1)
+      if (!resuming) review.checks = Math.max(0, review.checks - 1)
       review.summary = 'Waiting for the shared model connection. Heartbeat will retry shortly.'
     } else {
       review.summary = review.pending
@@ -835,7 +986,8 @@ async function reviewInitiative(
     // The scheduler owns the cadence. Back off only on new failures, never on a waiting poll.
     // Keep the longer hold for refusals, unverifiable proposals and interrupted handoffs.
     const retrySoon =
-      planning && (refusal ? refusal.retryable : sharedModelsConnecting || temporary(error) || planning.aborted)
+      planning &&
+      (refusal ? refusal.retryable : !!act || sharedModelsConnecting || temporary(error) || planning.aborted)
     const attempts = (review.planRetry?.attempts ?? 0) + 1
     const minutes = retrySoon ? Math.min(60, 2 ** attempts) : 60
     if (retrySoon) {
@@ -860,7 +1012,7 @@ export async function scanInitiative(host: InitiativeHost, now: string): Promise
   let wake = false
   try {
     return await withLock(
-      path.join(host.store.stateDir, 'initiative.lock'),
+      turnLock(host.store),
       async () => {
         // Follow-up on accepted work is independent of permission and budget to start new assignments.
         const active = async () => {
@@ -932,6 +1084,7 @@ export function runHeartbeat(
   return scanInitiative(
     {
       store,
+      act: managedGuest() ? runAgentTurn : undefined,
       identity: () => agentIdentity(readSkyConfigFile(path.join(config.DIR_SKY_LOCAL, 'config.jsonc'))?.parsed.agent),
       heartbeat: () => readHeartbeat(config, invocation?.name),
       // The status endpoint reports unreadable health state. Keep unrelated duties available.

@@ -37,14 +37,13 @@ export const interpretFeedback: FeedbackInterpreter = (context, signal) =>
 
 type PromptTask = Exclude<AgentTaskId, 'broker-auditor'>
 
-async function instructions(task: PromptTask): Promise<string> {
+async function instructions(task: PromptTask, proposal = false): Promise<string> {
   // Read the exact template configured in Settings. Its catalog ID also identifies saved overrides.
   const entry = MODEL_TASKS.find((item) => item.id === task)
   if (!entry || !('prompt' in entry)) throw new Error('Missing agent prompt for ' + task)
-  const file = path.join(DIR_CODE_SRC, entry.prompt)
+  const file = path.join(DIR_CODE_SRC, proposal ? 'lib/workstreams/prompts/initiative.prompt.md' : entry.prompt)
   const { output } = renderPromptFile(await readPromptFile(file), file, {})
-  if (task === 'agent-chat' || task === 'agent-heartbeat' || task === 'agent-supervise')
-    return withAgentAutonomy(output)
+  if (task === 'agent-turn' || task === 'agent-supervise') return withAgentAutonomy(output)
   return output
 }
 
@@ -61,8 +60,7 @@ const AssignmentResult = z.object({
 export type AgentTaskId =
   | 'agent-feedback'
   | 'agent-request-review'
-  | 'agent-heartbeat'
-  | 'agent-chat'
+  | 'agent-turn'
   | 'agent-supervise'
   | 'agent-verify'
   | 'broker-auditor'
@@ -111,9 +109,9 @@ export const assessAssignment: ActionAssessor = (context, signal) =>
     { cachePrompt: true },
   )
 
-export const replyToOwner: typeof import('#lib/agents/chatSession.ts').replyToOwner = async (...args) =>
-  (await import('#lib/agents/chatSession.ts')).replyToOwner(...args)
-export const chatInstructions = () => instructions('agent-chat')
+export const replyToOwner: typeof import('#lib/agents/agentTurn.ts').replyToOwner = async (...args) =>
+  (await import('#lib/agents/agentTurn.ts')).replyToOwner(...args)
+export const turnInstructions = () => instructions('agent-turn')
 
 export const Initiative = z.strictObject({
   nextDuty: z
@@ -164,7 +162,7 @@ export const Initiative = z.strictObject({
 })
 
 export const planInitiative = (context: AgentWorkContext, signal: AbortSignal) =>
-  generateOngoingWork('agent-heartbeat', Initiative, context, signal, {
+  generateOngoingWork('agent-turn', Initiative, context, signal, {
     capability: terminalGuest()
       ? 'Maintaining your own working environment supports every role. You can use the terminal for a standing duty from profile or heartbeat. Initiate technical work when due, ' +
         'including improving a repeated process, testing a local Sky change, repairing problems, installing user tools and managing your own services. ' +
@@ -226,7 +224,7 @@ async function generateOngoingWork<T extends z.ZodType>(
   const { capability = '', cachePrompt = false } = options
   signal.throwIfAborted()
   const model = agentTaskModel(task, { maxRetries: 0 })
-  const guidance = [await instructions(task), capability].filter(Boolean).join('\n\n')
+  const guidance = [await instructions(task, task === 'agent-turn'), capability].filter(Boolean).join('\n\n')
   const baseInstructions = `${guidance}\n\nReturn a complete, concise structured result. Use null for optional fields that do not apply.`
   const retryHint =
     'The previous response was incomplete or invalid. Regenerate a compact complete result; shorten prose and omit unnecessary proposals.'
@@ -267,13 +265,12 @@ async function generateOngoingWork<T extends z.ZodType>(
         checkFinishReason(error.finishReason)
         incomplete = error.finishReason === 'length'
       }
-      if (task === 'agent-heartbeat') feedback = planFeedback(error)
+      if (task === 'agent-turn') feedback = planFeedback(error)
     }
-    if (task === 'agent-heartbeat' && incomplete)
-      feedback = 'The plan was cut off. Shorten it and finish the JSON object.'
+    if (task === 'agent-turn' && incomplete) feedback = 'The plan was cut off. Shorten it and finish the JSON object.'
     // Only pure generation is repeated. No controller state, artifacts, decisions, or Outbox effects have run.
   }
-  if (task === 'agent-heartbeat') throw new InitiativeResponseError(feedback)
+  if (task === 'agent-turn') throw new InitiativeResponseError(feedback)
   throw new WorkstreamError(
     incomplete
       ? 'Sky’s response was cut off twice. Try again with a smaller next step.'

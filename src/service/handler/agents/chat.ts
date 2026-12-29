@@ -25,6 +25,9 @@ const Entry = z.strictObject({
   document: agentDocument.optional(),
   pending: ChatHandoff.optional(),
   appReceipt: z.literal(true).optional(),
+  appFeedback: z.literal(true).optional(),
+  followUp: z.literal(true).optional(),
+  answered: z.literal(true).optional(),
   // An explicitly discussed assignment can stay on screen without logging a new handoff.
   discussed: Id.optional(),
   broker: z.literal(true).optional(),
@@ -114,6 +117,7 @@ export function guestChat(host: AssignmentHost) {
         throw new AgentError('The app changed. Refresh it and review your selections before sending again.')
       return {
         digest,
+        appFeedback: true,
         ...(item && { appReceipt: true as const }),
         turn: {
           requestId,
@@ -186,6 +190,7 @@ export function guestChat(host: AssignmentHost) {
     const profileName = profile.match(/^name:\s*"([^"]+)"/m)?.[1] ?? agent
     const sharedDocuments = await store.sharedSources(text)
     const lessons = formatLessonsPrompt(await readAgentLessons(store.notebookRoot).catch(() => []))
+    let reserved: Entry | undefined
     const result = await replyToOwner(
       {
         profile,
@@ -224,12 +229,46 @@ export function guestChat(host: AssignmentHost) {
               ? store.readShared?.(id, version, offset)
               : undefined
         : undefined,
-      { store, turns, inspect, observe, now: now(), apps, owner: { key: agent, name: profileName } },
+      {
+        store,
+        turns,
+        inspect,
+        observe,
+        now: now(),
+        apps,
+        owner: { key: agent, name: profileName },
+        direct:
+          host.heartbeat && !input.document && !replyTo && !input.viewAnswer
+            ? {
+                heartbeat: host.heartbeat,
+                // Reserve before a direct tool can change anything. On interruption the same request can only
+                // read this receipt, and the next turn can reconcile the journal with the original message.
+                started: async () => {
+                  const reservation: Entry = {
+                    digest,
+                    followUp: true,
+                    turn: {
+                      requestId,
+                      text,
+                      at: now(),
+                      reply:
+                        'I saved your request, but the turn was interrupted. I’ll check what finished before continuing.',
+                    },
+                  }
+                  await atomicWrite(file, JSON.stringify([...entries, reservation]), { sync: true })
+                  reserved = reservation
+                },
+              }
+            : undefined,
+      },
     ).catch(() => {
+      // The tool may have completed even if the reply was interrupted. Never ask for another dispatch.
+      if (reserved) return undefined
       throw new AgentError(
         'The agent could not reply. Check shared model access and limits in Profile, or connect its Reasoning model in the agent’s notebook. Then resend.',
       )
     })
+    if (!result) return reserved!
     const turn: AgentTurn = {
       requestId,
       text,
@@ -252,7 +291,13 @@ export function guestChat(host: AssignmentHost) {
         broker: true,
       }
     }
-    if (result.intent === 'reply') return { digest, turn, discussed: replyTo?.id }
+    if (result.intent === 'reply')
+      return {
+        digest,
+        turn,
+        discussed: replyTo?.id,
+        ...(result.followUp ? { followUp: true as const } : { answered: true as const }),
+      }
     if (result.intent === 'image' || result.intent === 'edit-image') {
       if (input.document)
         throw new AgentError('Send your image request separately from the document. No image was generated.')
@@ -328,6 +373,7 @@ export function guestChat(host: AssignmentHost) {
       let entry = entries.find(({ turn }) => turn.requestId === input.requestId)
       if (entry && entry.digest !== digest)
         throw new AgentError('That message was already used. Refresh the conversation and resend your new text.')
+      let dispatch = false
       if (!entry) {
         entry = await prepare(agent, input, entries, digest, observe)
         if (input.document) {
@@ -335,9 +381,10 @@ export function guestChat(host: AssignmentHost) {
           entry.turn.documentName = input.document.name
         }
         entries.push(entry)
+        dispatch = !!entry.followUp
         // Save the exact command before changing an assignment. Retrying a lost reply must not
         // reclassify the message, grant fresh authority or launch a second job.
-        await atomicWrite(file, JSON.stringify(entries))
+        await atomicWrite(file, JSON.stringify(entries), { sync: true })
         if (entry.broker) {
           const { chatRequest } = await import('#lib/agents/broker/chat.ts')
           entry.turn.reply = await chatRequest(input.text, undefined, undefined, input.requestId).catch(
@@ -354,7 +401,9 @@ export function guestChat(host: AssignmentHost) {
         }
       }
       if (entry.pending) {
-        const receipt = await work.submit(agent, entry.pending, input.requestId)
+        const deliver = !!host.wakeAgent && !!(entry.appFeedback || entry.appReceipt || input.asFeedback)
+        const receipt = await work.submit(agent, entry.pending, input.requestId, deliver)
+        dispatch = deliver
         entry.turn.workId = receipt.selected!.id
         const status = receipt.selected?.feedbackStatus
         if (input.asFeedback && status?.direction) {
@@ -377,8 +426,13 @@ export function guestChat(host: AssignmentHost) {
             .join(' ')
         }
         delete entry.pending
-        await atomicWrite(file, JSON.stringify(entries))
+        // A retry can complete an older handoff after a newer turn has already advanced the event cursor.
+        entries.splice(entries.indexOf(entry), 1)
+        entries.push(entry)
+        await atomicWrite(file, JSON.stringify(entries), { sync: true })
       }
+      // Only committed feedback is visible to the agent. A busy worker or restart leaves it for Heartbeat.
+      if (dispatch) void host.wakeAgent?.().catch(() => undefined)
       // Keep the receipt addressable for retries without consuming a visible chat turn per click.
       if (entry.appReceipt) return { protocol: 1 as const, agent, items: [], turns: [entry.turn] }
       return report(agent)

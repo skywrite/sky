@@ -1,6 +1,6 @@
 import { spyOn } from 'bun:test'
 import { agentTaskModel } from '#lib/agents/work/ai.ts'
-import { aiModelForTask, aiModelId, getRoles, ROLES, taskProfile } from '#shared/ai/models.ts'
+import { aiModelForTask, aiModelId, getRoles, getTaskAssignments, ROLES, taskProfile } from '#shared/ai/models.ts'
 import * as config from '#shared/config/loader.ts'
 import { assert, test } from '#test'
 import { TASK_GROUPS } from '#universal/ai/tasks.ts'
@@ -14,11 +14,10 @@ test('Agent language roles and tasks inherit Neon High on creation and upgrade',
     const tasks = TASK_GROUPS.find((group) => group.label === 'Agents')!.tasks
     const assigned = tasks.filter(({ id }) => id !== 'agent-codex').map(({ id }) => taskProfile(id))
     const models = [
-      agentTaskModel('agent-chat'),
+      agentTaskModel('agent-turn'),
       agentTaskModel('agent-supervise'),
       agentTaskModel('agent-feedback'),
       agentTaskModel('agent-request-review'),
-      agentTaskModel('agent-heartbeat'),
       agentTaskModel('agent-verify'),
       aiModelForTask('agent-updates'),
     ]
@@ -51,12 +50,12 @@ test('Agent language roles and tasks inherit Neon High on creation and upgrade',
           roles: { reasoning: 'default-opus-5.6' },
           taskAssignments: {
             'agent-coding': { kind: 'preset', value: 'default-haiku-5.5' },
-            'agent-chat': { kind: 'role', value: 'balanced' },
+            'agent-turn': { kind: 'role', value: 'balanced' },
           },
         },
       },
     })
-    const selection = () => [taskProfile('agent-supervise'), taskProfile('agent-coding'), taskProfile('agent-chat')]
+    const selection = () => [taskProfile('agent-supervise'), taskProfile('agent-coding'), taskProfile('agent-turn')]
     const edited = selection()
     settings.mockReturnValue({ text: '{}', parsed: { agent, ai: { models: modelsConfig } } })
     const reset = selection()
@@ -70,4 +69,24 @@ test('Agent language roles and tasks inherit Neon High on creation and upgrade',
   } finally {
     settings.mockRestore()
   }
+})
+
+test('Agent turn settings preserve an existing pin and replace both legacy controls', () => {
+  const chat = { kind: 'role', value: 'balanced' } as const
+  const heartbeat = { kind: 'role', value: 'reasoning' } as const
+  const current = { kind: 'preset', value: neon } as const
+  const old = { 'agent-chat': chat, 'agent-heartbeat': heartbeat }
+  const resolve = (pins: Record<string, typeof chat | typeof heartbeat | typeof current>) =>
+    getTaskAssignments({ taskAssignments: pins } as Parameters<typeof getTaskAssignments>[0])
+  assert({
+    given: 'an older installation with one or both agent model pins and then an explicit new choice',
+    should: 'share the saved conversation choice unless the owner has selected a new model for all turns',
+    actual: [
+      resolve({ 'agent-heartbeat': heartbeat }),
+      resolve(old),
+      resolve({ ...old, 'agent-turn': current }),
+      resolve({}),
+    ],
+    expected: [{ 'agent-turn': heartbeat }, { 'agent-turn': chat }, { 'agent-turn': current }, {}],
+  })
 })

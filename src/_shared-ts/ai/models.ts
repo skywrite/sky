@@ -31,7 +31,14 @@ import {
   validateEffort,
   type EffortOverride,
 } from '#universal/ai/effort.ts'
-import { assignmentFor, MODEL_TASKS, taskEffort, type TaskAssignments, type TaskId } from '#universal/ai/tasks.ts'
+import {
+  assignmentFor,
+  MODEL_TASKS,
+  taskEffort,
+  type TaskAssignment,
+  type TaskAssignments,
+  type TaskId,
+} from '#universal/ai/tasks.ts'
 import {
   isDefaultToolAssignment,
   MODEL_TOOLS,
@@ -461,7 +468,15 @@ export function newChatEffort(name?: string, config = modelConfig()) {
 
 /** Resolve saved pins for both Settings and commands without rewriting the user's config. */
 export function getTaskAssignments(config: ModelConfig | undefined): TaskAssignments {
-  const assignments = { ...config?.taskAssignments }
+  // A saved conversation model wins when an older installation had different pins for the same agent.
+  const {
+    'agent-chat': chat,
+    'agent-heartbeat': heartbeat,
+    ...assignments
+  } = (config?.taskAssignments ?? {}) as TaskAssignments &
+    Partial<Record<'agent-chat' | 'agent-heartbeat', TaskAssignment>>
+  const previous = chat ?? heartbeat
+  if (previous) assignments['agent-turn'] ??= previous
   for (const { id } of MODEL_TASKS) {
     const choice = assignments[id]
     if (choice?.kind === 'preset') {

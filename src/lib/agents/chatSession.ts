@@ -5,13 +5,14 @@ import { contextProducers } from '#commands/lib/chat/producers.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import * as config from '#config'
-import { agentTaskModel, chatInstructions, type AgentWorkContext } from '#lib/agents/work/ai.ts'
+import { agentTaskModel, turnInstructions, type AgentWorkContext } from '#lib/agents/work/ai.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { brokerCalendarLookup, calendarTools } from '#lib/calendar/tools.ts'
-import { brokerDatasetLookup, datasetTools } from '#lib/datasets/tools.ts'
+import { brokerDatasetLookup, datasetApprovals, datasetTools } from '#lib/datasets/tools.ts'
 import type { AppsStore } from '#lib/views/apps.ts'
 import { CHAT_VIEW_INSTRUCTIONS, createRenderViewTool } from '#lib/views/chatTool.ts'
 import { AppSlug, type AssignmentView } from '#lib/views/schema.ts'
+import type { RunTurnOptions } from '#shared/models/Chat/ChatEngine/mod.ts'
 import ChatSession from '#shared/models/Chat/ChatSession/mod.ts'
 import { stateOfLog } from '#shared/models/Chat/document/resume.ts'
 import { env } from '#shared/sys/mod.ts'
@@ -22,9 +23,11 @@ import { requestBroker } from './broker/client.ts'
 import { evidenceDescription, evidenceQuery, type InspectEvidence } from './chatEvidence.ts'
 import type { ChatObserver, ChatProgress } from './chatStream.ts'
 import type { ReadShared } from './collectionSources.ts'
+import { managedGuest } from './managedGuest.ts'
+import { health } from './runtime.ts'
 import { terminalGuest } from './terminal/mod.ts'
 
-interface Runtime {
+export interface TurnRuntime {
   store: AssignmentStore
   turns: AgentTurn[]
   inspect: InspectEvidence
@@ -43,13 +46,20 @@ const action = z.strictObject({
   sources: z.array(z.number().int().min(1).max(8)).max(8).optional(),
 })
 
-const capability =
-  'You have a virtual machine. For new work such as public browser research, code, tests or multi-step requests, use the assign intent to start an assignment in Work. The assignment can call delegate_to_terminal_agent. ' +
-  'The broker intent is available for explicit one-step account, messaging or host browser requests. Only the current message goes to the broker for independent authorization.'
+export type TurnEvent = 'chat' | 'heartbeat' | 'app-feedback' | 'reminder'
+
+interface Execution {
+  tools: ToolSet
+  maxSteps: number
+  stopAfterStep: RunTurnOptions['stopAfterStep']
+  summary: () => string | undefined
+  hasActed: () => boolean
+  handoff: () => void
+}
 
 // Explicit disputes get a second look even if the answering model thinks its previous answer was correct.
 // The model can also ask for a check in any language, without a matching phrase.
-function challenge(message: string) {
+export function challenge(message: string) {
   const opening = message.trim().split('\n', 1)[0].replaceAll('’', "'")
   return [
     /^(?:(?:please|can you|could you) )?(?:double[ -]?check|check again|are you (?:really )?sure)\b/i,
@@ -67,18 +77,25 @@ export type OwnerReply = {
   sources: number[]
   imagePrompt?: string
   view?: AssignmentView
+  followUp?: boolean
   updateApp?: { slug: string; workId: string; revision: string }
 }
 
-export async function replyToOwner(
+/** Every event uses this session. Only delivery to the owner adds reply and preview controls. */
+export async function runAgentSession(
+  event: TurnEvent,
   context: AgentWorkContext,
   signal: AbortSignal,
   readShared?: ReadShared,
-  runtime?: Runtime,
+  runtime?: TurnRuntime,
+  execution?: Execution,
 ): Promise<OwnerReply> {
   const guest = terminalGuest()
   const { message, ...reference } = context
-  const text = String(message ?? '{}')
+  const chat = event === 'chat'
+  const text = chat
+    ? String(message ?? '{}')
+    : 'Continue your work. Event: ' + event + '. Check the supplied state and finish this turn.'
   const turns = runtime?.turns ?? []
   const observe = runtime?.observe
   const activity = (activity: Extract<ChatProgress, { type: 'activity' }>['activity']) =>
@@ -88,7 +105,7 @@ export async function replyToOwner(
   const listed = new Map<string, NonNullable<OwnerReply['updateApp']>>()
   let renderedView: AssignmentView | undefined
   let invalid = false
-  const disputed = !!runtime && challenge(text)
+  const disputed = chat && !!runtime && challenge(text)
   let checkFailed = false
   const check = async (claim?: string) => {
     activity('checking')
@@ -151,12 +168,17 @@ export async function replyToOwner(
         execute: async ({ claim }) => verify(claim),
       })
   }
-  if (!disputed)
+  if (chat && !disputed)
     tools.prepare_action = tool({
       description:
         'Prepare one requested action for validation after this reply. No action is taken by the tool. Never use for a question, approval or status check.',
       inputSchema: action,
       execute: async (command) => {
+        if (execution?.hasActed()) return { error: 'Finish this turn using your existing progress and receipts.' }
+        if (command.intent === 'broker' && execution)
+          return { error: 'Use agent_broker with the exact request in this message instead.' }
+        if (command.intent === 'broker' && managedGuest() && !execution)
+          return { error: 'Direct tools are unavailable on this turn. Check the current instructions and status.' }
         if (prepared || (!guest && command.intent === 'broker')) {
           invalid = true
           return { error: 'Invalid or multiple actions. No action will be taken.' }
@@ -164,6 +186,7 @@ export async function replyToOwner(
         if (command.appSlug && (command.intent !== 'steer' || !listed.has(command.appSlug)))
           return { error: 'Use list_apps first. Only steer a published app with an owning assignment.' }
         activity('preparing')
+        execution?.handoff()
         prepared = command
         return { prepared: command.intent }
       },
@@ -187,12 +210,13 @@ export async function replyToOwner(
       },
     })
   }
-  tools.render_view = createRenderViewTool(
-    (view) => {
-      renderedView = view
-    },
-    guest ? brokerDatasetLookup : undefined,
-  )
+  if (chat)
+    tools.render_view = createRenderViewTool(
+      (view) => {
+        renderedView = view
+      },
+      guest ? brokerDatasetLookup : undefined,
+    )
   if (runtime?.apps && runtime.owner) {
     const { apps, owner } = runtime
     tools.list_apps = tool({
@@ -209,17 +233,21 @@ export async function replyToOwner(
     })
   }
   if (guest) {
-    Object.assign(
-      tools,
-      datasetTools((request) => {
-        activity('operationId' in request ? 'preparing' : 'reading')
-        return brokerDatasetLookup(request, signal)
-      }),
-      calendarTools((request) => {
-        activity('reading')
-        return brokerCalendarLookup(request, signal)
-      }),
-    )
+    if (!execution?.tools.dataset_list && !disputed) {
+      Object.assign(
+        tools,
+        datasetTools((request) => {
+          activity('operationId' in request ? 'preparing' : 'reading')
+          return brokerDatasetLookup(request, signal)
+        }),
+        calendarTools((request) => {
+          activity('reading')
+          return brokerCalendarLookup(request, signal)
+        }),
+      )
+      // A concurrent, attached or approval-only conversation may inspect data. Writes use the locked journal.
+      if (managedGuest()) for (const key of Object.keys(datasetApprovals)) delete tools[key]
+    }
     // Discovery counts against the broker limit. Reuse one lookup across steps and generation retries.
     let lookup: ReturnType<typeof requestBroker> | undefined
     tools.list_linked_folders = tool({
@@ -234,12 +262,16 @@ export async function replyToOwner(
     })
   }
 
+  if (execution && !disputed) Object.assign(tools, execution.tools)
   // Reuse Chat's engine, query pipeline and streaming, but keep the guest's receipt log as the sole transcript.
   const today = typeof context.today === 'string' ? new PlainDate(context.today) : PlainDate.today()
   const startTime = new PlainDateTime(runtime?.now ?? today.ymd + ' 00:00')
   const baseDir = runtime?.store.notebookRoot ?? config.DIR_BASE
+  // The worker can start before the notebook server on a fresh boot. Baseline gathering otherwise
+  // retries for 90 seconds. Keep the agent's own files, receipts and evidence tools available immediately.
+  const notebook = guest && runtime && baseDir === config.DIR_BASE && (await health(config.PORT_SERVER))
   const tasks = new CommandService(CommandContext.server(config, env.toObject())).withSignal(signal)
-  const model = agentTaskModel('agent-chat', { maxRetries: 0 })
+  const model = agentTaskModel('agent-turn', { maxRetries: 0 })
   const history = turns.slice(-16).flatMap((t) => [
     { role: 'user' as const, content: t.text },
     { role: 'assistant' as const, content: t.reply },
@@ -248,6 +280,8 @@ export async function replyToOwner(
     today,
     startTime,
     days: 3,
+    maxSteps: execution?.maxSteps,
+    stopAfterStep: execution?.stopAfterStep,
     baseDir,
     timeDir: join(baseDir, 'time'),
     chatLogDir: runtime?.store.stateDir ?? baseDir,
@@ -256,16 +290,21 @@ export async function replyToOwner(
     autosavePath: null,
     model,
     profile: { model: typeof model.model === 'string' ? model.model : model.model.modelId },
-    contextTokens: guest && runtime && baseDir === config.DIR_BASE ? 8000 : 0,
+    contextTokens: notebook ? 8000 : 0,
     producers: contextProducers(tasks),
     ambient: { today: { date: today.ymd, dayOfWeek: weekdayName(today.ymd) }, health: [], prices: [] },
     systemPrompt: async () =>
       [
-        await chatInstructions(),
-        guest ? capability : '',
-        CHAT_VIEW_INSTRUCTIONS,
-        runtime?.apps && runtime.owner
-          ? 'Keep small, one-time visuals inline. For persistent apps use list_apps to find the existing work. Hand off requested app changes through prepare_action with intent steer and the listed appSlug. This routes the update to its owning assignment even without an open question. For a new app use assign. You own the outcome, the configured coding harness implements and tests it. Never claim an app is published from a handoff alone.'
+        await turnInstructions(),
+        'Current event: ' + event + '. Use only tools available on this turn.',
+        chat ? CHAT_VIEW_INSTRUCTIONS : '',
+        chat && execution
+          ? 'Use agent_broker for explicit account or host browser requests. Use only the exact targets and text in this message.'
+          : chat && guest && !managedGuest()
+            ? 'The broker intent is available for explicit account, messaging or host browser requests. Only the current message goes to the broker for independent authorization.'
+            : '',
+        chat && runtime?.apps && runtime.owner
+          ? 'Keep one-time visuals inline. For persistent apps use list_apps. Route requested changes to the existing publication through prepare_action with intent steer and the listed appSlug. A new publication can use assign. The configured coding harness implements and tests it. Verify publication before claiming success.'
           : '',
       ]
         .filter(Boolean)
@@ -273,7 +312,7 @@ export async function replyToOwner(
     tools: async () => ({
       tools,
       toolApproval: {},
-      referenceData: JSON.stringify({ ...reference, checkedAtUTC: runtime?.now, independentCheck }),
+      referenceData: JSON.stringify({ ...reference, event, checkedAtUTC: runtime?.now, independentCheck }),
     }),
     approvalHandler: async () => ({ approved: false, reason: 'Use the explicit approval in Work.' }),
     now: async () => startTime,
@@ -289,10 +328,19 @@ export async function replyToOwner(
   await session.start()
   activity('replying')
   const result = await session.send(text, undefined, signal)
-  if (invalid || result.error || result.stopped || result.cutShort || result.approvalRoundsExhausted)
-    throw new Error('The agent did not finish this reply.')
-  if (checkFailed) return unconfirmed
-  const reply = z.string().trim().min(1).max(6000).parse(result.text)
+  if (invalid || result.error || result.approvalRoundsExhausted)
+    throw new Error(result.error || 'The agent did not finish this turn.')
+  if (result.stopped || result.cutShort) {
+    if (chat) throw new Error('The agent did not finish this reply.')
+    return { ...unconfirmed, reply: 'I’ll check my saved work and continue.', followUp: true }
+  }
+  if (chat && checkFailed) return unconfirmed
+  const reply = z
+    .string()
+    .trim()
+    .min(1)
+    .max(6000)
+    .parse(execution?.summary() ?? result.text)
   return {
     intent: prepared?.intent ?? ('reply' as const),
     reply,
