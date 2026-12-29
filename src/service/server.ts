@@ -27,12 +27,12 @@
  * TODO: Add a heartbeat/timer to periodically rescan or recompute scores
  * so they stay fresh relative to the current date.
  */
-
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import type { ServerType } from '@hono/node-server'
 import { DIR_USER_DATA } from '#config'
 import type { AgentsHost } from '#lib/agents/host.ts'
+import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import type { SlackEmojiStore } from '#lib/emoji/mod.ts'
 import type { MoneyStore } from '#lib/money/store.ts'
@@ -118,6 +118,7 @@ export interface ServerOptions {
   extensions?: ExtensionRoutesOptions
   people?: PeopleOptions
   places?: import('./handler/places/types.ts').PlacesOptions
+  assignments?: AssignmentHost
   workstreams?: WorkstreamsRoutesOptions
   dayReview?: ReviewRuntime
   needsResponse?: import('#lib/needsResponse/mod.ts').NeedsResponseHost
@@ -337,6 +338,7 @@ export function createServer(options: ServerOptions): Server {
       places: options.places,
       agents: options.agents,
       money: options.money,
+      assignments: options.assignments,
       workstreams: options.workstreams,
       dayReview: options.dayReview,
       tracking: options.tracking,

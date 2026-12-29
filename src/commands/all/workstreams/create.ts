@@ -1,7 +1,7 @@
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
-import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
+import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 
 const params = {
@@ -25,7 +25,7 @@ export default class WorkstreamsCreate extends Command {
   }
 
   async run({ args, context }: CommandArgs<Params>): Promise<CommandResult<WorkstreamRecord>> {
-    const { store } = createWorkstreamsRuntime(context.config)
+    const store = createWorkstreamStore(context.config)
     const result = await store.create(
       { title: args.title, outcome: args.outcome ?? '' },
       context.systemNow.toUTC().normalize().plainDateTime.toString(),

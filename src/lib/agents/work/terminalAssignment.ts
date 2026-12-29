@@ -12,8 +12,8 @@ import {
 } from '#lib/agents/terminal/mod.ts'
 import { incomplete, terminalResult } from '#lib/agents/terminal/outcome.ts'
 import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
-import type { WorkstreamStore } from './store.ts'
-import { WorkstreamError, type WorkstreamRecord } from './types.ts'
+import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
+import type { AssignmentStore } from './store.ts'
 const attempt = z.number().int().nonnegative()
 const receipt = z.strictObject({
   key: z.string(),
@@ -77,7 +77,7 @@ export type AssignmentTerminal = ReturnType<typeof assignmentTerminal>
  * Write the pending mission before starting it. Generation retries recover its result, never its effects.
  * A mission without a result waits for the owner's Retry unless the last attempt was cut off and can resume. */
 export function assignmentTerminal(
-  store: Pick<WorkstreamStore, 'stateDir' | 'get' | 'getGrant'>,
+  store: Pick<AssignmentStore, 'stateDir' | 'get' | 'getGrant'>,
   work: WorkstreamRecord,
   grantRevision: string,
   run: TerminalHarness = delegateToTerminalAgent,

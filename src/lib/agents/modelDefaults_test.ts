@@ -1,5 +1,5 @@
 import { spyOn } from 'bun:test'
-import { agentTaskModel } from '#lib/workstreams/ai.ts'
+import { agentTaskModel } from '#lib/agents/work/ai.ts'
 import { aiModelForTask, aiModelId, getRoles, ROLES, taskProfile } from '#shared/ai/models.ts'
 import * as config from '#shared/config/loader.ts'
 import { assert, test } from '#test'

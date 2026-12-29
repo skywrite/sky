@@ -1,18 +1,18 @@
 import { readdir, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { hash, readOptional } from '#lib/outbox/files.ts'
+import { workstreamFile } from '#lib/workstreams/files.ts'
+import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { activeGoalsDir } from '#shared/models/Goal/paths.ts'
 import { availableToLegacyReaders, parseMemoryNote } from '#shared/models/Memory/note.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { workstreamFile } from './files.ts'
 import { agentProfile } from './handoff.ts'
-import type { WorkstreamStore } from './store.ts'
-import type { WorkstreamRecord } from './types.ts'
+import type { AssignmentStore } from './store.ts'
 
 /** Read only the guest's own notebook. No following links from prose, project briefs or shared documents. */
-async function excerpts(store: WorkstreamStore, dir: string, limit: number) {
+async function excerpts(store: AssignmentStore, dir: string, limit: number) {
   const names = await workstreamFile(store.notebookRoot, dir)
     .then((file) => readdir(file))
     .catch(() => [])
@@ -33,7 +33,7 @@ async function excerpts(store: WorkstreamStore, dir: string, limit: number) {
 }
 
 export async function workloadContext(
-  store: WorkstreamStore,
+  store: AssignmentStore,
   timeDir: string,
   today: string,
   role: string,
@@ -53,6 +53,7 @@ export async function workloadContext(
     }
   }
   const open = records.filter((w) => w.state === 'active').sort((a, b) => a.id.localeCompare(b.id))
+  const projects = open.filter((work) => !work.assignment)
   const terms = new Set(
     open
       .map((w) => w.title + ' ' + w.intent.slice(0, 500))
@@ -98,7 +99,7 @@ export async function workloadContext(
     commitments: (await timeFile('commitments.md'))?.slice(0, 2000) ?? '',
     outstanding,
     decisions: decisions.slice(0, 8),
-    projectDecisions: open
+    projectDecisions: projects
       .flatMap((w) =>
         w.activities.flatMap((a) =>
           a.decisionResolution
@@ -115,7 +116,7 @@ export async function workloadContext(
       .sort((a, b) => b.at.localeCompare(a.at))
       .slice(0, 8),
     memory,
-    projects: open.slice(0, 40).map((w) => ({
+    projects: projects.slice(0, 40).map((w) => ({
       id: w.id,
       title: w.title,
       due: w.due ?? null,

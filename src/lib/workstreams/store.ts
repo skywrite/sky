@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, readdir } from 'node:fs/promises'
 import * as path from 'node:path'
+import { AssignmentSettings } from '#lib/agents/work/schema.ts'
 import { writePlanningChanges, type PlanningChange } from '#lib/nbfs/planningChanges.ts'
 import { atomicWrite, hash, missing, readOptional, withLock } from '#lib/outbox/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { isAssignment } from './assignment.ts'
 import { readDecisions, writeDecisions } from './decisions.ts'
 import { resolveWorkstreamFile, workstreamFile, workstreamPathRoot } from './files.ts'
 import { collidingWorkstreamId, readableWorkstreamId, workstreamIdentityTime } from './identities.ts'
@@ -23,18 +23,13 @@ import {
   ArtifactSchema,
   CreationOperationId,
   Id,
-  RunSchema,
-  SkySchema,
   WorkstreamError,
   WorkstreamSchema,
   type Artifact,
-  type SkyGrant,
-  type SkySettings,
   type PinnedProjectSource,
   type Workstream,
   type WorkstreamRecord,
   type WorkstreamDeletionReceipt,
-  type WorkstreamRun,
 } from './types.ts'
 
 export const workstreamNow = (): string => ZonedDateTime.now().toUTC().normalize().plainDateTime.toString()
@@ -53,11 +48,6 @@ function retireProjectExecution(work: Pick<Workstream, 'assignment' | 'activitie
 
 /** Files remain authoritative; discovery also handles folders renamed outside Sky. */
 export class WorkstreamStore {
-  agentConfigFile?: string
-  legacyAssignmentsPaused?: () => Promise<boolean>
-  interpretFeedback?: import('#lib/agents/feedback.ts').FeedbackInterpreter
-  requestReviews?: import('#lib/agents/requestReviewWorker.ts').RequestReviewJobs
-  operationStatus?: (id: string) => Promise<import('#lib/agents/maintenance/health.ts').OperationStatus>
   /** Owner's private, pinned project documents. */
   readProjectEvidence?: (id: string) => Promise<
     | {
@@ -67,11 +57,6 @@ export class WorkstreamStore {
       }
     | undefined
   >
-  readShared?: import('#lib/agents/collectionSources.ts').ReadShared
-  sharedSources: (
-    query: string,
-    preferred?: string,
-  ) => Promise<import('#lib/agents/collectionSources.ts').SharedSource[]> = async () => []
   readonly notebookRoot: string
   readonly contentRoot: string
 
@@ -132,7 +117,7 @@ export class WorkstreamStore {
     return { ...work, revision: hash(`${text}${digest}`), path: path.relative(this.contentRoot, file) }
   }
 
-  private async records(): Promise<{ items: WorkstreamRecord[]; errors: { path: string; message: string }[] }> {
+  protected async records(): Promise<{ items: WorkstreamRecord[]; errors: { path: string; message: string }[] }> {
     await this.initialize()
     const items: WorkstreamRecord[] = [],
       errors: { path: string; message: string }[] = []
@@ -242,7 +227,7 @@ export class WorkstreamStore {
     return work ?? null
   }
 
-  private async validate(work: Workstream, peers: WorkstreamRecord[], previous?: Workstream): Promise<void> {
+  protected async validate(work: Workstream, peers: WorkstreamRecord[], previous?: Workstream): Promise<void> {
     const purged = new Set((await readWorkstreamPurges(this.contentRoot, this.dir)).map((entry) => entry.id))
     const ids = new Set<string>()
     for (const item of work.activities) {
@@ -333,7 +318,7 @@ export class WorkstreamStore {
     for (const item of work.activities) visit(work.id, item.id)
   }
 
-  private async save(
+  protected async save(
     file: string,
     work: Workstream,
     updateDecisions = true,
@@ -406,7 +391,7 @@ export class WorkstreamStore {
         created,
         updated: created,
         creationOperationId: operationId,
-        sky: input.assignment ? SkySchema.parse({}) : undefined,
+        sky: input.assignment ? AssignmentSettings.parse({}) : undefined,
       })
       await this.validate(work, report.items)
       const file = path.join(this.dir, work.id, 'workstream.md')
@@ -518,7 +503,7 @@ export class WorkstreamStore {
 
   private async revokeForRemoval(work: Workstream): Promise<void> {
     if (!work.assignment) return
-    const settings = SkySchema.parse({ ...work.sky, mode: 'off' })
+    const settings = AssignmentSettings.parse({ ...work.sky, mode: 'off' })
     await atomicWrite(path.join(this.stateDir, 'permissions', `${work.id}.json`), JSON.stringify(settings))
   }
 
@@ -669,7 +654,7 @@ export class WorkstreamStore {
     )
   }
 
-  private syncParticipation(next: Workstream, previous: Workstream): Workstream {
+  protected syncParticipation(next: Workstream, previous: Workstream): Workstream {
     const day = this.today()
     return {
       ...next,
@@ -686,156 +671,12 @@ export class WorkstreamStore {
     }
   }
 
-  async getGrant(id: string): Promise<SkyGrant> {
-    await this.initialize()
-    Id.parse(id)
-    const raw = await readOptional(path.join(this.stateDir, 'permissions', `${id}.json`))
-    const settings = SkySchema.parse(raw ? JSON.parse(raw) : {})
-    const revision = hash(raw ?? '')
-    return {
-      mode: settings.mode,
-      instruction: settings.instruction,
-      reviewEveryHours: settings.reviewEveryHours,
-      maxRunsPerDay: settings.maxRunsPerDay,
-      maxRunsTotal: settings.maxRunsTotal,
-      decisionPolicies: settings.decisionPolicies,
-      actionPolicies: settings.actionPolicies,
-      ...(typeof settings.migratedFrom === 'string' && { migratedFrom: settings.migratedFrom }),
-      revision,
-    }
-  }
-
-  /** Authority comes from owner controls or the assignment handoff policy. Never derive it from model output. */
-  async configureSky(
-    id: string,
-    input: SkySettings,
-    revision: string,
-    migrateFrom?: string,
-  ): Promise<WorkstreamRecord> {
-    await this.initialize()
-    return withLock(path.join(this.stateDir, 'write.lock'), async () => {
-      const current = await this.get(id)
-      if (!current || !isAssignment(current)) throw new WorkstreamError('Agent assignment not found.', 404)
-      if (current.revision !== revision)
-        throw new WorkstreamError('The assignment changed. Reload before changing its permissions.', 409)
-      const settings = SkySchema.parse(input)
-      const previousGrant = await this.getGrant(id)
-      if (
-        migrateFrom &&
-        (!current.assignment || previousGrant.mode === 'off' || previousGrant.revision !== migrateFrom)
-      )
-        throw new WorkstreamError('The assignment permissions changed during the update. Sky will retry.', 409)
-      for (const [activityId, policy] of Object.entries(settings.actionPolicies)) {
-        const activity = current.activities.find((entry) => entry.id === activityId)
-        if (!activity || activity.kind !== 'action' || activity.subworkstreamId)
-          throw new WorkstreamError('Deliverable completion must refer to an existing action.')
-        if (policy.requiredSourceIds.some((sourceId) => !current.sources.some((source) => source.id === sourceId)))
-          throw new WorkstreamError('Select existing project sources for deliverable verification.')
-        if (
-          !policy.activityTitle ||
-          JSON.stringify(policy) !== JSON.stringify(previousGrant.actionPolicies[activityId])
-        )
-          policy.activityTitle = activity.title
-      }
-      // Revoke before applying owner edits. An upgrade only replaces a generated handoff.
-      // Keep the old restrictions in force until the new record and grant are both durable.
-      const file = path.join(this.stateDir, 'permissions', `${id}.json`)
-      if (!migrateFrom) await atomicWrite(file, JSON.stringify({ ...settings, mode: 'off' }))
-      const saved = await this.save(path.join(this.contentRoot, current.path), {
-        ...current,
-        sky: settings,
-        updated: workstreamNow(),
-      })
-      await atomicWrite(
-        file,
-        JSON.stringify({
-          ...(migrateFrom && { migratedFrom: migrateFrom }),
-          mode: settings.mode,
-          instruction: settings.instruction,
-          reviewEveryHours: settings.reviewEveryHours,
-          maxRunsPerDay: settings.maxRunsPerDay,
-          maxRunsTotal: settings.maxRunsTotal,
-          decisionPolicies: settings.decisionPolicies,
-          actionPolicies: settings.actionPolicies,
-        }),
-      )
-      return saved
-    })
-  }
-
-  /** The final permission and revision check shares the writer lock with the local effect. */
-  async commitRunEffect(
-    next: Workstream,
-    expectedRevision: string,
-    expectedGrantRevision: string,
-    artifact?: Artifact,
-    content?: string,
-  ): Promise<WorkstreamRecord> {
-    await this.initialize()
-    return withLock(path.join(this.stateDir, 'write.lock'), async () => {
-      if (next.deletion !== undefined)
-        throw new WorkstreamError('Sky cannot delete a project through an execution update.')
-      const current = await this.get(next.id)
-      if (!current) throw new WorkstreamError('This project could not be found.', 404)
-      if (!isAssignment(current) || !isAssignment(next)) throw new WorkstreamError('Agent assignment not found.', 404)
-      const grant = await this.getGrant(next.id)
-      if (grant.revision !== expectedGrantRevision || grant.mode === 'off')
-        throw new WorkstreamError('The assignment permissions changed while this work was being prepared.', 409)
-      if (current.revision !== expectedRevision || current.state !== 'active')
-        throw new WorkstreamError('This project changed while Sky was preparing its next step.', 409)
-      const work = this.syncParticipation(
-        WorkstreamSchema.parse({ ...next, creationOperationId: current.creationOperationId }),
-        current,
-      )
-      await this.validate(work, (await this.records()).items, current)
-      if (artifact && content !== undefined) await this.saveArtifact(work.id, artifact, content)
-      return this.save(path.join(this.contentRoot, current.path), work)
-    })
-  }
-
-  async putRun(input: WorkstreamRun): Promise<void> {
-    await this.initialize()
-    return withLock(path.join(this.stateDir, 'write.lock'), () => this.saveRun(input))
-  }
-
-  private async saveRun(input: WorkstreamRun): Promise<void> {
-    const run = RunSchema.parse(input)
-    const work = await this.get(run.workstreamId)
-    if (!work || !isAssignment(work)) throw new WorkstreamError('Agent assignment not found.', 404)
-    const file = await workstreamFile(
-      this.contentRoot,
-      path.join(this.contentRoot, path.dirname(work.path), 'runs', `${run.id}.md`),
-    )
-    await atomicWrite(file, new Document(run, `${run.summary}\n`).toMarkdown())
-  }
-
-  /** Reports can reuse an inventory record instead of scanning every project again per row. */
-  async runs(id: string | WorkstreamRecord): Promise<WorkstreamRun[]> {
-    const work = typeof id === 'string' ? await this.get(id) : id
-    if (!work) return []
-    const folder = await workstreamFile(this.contentRoot, path.join(this.contentRoot, path.dirname(work.path), 'runs'))
-    let entries
-    try {
-      entries = await readdir(folder, { withFileTypes: true })
-    } catch (error) {
-      if (missing(error)) return []
-      throw error
-    }
-    const result: WorkstreamRun[] = []
-    for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith('.md')) continue
-      const text = await readOptional(await workstreamFile(this.contentRoot, path.join(folder, entry.name)))
-      if (text) result.push(RunSchema.parse(Document.fromMarkdown(text).yaml))
-    }
-    return result.sort((a, b) => b.started.localeCompare(a.started))
-  }
-
   async writeArtifact(id: string, value: Artifact, content: string): Promise<void> {
     await this.initialize()
     return withLock(path.join(this.stateDir, 'write.lock'), () => this.saveArtifact(id, value, content))
   }
 
-  private async saveArtifact(id: string, value: Artifact, content: string): Promise<void> {
+  protected async saveArtifact(id: string, value: Artifact, content: string): Promise<void> {
     const artifact = ArtifactSchema.parse(value)
     const work = await this.get(id)
     if (!work) throw new WorkstreamError('The project could not be found.', 404)

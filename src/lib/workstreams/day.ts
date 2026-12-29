@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
+import { draftActivity, isAssignment } from '#lib/agents/work/identity.ts'
 import { atomicWrite, readOptional, withLock } from '#lib/outbox/files.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { draftActivity, isAssignment } from './assignment.ts'
 import type { WorkstreamStore } from './store.ts'
 import { WorkstreamError, type Activity, type WorkstreamRecord } from './types.ts'
 

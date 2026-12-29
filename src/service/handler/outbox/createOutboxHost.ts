@@ -17,7 +17,7 @@ import { createOutboxRuntime } from '#lib/outbox/runtime.ts'
 import { createReplyComposer } from '#lib/outbox/triage.ts'
 import { OutboxError, type OutboxRecord } from '#lib/outbox/types.ts'
 import { createWorkstreamOutbox } from '#lib/workstreams/outbox.ts'
-import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
+import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
 import { createWritingVoice } from '#lib/writingVoice/runtime.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 import { loadAutomationDir } from '#shared/models/Automation/loadAutomationDir.ts'
@@ -35,7 +35,7 @@ export function createOutboxHost(
   const { store, sources } = createOutboxRuntime(config)
   // Every reply the owner edits, approves or reports sent has a draft record, and Sky learns from that record.
   const voice = createWritingVoice(config)
-  const { store: workstreams } = createWorkstreamsRuntime(config)
+  const workstreams = createWorkstreamStore(config)
   const bridge = createWorkstreamOutbox({
     store,
     sources,

@@ -18,6 +18,7 @@ import { assignmentLimits } from '#lib/agents/managedGuest.ts'
 import { migrateAgentState } from '#lib/agents/migrations.ts'
 import { createAgentSoftware } from '#lib/agents/software/manager.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
+import { createAssignmentHost } from '#lib/agents/work/host.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
 import type { BeeperNotice } from '#lib/beeper/mod.ts'
 import { herdrDesktop } from '#lib/coding/herdr.ts'
@@ -217,6 +218,7 @@ const needsResponse = createServiceNeedsResponseHost({
   lastLeft: dayReview.lastLeft,
 })
 const agents: AgentsHost = createAgentsHost(config)
+const assignments = createAssignmentHost(config)
 const workstreams = createWorkstreamsHost(config)
 if (guestMonitor) {
   agents.requests = guestRequests(config.DIR_SKY_LOCAL, {
@@ -231,7 +233,7 @@ if (guestMonitor) {
     },
   })
   agents.reviewUpdate = (key, id, input) => reviewUpdate(currentInstallation(), key, id, input)
-  agents.maintenance = (key) => guestReport(key, config.DIR_SKY_LOCAL, currentInstallation(), workstreams.store)
+  agents.maintenance = (key) => guestReport(key, config.DIR_SKY_LOCAL, currentInstallation(), assignments.store)
 }
 agents.heartbeat = () => readHeartbeat(config)
 const inference = createAgentInference(agents, config, () => hold('agent model request'))
@@ -304,6 +306,7 @@ const server = createServer({
   }),
   outbox: createOutboxHost(config, env.toObject()),
   extensions: createExtensionsHost(config, env.toObject(), () => reload.request('extensions reloaded')),
+  assignments,
   workstreams,
   dayReview,
   needsResponse,
@@ -838,7 +841,7 @@ export default async function run() {
           // version even when Heartbeat is paused or notebook migration is disabled.
           if (!agentStateReady && agents.identity()) {
             try {
-              await migrateAgentState(workstreams.store)
+              await migrateAgentState(assignments.store)
               agentStateReady = true
             } catch (error) {
               logAutomations.warn('Agent state update will retry. {message}', {

@@ -13,6 +13,7 @@ import {
 } from '#lib/agents/heartbeatReport.ts'
 import { AgentError, type AgentsHost } from '#lib/agents/host.ts'
 import { agentKey, selfKey } from '#lib/agents/types.ts'
+import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
 import Automation from '#shared/models/Automation/mod.ts'
@@ -21,7 +22,6 @@ import { dueFiring, parseTrigger, resolveNow } from '#shared/models/Automation/t
 import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { setupFromCharter } from '../automations/configure.ts'
 import type { AutomationsRoutesOptions } from '../automations/mod.ts'
-import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { readGuestJson, readReport } from './bridge.ts'
 
 const changed = 'Heartbeat changed. Refresh and review its current settings before trying again.'
@@ -133,7 +133,7 @@ async function inGuest(
   agent: string,
   identity: AgentIdentity,
   host: AgentsHost,
-  projects: WorkstreamsRoutesOptions,
+  assignments: AssignmentHost,
   automations: AutomationsRoutesOptions,
   input?: HeartbeatCommandRequest,
 ): Promise<HeartbeatReport> {
@@ -149,7 +149,7 @@ async function inGuest(
     if (input.action === 'run') {
       const run = await automations.runNow(input.name, hash(contents))
       if (!run) throw new AgentError(changed)
-      const report = await inGuest(agent, identity, host, projects, automations)
+      const report = await inGuest(agent, identity, host, assignments, automations)
       return { ...report, manual: { outcome: run.outcome, message: run.message?.slice(0, 1200) } }
     }
     let updated: string
@@ -180,7 +180,7 @@ async function inGuest(
       throw new AgentError(changed)
     const saved = await automations.save(input.name, updated, undefined, hash(contents))
     if (saved.kind !== 'saved') throw new AgentError(saved.kind === 'invalid' ? saved.message : changed)
-    return inGuest(agent, identity, host, projects, automations)
+    return inGuest(agent, identity, host, assignments, automations)
   }
   const status = await automations.status()
   const report = summarize(agent, status, job?.name, automation)
@@ -189,11 +189,11 @@ async function inGuest(
     return report
   }
   if (single) report.heartbeat.revision = revision
-  report.warning ??= await projects.store.requestReviews
+  report.warning ??= await assignments.store.requestReviews
     ?.warning()
     .catch(() => 'Could not read the last question review.')
   try {
-    report.planning = await heartbeatPlanning(projects.store, identity, job)
+    report.planning = await heartbeatPlanning(assignments.store, identity, job)
   } catch {
     report.warning ??= 'Planning details are unavailable. Check the agent’s About Me and Heartbeat settings.'
   }
@@ -228,7 +228,7 @@ async function fromOwner(host: AgentsHost, key: string, input?: HeartbeatCommand
 
 export function heartbeatRoutes(
   host: AgentsHost,
-  projects?: WorkstreamsRoutesOptions,
+  assignments?: AssignmentHost,
   automations?: AutomationsRoutesOptions,
 ) {
   const app = new Hono()
@@ -264,10 +264,10 @@ export function heartbeatRoutes(
         )
       }
     }
-    if (!projects || !automations || !host.heartbeat) return c.notFound()
+    if (!assignments || !automations || !host.heartbeat) return c.notFound()
     return c.json(
       heartbeatReport.parse(
-        await inGuest(identity.folder ?? agentKey(identity.name), identity, host, projects, automations, input),
+        await inGuest(identity.folder ?? agentKey(identity.name), identity, host, assignments, automations, input),
       ),
     )
   })

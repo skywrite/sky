@@ -10,12 +10,12 @@ import { heartbeatReport } from '#lib/agents/heartbeatReport.ts'
 import { createAgentsHost } from '#lib/agents/host.ts'
 import { requestReviewWorker } from '#lib/agents/requestReviewWorker.ts'
 import { pressRelations, selfKey, type AgentSummary } from '#lib/agents/types.ts'
+import * as ai from '#lib/agents/work/ai.ts'
+import { acceptAssignment } from '#lib/agents/work/handoff.ts'
+import { createAssignmentStore } from '#lib/agents/work/runtime.ts'
 import { writeJson } from '#lib/jobs/files.ts'
 import { jobFile } from '#lib/jobs/mod.ts'
 import { hash } from '#lib/outbox/files.ts'
-import * as ai from '#lib/workstreams/ai.ts'
-import { acceptAssignment } from '#lib/workstreams/handoff.ts'
-import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
 import Automation from '#shared/models/Automation/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
@@ -85,7 +85,7 @@ async function fixture() {
       history: { rounds: runs, projects: [projects] },
     }),
   )
-  const store = createWorkstreamStore(local)
+  const store = createAssignmentStore(local)
   const agents = createAgentsHost({
     DIR_SKY_LOCAL: root,
     agentRoots: () => {
@@ -119,11 +119,9 @@ async function fixture() {
       identity: () => (mode.wrong ? { ...identity, name: 'Example', key: selfKey } : agents.identity()),
       heartbeat: () => readHeartbeat(local),
     },
-    workstreams: {
+    assignments: {
       store,
       now: () => now.toString(),
-      today: () => now.date,
-      draft: unexpected,
       planDay: unexpected,
     },
     automations,

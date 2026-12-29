@@ -1,27 +1,24 @@
 import * as path from 'node:path'
 import { z } from 'zod'
-import { atomicWrite, readOptional, withLock } from '#lib/outbox/files.ts'
 import {
   dailyEffortLimit,
   awaitingEvidence,
   draftActivity,
   isAssignment,
   isHealthInvestigation,
-} from '#lib/workstreams/assignment.ts'
+} from '#lib/agents/work/assignment.ts'
 import {
   assignmentCriteria,
   assignmentInstruction,
   assignmentOutcome,
   investigationCriteria,
   proposedApproach,
-} from '#lib/workstreams/handoff.ts'
-import type { WorkstreamStore } from '#lib/workstreams/store.ts'
-import {
-  WorkstreamError,
-  type AssignmentResource,
-  type AssignmentRecord,
-  type WorkstreamRecord,
-} from '#lib/workstreams/types.ts'
+} from '#lib/agents/work/handoff.ts'
+import type { AssignmentResource } from '#lib/agents/work/schema.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
+import type { AssignmentRecord } from '#lib/agents/work/types.ts'
+import { atomicWrite, readOptional, withLock } from '#lib/outbox/files.ts'
+import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { setConfigValues } from '#shared/config/write.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
@@ -61,7 +58,7 @@ const generatedCriteria = new Set([
   'The private draft or report addresses the brief and owner feedback, supports claims with evidence and invents no quotes. For local actions, document changes, verification and recovery. Approval and publication are separate.',
 ])
 
-async function migratePreferences(store: WorkstreamStore) {
+async function migratePreferences(store: AssignmentStore) {
   if (!store.agentConfigFile) return defaultWorkPolicy
   const profile = await readOptional(await store.resolveFile('me/about.md'))
   const current = readSkyConfigFile(store.agentConfigFile)?.parsed.agent
@@ -94,7 +91,7 @@ function classifyWait(work: WorkstreamRecord) {
   return true
 }
 
-async function upgradeAssignment(store: WorkstreamStore, work: AssignmentRecord, from: number, checkFirst: boolean) {
+async function upgradeAssignment(store: AssignmentStore, work: AssignmentRecord, from: number, checkFirst: boolean) {
   const assignment = work.assignment!
   const task = work.activities.find((a) => a.id === draftActivity)
   const grant = await store.getGrant(work.id)
@@ -183,7 +180,7 @@ async function upgradeAssignment(store: WorkstreamStore, work: AssignmentRecord,
 
 // Version 5 separates the scheduler from Projects. A number alone cannot distinguish
 // a generated limit from an owner edit. Match the protected handoff, including its policy.
-async function migrateExecution(store: WorkstreamStore, work: AssignmentRecord, paused: boolean) {
+async function migrateExecution(store: AssignmentStore, work: AssignmentRecord, paused: boolean) {
   const grant = await store.getGrant(work.id)
   const task = work.activities.find((a) => a.id === draftActivity)
   const policy = grant.actionPolicies[draftActivity]
@@ -248,7 +245,7 @@ export class PartialAgentUpgrade extends WorkstreamError {
 const checkpoint = z.object({ version: z.number().int().nonnegative() })
 
 /** Called only in an agent's own runtime. Never use a Git SHA as a data version. */
-export async function migrateAgentState(store: WorkstreamStore) {
+export async function migrateAgentState(store: AssignmentStore) {
   const file = path.join(store.stateDir, 'agent-migrations.json')
   async function version() {
     const raw = await readOptional(file)

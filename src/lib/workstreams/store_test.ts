@@ -1,13 +1,15 @@
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { AssignmentSettings } from '#lib/agents/work/schema.ts'
+import { AssignmentStore } from '#lib/agents/work/store.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { assert, test } from '#test'
 import { resolveWorkstreamDayItems } from './day.ts'
 import { collidingWorkstreamId, readableWorkstreamId, workstreamIdentityTime } from './identities.ts'
 import { CARD_HEIGHT, CARD_WIDTH, nextWorkstreamPosition } from './layout.ts'
 import { WorkstreamStore, workstreamNow } from './store.ts'
-import { ActivitySchema, Id, SkySchema } from './types.ts'
+import { ActivitySchema, Id } from './types.ts'
 
 const NOW = '2025-03-15 12:00'
 const ID_NOW = '2025-03-15 18:30'
@@ -47,7 +49,7 @@ test('workstreams survive restart, folder renaming and edits to human prose with
     const folder = path.dirname(path.join(f.root, work.path))
     const moved = path.join(f.store.dir, 'atlas-pilot')
     await rename(folder, moved)
-    const restarted = new WorkstreamStore(f.store.dir, f.store.stateDir, f.root)
+    const restarted = new AssignmentStore(f.store.dir, f.store.stateDir, f.root)
     const current = (await restarted.get(work.id))!
     const changed = await restarted.put({ ...current, outcome: 'Agree a pilot scope.' }, current.revision)
     assert({
@@ -207,15 +209,18 @@ test('retiring an old project run preserves human progress and prior results', (
 
 test('old project settings cannot grant authority or apply a prepared effect', () =>
   withFixture(async (f) => {
-    const work = await f.store.create({ title: 'Atlas', sky: SkySchema.parse({ mode: 'drive' }) }, NOW)
-    const grant = await f.store.getGrant(work.id)
+    const work = await f.store.create({ title: 'Atlas', sky: AssignmentSettings.parse({ mode: 'drive' }) }, NOW)
+    const assignments = new AssignmentStore(f.store.dir, f.store.stateDir, f.root)
+    const grant = await assignments.getGrant(work.id)
     assert({
       given: 'project settings and a request for one-shot help',
       should: 'refuse an execution grant or an assignment result',
       actual: [
         grant.mode,
-        await failed(() => f.store.configureSky(work.id, SkySchema.parse({ mode: 'assist' }), work.revision)),
-        await failed(() => f.store.commitRunEffect(work, work.revision, grant.revision)),
+        await failed(() =>
+          assignments.configureSky(work.id, AssignmentSettings.parse({ mode: 'assist' }), work.revision),
+        ),
+        await failed(() => assignments.commitRunEffect(work, work.revision, grant.revision)),
       ],
       expected: ['off', true, true],
     })
@@ -241,7 +246,7 @@ test('symlinked workstream folders cannot redirect local agent effects or artifa
       const artifactWrite = await failed(() => f.store.writeArtifact(work.id, artifact, 'New brief'))
       const artifactRead = await failed(() => f.store.readArtifact(work.id, artifact.id))
       const runWrite = await failed(() =>
-        f.store.putRun({
+        new AssignmentStore(f.store.dir, f.store.stateDir, f.root).putRun({
           id: 'run',
           workstreamId: work.id,
           status: 'running',

@@ -1,4 +1,4 @@
-import type { ActionVerification } from '#lib/workstreams/actionOutcome.ts'
+import type { ActionVerification } from '#lib/agents/work/actionOutcome.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { readableReason } from './delegation.ts'
 import { Evidence } from './Evidence.tsx'

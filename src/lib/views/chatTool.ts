@@ -1,6 +1,6 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import type { AssignmentWorkspace } from '#lib/workstreams/assignmentWorkspace.ts'
+import type { AssignmentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
 import { AppSlug, type AppsStore, inspectSlideDeckCode, SkyAppInput, slugifyAppTitle } from './apps.ts'
 import { compileView } from './compile.ts'
 import { resolveViewData, viewBindings, type ViewLookup } from './dataset.ts'

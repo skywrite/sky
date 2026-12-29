@@ -39,7 +39,7 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const progress = z.enum(['terminal', 'todo', 'action', 'deliverable'])
 const proofText = {
   terminal: 'a verified terminal result',
-  todo: 'completion of an open project to-do',
+  todo: 'completion of an open assignment to-do',
   action: 'a newly confirmed action',
   deliverable: 'an independently verified deliverable',
 }
@@ -81,7 +81,7 @@ const failure = z.object({
     .optional(),
   code: operationalCode.optional(),
   problem: problem.optional(),
-  // Hashed project and run IDs. Several projects can encounter one fault.
+  // Hashed assignment and run IDs. Several assignments can encounter one fault.
   affected: z.record(digest, digest).optional(),
   proofs: z.array(progress).optional(),
   unproven: z.literal(true).optional(),
@@ -198,9 +198,9 @@ export async function operationStatus(
         state: 'failing',
         issue: describe(active),
         hint: active.affected
-          ? 'Match the SHA-256 of the affected project ID (no newline) ' +
+          ? 'Match the SHA-256 of the affected assignment ID (no newline) ' +
             Object.keys(active.affected)[0] +
-            '. Inspect only the related failure. Never edit project records, grants, broker receipts or run history. ' +
+            '. Inspect only the related failure. Never edit assignment records, project records, grants, broker receipts or run history. ' +
             'For a parent defect, reproduce it with synthetic inputs and propose a tested change. Never weaken policy.'
           : active.source && 'Match the affected automation by the SHA-256 of its name (no newline) ' + active.source,
       }
@@ -291,7 +291,7 @@ export function operationalMonitor(local: string, now = epochMillisecondsNow) {
         ),
       )
     },
-    /** Compare actual run IDs, never count polls. Retirement or a deleted project is
+    /** Compare actual run IDs, never count polls. Retirement or a deleted assignment is
      * not proof that a repair worked. Require a successful follow-up on each affected job. */
     async assignments(samples: AssignmentObservation[]) {
       await change((s) => {

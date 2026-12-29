@@ -30,6 +30,7 @@ import { repositoryAction } from '#lib/agents/repositories.ts'
 import { planSchema } from '#lib/agents/resources.ts'
 import { softwareCommand } from '#lib/agents/software/policy.ts'
 import { agentKey, selfKey } from '#lib/agents/types.ts'
+import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
 import { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import { calendarEdit } from '#lib/calendar/protocol.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
@@ -41,7 +42,6 @@ import { hold } from '../../activity.ts'
 import { trashFile } from '../attachments/keep.ts'
 import type { AutomationsRoutesOptions } from '../automations/mod.ts'
 import { createDictationRoutes } from '../day/dictation.ts'
-import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
 import { agentRequest, chatRequest, chatImage, chatView, updateRequest } from './bridge.ts'
 import { guestChat } from './chat.ts'
@@ -165,7 +165,7 @@ export function createAgentRoutes(
   host: AgentsHost,
   sessionDir: string,
   removal: { trashDir: string; removeAgent: (key: string, move: () => Promise<void>) => Promise<void> },
-  projects?: WorkstreamsRoutesOptions,
+  assignments?: AssignmentHost,
   ideas: () => Idea[] = () => [],
   dictation?: DictationNames,
   automations?: AutomationsRoutesOptions,
@@ -274,7 +274,7 @@ export function createAgentRoutes(
   app.on('POST', ['/dictation', '/dictation/names'], ownerOnly)
   app.route('/', createDictationRoutes(null, undefined, dictation))
   app.route('/', requestRoutes(host, ownerOnly))
-  app.route('/', heartbeatRoutes(host, projects, automations))
+  app.route('/', heartbeatRoutes(host, assignments, automations))
   app.on(['GET', 'POST'], '/:key/repositories', ownerOnly, async (c) => {
     if (!host.workspace) return c.notFound()
     c.header('Cache-Control', 'no-store')
@@ -431,12 +431,12 @@ export function createAgentRoutes(
         return streamReply(key, input.requestId, (observe) => chatRequest(host, key, input, cursor.data, observe))
       return c.json(await chatRequest(host, key, input, cursor.data))
     }
-    if (!identity || !projects) return c.notFound()
+    if (!identity || !assignments) return c.notFound()
     const agent = identity.folder ?? agentKey(identity.name)
     const documents = c.req.query('documents') === '1'
     if (!input && c.req.query('check') === '1')
       return c.json({ protocol: 1, agent, items: [], turns: [], ...(documents && { acceptsDocuments: true }) })
-    const chat = guestChat(projects)
+    const chat = guestChat(assignments)
     const respond = async (observe?: ChatObserver) => {
       const report = input
         ? await chat.send(agent, input, observe)
@@ -462,7 +462,9 @@ export function createAgentRoutes(
     const identity = host.identity()
     if (identity && key !== selfKey) return c.notFound()
     const bytes =
-      key === selfKey ? identity && projects && (await guestChat(projects).image(id)) : await chatImage(host, key, id)
+      key === selfKey
+        ? identity && assignments && (await guestChat(assignments).image(id))
+        : await chatImage(host, key, id)
     if (!bytes) return c.notFound()
     return c.body(bytes, 200, {
       'content-type': 'image/png',
@@ -479,8 +481,8 @@ export function createAgentRoutes(
     if (!AgentMessage.shape.requestId.safeParse(id).success) return c.notFound()
     const identity = host.identity()
     if (key === selfKey) {
-      if (!identity || !projects) return c.notFound()
-      const view = await guestChat(projects).view(id)
+      if (!identity || !assignments) return c.notFound()
+      const view = await guestChat(assignments).view(id)
       if (!view) return c.notFound()
       const agent = identity.folder ?? agentKey(identity.name)
       return c.json({ protocol: 1, agent, view })
@@ -506,28 +508,28 @@ export function createAgentRoutes(
   })
   app.get('/_self/workspace-photos', async (c) => {
     const identity = host.identity()
-    if (!identity || !projects) return c.notFound()
+    if (!identity || !assignments) return c.notFound()
     c.header('Cache-Control', 'private, no-store')
-    const result = await guestWorkspacePhotos(projects, identity.folder ?? agentKey(identity.name), c.req.query())
+    const result = await guestWorkspacePhotos(assignments, identity.folder ?? agentKey(identity.name), c.req.query())
     return result ? c.json(result) : c.notFound()
   })
   app.get('/_self/apps', async (c) => {
     const identity = host.identity()
-    if (!identity || !projects) return c.notFound()
+    if (!identity || !assignments) return c.notFound()
     c.header('Cache-Control', 'no-store')
     const agent = identity.folder ?? agentKey(identity.name)
-    const apps = createAppsStore(path.join(projects.store.stateDir, 'apps'))
+    const apps = createAppsStore(path.join(assignments.store.stateDir, 'apps'))
     const list = await apps.list()
     return c.json(AgentAppsReport.parse({ protocol: 1, agent, apps: list }))
   })
   app.get('/_self/apps/:slug', async (c) => {
     const identity = host.identity()
-    if (!identity || !projects) return c.notFound()
+    if (!identity || !assignments) return c.notFound()
     c.header('Cache-Control', 'no-store')
     const slug = AppSlug.safeParse(c.req.param('slug'))
     if (!slug.success) return c.notFound()
     const agent = identity.folder ?? agentKey(identity.name)
-    const apps = createAppsStore(path.join(projects.store.stateDir, 'apps'))
+    const apps = createAppsStore(path.join(assignments.store.stateDir, 'apps'))
     const record = await apps.get(slug.data)
     if (!record) return c.notFound()
     if (c.req.query('workspacePhotos') !== '1') delete record.work
@@ -673,10 +675,10 @@ export function createAgentRoutes(
       if (identity) return c.json({ message: 'Agents cannot delegate to another notebook.' }, 403)
       return c.json(await agentRequest(host, key, command, selected.data, sample.data))
     }
-    if (!identity || !projects) return c.notFound()
+    if (!identity || !assignments) return c.notFound()
     const agent = identity.folder ?? agentKey(identity.name)
     if (!command && c.req.query('check') === '1') return c.json({ protocol: 1, agent, items: [] })
-    const guest = guestAssignments(projects)
+    const guest = guestAssignments(assignments)
     if (!command && c.req.query('history') === '1')
       return c.json(
         AssignmentReport.parse({ protocol: 1, agent, items: [], requestHistory: await guest.requestHistory() }),
@@ -688,7 +690,7 @@ export function createAgentRoutes(
       try {
         const job = await host.heartbeat()
         report.heartbeat = job && AssignmentReport.shape.heartbeat.safeParse(job.name).data
-        report.initiative = await initiativeStatus(projects.store, identity, job, !report.items.length)
+        report.initiative = await initiativeStatus(assignments.store, identity, job, !report.items.length)
       } catch {
         report.initiative = 'Could not read Heartbeat. Open Automations in the agent’s notebook to inspect it.'
       }

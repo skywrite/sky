@@ -12,10 +12,10 @@ import {
   planInitiative,
   replyToOwner,
   reviewRequests,
-} from '#lib/workstreams/ai.ts'
-import type { AssignmentChecks } from '#lib/workstreams/assignmentChecks.ts'
-import { superviseAssignment } from '#lib/workstreams/assignmentLoop.ts'
-import { modelAnswers, probeModel } from '#lib/workstreams/modelCheck.ts'
+} from '#lib/agents/work/ai.ts'
+import type { AssignmentChecks } from '#lib/agents/work/assignmentChecks.ts'
+import { superviseAssignment } from '#lib/agents/work/assignmentLoop.ts'
+import { modelAnswers, probeModel } from '#lib/agents/work/modelCheck.ts'
 import * as models from '#shared/ai/models.ts'
 import * as config from '#shared/config/loader.ts'
 import type { SkyConfig } from '#shared/config/types.ts'

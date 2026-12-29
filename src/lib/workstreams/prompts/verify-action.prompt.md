@@ -1,6 +1,6 @@
 ---
 created: 2026-09-07
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 Independently assess the actual local deliverable against this exact activity and the owner's delegated successCriteria. You are verifying the work, not defending the model that generated it. Read the artifact content and the supplied source evidence. Return satisfied only when the requested deliverable actually exists in this content and satisfies every material criterion without unresolved missing inputs.
@@ -35,7 +35,7 @@ Only a confirmed broker receipt in the supplied action history can establish an 
 A pending request proves only submission for review. A proposal, a draft or an unconfirmed attempt cannot prove
 a purchase, publication or delivery. A declined or denied action cannot count as executed. Check whether the
 owner's criteria allow setting that item aside. Confirm that the report distinguishes every unresolved item.
-Check the full scope of the assignment, including projectTodos, progress and the complete missions list.
+Check the full scope of the assignment, including assignmentTodos, progress and the complete missions list.
 For each blocked, partial or failed mission give resolvedMissions with its id, by (the successful mission ID
 or verified source ID such as shared-*, project-*, or action-history) and an exact quote showing resolution.
 For an authorized skip use by "owner" and quote their explicit permission.

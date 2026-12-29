@@ -1,6 +1,7 @@
 import { z } from 'zod'
+import { AssignmentPreview } from '#lib/agents/work/types.ts'
 import { AppSlug, AssignmentView } from '#lib/views/schema.ts'
-import { AssignmentPreview, HistorySchema, Id, WorkstreamSchema } from '#lib/workstreams/types.ts'
+import { HistorySchema, Id, WorkstreamSchema } from '#lib/workstreams/types.ts'
 import { questionCategories } from '#universal/agentRequests.ts'
 import { agentDocument, documentName } from './document.ts'
 import { ProductList } from './productReview.ts'
@@ -150,7 +151,7 @@ export const AssignmentReport = z.strictObject({
 export type AssignmentReport = z.infer<typeof AssignmentReport>
 
 // The owner can share one document and, when replying, the work version they saw.
-// A model cannot supply a project identifier or any of the owner's review commands.
+// A model cannot supply an assignment identifier or any of the owner's review commands.
 export const AgentMessage = z.strictObject({
   app: z.strictObject({ slug: AppSlug, revision: review.revision }).optional(),
   requestId: z.uuid(),

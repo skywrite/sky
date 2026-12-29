@@ -1,10 +1,11 @@
 import { z } from 'zod'
 import { hash } from '#lib/outbox/files.ts'
 import type { AssignmentView } from '#lib/views/schema.ts'
+import { ActivitySchema, type Workstream } from '#lib/workstreams/types.ts'
 import type { QuestionCategory } from '#universal/agentRequests.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { RequiredEffect } from './actionOutcome.ts'
-import { ActivitySchema, type AssignmentResource, type Workstream } from './types.ts'
+import type { AssignmentResource } from './schema.ts'
 
 export const progress = z.strictObject({
   notes: z.string().trim().min(1).max(12000),
@@ -71,7 +72,7 @@ export function resumeHold(work: Workstream, now: string) {
 
 // Only these scratch to-dos belong to the agent. An agent cannot check off the assigned outcome,
 // make a decision, or change someone else's activities through its planning tool.
-export function projectTodos(work: Workstream) {
+export function assignmentTodos(work: Workstream) {
   return work.activities.filter(
     (a) =>
       a.assignmentTodo === true &&
@@ -92,8 +93,8 @@ export function projectTodos(work: Workstream) {
 // Evaluate the proposed final state without mutating the work being verified.
 export function plannedTodos(work: Workstream, changes?: AssignmentAnswer['todos']) {
   const next = { ...work, activities: work.activities.map((a) => ({ ...a })) }
-  if (changes) updateProjectTodos(next, changes)
-  return projectTodos(next).map(({ title, state, assignmentEffect, assignmentWait }) => ({
+  if (changes) updateAssignmentTodos(next, changes)
+  return assignmentTodos(next).map(({ title, state, assignmentEffect, assignmentWait }) => ({
     title,
     done: state === 'done',
     ...(assignmentEffect && { effect: assignmentEffect }),
@@ -111,14 +112,14 @@ export function readyTodos(
   )
 }
 
-export function updateProjectTodos(work: Workstream, changes: z.infer<typeof checklist>) {
+export function updateAssignmentTodos(work: Workstream, changes: z.infer<typeof checklist>) {
   for (const { title, done, effect, blockedBy } of checklist.parse(changes)) {
     // A retried turn refers to the same to-do by its title, even after a restart.
     const id = 'todo-' + hash(title).slice(0, 24)
     const existing = work.activities.find((a) => a.id === id)
     const state = done ? 'done' : 'ready'
     if (existing) {
-      if (existing.title === title && projectTodos(work).includes(existing)) {
+      if (existing.title === title && assignmentTodos(work).includes(existing)) {
         existing.state = state
         existing.assignmentWait = done ? undefined : blockedBy
         existing.assignmentEffect ??= effect

@@ -1,6 +1,6 @@
 import { Command, CommandResult } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription } from '#commands/mod.ts'
-import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
+import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 
 type Result = { items: WorkstreamRecord[]; errors: { path: string; message: string }[] }
@@ -18,7 +18,7 @@ export default class WorkstreamsList extends Command {
   }
 
   async run({ context }: CommandArgs): Promise<CommandResult<Result>> {
-    const { store } = createWorkstreamsRuntime(context.config)
+    const store = createWorkstreamStore(context.config)
     const report = await store.report()
     const result = { ...report, items: report.items.filter((item) => !item.assignment) }
     context.output.log(JSON.stringify(result, null, 2))

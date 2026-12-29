@@ -10,19 +10,20 @@ import { agentHeartbeatSetup } from '#lib/agents/heartbeat.ts'
 import { migrateAgentState } from '#lib/agents/migrations.ts'
 import { runAgentAssignments } from '#lib/agents/worker.ts'
 import { hash } from '#lib/outbox/files.ts'
+import { planWorkstreamDay, resolveWorkstreamDayItems } from '#lib/workstreams/day.ts'
+import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
+import { ActivitySchema } from '#lib/workstreams/types.ts'
 import { guestAssignments } from '#service/handler/agents/assignments.ts'
-import { createWorkstreamsHost } from '#service/handler/workstreams/createWorkstreamsHost.ts'
 import type { DecisionRequest, DecisionModel } from '#shared/ai/decisions.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import * as ai from './ai.ts'
 import { dailyEffortLimit, effortLimit } from './assignment.ts'
-import { planWorkstreamDay, resolveWorkstreamDayItems } from './day.ts'
 import { acceptAssignment } from './handoff.ts'
+import { createAssignmentHost } from './host.ts'
 import { runAssignment, type RunAssignmentOptions } from './runner.ts'
-import { createWorkstreamsRuntime } from './runtime.ts'
-import { ActivitySchema } from './types.ts'
+import { createAssignmentRuntime } from './runtime.ts'
 import type { Candidate } from './workloadPriority.ts'
 
 const today = '2026-01-12'
@@ -56,7 +57,7 @@ async function fixture() {
   let date = today
   const now = () => date + ' 08:00'
   const runtime = () => {
-    const run = createWorkstreamsRuntime(local)
+    const run = createAssignmentRuntime(local)
     spyOn(run.store, 'today').mockImplementation(() => date)
     return run
   }
@@ -162,6 +163,43 @@ async function fixture() {
     close: () => rm(root, { recursive: true, force: true }),
   }
 }
+
+test('Only the agent worker resumes accepted assignments when Heartbeat is reactivated', async () => {
+  const f = await fixture()
+  try {
+    const projects = createWorkstreamStore(f.local)
+    const project = await projects.create(
+      { title: 'Atlas notes', outcome: 'Keep decisions together.' },
+      today + ' 08:00',
+    )
+    const id = await f.assign(second)
+    const host = createAssignmentHost(f.local)
+    const charter = path.join(f.local.DIR_AUTOMATIONS, 'heartbeat.md')
+    const active = await readFile(charter, 'utf8')
+    await f.put(charter, active.replace('status: active', 'status: paused'))
+    await host.wakeAssignments!()
+    await f.scan()
+    const paused = await host.store.runs(id)
+    await f.put(charter, active)
+    await f.scan()
+    const restarted = createAssignmentHost(f.local)
+    assert({
+      given: 'a project and an assignment sharing the same notebook across a pause and a restart',
+      should: 'preserve the project and journal one scheduled attempt for the assignment alone',
+      actual: [
+        'putRun' in projects || 'configureSky' in projects || 'commitRunEffect' in projects,
+        paused.length,
+        f.calls,
+        (await restarted.store.runs(id)).map((run) => run.trigger),
+        (await projects.get(project.id))?.revision === project.revision,
+        (await restarted.store.runs(project.id)).length,
+      ],
+      expected: [false, 0, [second], ['scheduled'], true, 0],
+    })
+  } finally {
+    await f.close()
+  }
+})
 
 test('Heartbeat carries accepted work past 32 attempts when discovery fails, without a Projects schedule', async () => {
   const f = await fixture()
@@ -370,7 +408,7 @@ test('An agent checkpoints its own work and continues on schedule across a resta
   const notes = 'Checked ten items. Recheck the pending change before touching that file.'
   const summary = 'Ten items checked. One decision outstanding.'
   const todo = 'Check remaining items'
-  const inputs: ai.WorkstreamAIContext[] = []
+  const inputs: ai.AgentWorkContext[] = []
   try {
     const id = await f.assign(title)
     const scan = (time: string) =>
@@ -453,12 +491,12 @@ test('An agent checkpoints its own work and continues on schedule across a resta
     const paused = await scan('2026-01-13 00:30')
     assert({
       given: 'a fresh worker at the chosen time',
-      should: 'resume once with notes and the project list and wait when only the owner can unblock the work',
+      should: 'resume once with notes and the assignment checklist and wait when only the owner can unblock the work',
       actual: [
         secondPass.reviewed,
         inputs.length,
         inputs[1]?.progress,
-        inputs[1]?.projectTodos,
+        inputs[1]?.assignmentTodos,
         waiting?.status,
         waiting?.summary,
         paused.reviewed,
@@ -509,7 +547,7 @@ test('the active scheduler picks up feedback that arrives after a long checkpoin
     const id = await f.assign(second)
     const feedback = 'Start with the evening sessions.'
     const notes = 'Resume from the last confirmed session.'
-    const inputs: ai.WorkstreamAIContext[] = []
+    const inputs: ai.AgentWorkContext[] = []
     const report = guestAssignments({
       store: f.store,
       now: () => today + ' 08:05',
@@ -565,22 +603,25 @@ test('a guest prioritizes competing briefs, parks a partial draft, then resumes 
         today +
         '\n\n## Most Important\n\n- Private focus\n\n## Commitments\n\n- Confirm timing\n\n## Reminders\n\n- Read later\n',
     )
+    const project = await createWorkstreamStore(f.local).create({ title: 'Atlas reference' }, today + ' 07:00')
     const id = await f.assign(first, '2026-01-13')
     await f.assign(third)
     await f.assign(second, '2026-01-16')
     const scan = await f.scan()
     const partial = (await f.store.get(id))!
     const snapshot = JSON.stringify(f.requests[0]?.state)
+    const context = f.requests[0].state as { projects: { id: string }[] }
     const plan = await f.plan()
     assert({
       given: 'an imminent deadline and two other briefs with different decision scores',
       should:
-        'use bounded local context to prioritize, prepare the partial draft, then work through both remaining projects',
+        'use bounded local context to prioritize, prepare the partial draft, then work through both remaining assignments',
       actual: [
         scan.reviewed,
         scan.errors,
         f.calls.slice(),
         f.requests.length,
+        context.projects.map(({ id }) => id),
         Object.keys(f.requests[0].questions).length,
         [
           profile,
@@ -607,6 +648,7 @@ test('a guest prioritizes competing briefs, parks a partial draft, then resumes 
         [],
         [first, second, third],
         1,
+        [project.id],
         15,
         true,
         false,
@@ -768,7 +810,7 @@ test('work that is cut off continues by itself, keeps retrying within the daily 
   try {
     const id = await f.assign(third, today)
     await f.assign(second)
-    const host = createWorkstreamsHost(f.local)
+    const host = createAssignmentHost(f.local)
     spyOn(host.store, 'today').mockReturnValue(today)
     let pass: Promise<unknown> | undefined
     const guest = guestAssignments({ ...host, wakeAssignments: () => (pass = host.wakeAssignments!()) })
@@ -917,7 +959,7 @@ test('rejected drafts receive a bounded immediate correction and then wait for h
   }
 })
 
-test('concurrent wakes, dependencies and revoked grants never bypass the project checks', async () => {
+test('concurrent wakes, dependencies and revoked grants never bypass the assignment checks', async () => {
   const f = await fixture()
   try {
     const dependency = await f.assign(first)
@@ -965,7 +1007,7 @@ test('an owner handoff immediately wakes the same supervised queue without waiti
   const draft = spyOn(ai, 'draftAssignment').mockImplementation(f.execution.draft!)
   const verify = spyOn(ai, 'assessAssignment').mockImplementation(f.execution.verifyAction!)
   try {
-    const host = createWorkstreamsHost(f.local)
+    const host = createAssignmentHost(f.local)
     spyOn(host.store, 'today').mockReturnValue(today)
     const passes: Promise<unknown>[] = []
     const guest = guestAssignments({
@@ -1068,7 +1110,7 @@ test('An owner correction goes before urgent background work without bypassing t
       wakeAssignments: async () => {},
       planDay: async () => (await f.store.get(id))!,
     })
-    const inputs: ai.WorkstreamAIContext[] = []
+    const inputs: ai.AgentWorkContext[] = []
     f.execution.draft = async (context) => {
       f.calls.push(String(context.title))
       inputs.push(context)
@@ -1092,7 +1134,7 @@ test('An owner correction goes before urgent background work without bypassing t
     const scoring = f.requests.length
     await f.scan(1)
     assert({
-      given: 'a project with one run left, a higher scoring project due today and new owner guidance',
+      given: 'an assignment with one run left, a higher scoring assignment due today and new owner guidance',
       should: 'read the feedback first without scoring, then return to ordinary work at the hard ceiling',
       actual: [
         initial.dailyLimit,

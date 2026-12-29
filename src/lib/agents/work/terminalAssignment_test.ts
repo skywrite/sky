@@ -14,20 +14,21 @@ import * as terminal from '#lib/agents/terminal/mod.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
+import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { guestAssignments } from '#service/handler/agents/assignments.ts'
 import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
 import * as models from '#shared/ai/models.ts'
 import * as shared from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
-import { now, withAssignment } from '../../test/assignmentTrial.ts'
+import { now, withAssignment } from '../../../test/assignmentTrial.ts'
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
-import { updateProjectTodos } from './assignmentProgress.ts'
+import { updateAssignmentTodos } from './assignmentProgress.ts'
 import { runAssignment } from './runner.ts'
-import type { WorkstreamStore } from './store.ts'
+import type { AssignmentStore } from './store.ts'
 import { assignmentTerminal, unfinishedMission } from './terminalAssignment.ts'
-import type { WorkstreamRecord, WorkstreamRun } from './types.ts'
+import type { AssignmentRun } from './types.ts'
 
 const mission = {
   objective: 'Inspect the committed readers and compare the notebook formats.',
@@ -53,7 +54,7 @@ beforeAll(() => {
 })
 afterAll(() => pins.mockRestore())
 
-async function fixture(check: (store: WorkstreamStore, work: WorkstreamRecord, grant: string) => Promise<void>) {
+async function fixture(check: (store: AssignmentStore, work: WorkstreamRecord, grant: string) => Promise<void>) {
   const lock = spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run())
   try {
     await withAssignment(mission.objective, async (store, id) =>
@@ -850,7 +851,7 @@ test('A model out of reach cuts an attempt off, and anything else that goes wron
   const outcomes: Record<string, unknown> = {}
   for (const [name, { sharing, connected, error, streaming, before }] of Object.entries(cases) as [
     string,
-    { sharing: boolean; connected: boolean; error: Error; streaming?: boolean; before?: Partial<WorkstreamRun> },
+    { sharing: boolean; connected: boolean; error: Error; streaming?: boolean; before?: Partial<AssignmentRun> },
   ][])
     await fixture(async (store, work) => {
       if (before)
@@ -921,7 +922,7 @@ test('A model out of reach cuts an attempt off, and anything else that goes wron
 /** An assignment whose terminal job loses its model after it has started. `scan` is a project check some minutes later. */
 async function outage(
   check: (trial: {
-    scan: (minutes: number, trigger?: WorkstreamRun['trigger']) => Promise<string>
+    scan: (minutes: number, trigger?: AssignmentRun['trigger']) => Promise<string>
     model: { back: boolean | Error; asked: number }
     connection: { sharing: boolean; connected: boolean }
     /** The terminal job of every attempt so far. The first `lost` of them lose their model. */
@@ -1254,7 +1255,7 @@ test('Partial results are retained across attempts while the current attempt sta
 })
 
 const catalogProfile = 'Review the catalog.'
-const workDetails = (store: WorkstreamStore, id: string) =>
+const workDetails = (store: AssignmentStore, id: string) =>
   guestAssignments({
     store,
     now: () => now,
@@ -2053,7 +2054,7 @@ test('A refused model input stops that mission and leaves unrelated items action
       mission.objective,
       async (store, id) => {
         const work = (await store.get(id))!
-        updateProjectTodos(work, [{ title: 'Check available folders', done: false }])
+        updateAssignmentTodos(work, [{ title: 'Check available folders', done: false }])
         await store.put(work, work.revision)
         const result = await runAssignment({ store, id, now, trigger: 'scheduled' })
         const saved = (await store.get(id))!

@@ -1,7 +1,7 @@
 import { Arg, Command, CommandResult } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { draftWorkstream, type WorkstreamDraft } from '#lib/workstreams/ai.ts'
-import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
+import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
 
@@ -23,8 +23,10 @@ export default class WorkstreamsDraft extends Command {
   }
 
   async run({ args, context }: CommandArgs<Params>): Promise<CommandResult<WorkstreamDraft>> {
-    const { store } = createWorkstreamsRuntime(context.config)
-    const existing = (await store.list()).map(({ id, title, outcome, state }) => ({ id, title, outcome, state }))
+    const store = createWorkstreamStore(context.config)
+    const existing = (await store.list())
+      .filter((item) => !item.assignment)
+      .map(({ id, title, outcome, state }) => ({ id, title, outcome, state }))
     const result = await draftWorkstream({
       objective: args.objective,
       existing,

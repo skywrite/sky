@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { hash } from '#lib/outbox/files.ts'
 import {
   assignmentHold,
   awaitingEvidence,
@@ -10,15 +9,13 @@ import {
   isAssignment,
   isHealthInvestigation,
   prerequisitesMet,
-} from '#lib/workstreams/assignment.ts'
-import { plannedTodos, readyTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
-import type { WorkstreamStore } from '#lib/workstreams/store.ts'
-import {
-  WorkstreamError,
-  type AssignmentResource,
-  type SkyGrant,
-  type WorkstreamRecord,
-} from '#lib/workstreams/types.ts'
+} from '#lib/agents/work/assignment.ts'
+import { plannedTodos, readyTodos, resumeHold } from '#lib/agents/work/assignmentProgress.ts'
+import type { AssignmentResource } from '#lib/agents/work/schema.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
+import type { AssignmentGrant } from '#lib/agents/work/types.ts'
+import { hash } from '#lib/outbox/files.ts'
+import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { requestBroker } from './broker/client.ts'
 import { checkAssignments } from './maintenance/assignmentHealth.ts'
 import type { OperationalMonitor } from './maintenance/health.ts'
@@ -64,7 +61,7 @@ export function recoverableQuestion(work: WorkstreamRecord) {
  * prerequisites under its run lock. The original question is never recorded as answered. */
 export async function reconsiderQuestion(
   work: WorkstreamRecord,
-  grant: SkyGrant,
+  grant: AssignmentGrant,
   now: string,
   probe: ResourceProbe,
 ): Promise<{ state: 'queued' | 'waiting' | 'reset'; message: string } | undefined> {
@@ -146,7 +143,7 @@ export function canRevisit(work: WorkstreamRecord) {
 }
 
 export async function revisitAssignment(
-  store: WorkstreamStore,
+  store: AssignmentStore,
   records: WorkstreamRecord[],
   work: WorkstreamRecord,
   now: string,
@@ -201,7 +198,7 @@ export async function revisitAssignment(
 }
 
 export async function recoverAssignments(
-  store: WorkstreamStore,
+  store: AssignmentStore,
   now: string,
   active: () => Promise<boolean>,
   probe: ResourceProbe,

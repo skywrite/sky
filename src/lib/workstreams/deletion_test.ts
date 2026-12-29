@@ -1,20 +1,20 @@
 import { mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { prerequisitesMet } from '#lib/agents/work/assignment.ts'
+import { AssignmentStore } from '#lib/agents/work/store.ts'
 import { readOptional } from '#lib/outbox/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { assert, test } from '#test'
-import { prerequisitesMet } from './assignment.ts'
 import { finishWorkstreamPurge, planWorkstreamPurge, readWorkstreamPurges, writeWorkstreamPurge } from './purge.ts'
-import { WorkstreamStore } from './store.ts'
 import { ActivitySchema, type WorkstreamRecord } from './types.ts'
 
 const NOW = '2025-03-15 12:00'
 
-async function withFixture(run: (f: { root: string; store: WorkstreamStore }) => Promise<void>): Promise<void> {
+async function withFixture(run: (f: { root: string; store: AssignmentStore }) => Promise<void>): Promise<void> {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-workstream-deletion-'))
   try {
-    await run({ root, store: new WorkstreamStore(path.join(root, 'workstreams'), path.join(root, 'state'), root) })
+    await run({ root, store: new AssignmentStore(path.join(root, 'workstreams'), path.join(root, 'state'), root) })
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -79,7 +79,7 @@ test('deleting work preserves notebook evidence and restores its identity after 
     ]
     const before = await Promise.all(evidence.map((file) => readFile(file, 'utf8')))
     const receipt = await f.store.delete(work.id, work.revision, NOW)
-    const restarted = new WorkstreamStore(f.store.dir, f.store.stateDir, f.root)
+    const restarted = new AssignmentStore(f.store.dir, f.store.stateDir, f.root)
     const report = await restarted.report()
     const restored = await restarted.restore(work.id, receipt.revision, NOW)
     assert({
@@ -324,7 +324,7 @@ test('permanent deletion removes owned content and authority but retains only re
     const receipt = await f.store.delete(work.id, work.revision, NOW)
     const wrong = await status(() => f.store.purge(work.id, 'wrong-deletion'))
     const result = await f.store.purge(work.id, receipt.revision)
-    const restarted = new WorkstreamStore(f.store.dir, f.store.stateDir, f.root)
+    const restarted = new AssignmentStore(f.store.dir, f.store.stateDir, f.root)
     const replay = await restarted.purge(work.id, receipt.revision)
     const report = await restarted.report()
     const forbidden = await Promise.all([

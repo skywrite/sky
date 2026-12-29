@@ -6,15 +6,15 @@ import { join } from 'node:path'
 import process from 'node:process'
 import sharp from 'sharp'
 import * as config from '#config'
+import * as ai from '#lib/agents/work/ai.ts'
+import { lastOwnerAction, openPreviews } from '#lib/agents/work/assignment.ts'
+import { assignmentActions } from '#lib/agents/work/assignmentActions.ts'
+import { updateAssignmentTodos } from '#lib/agents/work/assignmentProgress.ts'
+import { acceptAssignment } from '#lib/agents/work/handoff.ts'
+import { createAssignmentRuntime } from '#lib/agents/work/runtime.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { createMoneyStore } from '#lib/money/store.ts'
 import { hash } from '#lib/outbox/files.ts'
-import * as ai from '#lib/workstreams/ai.ts'
-import { lastOwnerAction, openPreviews } from '#lib/workstreams/assignment.ts'
-import { assignmentActions } from '#lib/workstreams/assignmentActions.ts'
-import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
-import { acceptAssignment } from '#lib/workstreams/handoff.ts'
-import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
-import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { guestAssignments } from '#service/handler/agents/assignments.ts'
 import { moneyRows } from '#service/handler/needsYou/money.ts'
 import * as inference from '#shared/ai/sharedInference.ts'
@@ -57,7 +57,7 @@ const brief = {
 
 // The old grant, failed run and browser transcript predate the build under test.
 // Preserve the old journal key so retrying a mission cannot open a second session.
-async function oldBatch(store: WorkstreamStore, transcript: string) {
+async function oldBatch(store: AssignmentStore, transcript: string) {
   const now = day + ' 08:00'
   const { id } = await acceptAssignment(
     {
@@ -89,7 +89,7 @@ async function oldBatch(store: WorkstreamStore, transcript: string) {
     if (!proposal.reference || proposal.state !== 'proposed') throw new Error(proposal.message)
     orders.push(proposal.reference)
   }
-  updateProjectTodos(work, [
+  updateAssignmentTodos(work, [
     ...orders.map((reference, index) => ({ title: 'Confirm order ' + index, done: false, blockedBy: reference })),
     { title: 'Review remaining screenshots', done: false },
   ])
@@ -269,7 +269,7 @@ test(
       FILE_AUTOMATIONS_STATE: join(roots.DIR_USER_DATA, 'state/runs.json'),
     }
     const runtime = () => {
-      const current = createWorkstreamsRuntime(guest)
+      const current = createAssignmentRuntime(guest)
       spyOn(current.store, 'today').mockReturnValue(day)
       return current
     }

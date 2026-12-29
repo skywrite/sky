@@ -1,8 +1,9 @@
 import { join } from 'node:path'
 import * as config from '#config'
+import { createAssignmentStore } from '#lib/agents/work/runtime.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { hash } from '#lib/outbox/files.ts'
-import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
-import { workstreamNow, type WorkstreamStore } from '#lib/workstreams/store.ts'
+import { workstreamNow } from '#lib/workstreams/store.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { readHeartbeat } from './heartbeat.ts'
@@ -26,7 +27,7 @@ async function scope(local: typeof config) {
 
 // Heartbeat and milestone notifications share one running job. The handoff carries no prompts,
 // model output or stale work snapshots. Even an interrupted job can be rebuilt from the assignments.
-export function requestReviewWorker(local: typeof config, store: WorkstreamStore) {
+export function requestReviewWorker(local: typeof config, store: AssignmentStore) {
   const worker = guestJob<Wake, ReviewResult>(local, 'request-review', import.meta.url)
   return {
     async start(records: WorkstreamRecord[]) {
@@ -60,7 +61,7 @@ export function requestReviewWorker(local: typeof config, store: WorkstreamStore
 }
 
 export default async function runRequestReview(wake: Wake): Promise<ReviewResult> {
-  const store = createWorkstreamStore(config)
+  const store = createAssignmentStore(config)
   if (store.stateDir !== wake.stateDir) throw new Error('The review workspace changed.')
   const active = async () => managedGuest() && (await scope(config)) === wake.scope
   if (!(await active())) return { queued: 0, failures: [] }
@@ -68,7 +69,7 @@ export default async function runRequestReview(wake: Wake): Promise<ReviewResult
     active,
     probe: probeGuestResource,
     build: async () => (await import('#lib/upgrade/git.ts')).gitText(config.DIR_CODE, 'rev-parse', 'HEAD'),
-    review: async (context, signal) => (await import('#lib/workstreams/ai.ts')).reviewRequests(context, signal),
+    review: async (context, signal) => (await import('#lib/agents/work/ai.ts')).reviewRequests(context, signal),
     wakeAssignments: async () => {
       const job = await assignmentWorker(config).start(workstreamNow())
       if (job.status === 'failed') throw new Error('The assignment worker did not start.')

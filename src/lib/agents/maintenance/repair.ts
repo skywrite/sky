@@ -1,4 +1,4 @@
-import type { AssignmentTerminal } from '#lib/workstreams/terminalAssignment.ts'
+import type { AssignmentTerminal } from '#lib/agents/work/terminalAssignment.ts'
 import { checked, missingChecks, type TerminalResult } from '../terminal/outcome.ts'
 import { changeQuestion, changeReason, changeState, isDiagnosticOutput, isReadOnlyDiagnosis } from './diagnosis.ts'
 import { failureThreshold, type OperationStatus } from './health.ts'

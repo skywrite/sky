@@ -1,5 +1,5 @@
-import type { WorkstreamStore } from '#lib/workstreams/store.ts'
-import { assignmentTerminal } from '#lib/workstreams/terminalAssignment.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
+import { assignmentTerminal } from '#lib/agents/work/terminalAssignment.ts'
 import { assert, test } from '#test'
 import { withAssignment } from '../../../test/assignmentTrial.ts'
 import type { TerminalHarness } from '../terminal/mod.ts'
@@ -23,7 +23,7 @@ const repair: TerminalResult = {
   rollback: 'Restore the saved setting.',
 }
 
-async function setup(store: WorkstreamStore, key: string, run: TerminalHarness) {
+async function setup(store: AssignmentStore, key: string, run: TerminalHarness) {
   const monitor = operationalMonitor(store.stateDir)
   const fail = () => monitor.automation(null, true)
   await fail()

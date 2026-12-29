@@ -4,14 +4,14 @@ import type { AssignmentDetails } from '#lib/agents/assignments.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { selfKey } from '#lib/agents/types.ts'
+import { canCommissionMission, draftActivity, isAssignment } from '#lib/agents/work/assignment.ts'
+import { assignmentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
+import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { AppSlug, createAppsStore } from '#lib/views/apps.ts'
 import { VIEW_MAX_PHOTOS, WorkspacePhotoRef } from '#lib/views/schema.ts'
 import { maxPreviewBytes, rasterPreview } from '#lib/views/workspacePhotos.ts'
-import { canCommissionMission, draftActivity, isAssignment } from '#lib/workstreams/assignment.ts'
-import { assignmentWorkspace } from '#lib/workstreams/assignmentWorkspace.ts'
 import { Id } from '#lib/workstreams/types.ts'
-import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
 import { readReport } from './bridge.ts'
 
@@ -36,13 +36,9 @@ export function publishedView(selected: AssignmentDetails, version: string) {
 }
 
 /** The caller names a publication, never a file. Resolve the path and access again inside the VM. */
-export async function guestWorkspacePhotos(
-  projects: WorkstreamsRoutesOptions,
-  agent: string,
-  query: Record<string, string>,
-) {
+export async function guestWorkspacePhotos(assignments: AssignmentHost, agent: string, query: Record<string, string>) {
   const parsed = target.safeParse(query)
-  const { store } = projects
+  const { store } = assignments
   if (!parsed.success || !terminalGuest() || !store.agentConfigFile) return
   const request = parsed.data
   let id: string
@@ -54,7 +50,7 @@ export async function guestWorkspacePhotos(
     refs = app.work.workspacePhotos
   } else {
     id = request.id
-    const selected = await guestAssignments(projects).details(id, request.revision)
+    const selected = await guestAssignments(assignments).details(id, request.revision)
     if (!selected) return
     refs = publishedView(selected, request.revision)?.workspacePhotos
     if (request.photo) refs = refs?.filter((ref) => ref.id === request.photo)

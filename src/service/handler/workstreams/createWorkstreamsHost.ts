@@ -1,7 +1,6 @@
 import { stat } from 'node:fs/promises'
 import { z } from 'zod'
 import type * as Config from '#config'
-import { runAgentAssignments } from '#lib/agents/worker.ts'
 import { readOptional } from '#lib/outbox/files.ts'
 import { createOutboxRuntime } from '#lib/outbox/runtime.ts'
 import { draftWorkstream } from '#lib/workstreams/ai.ts'
@@ -11,7 +10,7 @@ import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
 import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
 import { createWorkstreamOutbox } from '#lib/workstreams/outbox.ts'
-import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
+import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
@@ -20,8 +19,7 @@ import type { WorkstreamsRoutesOptions } from './mod.ts'
 import { gatherProjectChat } from './projectChat.ts'
 
 export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesOptions {
-  const runtime = createWorkstreamsRuntime(config)
-  const { store } = runtime
+  const store = createWorkstreamStore(config)
   const outboxRuntime = createOutboxRuntime(config)
   const communications = createWorkstreamOutbox({ workstreams: store, ...outboxRuntime, now: workstreamNow })
   return {
@@ -98,9 +96,6 @@ export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesO
         today: store.today(),
       })
     },
-    assignmentsActive: async () => (await runtime.agentWorkload()?.enabled()) ?? false,
-    wakeAssignments: () =>
-      runAgentAssignments({ ...runtime, now: workstreamNow(), trigger: 'context', maxDurationMs: 2 * 60_000 }),
     communications: communications.list,
     planDay: (id, activityId, day, revision) =>
       planWorkstreamDay({ store, timeDir: config.DIR_TIME, now: workstreamNow }, id, activityId, day, revision),

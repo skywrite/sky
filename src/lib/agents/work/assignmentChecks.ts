@@ -5,6 +5,7 @@ import { changeState } from '#lib/agents/maintenance/diagnosis.ts'
 import type { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { AppsStore } from '#lib/views/apps.ts'
+import { WorkstreamError, type Activity, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { temporary, waitedEnough } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { verifyActionArtifact, type ActionVerification } from './actionOutcome.ts'
 import type { ActionAssessor } from './ai.ts'
@@ -13,15 +14,9 @@ import type { AssignmentActions } from './assignmentActions.ts'
 import { plannedTodos, readyTodos, type AssignmentAnswer } from './assignmentProgress.ts'
 import { executionGaps } from './assignmentProof.ts'
 import type { AssignmentWorkspace } from './assignmentWorkspace.ts'
-import type { WorkstreamStore } from './store.ts'
+import type { AssignmentStore } from './store.ts'
 import type { AssignmentTerminal } from './terminalAssignment.ts'
-import {
-  WorkstreamError,
-  type Activity,
-  type AssignmentPreview,
-  type SkyGrant,
-  type WorkstreamRecord,
-} from './types.ts'
+import type { AssignmentPreview, AssignmentGrant } from './types.ts'
 
 // Only the caller can register an independent observation. Never execute model-supplied checks.
 export type OutcomeProbe = (draft: string, signal: AbortSignal) => Promise<{ verified: boolean; evidence: string }>
@@ -32,7 +27,7 @@ export type AssignmentChecks = ReturnType<typeof assignmentChecks>
 export function assignmentChecks(options: {
   work: WorkstreamRecord
   activity: Activity
-  grant: SkyGrant
+  grant: AssignmentGrant
   now: string
   runId: string
   assess: ActionAssessor
@@ -51,8 +46,8 @@ export function assignmentChecks(options: {
   probe?: OutcomeProbe
   linked?: SharedSource[]
   shared: SharedSource[]
-  search: WorkstreamStore['sharedSources']
-  readShared?: WorkstreamStore['readShared']
+  search: AssignmentStore['sharedSources']
+  readShared?: AssignmentStore['readShared']
   artifacts: { id: string; content: string; error?: string; truncated: boolean }[]
 }) {
   const { work, activity, grant, now, runId, assess, signal, terminal, shared, search, artifacts } = options
@@ -160,7 +155,7 @@ export function assignmentChecks(options: {
       const journal = await terminal?.recover()
       await options.actions?.recover()
       const evidence = sources()
-      const projectTodos = plannedTodos(work, todos)
+      const assignmentTodos = plannedTodos(work, todos)
       const key = reviewKey(content, todos, summary)
       const previous = cache.get(key)
       if (previous) return previous
@@ -187,7 +182,7 @@ export function assignmentChecks(options: {
             artifact: { title: work.title, content },
             sources: evidence,
             summary,
-            projectTodos,
+            assignmentTodos,
             progress: work.assignment?.progress,
             missions: terminal?.coverage(),
             receipts: options.actions?.receipts(),
@@ -241,11 +236,11 @@ export function assignmentChecks(options: {
         )
       }
       const assessment = checked
-      const unfinished = projectTodos.filter((t) => !t.done)
+      const unfinished = assignmentTodos.filter((t) => !t.done)
       if (unfinished.length) {
         checked.outcome = 'needs_review'
         checked.reasons.push(
-          'Finish the remaining project to-dos. ' +
+          'Finish the remaining assignment to-dos. ' +
             unfinished
               .slice(0, 3)
               .map((t) => t.title)
@@ -258,7 +253,7 @@ export function assignmentChecks(options: {
           content + '\n' + (summary ?? ''),
           assessment,
           options.actions?.receipts() ?? [],
-          projectTodos.flatMap((t) => (t.effect ? [t.effect] : [])),
+          assignmentTodos.flatMap((t) => (t.effect ? [t.effect] : [])),
         )
         if (gaps.length) {
           checked.outcome = 'needs_review'

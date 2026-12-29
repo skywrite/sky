@@ -3,13 +3,13 @@
  *
  * Used by both run.ts (production) and server.ts (testing).
  */
-
 import { readFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { YogaServerInstance } from 'graphql-yoga'
 import { Hono } from 'hono'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { selfKey } from '#lib/agents/types.ts'
+import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import { DatasetStore } from '#lib/datasets/store.ts'
 import { createDictationNames, type DictationNames } from '#lib/dictation/names.ts'
@@ -177,6 +177,7 @@ export interface HttpHandlerOptions {
   extensions?: ExtensionRoutesOptions
   people?: PeopleOptions
   places?: PlacesOptions
+  assignments?: AssignmentHost
   workstreams?: WorkstreamsRoutesOptions
   dayReview?: ReviewRuntime
   /** Test seam — production reads `~/.sky/config.jsonc` live. */
@@ -585,7 +586,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         options.agents,
         path.join(userDataDir, 'state/ai/agent-builder'),
         { trashDir: trashDir ?? defaultTrashDir(userDataDir), removeAgent: collectionService.removeAgent },
-        options.workstreams,
+        options.assignments,
         () => (markdownStore ? notebookIdeas(entriesOf(markdownStore, path.resolve(markdownBaseDir))) : []),
         dictation,
         automations,
@@ -1177,9 +1178,9 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
 
   // Older Day entries and bookmarks linked assignments through Projects.
   app.get('/projects/:id', async (c, next) => {
-    if (options.agents?.identity() && options.workstreams) {
+    if (options.agents?.identity() && options.assignments) {
       const id = workId.safeParse(c.req.param('id'))
-      if (id.success && (await options.workstreams.store.get(id.data))?.assignment)
+      if (id.success && (await options.assignments.store.get(id.data))?.assignment)
         return c.redirect(agentWorkHref(selfKey, id.data), 302)
     }
     await next()

@@ -1,15 +1,15 @@
 import * as path from 'node:path'
 import { z } from 'zod'
 import { atomicWrite, readOptional, withLock } from '#lib/outbox/files.ts'
+import { planWorkstreamDay } from '#lib/workstreams/day.ts'
+import { workstreamFile } from '#lib/workstreams/files.ts'
+import { Id, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { draftActivity } from './assignment.ts'
-import { planWorkstreamDay } from './day.ts'
-import { workstreamFile } from './files.ts'
-import type { WorkstreamStore } from './store.ts'
-import { Id, type WorkstreamRecord } from './types.ts'
+import type { AssignmentStore } from './store.ts'
 
 const list = 'Most Important'
 const receipt = z.object({
@@ -21,7 +21,7 @@ const receipt = z.object({
 export type Focus = { work: WorkstreamRecord; reason: string }
 
 export async function carryAssignment(
-  store: WorkstreamStore,
+  store: AssignmentStore,
   timeDir: string,
   today: string,
   now: string,
@@ -50,7 +50,7 @@ function label(text: string) {
 
 /** The to-do alone owns the activity checkbox. Focus links open Work and never complete the underlying task.
  * Relinquish a row for the rest of the day if someone edits, checks or removes it. */
-export async function projectFocus(store: WorkstreamStore, timeDir: string, today: string, priorities: Focus[]) {
+export async function projectFocus(store: AssignmentStore, timeDir: string, today: string, priorities: Focus[]) {
   const state = path.join(store.stateDir, 'agent-focus.json')
   const saved = await readOptional(state)
   if (!priorities.length && !saved) return

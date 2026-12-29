@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { waitingForRetry } from '#lib/agents/maintenance/repair.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
+import { Id, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import type { DecisionModel } from '#shared/ai/decisions.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -23,8 +24,8 @@ import {
 } from './assignment.ts'
 import { plannedTodos, resumeHold } from './assignmentProgress.ts'
 import type { AssignmentWorkReport } from './runner.ts'
-import type { WorkstreamStore } from './store.ts'
-import { Id, type WorkstreamRecord, type WorkstreamRun } from './types.ts'
+import type { AssignmentStore } from './store.ts'
+import type { AssignmentRun } from './types.ts'
 import { contextVersions, workloadContext } from './workloadContext.ts'
 import { carryAssignment, projectFocus, type Focus } from './workloadDay.ts'
 import { priorityReason, rateAssignments, rating, type Candidate, type Rating } from './workloadPriority.ts'
@@ -46,13 +47,13 @@ type Options = {
   agent: AgentWorkload
   current: () => AgentWorkload | undefined
   upgraded?: ReadonlySet<string>
-  store: WorkstreamStore
+  store: AssignmentStore
   now: string
   limit?: number
   maxDurationMs?: number
   clock?: () => number
   result: AssignmentWorkReport
-  run: (id: string, selection: Selection) => Promise<WorkstreamRun>
+  run: (id: string, selection: Selection) => Promise<AssignmentRun>
   attention: (id: string, reason: string) => Promise<void>
 }
 const checkpoint = z.object({
@@ -316,7 +317,7 @@ async function drain(options: Options) {
       previous = state
     }
     await save()
-    // Ready checkpoints can continue immediately. Give each other ready project a turn first,
+    // Ready checkpoints can continue immediately. Give each other ready assignment a turn first,
     // persisting turn counts across bounded passes so round-robin fairness holds across scans.
     const next = ready
       .filter((item) => !attempted.has(item.input))

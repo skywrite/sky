@@ -1038,8 +1038,13 @@ Only explicit controls can approve, cancel or retry work.
 The assignment protocol owns the commitment.
 The guest snapshots its current `me/about.md` and creates an assignment linked to Today.
 Work keeps the grant, progress, draft versions and decisions.
-Projects and assignments share storage. Only assignments can have execution settings.
-Only the agent worker selects assignments. It uses the same lock for a handoff and a scheduled continuation.
+Projects and assignments share the Markdown store, revision checks, writer lock and Today links.
+The Projects service has no execution hooks.
+Only the [assignment store](../work/store.ts) handles grants, journals and verified results.
+[Heartbeat](../autonomy.ts) coordinates discovery and recovery.
+Both Heartbeat and immediate handoffs wake the [agent worker](../worker.ts), which selects only assignments.
+They share a queue and lock so a second wake cannot run the same assignment twice.
+Linked projects can provide evidence and prerequisites without becoming jobs.
 Closing the chat leaves accepted work running.
 
 An independent check can return a draft for revision.

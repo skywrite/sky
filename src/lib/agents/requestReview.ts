@@ -2,8 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { APICallError, RetryError } from 'ai'
 import { ZodError } from 'zod'
-import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
-import { OutboxError } from '#lib/outbox/types.ts'
 import {
   answersRequest,
   awaitingEvidence,
@@ -12,17 +10,16 @@ import {
   isAssignment,
   isHealthInvestigation,
   openPreviews,
-} from '#lib/workstreams/assignment.ts'
-import { assignmentActions } from '#lib/workstreams/assignmentActions.ts'
-import { plannedTodos } from '#lib/workstreams/assignmentProgress.ts'
-import { missingModelKey } from '#lib/workstreams/modelCheck.ts'
-import { workstreamNow, type WorkstreamStore } from '#lib/workstreams/store.ts'
-import {
-  WorkstreamError,
-  type AssignmentRecord,
-  type WorkstreamRecord,
-  type WorkstreamRun,
-} from '#lib/workstreams/types.ts'
+} from '#lib/agents/work/assignment.ts'
+import { assignmentActions } from '#lib/agents/work/assignmentActions.ts'
+import { plannedTodos } from '#lib/agents/work/assignmentProgress.ts'
+import { missingModelKey } from '#lib/agents/work/modelCheck.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
+import type { AssignmentRecord, AssignmentRun } from '#lib/agents/work/types.ts'
+import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
+import { OutboxError } from '#lib/outbox/types.ts'
+import { workstreamNow } from '#lib/workstreams/store.ts'
+import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import type { QuestionCategory } from '#universal/agentRequests.ts'
 import { describeFailure, rejectionFrom } from './inference/rejection.ts'
@@ -75,7 +72,7 @@ type Ask = {
   products?: string[]
 }
 
-function questions(work: AssignmentRecord, runs: WorkstreamRun[]) {
+function questions(work: AssignmentRecord, runs: AssignmentRun[]) {
   const asks: Ask[] = []
   const task = work.activities.find((a) => a.id === draftActivity)!
   if (awaitingEvidence(task) && !task.actionVerification && !work.assignment!.resourceWait) {
@@ -103,7 +100,7 @@ function questions(work: AssignmentRecord, runs: WorkstreamRun[]) {
   return asks
 }
 
-function evidenceFor(work: WorkstreamRecord, runs: WorkstreamRun[]) {
+function evidenceFor(work: WorkstreamRecord, runs: AssignmentRun[]) {
   const progress = new Set(
     runs.filter((r) => r.status === 'completed' && (r.workProgress || r.terminalVerified)).map((r) => r.id),
   )
@@ -255,7 +252,7 @@ function eligible(work: WorkstreamRecord): work is AssignmentRecord {
   return true
 }
 
-export async function hasReviewQuestions(store: WorkstreamStore, records: WorkstreamRecord[]) {
+export async function hasReviewQuestions(store: AssignmentStore, records: WorkstreamRecord[]) {
   for (const work of records) {
     if (!eligible(work)) continue
     // Leave unreadable records to the worker. It can report them and continue with the others.
@@ -266,7 +263,7 @@ export async function hasReviewQuestions(store: WorkstreamStore, records: Workst
 }
 
 async function reviewOne(
-  store: WorkstreamStore,
+  store: AssignmentStore,
   work: AssignmentRecord,
   reviewer: RequestReviewer,
   environment: () => Promise<Record<string, unknown>>,
@@ -370,7 +367,7 @@ async function reviewOne(
 // Only the detached worker waits for the model. Rebuild its queue from current assignments after
 // a restart. Each committed batch advances the fingerprint before another batch starts.
 export async function reviewAgentRequests(
-  store: WorkstreamStore,
+  store: AssignmentStore,
   reviewer: RequestReviewer,
   signal = new AbortController().signal,
 ): Promise<ReviewResult> {

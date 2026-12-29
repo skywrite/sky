@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { hash } from '#lib/outbox/files.ts'
 import {
   assignmentHold,
   canCommissionMission,
@@ -13,13 +12,15 @@ import {
   prerequisitesMet,
   repairBaseline,
   repairIncident,
-} from '#lib/workstreams/assignment.ts'
-import { assignmentActions } from '#lib/workstreams/assignmentActions.ts'
-import { readyTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
-import { strandedByRestart } from '#lib/workstreams/modelCheck.ts'
-import type { WorkstreamStore } from '#lib/workstreams/store.ts'
-import { assignmentTerminal, unfinishedMission } from '#lib/workstreams/terminalAssignment.ts'
-import type { AssignmentRecord, SkyGrant, WorkstreamRecord, WorkstreamRun } from '#lib/workstreams/types.ts'
+} from '#lib/agents/work/assignment.ts'
+import { assignmentActions } from '#lib/agents/work/assignmentActions.ts'
+import { readyTodos, resumeHold } from '#lib/agents/work/assignmentProgress.ts'
+import { strandedByRestart } from '#lib/agents/work/modelCheck.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
+import { assignmentTerminal, unfinishedMission } from '#lib/agents/work/terminalAssignment.ts'
+import type { AssignmentRecord, AssignmentGrant, AssignmentRun } from '#lib/agents/work/types.ts'
+import { hash } from '#lib/outbox/files.ts'
+import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { sharedModelReady } from '#shared/ai/sharedInference.ts'
 import { repairableRequest } from '../inference/rejection.ts'
 import { legacyPublicRead } from '../terminal/jobs.ts'
@@ -32,12 +33,12 @@ import {
 
 type Candidate = {
   work: AssignmentRecord
-  grant: SkyGrant
-  runs: WorkstreamRun[]
+  grant: AssignmentGrant
+  runs: AssignmentRun[]
   sample: AssignmentObservation
 }
 
-async function blockedInlineRead(store: WorkstreamStore, item: Candidate) {
+async function blockedInlineRead(store: AssignmentStore, item: Candidate) {
   const {
     work,
     grant,
@@ -139,7 +140,7 @@ function observeRetry(item: Candidate, watched: { run: string; kind?: Assignment
   return queued && since.length >= failureThreshold ? 'unproven' : 'checking'
 }
 
-async function afterRepair(store: WorkstreamStore, repair: WorkstreamRecord) {
+async function afterRepair(store: AssignmentStore, repair: WorkstreamRecord) {
   if (repair.state !== 'active' || repair.assignment?.awaitingGoAhead) return false
   const last = latestFirst(await store.runs(repair))[0]
   const grant = await store.getGrant(repair.id)
@@ -154,7 +155,7 @@ async function afterRepair(store: WorkstreamStore, repair: WorkstreamRecord) {
 /** A scheduled retry changes the input fingerprint and renews the unfinished mission once.
  * It grants no new authority. The agent worker checks current evidence and budgets again. */
 async function queue(
-  store: WorkstreamStore,
+  store: AssignmentStore,
   item: Candidate,
   active: () => Promise<boolean>,
   now: string,
@@ -202,7 +203,7 @@ async function queue(
 }
 
 export async function checkAssignments(
-  store: WorkstreamStore,
+  store: AssignmentStore,
   records: WorkstreamRecord[],
   monitor: OperationalMonitor,
   now: string,

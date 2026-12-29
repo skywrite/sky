@@ -12,13 +12,7 @@ import { addAgentLesson, readAgentLessons, readAgentLessonsDocument, saveAgentLe
 import { migrateAgentState } from '#lib/agents/migrations.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
 import * as harness from '#lib/agents/terminal/pi.ts'
-import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
-import { hash } from '#lib/outbox/files.ts'
-import { createAppsStore } from '#lib/views/apps.ts'
-import { createSaveAppTool } from '#lib/views/chatTool.ts'
-import { AssignmentView } from '#lib/views/schema.ts'
-import { pinWorkspacePhotos } from '#lib/views/workspacePhotos.ts'
-import * as ai from '#lib/workstreams/ai.ts'
+import * as ai from '#lib/agents/work/ai.ts'
 import {
   assignmentBudget,
   assignmentContext,
@@ -26,11 +20,17 @@ import {
   assignmentReview,
   draftActivity,
   dailyEffortLimit,
-} from '#lib/workstreams/assignment.ts'
-import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
-import { assignmentWorkspace } from '#lib/workstreams/assignmentWorkspace.ts'
-import { proposedApproach } from '#lib/workstreams/handoff.ts'
-import { WorkstreamStore } from '#lib/workstreams/store.ts'
+} from '#lib/agents/work/assignment.ts'
+import { updateAssignmentTodos } from '#lib/agents/work/assignmentProgress.ts'
+import { assignmentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
+import { proposedApproach } from '#lib/agents/work/handoff.ts'
+import { AssignmentStore } from '#lib/agents/work/store.ts'
+import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
+import { hash } from '#lib/outbox/files.ts'
+import { createAppsStore } from '#lib/views/apps.ts'
+import { createSaveAppTool } from '#lib/views/chatTool.ts'
+import { AssignmentView } from '#lib/views/schema.ts'
+import { pinWorkspacePhotos } from '#lib/views/workspacePhotos.ts'
 import * as models from '#shared/ai/models.ts'
 import { assert, test } from '#test'
 import { chatStep } from '#test/agentChatModel.ts'
@@ -44,7 +44,7 @@ const now = `${today} 09:00`
 async function withGuest(
   run: (ctx: {
     root: string
-    store: WorkstreamStore
+    store: AssignmentStore
     guest: ReturnType<typeof guestAssignments>
     wakes: number[]
     assign: (title?: string) => Promise<string>
@@ -54,7 +54,7 @@ async function withGuest(
   try {
     await mkdir(path.join(root, 'me'), { recursive: true })
     await writeFile(path.join(root, 'me/about.md'), 'Prepare accurate drafts and keep records clear.')
-    const store = new WorkstreamStore(
+    const store = new AssignmentStore(
       path.join(root, 'content/workstreams'),
       path.join(root, 'state'),
       root,
@@ -86,7 +86,7 @@ async function withGuest(
   }
 }
 
-async function saveDraft(store: WorkstreamStore, id: string, title: string, body: string) {
+async function saveDraft(store: AssignmentStore, id: string, title: string, body: string) {
   const work = (await store.get(id))!
   const artifactId = 'draft-1'
   const artifact = {
@@ -193,9 +193,6 @@ test('A correction in Chat verifies newer work before answering, without targeti
       store,
       now: () => now,
       planDay: async (id) => (await store.get(id))!,
-      draft: async () => {
-        throw new Error('unexpected draft')
-      },
     })
     const model = new MockLanguageModelV4({
       doStream: [
@@ -554,7 +551,7 @@ test('An individual approval need not stop independent work in the same assignme
   await withGuest(async ({ assign, store, guest }) => {
     const id = await assign()
     const work = (await store.get(id))!
-    updateProjectTodos(work, [
+    updateAssignmentTodos(work, [
       { title: 'Review the order', done: false, blockedBy: 'order-one' },
       { title: 'Check inventory', done: false },
       { title: 'Ask about color', done: false, blockedBy: 'owner' },
@@ -563,7 +560,7 @@ test('An individual approval need not stop independent work in the same assignme
     const report = () => guest.report('atlas').then((r) => AssignmentReport.parse(r).items[0])
     const active = await report()
     const done = (await store.get(id))!
-    updateProjectTodos(done, [{ title: 'Check inventory', done: true }])
+    updateAssignmentTodos(done, [{ title: 'Check inventory', done: true }])
     await store.put(done, done.revision)
     assert({
       given: 'one independent step beside an order and an owner question',
@@ -696,7 +693,7 @@ test('Changed preferences keep existing work and explicit start decisions separa
     await preferences(true)
     const id = await assign('Discuss approach first')
     const work = (await store.get(id))!
-    updateProjectTodos(work, [{ title: 'Independent check', done: false }])
+    updateAssignmentTodos(work, [{ title: 'Independent check', done: false }])
     await store.put(work, work.revision)
     await preferences(false)
     await migrateAgentState(store)
@@ -792,11 +789,11 @@ test('describe clamps >24k manually edited drafts safely and exposes enriched vi
       policyRevision: 'p1',
       sourceVersions: {},
     }
-    updateProjectTodos(work, [
+    updateAssignmentTodos(work, [
       { title: 'Collect specs', done: false },
       { title: 'Verify stock', done: false, blockedBy: 'owner' },
     ])
-    updateProjectTodos(work, [{ title: 'Collect specs', done: true }])
+    updateAssignmentTodos(work, [{ title: 'Collect specs', done: true }])
     await store.put(work, work.revision)
 
     await store.putRun({
@@ -1039,20 +1036,7 @@ test('active lessons inject with non-authoritative framing into assignmentReview
         store,
         now: () => now,
         identityTime: () => now,
-        today: () => today,
         planDay: async (wid) => (await store.get(wid))!,
-        capture: async () => {
-          throw new Error('Unused')
-        },
-        draft: async () => {
-          throw new Error('Unused')
-        },
-        communications: async () => [],
-        outbox: async () => {
-          throw new Error('Unused')
-        },
-        sent: async () => null,
-        response: async () => null,
       })
       await chat.send('atlas', { requestId: randomUUID(), text: 'How should we structure the recap?' })
     } finally {
@@ -1197,9 +1181,6 @@ test('A published app sends durable feedback to its assignment without another m
       wakeAssignments: async () => {
         wakes.push(1)
       },
-      draft: async () => {
-        throw new Error('unexpected draft')
-      },
     })
     const text = 'Map A — keep. Map B — revise.'
     const input = { requestId: randomUUID(), text, app: { slug: app.slug, revision: app.revision } }
@@ -1276,9 +1257,6 @@ test('An app or review can show only its exact published workspace photos under 
       store,
       now: () => now,
       planDay: async (id: string) => (await store.get(id))!,
-      draft: async () => {
-        throw new Error('unexpected draft')
-      },
     }
     const request = { slug, revision: app.revision }
     const managed = spyOn(terminal, 'terminalGuest').mockReturnValue(false)

@@ -1,11 +1,11 @@
 import { spyOn } from 'bun:test'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { continueLimit, lastOwnerAction } from '#lib/agents/work/assignment.ts'
+import { acceptAssignment } from '#lib/agents/work/handoff.ts'
+import { runAssignment } from '#lib/agents/work/runner.ts'
+import type { AssignmentRun } from '#lib/agents/work/types.ts'
 import { hash } from '#lib/outbox/files.ts'
-import { continueLimit, lastOwnerAction } from '#lib/workstreams/assignment.ts'
-import { acceptAssignment } from '#lib/workstreams/handoff.ts'
-import { runAssignment } from '#lib/workstreams/runner.ts'
-import type { WorkstreamRun } from '#lib/workstreams/types.ts'
 import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
 import * as shared from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
@@ -24,7 +24,7 @@ test('Repeated checkpoints, independent tool errors and a verified recovery are 
       await checkAssignments(store, [work], monitor, now, async () => true)
       return operationalHistory(store.stateDir)
     }
-    const attempt = async (sequence: number, label: string, result: Partial<WorkstreamRun> = {}) => {
+    const attempt = async (sequence: number, label: string, result: Partial<AssignmentRun> = {}) => {
       await store.putRun({
         id: 'attempt-' + sequence,
         workstreamId: id,
@@ -172,7 +172,7 @@ test('A tested repair rechecks a stalled project once even when it has no error 
     await check()
     const status = await operationStatus(store.stateDir, store.notebookRoot, store.today(), issue.id)
     assert({
-      given: 'a stall, a repair and a successful completion of a previously open project to-do',
+      given: 'a stall, a repair and a successful completion of a previously open assignment to-do',
       should: 'queue a single run in the original project and state what actually changed',
       actual: [
         early,
@@ -183,7 +183,7 @@ test('A tested repair rechecks a stalled project once even when it has no error 
         work.history.at(-1)?.retryOf === last.id,
         retried.workProgress,
         status.state,
-        status.state === 'recovered' && status.evidence.includes('project to-do'),
+        status.state === 'recovered' && status.evidence.includes('assignment to-do'),
       ],
       expected: [0, undefined, 1, 0, 1, true, 'todo', 'recovered', true],
     })
@@ -228,7 +228,7 @@ test('Only a health investigation uses the fixed interruption limit', async () =
   })
 })
 
-test('The same failing operation on multiple projects has a single incident and no false recovery', async () => {
+test('The same failing operation on multiple assignments has a single incident and no false recovery', async () => {
   await withAssignment('Check the sample.', async (store) => {
     let time = 0
     const monitor = operationalMonitor(store.stateDir, () => ++time)

@@ -5,6 +5,7 @@ import * as path from 'node:path'
 import type { JSONSchema7 } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import { z } from 'zod'
+import { agentGenerationSchema } from '#lib/agents/work/generationSchema.ts'
 import * as models from '#shared/ai/models.ts'
 import { ALL_LAYOUTS } from '#shared/nbfs/layout/registry.ts'
 import { assert, test } from '#test'
@@ -14,7 +15,6 @@ import { captureWorkstream, resolveCapture, type CaptureContext } from './captur
 import { loadCaptureContext } from './captureContext.ts'
 import { resolveCaptureHorizon } from './captureTiming.ts'
 import { CaptureResponseSchema, type CaptureHorizon, type CaptureRequest } from './captureTypes.ts'
-import { workstreamGenerationSchema } from './generationSchema.ts'
 
 const today = new PlainDate('2025-03-15')
 const intent = 'Help Atlas expand the pilot.'
@@ -891,7 +891,7 @@ test('model grammars omit large size constraints while local validation and fiel
     options: z.array(z.enum(['small', 'large'])).max(2),
     maximum: z.number().max(10),
   })
-  const schema = await workstreamGenerationSchema(validator).jsonSchema
+  const schema = await agentGenerationSchema(validator).jsonSchema
   const properties = schema.properties as Record<string, Record<string, unknown>>
   assert({
     given: 'a model schema with large text bounds and a property named like a JSON Schema keyword',
@@ -924,7 +924,7 @@ test('strict provider schemas make optional fields nullable while preserving dom
       })
       .nullable(),
   })
-  const schema = workstreamGenerationSchema(validator)
+  const schema = agentGenerationSchema(validator)
   const wire = await schema.jsonSchema
   const coordination = wire.properties!.coordination as JSONSchema7
   const inner = coordination.anyOf![0] as JSONSchema7
@@ -964,7 +964,7 @@ test('strict provider schemas make optional fields nullable while preserving dom
 })
 
 test('the project brief schema stays structural and strict at every nested object', async () => {
-  const wire = await workstreamGenerationSchema(WorkstreamDraftSchema).jsonSchema
+  const wire = await agentGenerationSchema(WorkstreamDraftSchema).jsonSchema
   const issues: string[] = []
   let objects = 0
   const inspect = (schema: JSONSchema7, schemaPath: string) => {

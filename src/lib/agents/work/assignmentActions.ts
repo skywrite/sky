@@ -7,8 +7,8 @@ import { diagnostic } from '#lib/agents/diagnostic.ts'
 import { workPolicy } from '#lib/agents/managedGuest.ts'
 import { purchaseRequest, type BuyItemInput } from '#lib/agents/terminal/mod.ts'
 import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
-import type { WorkstreamStore } from './store.ts'
-import { WorkstreamError, type WorkstreamRecord } from './types.ts'
+import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
+import type { AssignmentStore } from './store.ts'
 
 const record = z.strictObject({
   key: z.string(),
@@ -40,7 +40,7 @@ function target(input: Action) {
 // The assignment lock serializes the journal. Never persist message bodies, credentials, form fields or
 // browser responses. A lost reply must leave a reservation, even across Retry, feedback and restarts.
 export function assignmentActions(
-  store: Pick<WorkstreamStore, 'stateDir' | 'agentConfigFile'>,
+  store: Pick<AssignmentStore, 'stateDir' | 'agentConfigFile'>,
   work: WorkstreamRecord,
   call = requestBroker,
 ) {

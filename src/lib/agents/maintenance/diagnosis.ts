@@ -1,4 +1,4 @@
-import type { AssignmentTerminal } from '#lib/workstreams/terminalAssignment.ts'
+import type { AssignmentTerminal } from '#lib/agents/work/terminalAssignment.ts'
 import type { TerminalResult } from '../terminal/outcome.ts'
 
 // Pi's bash tool saves truncated output under this exact name in the guest. Older

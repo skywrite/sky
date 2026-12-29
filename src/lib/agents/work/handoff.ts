@@ -3,10 +3,12 @@ import type { AgentDocument } from '#lib/agents/document.ts'
 import { workPolicy } from '#lib/agents/managedGuest.ts'
 import { migrateBuiltBrief } from '#lib/agents/policyMigration.ts'
 import { hash, readOptional } from '#lib/outbox/files.ts'
+import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
+import { workstreamNow } from '#lib/workstreams/store.ts'
+import { ActivitySchema, WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { assignmentPrefix, draftActivity, repairIncident } from './assignment.ts'
-import { workstreamIdentityTime } from './identities.ts'
-import { workstreamNow, type WorkstreamStore } from './store.ts'
-import { ActivitySchema, SkySchema, WorkstreamError, type WorkstreamRecord } from './types.ts'
+import { AssignmentSettings } from './schema.ts'
+import type { AssignmentStore } from './store.ts'
 
 export const assignmentInstruction =
   'Pursue the outcome independently, verify results, and keep working on other items while a decision is pending.'
@@ -16,13 +18,15 @@ export const investigationCriteria = 'Diagnose and verify the reported issue wit
 export const assignmentOutcome = 'Accomplish the assignment, track progress as needed and provide the verified result.'
 
 export type AssignmentHost = {
-  store: WorkstreamStore
+  store: AssignmentStore
   planDay: (id: string, activityId: string, day: string, revision: string) => Promise<WorkstreamRecord>
   now?: () => string
   identityTime?: () => string
+  assignmentsActive?: () => Promise<boolean>
+  wakeAssignments?: (id?: string) => Promise<unknown>
 }
 
-export async function agentProfile(store: WorkstreamStore) {
+export async function agentProfile(store: AssignmentStore) {
   const text = (
     await store
       .resolveFile('me/about.md')
@@ -126,7 +130,7 @@ export async function acceptAssignment(
   if (initiative?.sourceId !== 'health') work = await host.planDay(work.id, draftActivity, store.today(), work.revision)
   await store.configureSky(
     work.id,
-    SkySchema.parse({
+    AssignmentSettings.parse({
       // Only a monitor-created incident has a service receipt that can close its private report.
       mode:
         investigation && !(repairIncident(work) && workPolicy(store.agentConfigFile).autoComplete) ? 'assist' : 'drive',

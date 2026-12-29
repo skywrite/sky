@@ -11,6 +11,13 @@ import { checked } from '#lib/agents/terminal/outcome.ts'
 import { agentKey } from '#lib/agents/types.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
+import {
+  Id,
+  WorkstreamError,
+  type Artifact,
+  type WorkstreamRecord,
+  type WorkstreamSource,
+} from '#lib/workstreams/types.ts'
 import { modelsConnected, sharingModels } from '#shared/ai/sharedInference.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
@@ -42,25 +49,17 @@ import {
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
 import {
-  projectTodos,
+  assignmentTodos,
   readyTodos,
   resumeHold,
-  updateProjectTodos,
+  updateAssignmentTodos,
   verificationCandidate,
 } from './assignmentProgress.ts'
 import { assignmentWorkspace } from './assignmentWorkspace.ts'
 import { lostSharedConnection, modelAnswers, strandedByRestart } from './modelCheck.ts'
-import type { WorkstreamStore } from './store.ts'
+import type { AssignmentStore } from './store.ts'
 import { assignmentTerminal } from './terminalAssignment.ts'
-import {
-  Id,
-  WorkstreamError,
-  type Artifact,
-  type SkyGrant,
-  type WorkstreamRecord,
-  type WorkstreamRun,
-  type WorkstreamSource,
-} from './types.ts'
+import type { AssignmentGrant, AssignmentRun } from './types.ts'
 import type { Selection } from './workload.ts'
 
 type SourceSnapshot = WorkstreamSource & { content: string; version: string; error?: string; truncated: boolean }
@@ -79,12 +78,12 @@ const CheckpointSchema = z.object({
   lastRunId: z.string(),
 })
 export type RunAssignmentOptions = {
-  store: WorkstreamStore
+  store: AssignmentStore
   id: string
   now: string
   /** Publication can be minutes after the scheduling clock was read. */
   reportTime?: () => string
-  trigger?: WorkstreamRun['trigger']
+  trigger?: AssignmentRun['trigger']
   selection?: Selection
   draft?: typeof draftAssignment
   verifyAction?: ActionAssessor
@@ -115,7 +114,7 @@ function due(at: string | undefined, now: string): boolean {
   return !at || stamp(at) <= now
 }
 
-async function sourcesFor(store: WorkstreamStore, workstream: WorkstreamRecord): Promise<SourceSnapshot[]> {
+async function sourcesFor(store: AssignmentStore, workstream: WorkstreamRecord): Promise<SourceSnapshot[]> {
   let remaining = 64_000
   const snapshots: SourceSnapshot[] = []
   for (const source of workstream.sources.slice(0, 20)) {
@@ -145,7 +144,7 @@ async function sourcesFor(store: WorkstreamStore, workstream: WorkstreamRecord):
   return snapshots
 }
 
-async function artifactsFor(store: WorkstreamStore, workstream: WorkstreamRecord): Promise<ArtifactSnapshot[]> {
+async function artifactsFor(store: AssignmentStore, workstream: WorkstreamRecord): Promise<ArtifactSnapshot[]> {
   let remaining = 40_000
   const snapshots: ArtifactSnapshot[] = []
   for (const artifact of workstream.artifacts.slice(-6).reverse()) {
@@ -196,7 +195,7 @@ function prerequisiteContext(workstream: WorkstreamRecord, peers: WorkstreamReco
 function fingerprint(
   workstream: WorkstreamRecord,
   sources: SourceSnapshot[],
-  grant: SkyGrant,
+  grant: AssignmentGrant,
   peers: WorkstreamRecord[],
   now: string,
   artifacts: ArtifactSnapshot[],
@@ -224,7 +223,7 @@ function fingerprint(
   )
 }
 
-function nothing(id: string, now: string, trigger: WorkstreamRun['trigger'], summary: string): WorkstreamRun {
+function nothing(id: string, now: string, trigger: AssignmentRun['trigger'], summary: string): AssignmentRun {
   return {
     id: randomUUID(),
     workstreamId: id,
@@ -240,7 +239,7 @@ function nothing(id: string, now: string, trigger: WorkstreamRun['trigger'], sum
 function eligible(
   workstream: WorkstreamRecord,
   records: WorkstreamRecord[],
-  options: { grant?: SkyGrant; allowRecheck?: boolean; recheckDraft?: boolean } = {},
+  options: { grant?: AssignmentGrant; allowRecheck?: boolean; recheckDraft?: boolean } = {},
 ): string[] {
   return workstream.activities
     .filter(
@@ -266,9 +265,9 @@ function normalize(value: string): string {
 }
 
 async function reconcile(
-  store: WorkstreamStore,
+  store: AssignmentStore,
   workstream: WorkstreamRecord,
-  runs: WorkstreamRun[],
+  runs: AssignmentRun[],
   now: string,
 ): Promise<boolean> {
   let interrupted = false
@@ -288,7 +287,7 @@ async function reconcile(
 }
 
 /** Show the owner a notice, or take the last one away. */
-export async function attention(store: WorkstreamStore, id: string, now: string, message?: string): Promise<void> {
+export async function attention(store: AssignmentStore, id: string, now: string, message?: string): Promise<void> {
   try {
     const work = await store.get(id)
     if (!work || !isAssignment(work) || (work.sky.error === message && work.sky.lastSummary === message)) return
@@ -309,7 +308,7 @@ const noModel =
  * 20 and 40 minutes and then every hour, because each question counts toward the shared request limit. Whether the
  * owner's Sky is connected at all costs nothing to find out.
  */
-async function modelIsBack(store: WorkstreamStore, previous: WorkstreamRun, now: string): Promise<boolean> {
+async function modelIsBack(store: AssignmentStore, previous: AssignmentRun, now: string): Promise<boolean> {
   if (!previous.sharedModels || (await modelsConnected())) {
     if (!due(previous.nextModelCheck as string | undefined, now)) return false
     if (await modelAnswers()) return true
@@ -325,7 +324,7 @@ async function modelIsBack(store: WorkstreamStore, previous: WorkstreamRun, now:
   return false
 }
 
-export async function runAssignment(options: RunAssignmentOptions): Promise<WorkstreamRun> {
+export async function runAssignment(options: RunAssignmentOptions): Promise<AssignmentRun> {
   const run = await (terminalGuest() ? betweenUpdates(() => attemptAssignment(options)) : attemptAssignment(options))
   const { store, id } = options
   if (
@@ -344,7 +343,7 @@ export async function runAssignment(options: RunAssignmentOptions): Promise<Work
   return run
 }
 
-async function attemptAssignment(options: RunAssignmentOptions): Promise<WorkstreamRun> {
+async function attemptAssignment(options: RunAssignmentOptions): Promise<AssignmentRun> {
   const { store, id } = options
   Id.parse(id)
   await store.initialize()
@@ -472,7 +471,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Workstr
       )
         return nothing(id, now, trigger, 'Waiting for the broker to confirm the pending action.')
 
-      let run: WorkstreamRun = {
+      let run: AssignmentRun = {
         id: randomUUID(),
         workstreamId: id,
         status: 'running',
@@ -608,7 +607,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Workstr
                   throw new WorkstreamError('The assignment changed before the next step.', 409)
               },
               share: async (preview) => {
-                // The run owns interim results. Publishing one must not change the project revision
+                // The run owns interim results. Publishing one must not change the assignment revision
                 // that guards this turn, its terminal session and the independently verified draft.
                 run = { ...run, preview, samples: [...(run.samples ?? []), snapshotPreview(preview, reportTime())] }
                 await store.putRun(run)
@@ -711,7 +710,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Workstr
           if (!assignment.resource) delete next.assignment.resourceWait
           else if (previousWait?.kind !== assignment.resource)
             next.assignment.resourceWait = { kind: assignment.resource }
-          if (assignment.todos) updateProjectTodos(next, assignment.todos)
+          if (assignment.todos) updateAssignmentTodos(next, assignment.todos)
           if (assignment.progress) {
             continuing = true
             if (assignment.preview)
@@ -739,7 +738,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Workstr
                 JSON.stringify([
                   assignment.summary,
                   assignment.progress.notes,
-                  projectTodos(next).map((todo) => [todo.title, todo.state, todo.assignmentWait]),
+                  assignmentTodos(next).map((todo) => [todo.title, todo.state, todo.assignmentWait]),
                   // Reposting the same result later is not new progress.
                   run.samples?.map(({ preview, products }) => ({ preview, products })),
                   sharedVersions,
@@ -923,11 +922,11 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Workstr
         if (!incident) {
           // An assignment can save new prose without advancing. Only count completed work
           // in a successful run. To-dos with external effects require a broker receipt.
-          const open = projectTodos(workstream).filter((todo) => todo.state === 'ready')
+          const open = assignmentTodos(workstream).filter((todo) => todo.state === 'ready')
           if (actionVerification?.outcome === 'accepted') run.workProgress = 'deliverable'
           else if (confirmedEffects() > priorEffects) run.workProgress = 'action'
           else if (
-            projectTodos(next).some(
+            assignmentTodos(next).some(
               (todo) => todo.state === 'done' && !todo.assignmentEffect && open.some((before) => before.id === todo.id),
             )
           )

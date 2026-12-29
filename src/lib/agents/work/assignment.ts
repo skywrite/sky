@@ -5,27 +5,15 @@ import { assignmentLimits } from '#lib/agents/managedGuest.ts'
 import { productReview } from '#lib/agents/productReview.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
+import { WorkstreamError, type Activity, type Workstream } from '#lib/workstreams/types.ts'
 import type { draftAssignment } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
 import { plannedTodos, progress, readyTodos, type AssignmentAnswer } from './assignmentProgress.ts'
-import type { WorkstreamStore } from './store.ts'
-import {
-  AssignmentPreview,
-  WorkstreamError,
-  type Activity,
-  type SkyGrant,
-  type Workstream,
-  type WorkstreamRun,
-} from './types.ts'
+import { assignmentPrefix, draftActivity, isAssignment } from './identity.ts'
+import type { AssignmentStore } from './store.ts'
+import { AssignmentPreview, type AssignmentGrant, type AssignmentRun } from './types.ts'
 
-/** Assignment IDs remain readable. The creation operation identifies a retried handoff from the owner. */
-export const assignmentPrefix = 'agent-assignment:'
-export const draftActivity = 'draft'
-export function isAssignment<T extends Workstream>(
-  work: T,
-): work is T & Required<Pick<Workstream, 'assignment' | 'sky'>> {
-  return Boolean(work.assignment && work.sky && work.creationOperationId?.startsWith(assignmentPrefix))
-}
+export { assignmentPrefix, draftActivity, isAssignment } from './identity.ts'
 
 export function isHealthInvestigation(work: Workstream) {
   return (
@@ -54,7 +42,7 @@ export function repairIncident(work: Workstream) {
   if (id && isHealthInvestigation(work) && work.creationOperationId === assignmentPrefix + 'health:' + id) return id
 }
 
-export function repairBaseline(work: Workstream, previous?: WorkstreamRun) {
+export function repairBaseline(work: Workstream, previous?: AssignmentRun) {
   if (
     previous?.phase === 'awaiting_recovery' &&
     typeof previous.repairAttempts === 'number' &&
@@ -101,7 +89,7 @@ export function ownerFeedback(work: Workstream) {
 
 // Dismissing a different sample changes the run's ownerAction without
 // superseding the instructions or entitling them to a second priority run.
-export function feedbackPickup(work: Workstream, runs: WorkstreamRun[], owner: Workstream['history'][number]) {
+export function feedbackPickup(work: Workstream, runs: AssignmentRun[], owner: Workstream['history'][number]) {
   const actions = new Set(
     work.history
       .slice(work.history.indexOf(owner))
@@ -111,14 +99,19 @@ export function feedbackPickup(work: Workstream, runs: WorkstreamRun[], owner: W
   return runs.find((r) => r.status !== 'nothing' && typeof r.ownerAction === 'string' && actions.has(r.ownerAction))
 }
 
-export function pendingFeedback(work: Workstream, runs: WorkstreamRun[]) {
+export function pendingFeedback(work: Workstream, runs: AssignmentRun[]) {
   const owner = ownerFeedback(work)
   return !!owner && !feedbackPickup(work, runs, owner)
 }
 
 // Agent settings apply on the next attempt, including to accepted work. A stricter
 // owner limit saved with older work stays binding until explicitly released.
-export function assignmentBudget(grant: SkyGrant, runs: WorkstreamRun[], today: string, agent?: WorkstreamStore) {
+export function assignmentBudget(
+  grant: AssignmentGrant,
+  runs: AssignmentRun[],
+  today: string,
+  agent?: AssignmentStore,
+) {
   const configured = agent && assignmentLimits(agent.agentConfigFile).runsPerDay
   const limit = configured === undefined ? grant.maxRunsPerDay : Math.min(configured, grant.maxRunsPerDay ?? Infinity)
   const day = today.slice(0, 10)
@@ -130,7 +123,7 @@ export function assignmentBudget(grant: SkyGrant, runs: WorkstreamRun[], today: 
 export const totalEffortLimit = 'The owner’s total attempt limit has been reached.'
 
 /** Only explicit limits are binding. Selection and execution recheck the same protected grant. */
-export function effortLimit(grant: SkyGrant, runs: WorkstreamRun[], today: string, agent?: WorkstreamStore) {
+export function effortLimit(grant: AssignmentGrant, runs: AssignmentRun[], today: string, agent?: AssignmentStore) {
   if (!agent && grant.maxRunsTotal === undefined && grant.maxRunsPerDay === undefined) return
   const { total, used, limit } = assignmentBudget(grant, runs, today, agent)
   if (grant.maxRunsTotal !== undefined && total >= grant.maxRunsTotal) return totalEffortLimit
@@ -139,8 +132,8 @@ export function effortLimit(grant: SkyGrant, runs: WorkstreamRun[], today: strin
 
 /** A crash, a restart, the time limit or a model out of reach ended this attempt. One that failed has an error, which
  * the owner may have to fix. */
-export const cutOff = (run?: WorkstreamRun) => run?.status === 'interrupted' && !run.error
-export const latestFirst = (runs: WorkstreamRun[]) =>
+export const cutOff = (run?: AssignmentRun) => run?.status === 'interrupted' && !run.error
+export const latestFirst = (runs: AssignmentRun[]) =>
   [...runs].sort((a, b) => Number(b.sequence ?? 0) - Number(a.sequence ?? 0))
 export const lastOwnerAction = (work: Workstream) => work.history.findLast((entry) => entry.actor === 'human')?.id
 
@@ -156,7 +149,7 @@ export function answersRequest(entry: Workstream['history'][number]) {
 }
 
 // Bind feedback to the immutable sample, independent of subsequent checkpoints and the final draft.
-export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
+export function openPreviews(work: Workstream, runs: AssignmentRun[]) {
   const resolved = new Set<string>()
   const answered = new Set<string>()
   for (const entry of work.history) {
@@ -237,14 +230,14 @@ export function openPreviews(work: Workstream, runs: WorkstreamRun[]) {
     })
 }
 
-export function lastPreview(work: Workstream, runs: WorkstreamRun[]) {
+export function lastPreview(work: Workstream, runs: AssignmentRun[]) {
   return openPreviews(work, runs)[0]?.preview
 }
 
 /** Sky continues an assignment by itself, but one that is always cut off would cost a full attempt every time.
  * Retry, an answer or new feedback starts a new count. */
 const attempts = 4
-export function continueLimit(work: Workstream, runs: WorkstreamRun[]) {
+export function continueLimit(work: Workstream, runs: AssignmentRun[]) {
   // The operational monitor watches ordinary work. Avoid recursive repair attempts.
   if (!isHealthInvestigation(work)) return
   const latest = latestFirst(runs).slice(0, attempts)
@@ -260,7 +253,7 @@ export function continueLimit(work: Workstream, runs: WorkstreamRun[]) {
     return `${latest[0].summary} This assignment has now been cut off ${attempts} times in a row. Retry to continue where it left off, or cancel it and assign a smaller part.`
 }
 
-export function assignmentHold(work: Workstream, draft: Activity | undefined, grant: SkyGrant) {
+export function assignmentHold(work: Workstream, draft: Activity | undefined, grant: AssignmentGrant) {
   if (grant.mode === 'off' || work.state !== 'active') return 'Work paused.'
   if (work.assignment?.awaitingGoAhead) return 'Waiting for permission to start.'
   if (draft?.executor !== 'sky') return 'Waiting for the owner.'
@@ -270,7 +263,7 @@ export function assignmentHold(work: Workstream, draft: Activity | undefined, gr
   return draft.waitingFor || 'No pending draft.'
 }
 
-export async function assignmentEvidence(store: WorkstreamStore, work: Workstream, draft: Activity) {
+export async function assignmentEvidence(store: AssignmentStore, work: Workstream, draft: Activity) {
   if (isHealthInvestigation(work)) return { documents: [], versions: {}, changed: [] }
   const preferred = work.assignment?.initiativeSource
   const [shared, messages] = await Promise.all([
@@ -288,7 +281,7 @@ export async function assignmentEvidence(store: WorkstreamStore, work: Workstrea
 }
 
 /** Read owner preferences for assignment prompting. Never throws or grants authority. */
-export async function assignmentLessons(store: WorkstreamStore): Promise<string> {
+export async function assignmentLessons(store: AssignmentStore): Promise<string> {
   const lessons = await readAgentLessons(store.notebookRoot).catch(() => [])
   return formatLessonsPrompt(lessons)
 }
@@ -381,9 +374,9 @@ export async function assignmentReview(
     : await generate(
         {
           ...assignmentContext(work, checks?.workPolicy),
-          projectId: work.id,
+          assignmentId: work.id,
           progress: work.assignment?.progress,
-          projectTodos: plannedTodos(work),
+          assignmentTodos: plannedTodos(work),
           attachedDocument: work.assignment?.document,
           ...(collectionDocuments.length ? { sharedDocuments: collectionDocuments } : {}),
           ...(incomingMessages.length ? { incomingMessages } : {}),

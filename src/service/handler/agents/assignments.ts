@@ -13,9 +13,6 @@ import { AgentError } from '#lib/agents/host.ts'
 import { describeFailure } from '#lib/agents/inference/rejection.ts'
 import { addAgentLesson } from '#lib/agents/lessons.ts'
 import { workPolicy } from '#lib/agents/managedGuest.ts'
-import { hash, withLock } from '#lib/outbox/files.ts'
-import { OutboxError } from '#lib/outbox/types.ts'
-import { createAppsStore } from '#lib/views/apps.ts'
 import {
   answersRequest,
   canCommissionMission,
@@ -31,18 +28,16 @@ import {
   lastOwnerAction,
   openPreviews,
   latestFirst,
-} from '#lib/workstreams/assignment.ts'
-import { plannedTodos, readyTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
-import { acceptAssignment, agentProfile, proposedApproach } from '#lib/workstreams/handoff.ts'
+} from '#lib/agents/work/assignment.ts'
+import { plannedTodos, readyTodos, resumeHold } from '#lib/agents/work/assignmentProgress.ts'
+import { acceptAssignment, type AssignmentHost, agentProfile, proposedApproach } from '#lib/agents/work/handoff.ts'
+import { hash, withLock } from '#lib/outbox/files.ts'
+import { OutboxError } from '#lib/outbox/types.ts'
+import { createAppsStore } from '#lib/views/apps.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 
-type AssignmentHost = Pick<
-  WorkstreamsRoutesOptions,
-  'store' | 'assignmentsActive' | 'planDay' | 'identityTime' | 'now' | 'wakeAssignments'
->
 const changed = 'The assignment changed. Reload it and review the latest draft before deciding.'
 const maxDraftChars = 24000
 const truncationNotice = '\n\n… (Truncated at 24,000 characters. Open the full file in the agent’s notebook.)'

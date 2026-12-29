@@ -1,10 +1,10 @@
 import { stat } from 'node:fs/promises'
 import * as path from 'node:path'
+import { isAssignment } from '#lib/agents/work/assignment.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { hash, readOptional } from '#lib/outbox/files.ts'
-import { isAssignment } from '#lib/workstreams/assignment.ts'
 import { workstreamDayReference } from '#lib/workstreams/day.ts'
 import { workstreamFile } from '#lib/workstreams/files.ts'
-import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
@@ -14,7 +14,7 @@ import type { SharedSource } from './collectionSources.ts'
 
 // Read the guest's own planning files. Existing work links must never feed
 // the resulting assignment back into discovery, even if carried into another list tomorrow.
-export async function planningNotes(store: WorkstreamStore, timeDir: string, today: string) {
+export async function planningNotes(store: AssignmentStore, timeDir: string, today: string) {
   const notes = new Map<string, SharedSource>()
   function add(title: string, raw: string) {
     if (

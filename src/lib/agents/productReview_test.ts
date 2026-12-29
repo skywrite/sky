@@ -1,4 +1,4 @@
-import { AssignmentPreview } from '#lib/workstreams/types.ts'
+import { AssignmentPreview } from '#lib/agents/work/types.ts'
 import { assert, test } from '#test'
 import { asksForProductChoices, productReview } from './productReview.ts'
 

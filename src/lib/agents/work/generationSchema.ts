@@ -15,7 +15,7 @@ const LOCAL_CONSTRAINTS = new Set([
 ])
 
 /** Keep provider grammars structural; validate bounds and refinements locally before returning any result. */
-export function workstreamGenerationSchema<T extends z.ZodType>(validator: T): Schema<z.output<T>> {
+export function agentGenerationSchema<T extends z.ZodType>(validator: T): Schema<z.output<T>> {
   const original = z.toJSONSchema(validator, { target: 'draft-07' }) as JSONSchema7
   const relax = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(relax)

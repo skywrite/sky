@@ -10,7 +10,7 @@ import { aiModel, getProfile, modelConfig, roleProfile, type ResolvedModel } fro
 import { MISSING_TYPESAFE_KEY } from '#shared/ai/typesafe/client.ts'
 import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { effortLevels } from '#universal/ai/effort.ts'
-import type { WorkstreamRun } from './types.ts'
+import type { AssignmentRun } from './types.ts'
 
 // If the relay disappears between attempts the SDK looks for a guest key before it can send a request.
 // Only recognize Sky's own missing-key errors. A provider rejection has its own retry policy.
@@ -27,7 +27,7 @@ const missingKeys = new Set([
 
 export const missingModelKey = (message: string) => missingKeys.has(message)
 
-export function lostSharedConnection(previous: WorkstreamRun | undefined, message: string) {
+export function lostSharedConnection(previous: AssignmentRun | undefined, message: string) {
   return (
     (previous?.status === 'completed' || previous?.status === 'interrupted') &&
     !previous.error &&
@@ -37,7 +37,7 @@ export function lostSharedConnection(previous: WorkstreamRun | undefined, messag
 }
 
 /** Old guests recorded a hard failure when the very first request fell back to a missing local key. */
-export function strandedByRestart(last: WorkstreamRun, previous?: WorkstreamRun) {
+export function strandedByRestart(last: AssignmentRun, previous?: AssignmentRun) {
   return (
     last.status === 'failed' &&
     last.sharedModels === false &&

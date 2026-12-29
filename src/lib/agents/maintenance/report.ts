@@ -1,9 +1,9 @@
 import { z } from 'zod'
+import { draftActivity, repairIncident } from '#lib/agents/work/assignment.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { Installation } from '#lib/upgrade/state.ts'
 import { history, remoteCheckFailed, updateProblem } from '#lib/upgrade/status.ts'
-import { draftActivity, repairIncident } from '#lib/workstreams/assignment.ts'
-import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { Id } from '#lib/workstreams/types.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import { currentDuty, dutyId, grant } from './duty.ts'
@@ -59,7 +59,7 @@ export async function guestReport(
   agent: string,
   local: string,
   install: Installation,
-  store: Pick<WorkstreamStore, 'list' | 'today'>,
+  store: Pick<AssignmentStore, 'list' | 'today'>,
   now = epochMillisecondsNow(),
 ): Promise<MaintenanceReport> {
   const items: Incident[] = []
@@ -68,10 +68,10 @@ export async function guestReport(
     const { active, resolved } = await operationalHistory(local, store.today())
     const recent = resolved.filter((item) => now - item.recoveredAt < 7 * 24 * 60 * minute)
     if (!active.length && !recent.length) return
-    const projects = new Map((await store.list()).map((work) => [repairIncident(work), work]))
+    const investigations = new Map((await store.list()).map((work) => [repairIncident(work), work]))
     for (const item of [...active, ...recent]) {
       const { id, component, code, attempts } = item
-      const work = projects.get(id)
+      const work = investigations.get(id)
       const task = work?.activities.find((a) => a.id === draftActivity)
       const recoveredAt = 'recoveredAt' in item && typeof item.recoveredAt === 'number' ? item.recoveredAt : undefined
       const elapsed = now - item.firstAt

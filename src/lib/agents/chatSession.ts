@@ -5,6 +5,8 @@ import { contextProducers } from '#commands/lib/chat/producers.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import * as config from '#config'
+import { agentTaskModel, chatInstructions, type AgentWorkContext } from '#lib/agents/work/ai.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { brokerCalendarLookup, calendarTools } from '#lib/calendar/tools.ts'
 import { brokerDatasetLookup, datasetTools } from '#lib/datasets/tools.ts'
 import type { AppsStore } from '#lib/views/apps.ts'
@@ -15,8 +17,6 @@ import {
   SAVE_APP_INSTRUCTIONS,
 } from '#lib/views/chatTool.ts'
 import type { AssignmentView } from '#lib/views/schema.ts'
-import { agentTaskModel, chatInstructions, type WorkstreamAIContext } from '#lib/workstreams/ai.ts'
-import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import ChatSession from '#shared/models/Chat/ChatSession/mod.ts'
 import { stateOfLog } from '#shared/models/Chat/document/resume.ts'
 import { env } from '#shared/sys/mod.ts'
@@ -30,7 +30,7 @@ import type { ReadShared } from './collectionSources.ts'
 import { terminalGuest } from './terminal/mod.ts'
 
 interface Runtime {
-  store: WorkstreamStore
+  store: AssignmentStore
   turns: AgentTurn[]
   inspect: InspectEvidence
   observe?: ChatObserver
@@ -75,7 +75,7 @@ export type OwnerReply = {
 }
 
 export async function replyToOwner(
-  context: WorkstreamAIContext,
+  context: AgentWorkContext,
   signal: AbortSignal,
   readShared?: ReadShared,
   runtime?: Runtime,

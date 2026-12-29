@@ -1,33 +1,17 @@
 import { z } from 'zod'
-import { agentDocument } from '#lib/agents/document.ts'
-import { modelFailure } from '#lib/agents/inference/rejection.ts'
-import { ProductList } from '#lib/agents/productReview.ts'
-import { AssignmentView } from '#lib/views/schema.ts'
+import { ActionVerificationSchema, RequiredEffect } from '#lib/agents/work/actionOutcome.ts'
+import { AssignmentSettings, AssignmentState } from '#lib/agents/work/schema.ts'
 import { questionCategories } from '#universal/agentRequests.ts'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { ActionPolicySchema, ActionVerificationSchema, RequiredEffect } from './actionOutcome.ts'
 import type { WorkstreamColor } from './colors.ts'
 import { CoordinationProposalSchema } from './coordination.ts'
-import {
-  DecisionAssumptionSchema,
-  DecisionPolicySchema,
-  DecisionRecordSchema,
-  DecisionResolutionSchema,
-} from './decisionPolicy.ts'
+import { DecisionAssumptionSchema, DecisionRecordSchema, DecisionResolutionSchema } from './decisionPolicy.ts'
+import { Id, WorkDate } from './recordFields.ts'
 
-const WorkDate = z.string().refine((value) => {
-  try {
-    return /^\d{4}-\d{2}-\d{2}$/.test(value) && new PlainDate(value).ymd === value
-  } catch {
-    return false
-  }
-}, 'Use a valid YYYY-MM-DD date.')
+export { Id } from './recordFields.ts'
 
-export const Id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/)
 export const CreationOperationId = z.string().trim().min(1).max(256)
 export const ActivityState = z.enum(['proposed', 'ready', 'running', 'waiting', 'done', 'canceled'])
 export const Lifecycle = z.enum(['proposed', 'active', 'paused', 'completed', 'canceled'])
-export const SkyMode = z.enum(['off', 'assist', 'drive'])
 export const RelationshipKind = z.enum(['related', 'contributes', 'part-of', 'prerequisite'])
 
 export const ParticipationSchema = z
@@ -60,9 +44,6 @@ export const DecisionBasis = z.object({
     )
     .max(100),
 })
-export const AssignmentResource = z.enum(['publicPage', 'linkedFolder'])
-export type AssignmentResource = z.infer<typeof AssignmentResource>
-
 export const ActivitySchema = z
   .object({
     id: Id,
@@ -204,24 +185,6 @@ export const HistorySchema = z
   })
   .passthrough()
 
-export const SkySchema = z
-  .object({
-    mode: SkyMode.default('off'),
-    instruction: z
-      .string()
-      .default('Help clarify the outcome, prepare useful work, and bring me decisions that need my judgment.'),
-    reviewEveryHours: z.number().min(0.25).max(720).default(24),
-    maxRunsPerDay: z.number().int().min(1).max(96).optional(),
-    maxRunsTotal: z.number().int().min(1).max(10000).optional(),
-    decisionPolicies: z.record(Id, DecisionPolicySchema).default({}),
-    actionPolicies: z.record(Id, ActionPolicySchema).default({}),
-    lastReviewedAt: z.string().optional(),
-    nextReviewAt: z.string().optional(),
-    lastSummary: z.string().optional(),
-    error: z.string().optional(),
-  })
-  .passthrough()
-
 export const WorkstreamSchema = z
   .object({
     id: Id,
@@ -252,42 +215,7 @@ export const WorkstreamSchema = z
     created: z.string(),
     updated: z.string(),
     creationOperationId: CreationOperationId.optional(),
-    /** The guest snapshots its role for this assignment. Execution still requires a separate assignment grant. */
-    assignment: z
-      .object({
-        profile: z.string().max(16_000),
-        document: agentDocument.optional(),
-        requestHash: z.string(),
-        retries: z.number().int().default(0),
-        observedSources: z.record(z.string(), z.string()).optional(),
-        resourceWait: z
-          .object({
-            kind: AssignmentResource,
-            checked: z.string().optional(),
-          })
-          .optional(),
-        initiativeSource: z.string().optional(),
-        initiativeNote: z.string().max(600).optional(),
-        progress: z
-          .object({
-            summary: z.string().min(1).max(1200),
-            notes: z.string().min(1).max(12000),
-            resumeAt: z.string(),
-            waitForAction: z.string().max(160).optional(),
-          })
-          .optional(),
-        repairIncident: z
-          .string()
-          .regex(/^[a-f0-9]{64}$/)
-          .optional(),
-        heartbeat: z.string().max(8000).optional(),
-        requestCategory: z.enum(questionCategories).optional(),
-        awaitingGoAhead: z.boolean().optional(),
-        completedDigest: z.string().optional(),
-        approvedDigest: z.string().optional(),
-        view: AssignmentView.optional(),
-      })
-      .optional(),
+    assignment: AssignmentState.optional(),
     deletion: z.object({ id: Id, at: z.string(), previousRevision: z.string() }).optional(),
     parentId: Id.optional(),
     /** Stable folder name in notebook references, independent of a web project's display title. */
@@ -352,84 +280,18 @@ export const WorkstreamSchema = z
     reporting: z.array(ReportingSchema).default([]),
     artifacts: z.array(ArtifactSchema).default([]),
     history: z.array(HistorySchema).default([]),
-    sky: SkySchema.optional(),
-  })
-  .passthrough()
-
-// A sample is visible during a run. It never becomes a draft, a decision or evidence of completion.
-export const AssignmentPreview = z.strictObject({
-  category: z.enum(questionCategories).optional(),
-  summary: z.string().trim().min(1).max(1200),
-  question: z.string().trim().min(1).max(1000).optional(),
-  report: z
-    .string()
-    .trim()
-    .min(1)
-    .max(24000)
-    .optional()
-    .describe('Optional partial results in Markdown, including the product table for linked photos.'),
-  view: AssignmentView.optional().describe(
-    'Optional interactive React view (TSX importing only react and @sky/view) rendered in Needs You and Work.',
-  ),
-})
-export type AssignmentPreview = z.infer<typeof AssignmentPreview>
-
-export const RunSchema = z
-  .object({
-    id: Id,
-    workstreamId: Id,
-    status: z.enum(['running', 'completed', 'failed', 'interrupted', 'nothing']),
-    trigger: z.enum(['manual', 'scheduled', 'context']),
-    started: z.string(),
-    day: WorkDate.optional(),
-    finished: z.string().optional(),
-    summary: z.string().default(''),
-    preview: AssignmentPreview.optional(),
-    modelFailure: modelFailure.optional(),
-    toolFailures: z.record(z.string().regex(/^[a-z_]{1,64}$/), z.number().int().positive()).optional(),
-    terminalFailed: z.boolean().optional(),
-    terminalVerified: z.boolean().optional(),
-    interruptedJob: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .optional(),
-    verifiedMissions: z
-      .array(
-        z.object({
-          job: z.string().regex(/^[a-f0-9]{64}$/),
-          tools: z.array(z.string().regex(/^[a-z_]{1,64}$/)),
-        }),
-      )
-      .optional(),
-    workProgress: z.enum(['deliverable', 'action', 'todo']).optional(),
-    progressDigest: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .optional(),
-    samples: z
-      .array(z.object({ preview: AssignmentPreview, products: ProductList.optional(), at: z.string().optional() }))
-      .optional(),
-    error: z.string().optional(),
-    artifactIds: z.array(Id).default([]),
+    sky: AssignmentSettings.optional(),
   })
   .passthrough()
 
 export type Workstream = z.infer<typeof WorkstreamSchema>
 export type WorkstreamRecord = Workstream & { revision: string; path: string }
-export type AssignmentRecord = WorkstreamRecord & Required<Pick<Workstream, 'assignment' | 'sky'>>
 export type WorkstreamDeletionReceipt = { id: string; title: string; revision: string; purging?: boolean }
 export type Activity = z.infer<typeof ActivitySchema>
 export type Participation = z.infer<typeof ParticipationSchema>
 export type WorkstreamSource = z.infer<typeof SourceSchema>
 export type Reporting = z.infer<typeof ReportingSchema>
 export type Artifact = z.infer<typeof ArtifactSchema>
-export type WorkstreamRun = z.infer<typeof RunSchema>
-export type SkySettings = z.infer<typeof SkySchema>
-export type SkyGrant = Pick<
-  SkySettings,
-  'mode' | 'instruction' | 'reviewEveryHours' | 'maxRunsPerDay' | 'maxRunsTotal' | 'decisionPolicies' | 'actionPolicies'
-> & { revision: string; migratedFrom?: string }
-
 export type WorkstreamReport = {
   items: WorkstreamRecord[]
   deleted?: WorkstreamDeletionReceipt[]

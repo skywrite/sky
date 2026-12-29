@@ -1,23 +1,19 @@
-import { spyOn } from 'bun:test'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
-import type { LanguageModelV4GenerateResult } from '@ai-sdk/provider'
-import { MockLanguageModelV4 } from 'ai/test'
-import * as models from '#shared/ai/models.ts'
+import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { assert, test } from '#test'
-import { draftWorkstream } from './ai.ts'
 import { runAssignment } from './runner.ts'
-import { WorkstreamStore } from './store.ts'
-import { SkySchema, type WorkstreamRecord } from './types.ts'
+import { AssignmentSettings } from './schema.ts'
+import { AssignmentStore } from './store.ts'
 
 const NOW = '2025-03-15 09:00'
 async function fixture(
-  run: (store: WorkstreamStore, work: WorkstreamRecord, root: string) => Promise<void>,
+  run: (store: AssignmentStore, work: WorkstreamRecord, root: string) => Promise<void>,
 ): Promise<void> {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-workstreams-run-'))
   const content = path.join(root, 'state', 'content')
-  const store = new WorkstreamStore(
+  const store = new AssignmentStore(
     path.join(content, 'workstreams'),
     path.join(root, 'state'),
     root,
@@ -32,64 +28,9 @@ async function fixture(
   }
 }
 
-function completion(
-  text: string,
-  finishReason: 'stop' | 'length' | 'content-filter' = 'stop',
-): LanguageModelV4GenerateResult {
-  return {
-    content: [{ type: 'text', text }],
-    finishReason: { unified: finishReason, raw: finishReason },
-    usage: {
-      inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-      outputTokens: { total: 1, text: 1, reasoning: 0 },
-    },
-    warnings: [],
-  }
-}
-
-async function withMockModels(run: (resolved: ReturnType<typeof spyOn>) => Promise<void>): Promise<void> {
-  const selected = spyOn(models, 'getProfile').mockReturnValue({ provider: 'openai', model: 'test-model' })
-  const resolved = spyOn(models, 'resolveProfile')
-  try {
-    await run(resolved)
-  } finally {
-    resolved.mockRestore()
-    selected.mockRestore()
-  }
-}
-
-test('initial capture rejects invalid model output before returning a proposal', async () => {
-  await withMockModels(async (resolved) => {
-    const invalidDraft = {
-      title: 'Prepare the Atlas pilot',
-      outcome: '',
-      understanding: 'The owner wants a clear starting point.',
-      unknowns: ['Which customers should participate?'],
-      activities: [],
-      decisions: [],
-      relationships: [],
-      suggestions: [],
-      subworkstreams: [],
-    }
-    resolved.mockReturnValue({
-      model: new MockLanguageModelV4({ doGenerate: completion(JSON.stringify(invalidDraft)) }),
-    })
-    const error = await draftWorkstream({ objective: 'Prepare the Atlas pilot.' }).then(
-      () => null,
-      (failure: unknown) => failure,
-    )
-    assert({
-      given: 'a fast model response whose outcome is missing',
-      should: 'retain local schema validation instead of accepting an unusable proposal',
-      actual: error instanceof Error && error.name === 'ZodError',
-      expected: true,
-    })
-  })
-})
-
 test('an old project with a saved grant cannot be run by any assignment entry point', () =>
   fixture(async (store, work) => {
-    const settings = SkySchema.parse({ mode: 'drive' })
+    const settings = AssignmentSettings.parse({ mode: 'drive' })
     const grantDir = path.join(store.stateDir, 'permissions')
     await mkdir(grantDir, { recursive: true })
     await writeFile(path.join(grantDir, work.id + '.json'), JSON.stringify(settings))

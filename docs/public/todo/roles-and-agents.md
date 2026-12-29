@@ -1,6 +1,6 @@
 ---
 created: 2026-11-04
-updated: 2026-12-23
+updated: 2026-12-28
 status: proposed
 ---
 
@@ -31,7 +31,7 @@ The missing connection is between an external conversation and the work the agen
 
 ## Verify a claim
 
-- [ ] Extend [assignment research](../../../src/lib/workstreams/assignmentLoop.ts) beyond linked project references
+- [ ] Extend [assignment research](../../../src/lib/agents/work/assignmentLoop.ts) beyond linked project references
   and shared documents. Let scheduled assignments search permitted notebook records and check an approved website.
   Return the source, finding and any uncertainty to the assignment.
 - [ ] Before each action, recheck the assignment, account, grants, remaining effort and pause state.
@@ -85,4 +85,4 @@ The trial can use a single assignment. Two broader scheduling questions can be t
 - How should an agent manage its own goals, reminders and standalone to-dos?
   Keep a project activity linked to Today so either view can complete the same commitment.
 - Which interrupted project runs outside the assignment queue can safely resume?
-  The [runner](../../../src/lib/workstreams/runner.ts) currently asks for review when it cannot confirm the result.
+  The [runner](../../../src/lib/agents/work/runner.ts) currently asks for review when it cannot confirm the result.

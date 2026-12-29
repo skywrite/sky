@@ -3,25 +3,9 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { assert, test } from '#test'
-import { DecisionPolicySchema, DecisionResolutionSchema } from './decisionPolicy.ts'
+import { DecisionResolutionSchema } from './decisionPolicy.ts'
 import { WorkstreamStore } from './store.ts'
 import { ActivitySchema } from './types.ts'
-
-test('policy validation rejects ambiguous option identities and money without a currency', () => {
-  const duplicate = DecisionPolicySchema.safeParse({
-    options: [
-      { id: 'a', label: 'First' },
-      { id: 'a', label: 'Second' },
-    ],
-  })
-  const money = DecisionPolicySchema.safeParse({ maxAmount: 1000 })
-  assert({
-    given: 'an ambiguous or incomplete policy',
-    should: 'reject it before any model evaluation',
-    actual: [duplicate.success, money.success],
-    expected: [false, false],
-  })
-})
 
 test('canonical decision documents preserve delegated attribution across restart and refuse retrospective edits', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-decision-policy-'))

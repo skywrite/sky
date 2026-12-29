@@ -16,15 +16,17 @@ import * as assets from '#lib/agents/image.ts'
 import * as software from '#lib/agents/software/activity.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
+import { draftActivity } from '#lib/agents/work/assignment.ts'
+import { updateAssignmentTodos } from '#lib/agents/work/assignmentProgress.ts'
+import { runAssignment, type RunAssignmentOptions } from '#lib/agents/work/runner.ts'
+import { AssignmentSettings } from '#lib/agents/work/schema.ts'
+import { AssignmentStore } from '#lib/agents/work/store.ts'
+import type { AssignmentRun } from '#lib/agents/work/types.ts'
 import { runAgentAssignments } from '#lib/agents/worker.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
-import { draftActivity } from '#lib/workstreams/assignment.ts'
-import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
-import { runAssignment, type RunAssignmentOptions } from '#lib/workstreams/runner.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
-import { SkySchema, type WorkstreamRun } from '#lib/workstreams/types.ts'
 import * as models from '#shared/ai/models.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { env } from '#shared/sys/mod.ts'
@@ -97,14 +99,14 @@ async function fixture(activity = false, maintenance?: Pick<AgentsHost, 'mainten
       throw new Error('Unexpected nested delegation')
     },
   })
-  const store = new WorkstreamStore(
+  const store = new AssignmentStore(
     path.join(root, 'content/workstreams'),
     path.join(root, 'state'),
     root,
     () => today,
     path.join(root, 'content'),
   )
-  const runs: Promise<WorkstreamRun>[] = []
+  const runs: Promise<AssignmentRun>[] = []
   const calls: Record<string, unknown>[] = []
   const execution: Pick<RunAssignmentOptions, 'draft' | 'verifyAction'> = {
     draft: async (context) => {
@@ -132,14 +134,21 @@ async function fixture(activity = false, maintenance?: Pick<AgentsHost, 'mainten
   const guest = createTestHttpApp([timeDir], {
     agents: { ...agents, heartbeat, ...maintenance },
     workstreams: {
-      store,
+      store: new WorkstreamStore(store.dir, store.stateDir, store.notebookRoot, store.today, store.contentRoot),
       now: () => now,
-      identityTime: () => now,
       today: () => today,
-      assignmentsActive: async () => !switches.paused,
       draft: async () => {
         throw new Error('Do not use the general capture prompt')
       },
+      planDay: async () => {
+        throw new Error('Do not plan assignments through Projects')
+      },
+    },
+    assignments: {
+      store,
+      now: () => now,
+      identityTime: () => now,
+      assignmentsActive: async () => !switches.paused,
       wakeAssignments: (id) => {
         if (!id) return Promise.resolve()
         const run = runAssignment({ store, id, trigger: 'context', now, ...execution })
@@ -853,10 +862,10 @@ test('scheduled assignments honor pauses, recover without a browser, and never r
     const accepted = AssignmentReport.parse(await (await send(input)).json()).selected!
     switches.paused = false
     const id = accepted.id
-    const recovered = new WorkstreamStore(store.dir, store.stateDir, store.notebookRoot, store.today, store.contentRoot)
+    const recovered = new AssignmentStore(store.dir, store.stateDir, store.notebookRoot, store.today, store.contentRoot)
     const scan = await scanAssignments({ store: recovered, now, ...execution })
     const waiting = await get(id)
-    await recovered.configureSky(id, SkySchema.parse({ mode: 'off' }), (await recovered.get(id))!.revision)
+    await recovered.configureSky(id, AssignmentSettings.parse({ mode: 'off' }), (await recovered.get(id))!.revision)
     await send(input)
     const grant = await store.getGrant(id)
     assert({
@@ -2549,11 +2558,11 @@ test(
       task.state = 'done'
       work.state = 'completed'
       work.assignment!.completedDigest = hash(beforeComplete.draft)
-      updateProjectTodos(work, [
+      updateAssignmentTodos(work, [
         { title: 'Inspect catalog', done: false },
         { title: 'Compare prices', done: false, blockedBy: 'owner' },
       ])
-      updateProjectTodos(work, [{ title: 'Inspect catalog', done: true }])
+      updateAssignmentTodos(work, [{ title: 'Inspect catalog', done: true }])
       await store.put(work, work.revision)
 
       // Create a second waiting assignment with verification feedback reasons.

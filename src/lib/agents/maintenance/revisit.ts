@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { assignmentHold, awaitingEvidence, draftActivity, repairIncident } from '#lib/agents/work/assignment.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
+import { assignmentTerminal } from '#lib/agents/work/terminalAssignment.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
-import { assignmentHold, awaitingEvidence, draftActivity, repairIncident } from '#lib/workstreams/assignment.ts'
-import type { WorkstreamStore } from '#lib/workstreams/store.ts'
-import { assignmentTerminal } from '#lib/workstreams/terminalAssignment.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { changeQuestion, changeReason, isReadOnlyDiagnosis } from './diagnosis.ts'
 
 // A healthy service cannot settle a decision about actual changes, a partial write,
 // a rollback, or owner approval. Only recheck a read-only diagnosis that lost its proof.
 export async function revisitDiagnosis(
-  store: WorkstreamStore,
+  store: AssignmentStore,
   work: WorkstreamRecord,
   now: string,
   active: () => Promise<boolean>,

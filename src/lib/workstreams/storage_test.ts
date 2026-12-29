@@ -1,6 +1,7 @@
 import { access, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { AssignmentStore } from '#lib/agents/work/store.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { assert, test } from '#test'
@@ -308,6 +309,7 @@ test('separate content storage keeps records, canonical decisions, artifacts and
     )
     const restarted = f.restart()
     const saved = (await restarted.get(work.id))!
+    const assignments = new AssignmentStore(restarted.dir, f.state, f.notebook, restarted.today, f.content)
     assert({
       given: 'state-backed work with an editable decision, generated brief, run and notebook source',
       should: 'retain logical references and restart behavior while leaving the notebook untouched',
@@ -318,7 +320,7 @@ test('separate content storage keeps records, canonical decisions, artifacts and
         saved.activities[0]!.title,
         saved.activities[0]!.notes.trim(),
         (await restarted.readArtifact(work.id, artifact.id)).content.trim(),
-        (await restarted.runs(work.id)).map((run) => run.id),
+        (await assignments.runs(work.id)).map((run) => run.id),
         await restarted.resolveFile(saved.path),
         await restarted.resolveFile('time/pilot.md'),
         await readdir(f.notebook),

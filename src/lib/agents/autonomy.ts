@@ -2,10 +2,7 @@ import * as path from 'node:path'
 import { z } from 'zod'
 import type { AutomationInvocation } from '#commands/lib/core/CommandContext.ts'
 import type * as Config from '#config'
-import type { CalendarResult } from '#lib/calendar/protocol.ts'
-import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
-import { OutboxError } from '#lib/outbox/types.ts'
-import { Initiative, InitiativeResponseError, planInitiative } from '#lib/workstreams/ai.ts'
+import { Initiative, InitiativeResponseError, planInitiative } from '#lib/agents/work/ai.ts'
 import {
   assignmentEvidence,
   assignmentPrefix,
@@ -17,14 +14,18 @@ import {
   isHealthInvestigation,
   lastOwnerAction,
   latestFirst,
-} from '#lib/workstreams/assignment.ts'
-import { plannedTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
+} from '#lib/agents/work/assignment.ts'
+import { plannedTodos, resumeHold } from '#lib/agents/work/assignmentProgress.ts'
+import { acceptAssignment, agentProfile, type AssignmentHost } from '#lib/agents/work/handoff.ts'
+import { missingModelKey, strandedByRestart } from '#lib/agents/work/modelCheck.ts'
+import { createAssignmentStore } from '#lib/agents/work/runtime.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
+import type { AssignmentRecord } from '#lib/agents/work/types.ts'
+import type { CalendarResult } from '#lib/calendar/protocol.ts'
+import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
+import { OutboxError } from '#lib/outbox/types.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
-import { acceptAssignment, agentProfile, type AssignmentHost } from '#lib/workstreams/handoff.ts'
-import { missingModelKey, strandedByRestart } from '#lib/workstreams/modelCheck.ts'
-import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
-import type { WorkstreamStore } from '#lib/workstreams/store.ts'
-import { WorkstreamError, type AssignmentRecord, type WorkstreamRecord } from '#lib/workstreams/types.ts'
+import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { modelsConnected, sharingModels } from '#shared/ai/sharedInference.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
@@ -80,7 +81,7 @@ const Checkpoint = z.object({
 type Checkpoint = z.infer<typeof Checkpoint>
 const reviewFile = (dir: string) => path.join(dir, 'initiative.json')
 const assignmentLock = (dir: string) => path.join(dir, 'assignments.lock')
-const scopeOf = (agent: AgentIdentity, profile: string, heartbeat: Heartbeat, store: WorkstreamStore) =>
+const scopeOf = (agent: AgentIdentity, profile: string, heartbeat: Heartbeat, store: AssignmentStore) =>
   hash(
     JSON.stringify([
       agent.name,
@@ -91,7 +92,7 @@ const scopeOf = (agent: AgentIdentity, profile: string, heartbeat: Heartbeat, st
       workPolicy(store.agentConfigFile),
     ]),
   )
-const atLimit = (review: Checkpoint, store: WorkstreamStore) => {
+const atLimit = (review: Checkpoint, store: AssignmentStore) => {
   const { checksPerDay, startsPerDay } = assignmentLimits(store.agentConfigFile)
   return (
     (checksPerDay !== undefined && review.checks >= checksPerDay) ||
@@ -112,7 +113,7 @@ const paused = 'Heartbeat is paused. Resume it in the agent’s Automations to c
 const expired = 'Heartbeat has ended. Edit its end date in the agent’s Automations to resume checks.'
 
 /** Read the same checkpoint and limits the planner uses. Never turn a status read into a planning call. */
-export async function heartbeatPlanning(store: WorkstreamStore, agent: AgentIdentity, job: Heartbeat) {
+export async function heartbeatPlanning(store: AssignmentStore, agent: AgentIdentity, job: Heartbeat) {
   const profile = await agentProfile(store)
   const policy = workPolicy(store.agentConfigFile)
   const limits = assignmentLimits(store.agentConfigFile)
@@ -141,7 +142,7 @@ export async function heartbeatPlanning(store: WorkstreamStore, agent: AgentIden
 
 /** Read-only status for Work. Opening the page never runs a check or changes a schedule. */
 export async function initiativeStatus(
-  store: WorkstreamStore,
+  store: AssignmentStore,
   agent: AgentIdentity,
   job: Heartbeat | undefined,
   empty: boolean,
@@ -175,8 +176,6 @@ export type InitiativeHost = AssignmentHost & {
   changes: (seen: Record<string, string>) => Promise<SharedSource[]>
   messages?: (seen: Record<string, string>) => Promise<DeliveredMessage[]>
   lessons?: () => Promise<AgentLesson[]>
-  wakeAssignments?: () => Promise<unknown>
-  assignmentsActive?: () => Promise<boolean>
   probeResource?: ResourceProbe
   monitor?: OperationalMonitor
   calendar?: () => Promise<CalendarResult | undefined>
@@ -190,7 +189,7 @@ export type InitiativeHost = AssignmentHost & {
 
 // A failed assignment may still have a ready draft.
 // Give the planner the execution state without forwarding arbitrary tool errors or guest paths.
-async function execution(store: WorkstreamStore, work: AssignmentRecord, running: boolean) {
+async function execution(store: AssignmentStore, work: AssignmentRecord, running: boolean) {
   if (work.state !== 'active') return { state: work.state }
   const draft = work.activities.find((a) => a.id === draftActivity)
   if (work.sky.mode === 'off' || (await store.getGrant(work.id)).mode === 'off') return { state: 'paused' }
@@ -292,7 +291,7 @@ async function wakeAssignments(host: InitiativeHost) {
   }
 }
 
-async function hasPendingWork(store: WorkstreamStore, now: string) {
+async function hasPendingWork(store: AssignmentStore, now: string) {
   for (const work of await store.list()) {
     if (!isAssignment(work) || work.state !== 'active' || work.sky.mode === 'off') continue
     if (work.assignment?.awaitingGoAhead || resumeHold(work, now)) continue
@@ -359,12 +358,12 @@ type ReviewInput = {
   save: () => Promise<void>
 }
 
-async function unassignedIncident(store: WorkstreamStore, issues: OperationalIssue[]) {
+async function unassignedIncident(store: AssignmentStore, issues: OperationalIssue[]) {
   for (const issue of issues) {
     try {
       if (!(await store.getByCreationOperation(assignmentPrefix + 'health:' + issue.id))) return issue
     } catch (error) {
-      // A deleted or conflicting project still reserves its operation. Leave other duties eligible.
+      // A deleted or conflicting assignment still reserves its operation. Leave other duties eligible.
       if (!(error instanceof WorkstreamError && error.status === 409)) throw error
     }
   }
@@ -522,7 +521,7 @@ async function applyDecision(
     return work.id
   }
 
-  // Following through on an existing project consumes a check, never a new start.
+  // Following through on an existing assignment consumes a check, never a new start.
   if (!review.pending && review.starts >= (assignmentLimits(store.agentConfigFile).startsPerDay ?? Infinity)) {
     review.reviewedDuties = true
     review.summary = limitReached
@@ -567,7 +566,7 @@ async function applyDecision(
     .filter(Boolean)
     .join('\n\n')
 
-  // Reserve a start and record the decision before writing a project. A restart can repair the
+  // Reserve a start and record the decision before writing an assignment. A restart can repair the
   // Today link or initial grant without paying for a new plan or increasing the daily allowance.
   if (!review.pending) review.starts++
   review.summary = 'Starting “' + task.title + '”.'
@@ -927,7 +926,7 @@ export function runHeartbeat(
   config: typeof Config,
   now: string,
   invocation?: AutomationInvocation,
-  store = createWorkstreamStore(config),
+  store = createAssignmentStore(config),
   options?: { wakeAssignments?: () => Promise<unknown>; probeResource?: ResourceProbe },
 ) {
   return scanInitiative(

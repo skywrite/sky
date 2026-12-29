@@ -8,14 +8,14 @@ import { AgentError } from '#lib/agents/host.ts'
 import { imageJob, imageId, imageStatus, readImage, reserveImage } from '#lib/agents/image.ts'
 import { formatLessonsPrompt, readAgentLessons } from '#lib/agents/lessons.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
+import { replyToOwner } from '#lib/agents/work/ai.ts'
+import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
-import { replyToOwner } from '#lib/workstreams/ai.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { Id } from '#lib/workstreams/types.ts'
-import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
 
 const Entry = z.strictObject({
@@ -48,7 +48,7 @@ function page(turns: AgentTurn[], before?: string) {
 }
 
 /** One direct conversation in the guest. The guest owns both the session and its action receipts. */
-export function guestChat(host: WorkstreamsRoutesOptions) {
+export function guestChat(host: AssignmentHost) {
   const { store, now = workstreamNow } = host
   const work = guestAssignments(host)
   const apps = createAppsStore(path.join(store.stateDir, 'apps'))
@@ -135,7 +135,9 @@ export function guestChat(host: WorkstreamsRoutesOptions) {
     const canSteer = !!replyTo && replyTo.revision === selected?.steeringRevision
     function steer(reply: string): Entry {
       if (!canSteer || !selected?.steeringRevision)
-        throw new AgentError('The project is no longer in progress. Check the latest update in Work before replying.')
+        throw new AgentError(
+          'The assignment is no longer in progress. Check the latest update in Work before replying.',
+        )
       if (input.document) throw new AgentError('Send feedback as text. The attachment was not added to the assignment.')
       if (text.length > 4000) throw new AgentError('Shorten your feedback to 4,000 characters and resend.')
       return {

@@ -20,13 +20,15 @@ import { createSaveAppTool, SAVE_APP_INSTRUCTIONS } from '#lib/views/chatTool.ts
 import { compileView } from '#lib/views/compile.ts'
 import { AppSlug, AssignmentView } from '#lib/views/schema.ts'
 import { pinWorkspacePhotos } from '#lib/views/workspacePhotos.ts'
+import { WorkstreamError } from '#lib/workstreams/types.ts'
 import { LINKED_FOLDER_IMAGE_LIMIT } from '#shared/models/Chat/ChatEngine/attachmentContext.ts'
 import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
-import { agentTaskModel, type WorkstreamAIContext } from './ai.ts'
+import { agentTaskModel, type AgentWorkContext } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
 import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
 import { noteInput, workspaceInput } from './assignmentWorkspace.ts'
-import { AssignmentPreview, AssignmentResource, WorkstreamError } from './types.ts'
+import { AssignmentResource } from './schema.ts'
+import { AssignmentPreview } from './types.ts'
 
 const draft = z.string().trim().min(1).max(24000)
 const summary = z.string().trim().min(1).max(1200)
@@ -124,7 +126,7 @@ Use share_progress to show results while working. Use save_progress when handing
 
 /** A bounded Sky turn. The assignment retains authority and durable work, Pi owns each terminal session. */
 export async function superviseAssignment(
-  context: WorkstreamAIContext,
+  context: AgentWorkContext,
   signal: AbortSignal,
   checks: AssignmentChecks,
   prompt: string,

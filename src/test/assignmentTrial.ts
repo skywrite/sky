@@ -4,11 +4,11 @@ import { join } from 'node:path'
 import type { AgentDocument } from '#lib/agents/document.ts'
 import { workPolicy } from '#lib/agents/managedGuest.ts'
 import type { TerminalHarness } from '#lib/agents/terminal/mod.ts'
+import { assessAssignment, draftAssignment } from '#lib/agents/work/ai.ts'
+import { assignmentChecks, type OutcomeProbe } from '#lib/agents/work/assignmentChecks.ts'
+import { AssignmentStore } from '#lib/agents/work/store.ts'
+import { assignmentTerminal } from '#lib/agents/work/terminalAssignment.ts'
 import { defaultWorkPolicy, type WorkPolicy } from '#lib/agents/workPolicy.ts'
-import { assessAssignment, draftAssignment } from '#lib/workstreams/ai.ts'
-import { assignmentChecks, type OutcomeProbe } from '#lib/workstreams/assignmentChecks.ts'
-import { WorkstreamStore } from '#lib/workstreams/store.ts'
-import { assignmentTerminal } from '#lib/workstreams/terminalAssignment.ts'
 import { guestAssignments } from '#service/handler/agents/assignments.ts'
 
 export const now = '2025-06-01 12:00'
@@ -20,13 +20,13 @@ export type AssignmentTrialOptions = {
 
 export async function withAssignment<T>(
   brief: string,
-  run: (store: WorkstreamStore, id: string) => Promise<T>,
+  run: (store: AssignmentStore, id: string) => Promise<T>,
   document?: AgentDocument,
   about = profile,
   options?: AssignmentTrialOptions,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'sky-assignment-trial-'))
-  const store = new WorkstreamStore(join(root, 'projects'), join(root, 'state'), root, () => '2025-06-01')
+  const store = new AssignmentStore(join(root, 'projects'), join(root, 'state'), root, () => '2025-06-01')
   try {
     await mkdir(join(root, 'me'))
     await writeFile(join(root, 'me/about.md'), about)

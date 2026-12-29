@@ -38,8 +38,6 @@ export type WorkstreamsRoutesOptions = {
   ensureProject?: (project: string, title: string, documents?: ProjectDocuments, reference?: string) => Promise<void>
   store: WorkstreamStore
   projectNotebook?: ProjectNotebook
-  assignmentsActive?: () => Promise<boolean>
-  wakeAssignments?: (id?: string) => Promise<unknown>
   now?: () => string
   identityTime?: () => string
   today?: () => string

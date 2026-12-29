@@ -8,25 +8,25 @@ import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import { CommandResult } from '#commands/mod.ts'
 import * as config from '#config'
-import { commandOutcome } from '#lib/automations/commandOutcome.ts'
-import { invokeAutomation } from '#lib/automations/invoke.ts'
-import runDueAutomations from '#lib/automations/runDue.ts'
-import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
-import { hash } from '#lib/outbox/files.ts'
-import { installation } from '#lib/upgrade/state.ts'
-import * as ai from '#lib/workstreams/ai.ts'
+import * as ai from '#lib/agents/work/ai.ts'
 import {
   assignmentEvidence,
   draftActivity,
   lastOwnerAction,
   latestFirst,
   openPreviews,
-} from '#lib/workstreams/assignment.ts'
-import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
-import { acceptAssignment } from '#lib/workstreams/handoff.ts'
-import * as modelCheck from '#lib/workstreams/modelCheck.ts'
-import { runAssignment } from '#lib/workstreams/runner.ts'
-import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
+} from '#lib/agents/work/assignment.ts'
+import { updateAssignmentTodos } from '#lib/agents/work/assignmentProgress.ts'
+import { acceptAssignment } from '#lib/agents/work/handoff.ts'
+import * as modelCheck from '#lib/agents/work/modelCheck.ts'
+import { runAssignment } from '#lib/agents/work/runner.ts'
+import { createAssignmentRuntime } from '#lib/agents/work/runtime.ts'
+import { commandOutcome } from '#lib/automations/commandOutcome.ts'
+import { invokeAutomation } from '#lib/automations/invoke.ts'
+import runDueAutomations from '#lib/automations/runDue.ts'
+import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
+import { hash } from '#lib/outbox/files.ts'
+import { installation } from '#lib/upgrade/state.ts'
 import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
 import * as sharedInference from '#shared/ai/sharedInference.ts'
 import { dayFile, readDay } from '#shared/nbfs/mod.ts'
@@ -93,7 +93,7 @@ async function fixture(personal = false) {
   await writeFile(identity, personal ? '{"headless":true}' : guestConfig)
   let today = day
   const runtime = () => {
-    const run = createWorkstreamsRuntime(local)
+    const run = createAssignmentRuntime(local)
     spyOn(run.store, 'today').mockImplementation(() => today)
     return run
   }
@@ -152,7 +152,7 @@ function scheduledPass(local: typeof config, time: string) {
   const service = new CommandService(CommandContext.server(local, {}).fork({ systemNow }))
   return runDueAutomations({
     dir: local.DIR_AUTOMATIONS,
-    additionalDirs: [path.join(createWorkstreamsRuntime(local).store.stateDir, 'automations')],
+    additionalDirs: [path.join(createAssignmentRuntime(local).store.stateDir, 'automations')],
     statePath: local.FILE_AUTOMATIONS_STATE,
     systemNow,
     invoke: async ({ name, run, args, context: { now, target } }) =>
@@ -320,7 +320,7 @@ test('Resource recovery keeps real holds and unrelated owner questions on the or
     const folder = 'Please link the folder containing the source files.'
     const eligible = await waitingProject(f, 'Atlas inventory', folder)
     const independent = await waitingProject(f, 'Atlas batch', 'Which of the two samples do you prefer?')
-    updateProjectTodos(independent, [{ title: 'Check remaining samples', done: false }])
+    updateAssignmentTodos(independent, [{ title: 'Check remaining samples', done: false }])
     await f.store.put(independent, independent.revision)
     const held = await waitingProject(f, 'Start approval', folder)
     held.assignment!.awaitingGoAhead = true
@@ -1036,7 +1036,7 @@ test('an unsupported trigger backs off while daily planning and creation limits 
   }
 })
 
-test('Heartbeat and Projects have independent schedules, switches and history', async () => {
+test('A retired Projects schedule cannot control Heartbeat or its history', async () => {
   const f = await fixture()
   const plan = spyOn(ai, 'planInitiative').mockResolvedValue(start)
   const draft = spyOn(ai, 'draftAssignment').mockResolvedValue({ draft: fact, summary: 'Ready.', question: '' })
@@ -1087,7 +1087,7 @@ test('Heartbeat and Projects have independent schedules, switches and history', 
   }
 })
 
-test('Projects repairs a recurring day failure and waits for an independently verified retry', async () => {
+test('Heartbeat repairs a recurring day failure and waits for an independently verified retry', async () => {
   const f = await fixture()
   f.local.HEADLESS = true
   const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
@@ -1170,7 +1170,7 @@ test('Projects repairs a recurring day failure and waits for an independently ve
     const waiting = await projects('08:17')
     const [pending] = await f.store.runs(id)
     assert({
-      given: 'an unwritable Today, a completed terminal repair and another Projects scan before the retry',
+      given: 'an unwritable Today, a completed terminal repair and another Heartbeat before the retry',
       should: 'keep the activity open without repeating the repair or accepting the terminal report as proof',
       actual: [
         firstPass.failed,
@@ -1453,7 +1453,7 @@ test('Operational monitoring respects guest identity, pause switches and approva
   }
 })
 
-test('Projects can carry out a standing operational duty without an owner message or a failed upgrade', async () => {
+test('Heartbeat can carry out a standing operational duty without an owner message or a failed upgrade', async () => {
   const duty = 'Check and repair the local preview service every Monday.'
   const startReview = 'Show me your plan before starting work on the preview service.'
   const report = 'Restored the user service and verified that the preview opens.'
@@ -1926,7 +1926,7 @@ test('Scheduled at: charters and monitored folder changes repeat completed dutie
     const day2Service = new CommandService(CommandContext.server(f.local, {}).fork({ systemNow: day2SystemNow }))
     await runDueAutomations({
       dir: f.local.DIR_AUTOMATIONS,
-      additionalDirs: [path.join(createWorkstreamsRuntime(f.local).store.stateDir, 'automations')],
+      additionalDirs: [path.join(createAssignmentRuntime(f.local).store.stateDir, 'automations')],
       statePath: f.local.FILE_AUTOMATIONS_STATE,
       systemNow: day2SystemNow,
       invoke: async ({ name, run, args, context: { now, target } }) =>
@@ -2934,7 +2934,7 @@ for (const scenario of ['between checkpoints', 'on upgrade', 'on upgrade with a 
   })
 }
 
-test('A shared model refusal survives Projects and real policy holds never trigger automatic repair', async () => {
+test('A shared model refusal survives a worker restart and real policy holds never trigger automatic repair', async () => {
   const f = await fixture()
   f.local.HEADLESS = true
   const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
@@ -3059,7 +3059,7 @@ test('A fresh maintenance job can diagnose a failed assignment, test a fix and r
     await f.scan('08:20')
     const after = await status()
     assert({
-      given: 'a model request error, a repair missing a successful observation and a Projects restart',
+      given: 'a model request error, a repair missing a successful observation and an assignment worker restart',
       should: 'recheck the repair read-only, then verify the successful follow-up in the original job',
       actual: [
         failed.failed,
@@ -3189,7 +3189,7 @@ test('Heartbeat can identify a missing independent step after a question and can
       const task = current.activities.find((a) => a.id === draftActivity)!
       task.state = 'waiting'
       task.waitingFor = prompt
-      updateProjectTodos(current, [{ title: 'Choose a sample', done: false, blockedBy: 'owner' }])
+      updateAssignmentTodos(current, [{ title: 'Choose a sample', done: false, blockedBy: 'owner' }])
       return f.store.put(current, current.revision)
     }
     await wait()

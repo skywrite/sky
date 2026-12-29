@@ -1,6 +1,6 @@
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
-import { workstreamGenerationSchema } from '#lib/workstreams/generationSchema.ts'
+import { agentGenerationSchema } from '#lib/agents/work/generationSchema.ts'
 import { aiModel } from '#shared/ai/models.ts'
 import { accountBrowserDescription, requestBroker } from './client.ts'
 import { action, type Action, type Available } from './protocol.ts'
@@ -32,7 +32,7 @@ async function choose(message: string, accounts: Available[], signal: AbortSigna
     instructions: chatBrokerInstructions,
     prompt: JSON.stringify({ message, accounts }),
     abortSignal: signal,
-    output: Output.object({ schema: workstreamGenerationSchema(plan) }),
+    output: Output.object({ schema: agentGenerationSchema(plan) }),
   })
   return result.output
 }

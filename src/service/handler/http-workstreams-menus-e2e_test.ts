@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import type { Locator, Page } from 'playwright'
+import { AssignmentStore } from '#lib/agents/work/store.ts'
 import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { ActivitySchema } from '#lib/workstreams/types.ts'
@@ -433,7 +434,7 @@ test(
           restored.id,
           restored.title,
           restored.activities.map((activity) => activity.id),
-          (await store.getGrant(target.id)).mode,
+          (await new AssignmentStore(store.dir, store.stateDir, store.notebookRoot).getGrant(target.id)).mode,
           (await store.get(anchor.id))?.relations,
           (await store.get(child.id))?.parentId,
         ],

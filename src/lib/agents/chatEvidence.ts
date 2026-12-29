@@ -1,9 +1,9 @@
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { isAssignment, isHealthInvestigation, latestFirst } from '#lib/workstreams/assignment.ts'
-import { plannedTodos } from '#lib/workstreams/assignmentProgress.ts'
-import { assignmentWorkspace } from '#lib/workstreams/assignmentWorkspace.ts'
-import type { WorkstreamStore } from '#lib/workstreams/store.ts'
+import { isAssignment, isHealthInvestigation, latestFirst } from '#lib/agents/work/assignment.ts'
+import { plannedTodos } from '#lib/agents/work/assignmentProgress.ts'
+import { assignmentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { Id, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import type { AssignmentDetails, AssignmentSummary, AgentTurn } from './assignments.ts'
 import { requestBroker } from './broker/client.ts'
@@ -90,7 +90,7 @@ function scheduleEvidence({ scheduleNote, feedbackStatus, dailyLimit }: Assignme
 }
 
 export function chatEvidence(
-  store: WorkstreamStore,
+  store: AssignmentStore,
   assignments: {
     details: (id: string) => Promise<AssignmentDetails | undefined>
     summaries: (records: WorkstreamRecord[]) => Promise<AssignmentSummary[]>

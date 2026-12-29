@@ -1,5 +1,6 @@
 import * as path from 'node:path'
 import type { YogaServerInstance } from 'graphql-yoga'
+import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
 import type { SlackEmojiStore } from '#lib/emoji/mod.ts'
@@ -63,6 +64,7 @@ export function createTestHttpApp(
     collectionsService?: import('./http.ts').HttpHandlerOptions['collectionsService']
     agents?: import('#lib/agents/host.ts').AgentsHost
     automations?: AutomationsRoutesOptions
+    assignments?: AssignmentHost
     workstreams?: WorkstreamsRoutesOptions
     tracking?: TrackingRoutesOptions
     streaks?: StreaksRoutesOptions
@@ -125,6 +127,7 @@ export function createTestHttpApp(
     agents: options.agents,
     collectionsService: options.collectionsService,
     automations: options.automations,
+    assignments: options.assignments,
     workstreams: options.workstreams,
     tracking: options.tracking,
     streaks: options.streaks,

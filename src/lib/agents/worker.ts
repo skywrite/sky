@@ -1,14 +1,14 @@
 import * as path from 'node:path'
 import * as config from '#config'
-import { createProcessJob } from '#lib/jobs/mod.ts'
 import {
   attention,
   runAssignment,
   type RunAssignmentOptions,
   type AssignmentWorkReport,
-} from '#lib/workstreams/runner.ts'
+} from '#lib/agents/work/runner.ts'
+import { runAgentWorkload, type AgentWorkload } from '#lib/agents/work/workload.ts'
+import { createProcessJob } from '#lib/jobs/mod.ts'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
-import { runAgentWorkload, type AgentWorkload } from '#lib/workstreams/workload.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { migrateAgentState, PartialAgentUpgrade } from './migrations.ts'
 
@@ -60,8 +60,8 @@ export async function runAgentAssignments(
 }
 
 export async function wakeAgentWork(local: typeof config, now: string) {
-  const { createWorkstreamsRuntime } = await import('#lib/workstreams/runtime.ts')
-  const runtime = createWorkstreamsRuntime(local)
+  const { createAssignmentRuntime } = await import('#lib/agents/work/runtime.ts')
+  const runtime = createAssignmentRuntime(local)
   if (!(await runtime.agentWorkload()?.enabled())) return
   return runAgentAssignments({ ...runtime, now, maxDurationMs: 2 * 60_000 })
 }

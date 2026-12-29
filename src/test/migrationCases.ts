@@ -1,6 +1,7 @@
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import type { OutcomeProbe } from '#lib/agents/work/assignmentChecks.ts'
 import { withCandidate } from '#lib/upgrade/build.ts'
 import { discover, pinned } from '#lib/upgrade/discovery.ts'
 import { advance, fixture, note, source } from '#lib/upgrade/fixtures.ts'
@@ -8,7 +9,6 @@ import { gitText } from '#lib/upgrade/git.ts'
 import { diffNotebook, fingerprint, scan, type NotebookFile } from '#lib/upgrade/notebook.ts'
 import { assessment, review, type Migrator, type Proposal } from '#lib/upgrade/review.ts'
 import { recordCheckpoint } from '#lib/upgrade/state.ts'
-import type { OutcomeProbe } from '#lib/workstreams/assignmentChecks.ts'
 import { measured } from './assignmentMetrics.ts'
 
 export const migrationCases = ['skipped', 'compatible', 'mixed', 'collision', 'history'] as const

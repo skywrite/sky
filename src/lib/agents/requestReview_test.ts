@@ -1,12 +1,13 @@
 import { spyOn } from 'bun:test'
 import { writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { dailyEffortLimit, openPreviews } from '#lib/agents/work/assignment.ts'
+import { acceptAssignment } from '#lib/agents/work/handoff.ts'
+import { runAssignment } from '#lib/agents/work/runner.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
+import type { AssignmentPreview } from '#lib/agents/work/types.ts'
 import { hash } from '#lib/outbox/files.ts'
-import { dailyEffortLimit, openPreviews } from '#lib/workstreams/assignment.ts'
-import { acceptAssignment } from '#lib/workstreams/handoff.ts'
-import { runAssignment } from '#lib/workstreams/runner.ts'
-import type { WorkstreamStore } from '#lib/workstreams/store.ts'
-import type { AssignmentPreview, WorkstreamRecord } from '#lib/workstreams/types.ts'
+import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { assert, test } from '#test'
 import { now, profile, withAssignment } from '../../test/assignmentTrial.ts'
 import { failure, ModelRejection } from './inference/rejection.ts'
@@ -18,10 +19,10 @@ import * as activity from './software/activity.ts'
 import * as terminal from './terminal/mod.ts'
 
 const active = async () => true
-const heartbeat = (store: WorkstreamStore) => recoverAssignments(store, now, active, async () => null)
-const open = async (store: WorkstreamStore, id: string) => openPreviews((await store.get(id))!, await store.runs(id))
+const heartbeat = (store: AssignmentStore) => recoverAssignments(store, now, active, async () => null)
+const open = async (store: AssignmentStore, id: string) => openPreviews((await store.get(id))!, await store.runs(id))
 
-async function sample(store: WorkstreamStore, id: string, question: string, category?: AssignmentPreview['category']) {
+async function sample(store: AssignmentStore, id: string, question: string, category?: AssignmentPreview['category']) {
   const work = (await store.get(id))!
   const sequence = work.history.length
   const operationId = 'run-' + sequence
@@ -42,7 +43,7 @@ async function sample(store: WorkstreamStore, id: string, question: string, cate
 }
 
 function reviewer(
-  store: WorkstreamStore,
+  store: AssignmentStore,
   assess: (request: { id: string; question: string }) => Omit<RequestReview, 'id'>,
   build = () => 'build-one',
 ) {
@@ -646,7 +647,7 @@ test('Only a supported resolution can release a blocking question and an outstan
 const legacyReview = ' Please review the evidence and any changes before authorizing further work.'
 const gap = 'Missing observation.'
 
-async function pendingDiagnosis(store: WorkstreamStore, waiting: string) {
+async function pendingDiagnosis(store: AssignmentStore, waiting: string) {
   const incident = hash('sample-incident')
   const { id } = await acceptAssignment(
     { store, now: () => now, planDay: async (key) => (await store.get(key))! },
