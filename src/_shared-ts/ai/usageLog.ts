@@ -2,11 +2,12 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { appendFile, mkdir } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import type { LanguageModelV4GenerateResult } from '@ai-sdk/provider'
+import type { LanguageModelV4GenerateResult, LanguageModelV4Usage } from '@ai-sdk/provider'
 import type { FinishReason, LanguageModelMiddleware } from 'ai'
 import { DIR_USER_DATA } from '#config'
 import type { TokenUsage } from '#universal/ai/tokenUsage.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { withResponseOptions } from './responseOptions.ts'
 
 /**
  * Persistent JSONL record of every model call's token counts, beside the
@@ -74,10 +75,8 @@ export async function logAIUsage(record: AIUsageRecord): Promise<void> {
 }
 
 /**
- * Middleware that records every call a model makes. A generation records
- * once it returns; a stream records as its finish part passes, and the
- * parts flow through untouched. `sink` is the record's destination, the
- * usage log unless a test listens instead.
+ * Record each provider request. When a reply takes two requests, pass the original prompt size
+ * alongside combined usage so consumers can distinguish context size from billed tokens.
  */
 export function usageMeter(
   profile: { provider: string; model: string },
@@ -100,20 +99,47 @@ export function usageMeter(
     captures.getStore()?.push(usageRecord)
     void sink(usageRecord)
   }
+  // Charge the first response at the cutoff even if the continuation later fails or is canceled.
+  // The SDK receives combined usage for the step. The log records the two physical requests separately.
+  function measurement() {
+    let prompt: number | undefined
+    let suffix: LanguageModelV4Usage | undefined
+    const run = <T>(call: () => T) =>
+      withResponseOptions(
+        {
+          onPartUsage(part, usage) {
+            if (part === 'prefix') {
+              prompt = usage.inputTokens.total
+              record({ usage, finishReason: { unified: 'length', raw: undefined } })
+            } else suffix = usage
+          },
+        },
+        call,
+      )
+    function finish<T extends Pick<LanguageModelV4GenerateResult, 'usage' | 'finishReason'>>(result: T): T {
+      if (prompt === undefined) {
+        record(result)
+        return result
+      }
+      if (suffix) record({ ...result, usage: suffix })
+      return { ...result, usage: { ...result.usage, raw: { ...result.usage.raw, skyPromptTokens: prompt } } }
+    }
+    return { run, finish }
+  }
+
   return {
     wrapGenerate: async ({ doGenerate }) => {
-      const result = await doGenerate()
-      record(result)
-      return result
+      const meter = measurement()
+      return meter.finish(await meter.run(doGenerate))
     },
     wrapStream: async ({ doStream }) => {
-      const { stream, ...rest } = await doStream()
+      const meter = measurement()
+      const { stream, ...rest } = await meter.run(doStream)
       type Part = typeof stream extends ReadableStream<infer P> ? P : never
       const metered = stream.pipeThrough(
         new TransformStream<Part, Part>({
           transform(part, controller) {
-            if (part.type === 'finish') record(part)
-            controller.enqueue(part)
+            controller.enqueue(part.type === 'finish' ? meter.finish(part) : part)
           },
         }),
       )

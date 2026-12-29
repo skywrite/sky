@@ -1,4 +1,6 @@
-import { createGoogle } from '@ai-sdk/google'
+import { createSecret } from '#lib/secrets/marshal.ts'
+import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
+import { createGeminiProvider } from '#shared/ai/llm/geminiProvider.ts'
 import { assert, test } from '#test'
 import { streamTranscriptText } from './streamTranscriptText.ts'
 
@@ -17,8 +19,8 @@ function response(text: string, finishReason?: string, continuationToken?: strin
 
 function gemini(...replies: Response[]) {
   const calls: { generationConfig: { maxOutputTokens?: number }; continuationToken?: string }[] = []
-  const provider = createGoogle({
-    apiKey: 'test-key',
+  const provider = createGeminiProvider({
+    secrets: new TestSecretsProvider({ 'gemini/main': createSecret('test-key') }),
     fetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
       calls.push(JSON.parse(String(init?.body)))
       const reply = replies.shift()

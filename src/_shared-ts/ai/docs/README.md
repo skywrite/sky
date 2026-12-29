@@ -204,6 +204,23 @@ images and files. OpenAI's registry provider (`llm/openaiProvider.ts`) supplies
 the scoped counting fetch; the contract and fallback behavior live in
 [Chat request fitting](../../models/Chat/docs/README.md#fitting-a-conversation-to-its-model).
 
+### Response recovery
+
+Language tasks inherit the selected preset's output budget. A reading reserve estimates space for an answer.
+Passing it as `maxOutputTokens` also caps reasoning and prevents the provider from resuming a long generation.
+Use an explicit cap only when the task needs one, such as a connectivity probe.
+
+The Gemini adapter handles `MAX_TOKENS` before either the AI SDK or Pi sees the end of a step.
+With a continuation token it requests the suffix once, within the remaining window and under the same cancellation
+signal. The original instructions, tools, schema and effort stay fixed. Explicit budgets remain binding.
+Each request goes through the usual transport and, on a shared connection, the host's checks.
+Both requests count toward usage. Only one copy of the prompt occupies the context window.
+
+Text streams immediately. Tool calls wait for a complete step because replaying a cut-off call could repeat an action.
+A cutoff with a tool in progress is ambiguous and cannot be continued safely.
+Only a caller generating a private draft without tools can opt into a fresh attempt at lower effort when no token
+is available. Never restart a tool loop for this fallback.
+
 ## Decisions: profiles and roles
 
 `decisions.ts` is the sibling registry for decision models — the same three-tier

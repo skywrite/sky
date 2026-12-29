@@ -241,7 +241,7 @@ function providerModelFor(profile: ModelProfile) {
     case 'openai':
       return openai(profile.model)
     case 'gemini':
-      return gemini()(profile.model)
+      return gemini(profile.contextWindow)(profile.model)
     case 'ollama':
       return ollama(profile.model)
     case 'lm-studio':
@@ -312,8 +312,8 @@ export function resolveProfile(profile: ModelProfile, overrides?: ModelOverrides
         : wrapLanguageModel({
             model: base,
             middleware: [
-              usageMeter(profile),
               tokenRatioMeter(profile),
+              usageMeter(profile),
               // Closest to the provider: a turn Claude refuses for changed history is sent once more.
               ...(profile.provider === 'anthropic' ? [staleReasoningRetry()] : []),
             ],

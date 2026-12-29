@@ -1,25 +1,11 @@
-import { generateText, Output, type JSONValue } from 'ai'
+import { generateText, Output } from 'ai'
 import { z } from 'zod'
-import { geminiContinuation } from '#shared/ai/geminiContinuation.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
-import { effortLevels, optionsWithEffort } from '#universal/ai/effort.ts'
+import { withResponseOptions } from '#shared/ai/responseOptions.ts'
 import { reportWriterModel, writerModel } from './model.ts'
 import { MAX_WRITING_CHARS, WritingVoiceError, type WriterModel, type WrittenText } from './types.ts'
 
 const schema = z.object({ draft: z.string().min(1).max(MAX_WRITING_CHARS) })
-
-/** Without a continuation token, a fresh attempt can spend less of the same budget thinking. */
-function lowerEffort(selected: ResolvedModel, writer: WriterModel): ResolvedModel | undefined {
-  const options = selected.providerOptions?.google
-  const thinking = options?.thinkingConfig
-  if (!writer.effort || (thinking && typeof thinking === 'object' && 'thinkingBudget' in thinking)) return
-  const profile = { provider: 'gemini', model: writer.model, options }
-  const levels = effortLevels(profile)
-  const next = levels[levels.indexOf(writer.effort) - 1]
-  if (!next) return
-  const google = optionsWithEffort(profile, next) as Record<string, JSONValue>
-  return { ...selected, providerOptions: { ...selected.providerOptions, google } }
-}
 
 export async function generateDraft(
   selected: ResolvedModel,
@@ -35,32 +21,20 @@ export async function generateDraft(
     return { ...result.output, agentModel }
   }
 
-  // Keep the native JSON schema on the wire. Parsing a truncated string throws before
-  // generateText returns the continuation token, and a thought-only reply has no .output.
+  // Keep the schema on the wire and wait for a complete response before validating or saving a draft.
   const collect = { ...Output.text(), responseFormat: output.responseFormat }
-  const read = async (request: ResolvedModel) => {
-    abortSignal?.throwIfAborted()
-    const result = await generateText({ ...request, ...prompt, abortSignal, output: collect })
-    abortSignal?.throwIfAborted()
-    return result
-  }
-  let result = await read(selected)
-  let prefix = ''
-  if (result.finishReason === 'length' && selected.maxOutputTokens === undefined) {
-    const token = result.providerMetadata?.google?.continuationToken
-    const resume = geminiContinuation(selected, token, result.usage)
-    if (resume) {
-      prefix = result.text
-      result = await read(resume)
-    } else if (!token) {
-      const retry = lowerEffort(selected, agentModel)
-      if (retry) {
-        agentModel = writerModel(retry)
+  abortSignal?.throwIfAborted()
+  const result = await withResponseOptions(
+    {
+      contextWindow: selected.contextWindow,
+      retryAtLowerEffort(effort) {
+        agentModel = { ...agentModel, effort }
         reportWriterModel(agentModel)
-        result = await read(retry)
-      }
-    }
-  }
+      },
+    },
+    () => generateText({ ...selected, ...prompt, abortSignal, output: collect }),
+  )
+  abortSignal?.throwIfAborted()
   const { finishReason, response, usage } = result
   if (finishReason === 'length')
     throw new WritingVoiceError(
@@ -71,6 +45,6 @@ export async function generateDraft(
     throw new WritingVoiceError('Gemini declined to write this draft. Review the request before trying again.')
   if (finishReason !== 'stop' || !result.text.trim())
     throw new WritingVoiceError('Gemini stopped without completing the draft. Try drafting again.', 503)
-  const { draft } = await output.parseCompleteOutput({ text: prefix + result.text }, { finishReason, response, usage })
+  const { draft } = await output.parseCompleteOutput({ text: result.text }, { finishReason, response, usage })
   return { draft, agentModel }
 }

@@ -13,14 +13,21 @@
  * gets one whole reply, a streamed request its stream, and neither sees a
  * summary it did not ask for.
  * See ../docs/2026-12-12-neon-goes-quiet-while-it-thinks.md.
+ *
+ * The AI SDK and Pi both use this transport. Decode responses here so geminiResponse can
+ * finish a truncated generation before either SDK validates the result or dispatches a tool.
  */
 
+import { APICallError } from 'ai'
 import { requiresGeminiReasoning } from '#universal/ai/effort.ts'
-import { asJson, dataOf, EVENT_END, eventsOf } from './serverSentEvents.ts'
+import { geminiResponse, type GeminiLimits, type GeminiRequest, type GeminiUsage } from '../geminiContinuation.ts'
+import { asJson, dataOf, EVENT_END } from './serverSentEvents.ts'
 
 type Part = Record<string, unknown>
 
 interface Candidate {
+  finishReason?: string
+  continuationToken?: string
   index?: number
   content?: { role?: string; parts?: Part[] }
   [field: string]: unknown
@@ -28,13 +35,10 @@ interface Candidate {
 
 /** One event of a streamed reply, or a whole plain reply: the two share a shape. */
 export interface GeminiReply {
+  usageMetadata?: GeminiUsage
   candidates?: Candidate[]
   error?: { code?: unknown }
-  [field: string]: unknown
-}
-
-interface GeminiRequest {
-  generationConfig?: { thinkingConfig?: Record<string, unknown> } & Record<string, unknown>
+  promptFeedback?: { blockReason?: string }
   [field: string]: unknown
 }
 
@@ -116,39 +120,38 @@ export function wholeReply(events: GeminiReply[]): GeminiReply {
   return reply
 }
 
-/** A streamed reply with the thought summaries taken out of each event. Whatever is not an event passes as it came. */
-function streamWithoutThoughts(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
-  const decoder = new TextDecoder()
-  const encoder = new TextEncoder()
+/** Consume whole events across chunk boundaries. A malformed stream must never trigger a second request. */
+async function* events(response: Response): AsyncGenerator<GeminiReply> {
+  if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+    yield (await response.json()) as GeminiReply
+    return
+  }
   let pending = ''
-  const rewritten = (block: string): string => {
-    const data = dataOf(block)
-    if (data === null) return block
-    try {
-      const event = JSON.parse(data) as GeminiReply
-      const kept = withoutThoughts(event)
-      return kept === event ? block : `data: ${JSON.stringify(kept)}`
-    } catch {
-      return block
+  for await (const text of response.body!.pipeThrough(new TextDecoderStream())) {
+    pending += text
+    for (let end = EVENT_END.exec(pending); end; end = EVENT_END.exec(pending)) {
+      const data = dataOf(pending.slice(0, end.index))
+      pending = pending.slice(end.index + end[0].length)
+      if (data && data !== '[DONE]') yield JSON.parse(data) as GeminiReply
     }
   }
-  return body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        pending += decoder.decode(chunk, { stream: true })
-        // An event ends at a blank line; what follows the last one waits for the rest of its event.
-        for (let end = EVENT_END.exec(pending); end; end = EVENT_END.exec(pending)) {
-          const block = pending.slice(0, end.index)
-          pending = pending.slice(end.index + end[0].length)
-          controller.enqueue(encoder.encode(`${rewritten(block)}\n\n`))
-        }
-      },
-      flush(controller) {
-        pending += decoder.decode()
-        if (pending !== '') controller.enqueue(encoder.encode(rewritten(pending)))
-      },
-    }),
-  )
+  const data = dataOf(pending)
+  if (data && data !== '[DONE]') yield JSON.parse(data) as GeminiReply
+}
+
+function encoded(events: AsyncGenerator<GeminiReply>, cancel: AbortController) {
+  const encoder = new TextEncoder()
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const next = await events.next()
+      if (next.done) controller.close()
+      else controller.enqueue(encoder.encode('data: ' + JSON.stringify(next.value) + '\n\n'))
+    },
+    async cancel(reason) {
+      cancel.abort(reason)
+      await events.return(undefined)
+    },
+  })
 }
 
 /** An answer in Gemini's own error shape, so the caller's handling and retries treat it as one from the API. */
@@ -157,12 +160,13 @@ function failure(status: number, error: unknown): Response {
 }
 
 /** A streamed reply, read to its end, as the response a plain request expects. */
-function wholeResponse(text: string, keepThoughts: boolean, streamed: Response): Response {
-  let events: GeminiReply[]
+async function wholeResponse(source: AsyncIterable<GeminiReply>, streamed: Response): Promise<Response> {
+  const events: GeminiReply[] = []
   try {
-    events = eventsOf<GeminiReply>(text)
-  } catch {
-    events = []
+    for await (const event of source) events.push(event)
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    events.length = 0
   }
   if (events.length === 0)
     return failure(502, { code: 502, message: 'Gemini’s reply could not be read. Try again.', status: 'UNAVAILABLE' })
@@ -172,44 +176,69 @@ function wholeResponse(text: string, keepThoughts: boolean, streamed: Response):
     const code = Number(failed.error?.code)
     return failure(code >= 400 && code <= 599 ? code : 502, failed.error)
   }
-  return asJson(wholeReply(keepThoughts ? events : events.map(withoutThoughts)), streamed)
+  return asJson(wholeReply(events), streamed)
 }
 
 /** Send every request that thinks as a stream with thought summaries on. Wraps the provider's fetch. */
-export function withGeminiStreaming(fetcher: typeof fetch): typeof fetch {
+export function withGeminiStreaming(fetcher: typeof fetch, limits: GeminiLimits = {}): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
     const call = CALL.exec(url.pathname)
     if (!call || typeof init?.body !== 'string') return fetcher(input, init)
     const request = JSON.parse(init.body) as GeminiRequest
-    if (!thinksFirst(call[2]!, request.generationConfig)) return fetcher(input, init)
+    const thinking = thinksFirst(call[2]!, request.generationConfig)
+    // Images and audio have different output contracts and cannot be continued as text.
+    const modalities = request.generationConfig?.responseModalities
+    if (Array.isArray(modalities) && modalities.some((type) => type !== 'TEXT')) return fetcher(input, init)
 
     // A caller that asked for the summaries gets them; any other never sees them.
     const asked = request.generationConfig?.thinkingConfig?.includeThoughts === true
-    const body = asked
-      ? init.body
-      : JSON.stringify({
-          ...request,
-          generationConfig: {
-            ...request.generationConfig,
-            thinkingConfig: { ...request.generationConfig?.thinkingConfig, includeThoughts: true },
-          },
-        })
+    if (thinking && !asked)
+      request.generationConfig = {
+        ...request.generationConfig,
+        thinkingConfig: { ...request.generationConfig?.thinkingConfig, includeThoughts: true },
+      }
+    const body = thinking && !asked ? JSON.stringify(request) : init.body
     const plain = call[3] === 'generateContent'
-    if (plain) {
+    if (plain && thinking) {
       url.pathname = `${call[1]}:streamGenerateContent`
       url.searchParams.set('alt', 'sse')
     }
-    const response = await fetcher(plain ? url.href : input, { ...init, body })
-    // An error answer, or a reply that came whole after all, goes back as it came.
-    const events = response.ok && (response.headers.get('content-type') ?? '').includes('text/event-stream')
-    if (!events || !response.body) return response
-    if (plain) return wholeResponse(await response.text(), asked, response)
-    if (asked) return response
-    return new Response(streamWithoutThoughts(response.body), {
+    const endpoint = plain && thinking ? url.href : input
+    const cancel = new AbortController()
+    const signal = init.signal ? AbortSignal.any([init.signal, cancel.signal]) : cancel.signal
+    const response = await fetcher(endpoint, { ...init, signal, body })
+    if (!response.ok || !response.body) return response
+
+    async function* read(reply: Response) {
+      for await (const event of events(reply)) yield asked ? event : withoutThoughts(event)
+    }
+    async function* resume(next: GeminiRequest) {
+      signal.throwIfAborted()
+      const reply = await fetcher(endpoint, { ...init, signal, body: JSON.stringify(next) })
+      if (!reply.ok || !reply.body) {
+        await reply.body?.cancel()
+        throw new APICallError({
+          message: 'Gemini could not continue the response (HTTP ' + reply.status + ').',
+          url: url.href,
+          requestBodyValues: {},
+          statusCode: reply.status,
+          isRetryable: false,
+          responseHeaders: Object.fromEntries(reply.headers),
+        })
+      }
+      yield* read(reply)
+    }
+    const source = geminiResponse(request, { ...limits, model: call[2]!, plain }, read(response), resume)
+    if (plain) return wholeResponse(source, response)
+    const headers = new Headers(response.headers)
+    headers.delete('content-length')
+    headers.delete('content-encoding')
+    headers.set('content-type', 'text/event-stream')
+    return new Response(encoded(source, cancel), {
       status: response.status,
       statusText: response.statusText,
-      headers: response.headers,
+      headers,
     })
   }) as typeof fetch
 }

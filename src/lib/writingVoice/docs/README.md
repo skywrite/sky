@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-12-19
+updated: 2026-12-28
 ---
 
 # Writing voice
@@ -29,13 +29,10 @@ The writer reports the resolved model and effort to the running tool call and re
 Chat keeps that identity on each generated version so a later assignment change leaves earlier drafts accurate.
 Restoring a version preserves its writer. A manual edit or an older draft without a recorded model has no model label.
 
-Gemini can spend its entire output allowance thinking, or stop midway through the draft's JSON.
-Ghostwriter sends the schema with the request and validates the combined text only after a normal stop.
-Parsing the first fragment immediately would lose the continuation token.
-At the default output limit, the writer can resume once with the same prompt and effort, within the context window.
-Without a token, it can instead try the same draft once at the next lower supported effort.
+Ghostwriter uses [shared response recovery](../../../_shared-ts/ai/docs/README.md#response-recovery).
+When no continuation token is available, it opts into one fresh attempt at the next lower supported effort.
 The draft records the effort that worked. A failed chat call retains the last effort attempted.
-An explicit output limit stands. Recovery happens inside generation, before any draft version is written.
+Only a complete, validated response can become a saved draft.
 
 Settings → Me → Writing Style selects `ai.writingVoiceProfile` for other calls, including Outbox and writing practice.
 It defaults to `default-fable-5.2-high`.

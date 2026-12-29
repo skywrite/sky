@@ -19,7 +19,10 @@
 import { APICallError, RetryError } from 'ai'
 
 export function apiErrorMessage(err: unknown): string {
-  const cause = RetryError.isInstance(err) ? err.lastError : err
+  const last = RetryError.isInstance(err) ? err.lastError : err
+  // A stream can start with HTTP 200 and fail on a subsequent request for the rest of its answer.
+  const cause =
+    APICallError.isInstance(last) && last.statusCode === 200 && APICallError.isInstance(last.cause) ? last.cause : last
   if (!APICallError.isInstance(cause) || cause.statusCode === undefined)
     return cause instanceof Error ? cause.message : String(cause)
   const head = `${providerOf(cause.url)} API error (${cause.statusCode})`

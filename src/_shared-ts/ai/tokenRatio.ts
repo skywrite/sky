@@ -1,10 +1,12 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import type { LanguageModelV4Usage } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 import { DIR_STATE } from '#config'
 import { estimateTokens } from '#shared/models/AI/ContextAssembler/mod.ts'
 import { observeRatio, seedRatio, type TokenRatio } from '#universal/ai/tokenRatio.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { promptTokens } from './responseOptions.ts'
 
 /**
  * The learned real-per-estimated token ratio, per model, kept across
@@ -103,12 +105,11 @@ export async function flushTokenRatios(store: Store = live): Promise<void> {
   }
 }
 
-interface ProviderUsage {
-  inputTokens: { noCache: number | undefined; cacheRead: number | undefined; cacheWrite: number | undefined }
-}
-
-function realInput(usage: ProviderUsage): number {
-  return (usage.inputTokens.noCache ?? 0) + (usage.inputTokens.cacheRead ?? 0) + (usage.inputTokens.cacheWrite ?? 0)
+function realInput(usage: LanguageModelV4Usage): number {
+  return (
+    promptTokens(usage) ??
+    (usage.inputTokens.noCache ?? 0) + (usage.inputTokens.cacheRead ?? 0) + (usage.inputTokens.cacheWrite ?? 0)
+  )
 }
 
 /**

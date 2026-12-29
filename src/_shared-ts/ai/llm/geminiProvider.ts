@@ -36,7 +36,11 @@ export const MISSING_GEMINI_KEY =
 /** Gemini sends a tool call whole, so a stream is quiet for as long as the model writes a large one. */
 const STREAM_IDLE_MS = 5 * 60_000
 
-export function createGeminiProvider(options: { secrets: SecretsProvider; fetch?: typeof fetch }): GoogleProvider {
+export function createGeminiProvider(options: {
+  secrets: SecretsProvider
+  fetch?: typeof fetch
+  contextWindow?: number
+}): GoogleProvider {
   return createGoogle({
     name: 'gemini',
     baseURL: GEMINI_BASE_URL,
@@ -54,6 +58,7 @@ export function createGeminiProvider(options: { secrets: SecretsProvider; fetch?
         withGeminiKeepWarm(
           withGeminiStreaming(
             guardStreams(createModelFetch({ fetch: options.fetch }), 'gemini-provider', STREAM_IDLE_MS),
+            { contextWindow: options.contextWindow },
           ),
           loggedRefreshes('gemini'),
         ),
@@ -64,12 +69,16 @@ export function createGeminiProvider(options: { secrets: SecretsProvider; fetch?
 
 const keychain = new KeychainSecretsProvider()
 
-let _gemini: GoogleProvider | null = null
+const providers = new Map<number | undefined, GoogleProvider>()
 
-/** The process-wide Gemini provider, keyed from the OS keychain or src/.env. */
-export function gemini(): GoogleProvider {
-  _gemini ??= createGeminiProvider({ secrets: keychain })
-  return _gemini
+/** Never share a preset's continuation allowance with a different context window. */
+export function gemini(contextWindow?: number): GoogleProvider {
+  let provider = providers.get(contextWindow)
+  if (!provider) {
+    provider = createGeminiProvider({ secrets: keychain, contextWindow })
+    providers.set(contextWindow, provider)
+  }
+  return provider
 }
 
 /** The key itself, for a request outside the SDK. */

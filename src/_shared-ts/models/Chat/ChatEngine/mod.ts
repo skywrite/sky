@@ -30,6 +30,7 @@ import {
 } from 'ai'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import { cachedInstructions, cacheTailStep, withCacheTail, withOpenAIBreakpoints } from '#shared/ai/promptCache.ts'
+import { promptTokens } from '#shared/ai/responseOptions.ts'
 import { addUsage, NO_USAGE, type TokenUsage, tokenUsageOf } from '#shared/ai/usage.ts'
 import { estimateTokens } from '#shared/models/AI/ContextAssembler/mod.ts'
 import truncate from '#shared/strings/truncate.ts'
@@ -852,7 +853,14 @@ export default class ChatEngine {
             usage: await stream.totalUsage,
           }
           // Interrupted streams retain partial output without firing onError.
-          if (result.error === undefined && (await stream.finishReason) === 'interrupted') result.error = interrupted()
+          if (result.error === undefined) {
+            const reason = await stream.finishReason
+            if (reason === 'interrupted') result.error = interrupted()
+            if (reason === 'length')
+              result.error = new Error(
+                'The model reached its output limit before finishing. Continue with a smaller step.',
+              )
+          }
           if (closingReason) {
             // The SDK withholds calls that violate toolChoice. Keep the completed
             // work and an explicit ending even if the provider tried another call.
@@ -1015,7 +1023,7 @@ export default class ChatEngine {
     try {
       let result = await runRound()
       firstStep ??= result.steps?.[0]?.usage
-      const requestTokens = firstStep ? realInputOf(tokenUsageOf(firstStep)) : undefined
+      const requestTokens = firstStep ? (promptTokens(firstStep) ?? realInputOf(tokenUsageOf(firstStep))) : undefined
 
       // Handle tool approval requests (e.g., slack_cli_post-self with needsApproval).
       // A policy function that answered 'approved' leaves a request+response PAIR
@@ -1141,7 +1149,7 @@ export default class ChatEngine {
       // The last request of the turn and its reply are what the next message starts from.
       const lastStep = result.steps?.at(-1)?.usage
       const last = lastStep ? tokenUsageOf(lastStep) : undefined
-      const heldTokens = last ? realInputOf(last) + last.output : undefined
+      const heldTokens = last ? (promptTokens(lastStep) ?? realInputOf(last)) + last.output : undefined
 
       // Push all response messages (including tool_use/tool_result pairs) to
       // preserve valid conversation history
