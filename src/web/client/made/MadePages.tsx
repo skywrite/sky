@@ -11,13 +11,15 @@ import { ReferencePage } from './reference/ReferencePage.tsx'
 import { useAddFiles } from './reference/useAddFiles.ts'
 import { useReferenceChanges } from './reference/useReferenceChanges.ts'
 import { useReferences } from './reference/useReferences.ts'
+import { isThemesPath, themeSlugOf, THEMES_PAGE } from './themes/routes.ts'
+import { ThemesPage } from './themes/ThemesPage.tsx'
 import { useNotice } from './useNotice.ts'
 
 /** Below this the details ride over the list; the shared rail folds at the same width. */
 const RAIL_OVER_LIST = '(max-width: 1180px)'
 
-/** Whether an address is one of Sky Made's two pages. */
-export const isMadePath = (path: string): boolean => path === '/made' || path === REFERENCE_PAGE
+/** Whether an address is one of Sky Made's pages (`/made`, `/made/reference-files`, `/made/themes/*`). */
+export const isMadePath = (path: string): boolean => path === '/made' || path === REFERENCE_PAGE || isThemesPath(path)
 
 /**
  * Sky Made, and the page with every reference file in it. They share a frame, a side panel and one
@@ -45,6 +47,7 @@ export function MadePages({
   onStart: (item: ReferenceItem) => void
 }) {
   const all = path === REFERENCE_PAGE
+  const themesView = isThemesPath(path)
   const narrow = useNarrowLayout()
   const overlay = useMediaQuery(RAIL_OVER_LIST, undefined, { getInitialValueInEffect: false })
   const wide = !narrow && !overlay
@@ -97,11 +100,27 @@ export function MadePages({
       }}
     />
   )
-  const frame = { rail, adding, notice, onClose: () => navigate(path, true) }
+  const frame = {
+    rail,
+    adding,
+    notice,
+    onClose: () => navigate(themesView ? THEMES_PAGE : path, true),
+  }
 
   return (
     <>
-      {all ? (
+      {themesView ? (
+        <ThemesPage
+          askedSlug={themeSlugOf(path)}
+          wide={wide}
+          navigate={navigate}
+          onMade={() => navigate('/made')}
+          onChat={onChat}
+          onAsk={onAsk}
+          say={say}
+          frame={frame}
+        />
+      ) : all ? (
         <ReferencePage
           list={list}
           asked={asked}

@@ -1,0 +1,54 @@
+.sky-themes-col {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.sky-themes-head-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 540px) {
+  .sky-themes-new-btn {
+    display: none;
+  }
+}
+
+.sky-themes-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sky-themes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 14px;
+}
+
+.sky-themes-empty {
+  padding: 20px 22px;
+  border-radius: 14px;
+  border: 1px dashed var(--sky-border-soft);
+  background: var(--sky-side);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sky-themes-empty p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+  max-width: 58ch;
+}
+
+.sky-themes-empty-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

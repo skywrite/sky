@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
@@ -7,6 +7,8 @@ import { extractText, getDocumentProxy } from 'unpdf'
 import type { AgentChat } from '#lib/agents/assignments.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
+import { buildThemePreviewView } from '#lib/views/themeTool.ts'
+import type { SlideThemeRecord } from '#lib/views/themeTypes.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
@@ -511,6 +513,252 @@ test(
       await new Promise<void>((resolve) => server.close(() => resolve()))
       if ('closeAllConnections' in guestServer) guestServer.closeAllConnections()
       await new Promise<void>((resolve) => guestServer.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
+    name: 'Custom Slide Themes manage logos & fonts in Sky Made (/made/themes), apply live on decks & PDFs, and trash safely',
+    timeout: 60_000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-themes-e2e-'))
+    const notesDir = path.join(root, 'notes')
+    const userDataDir = path.join(root, '.user-data')
+    const stateDir = path.join(userDataDir, 'state')
+    const trashDir = path.join(root, '.trash')
+    await mkdir(notesDir, { recursive: true })
+
+    const madeConfig = {
+      DIR_BASE: root,
+      DIR_TIME: path.join(root, 'time'),
+      DIR_STATE: stateDir,
+      DIR_STATE_AI_CHATS: path.join(stateDir, 'ai', 'chats'),
+      DIR_DAY_ATTACHMENTS: path.join(userDataDir, 'attachments'),
+      DIR_USER_DATA: userDataDir,
+      DIR_FILES: path.join(userDataDir, 'files'),
+    }
+    const made = createMadeHost(madeConfig, () => null, {
+      today: async () => '2026-12-28',
+      trashDir,
+    })
+    const referenceFiles = createReferenceHost(madeConfig, {
+      made: made.thing,
+      today: async () => '2026-12-28',
+      trashDir,
+    })
+
+    const app = createTestHttpApp([notesDir], {
+      userDataDir,
+      trashDir,
+      made,
+      referenceFiles,
+      now: () => new ZonedDateTime({ date: '2026-12-28', time: '10:00', timezone: 'UTC' }),
+    })
+    const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' })
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+
+    let browser: Awaited<ReturnType<typeof launchSharedBrowser>> | undefined
+    const errors: string[] = []
+    try {
+      // Seed a deck and create a custom theme with an SVG logo and a custom woff2 font
+      await fetch(`${origin}/apps/_api/kept`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slug: 'q1-operating-plan',
+          title: 'Q1 Operating Plan',
+          ownerName: 'Sky',
+          source: 'chat',
+          code: DECK_CODE,
+          data: DECK_DATA,
+        }),
+      })
+
+      const createThemeRes = await fetch(`${origin}/apps/_api/themes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Aurora Midnight',
+          description: 'Executive board decks with deep violet-indigo luminance.',
+          scheme: 'dark',
+          bg: '#0c0f1f',
+          bgGradient: 'radial-gradient(circle at 82% 14%, #2a1d5e 0%, #0c0f1f 70%)',
+          surface: 'rgba(255, 255, 255, 0.06)',
+          border: 'rgba(167, 139, 250, 0.22)',
+          fg: '#f6f7ff',
+          muted: '#a4accf',
+          accent: '#8b5cf6',
+          accentSecondary: '#2dd4bf',
+          ambientGlow: true,
+          headingFont: "'Aurora Display', -apple-system, sans-serif",
+          bodyFont: '-apple-system, BlinkMacSystemFont, sans-serif',
+          chartColors: ['#8b5cf6', '#2dd4bf', '#60a5fa', '#fbbf24', '#fb7185'],
+          positive: '#34d399',
+          negative: '#fb7185',
+          footerText: 'Atlas Labs · Board Briefing',
+        }),
+      })
+
+      const createThemeJson = (await createThemeRes.json()) as { theme: SlideThemeRecord }
+      const previewDeck = buildThemePreviewView(createThemeJson.theme)
+      await fetch(`${origin}/apps/_api/kept`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slug: 'aurora-preview',
+          kind: 'slides',
+          title: previewDeck.title,
+          ownerName: 'Sky',
+          source: 'chat',
+          code: previewDeck.code,
+          data: previewDeck.data,
+        }),
+      })
+
+      const logoForm = new FormData()
+      logoForm.append(
+        'file',
+        new File(
+          [
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs><polygon points="16,2 30,16 16,30 2,16" fill="url(#g)"/></svg>',
+          ],
+          'aurora-mark.svg',
+          { type: 'image/svg+xml' },
+        ),
+      )
+      logoForm.append('position', 'top-left')
+      logoForm.append('height', '26')
+      const logoRes = await fetch(`${origin}/apps/_api/themes/aurora-midnight/logo`, {
+        method: 'POST',
+        body: logoForm,
+      })
+
+      const fontForm = new FormData()
+      fontForm.append('file', new File([new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00, 0x01])], 'AuroraDisplay.woff2'))
+      fontForm.append('family', 'Aurora Display')
+      fontForm.append('weight', '700')
+      const fontRes = await fetch(`${origin}/apps/_api/themes/aurora-midnight/fonts`, {
+        method: 'POST',
+        body: fontForm,
+      })
+
+      const defaultRes = await fetch(`${origin}/apps/_api/themes/default`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug: 'aurora-midnight' }),
+      })
+
+      browser = await launchSharedBrowser()
+      const context = await browser.newContext({ viewport: { width: 1360, height: 920 } })
+      const page = await context.newPage()
+      page.setDefaultTimeout(15_000)
+      page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`))
+
+      // 1. Navigate from Sky Made -> Slide Themes management UI (/made/themes)
+      await page.goto(`${origin}/made`)
+      await page.getByRole('link', { name: /Slide Themes/ }).click()
+      await page.locator('.sky-themes-section').filter({ hasText: 'Custom Themes' }).waitFor()
+      await page.locator('.sky-theme-card').filter({ hasText: 'Aurora Midnight' }).waitFor()
+      await page.locator('.sky-theme-font-list').filter({ hasText: 'Aurora Display' }).waitFor()
+      const themesPageTitle = await page.title()
+      await maybeScreenshot(page, 'themes-sky-made.png', { animations: 'disabled' })
+
+      // Edit footer text right in ThemeDetails and save
+      const footerInput = page.getByLabel('Slide footer (optional)')
+      await footerInput.fill('Atlas Labs · Confidential Q1')
+      await page.getByRole('button', { name: 'Save changes' }).click()
+      await page.getByText('Saved theme changes').waitFor()
+
+      // 2. Open /slides/q1-operating-plan -> switch to Aurora Midnight -> verify custom theme, logo, footer & @font-face!
+      await page.goto(`${origin}/slides/q1-operating-plan`)
+      const frame = page.locator('.sky-app-detail').frameLocator('iframe.sky-view-iframe')
+      await frame.getByText('Atlas Labs').waitFor()
+      await frame.getByRole('button', { name: 'Aurora Midnight' }).click()
+      await frame.locator('.sky-slide-stage.theme-custom').waitFor()
+      await frame.locator('.sky-slide-brand-logo').waitFor()
+      await frame.getByText('Atlas Labs · Confidential Q1').waitFor()
+      const iframeHasFontStyle = await frame.locator('#sky-view-root').evaluate(() => {
+        const styleEl = document.getElementById('sky-theme-fonts')
+        return Boolean(styleEl?.textContent?.includes("font-family:'Aurora Display'"))
+      })
+      await maybeScreenshot(page, 'slides-custom-theme.png', { animations: 'disabled' })
+
+      // 2b. Verify buildThemePreviewView renders ALL 3 slides including Slide 3 DecisionList + Grid without runtime errors
+      await page.goto(`${origin}/slides/aurora-preview`)
+      const previewFrame = page.locator('.sky-app-detail').frameLocator('iframe.sky-view-iframe')
+      await previewFrame.getByText('Headline & Brand Atmosphere').waitFor()
+      await previewFrame.getByRole('tab', { name: /Waterfall & Decisions/ }).click()
+      await previewFrame.getByText('Typography & contrast').waitFor()
+      await previewFrame.getByRole('button', { name: 'Grid' }).click()
+      await previewFrame.locator('.sky-slide-preview-card').nth(2).waitFor()
+      await maybeScreenshot(page, 'theme-preview-slide3-grid.png', { animations: 'disabled' })
+
+      // 3. Export vector 16:9 PDF using the custom theme -> verify updated custom footer text renders in PDF!
+      const pdfRes = await fetch(`${origin}/apps/_api/kept/q1-operating-plan/pdf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme: 'aurora-midnight', colorScheme: 'dark' }),
+      })
+      const pdfBytes = new Uint8Array(await pdfRes.arrayBuffer())
+      const pdfDoc = await getDocumentProxy(pdfBytes)
+      const { totalPages, text: pdfPages } = await extractText(pdfDoc, { mergePages: false })
+      const pdfJoined = Array.isArray(pdfPages) ? pdfPages.join('\n') : String(pdfPages)
+
+      // 4. Mobile 390x844 layout check on /made/themes
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.goto(`${origin}/made/themes`)
+      await page.locator('.sky-theme-card').filter({ hasText: 'Aurora Midnight' }).waitFor()
+      await maybeScreenshot(page, 'themes-mobile.png', { animations: 'disabled' })
+      const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+
+      // 5. Move custom theme to Trash from Sky Made -> verifies OS Trash cleanup and safe deck fallback
+      await page.setViewportSize({ width: 1360, height: 920 })
+      await page.goto(`${origin}/made/themes/aurora-midnight`)
+      await page.getByRole('button', { name: 'Move to Trash' }).click()
+      await page.getByRole('button', { name: 'Confirm move to Trash' }).click()
+      await page.getByText('Moved “Aurora Midnight” to Trash').waitFor()
+      const trashedEntries = await readdir(trashDir).catch(() => [])
+
+      assert({
+        given: 'a custom theme with SVG logo and woff2 font managed in Sky Made and applied to a deck & PDF export',
+        should:
+          'upload assets, edit in /made/themes, render custom surface/logo/footer/@font-face live and in PDF, avoid mobile overflow, and move files to Trash cleanly',
+        actual: {
+          createStatus: createThemeRes.status,
+          logoStatus: logoRes.status,
+          fontStatus: fontRes.status,
+          defaultStatus: defaultRes.status,
+          themesPageTitle,
+          iframeHasFontStyle,
+          pdfStatus: pdfRes.status,
+          pdfPages: totalPages,
+          pdfHasCustomFooter: pdfJoined.includes('Atlas Labs · Confidential Q1'),
+          mobileOverflow,
+          trashedCount: trashedEntries.length,
+          errors,
+        },
+        expected: {
+          createStatus: 201,
+          logoStatus: 200,
+          fontStatus: 200,
+          defaultStatus: 200,
+          themesPageTitle: 'sky · Slide Themes',
+          iframeHasFontStyle: true,
+          pdfStatus: 200,
+          pdfPages: 4,
+          pdfHasCustomFooter: true,
+          mobileOverflow: false,
+          trashedCount: 2,
+          errors: [],
+        },
+      })
+    } finally {
+      await browser?.close()
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
       await rm(root, { recursive: true, force: true })
     }
   },

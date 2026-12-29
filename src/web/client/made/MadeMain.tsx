@@ -1,7 +1,9 @@
 import { Button } from '@mantine/core'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import type { ThreadSummary } from '../day/day.tsx'
+import { inPlace } from '../shell/inPlace.ts'
 import { useNarrowLayout } from '../shell/useNarrowLayout.ts'
+import { useSlideThemes } from '../views/slideThemes.ts'
 import { madeApi } from './api.ts'
 import { askedItem, filterItems, filtersOf, madeHref, type MadeItem, removedLine } from './items.ts'
 import { FILTER_LABELS, kindFacts, type MadeFilter } from './kinds.ts'
@@ -13,6 +15,7 @@ import { keptFrom, type ReferenceItem } from './reference/items.ts'
 import type { ReferenceList } from './reference/list.ts'
 import { RecentRow } from './reference/RecentRow.tsx'
 import { markSeen, readSeen } from './seen.ts'
+import { THEMES_PAGE } from './themes/routes.ts'
 import { useMade } from './useMade.ts'
 import type { Say } from './useNotice.ts'
 import { usePlayer } from './usePlayer.ts'
@@ -68,6 +71,7 @@ export function MadeMain({
   frame: Pick<MadeFrameProps, 'rail' | 'adding' | 'notice' | 'onClose'>
 }) {
   const { report, error, reload } = useMade()
+  const slideThemes = useSlideThemes()
   const [filter, setFilter] = useState<MadeFilter>('all')
   const narrow = useNarrowLayout()
 
@@ -151,6 +155,17 @@ export function MadeMain({
       {...frame}
       crumbs={[{ label: 'Chat', onClick: onChat }]}
       name="Sky Made"
+      action={
+        <Button
+          component="a"
+          href={THEMES_PAGE}
+          variant="subtle"
+          size="xs"
+          onClick={(event) => inPlace(event, () => navigate(THEMES_PAGE))}
+        >
+          {slideThemes.themes.length > 0 ? `Slide Themes (${slideThemes.themes.length})` : 'Slide Themes'}
+        </Button>
+      }
       dropWords="Drop to keep it in Reference Files"
       side={
         reference
