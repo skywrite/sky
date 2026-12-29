@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as commands from '#lib/coding/herdr.ts'
 import { assert, test } from '#test'
-import { codexSignedIn, forwardCodex } from './codex.ts'
+import * as installer from '../terminal/codexInstall.ts'
+import { forwardCodex } from './codex.ts'
+import { codexSignedIn } from './codexLogin.ts'
 import { ledger } from './manager.ts'
 import { forward, type Call } from './policy.ts'
 
@@ -182,6 +184,7 @@ test('The Mac CLI handles ChatGPT sign-in and token refresh over private pipes',
   const dir = await mkdtemp(join(tmpdir(), 'sky-login-'))
   const binary = join(dir, 'codex')
   const lookup = spyOn(commands, 'installed').mockResolvedValue(binary)
+  const cache = spyOn(installer, 'cachedCodex').mockReturnValue(undefined)
   const fixture = (method: string) =>
     writeFile(
       binary,
@@ -231,6 +234,7 @@ done
     })
   } finally {
     lookup.mockRestore()
+    cache.mockRestore()
     await rm(dir, { recursive: true, force: true })
   }
 })

@@ -17,6 +17,12 @@ const missingRollout = z.object({
 })
 export class MissingCodexThread extends Error {}
 
+export interface CodexRpc {
+  call: (method: string, params: object) => Promise<unknown>
+  send: (message: object) => void
+  next: () => Promise<z.infer<typeof frame>>
+}
+
 /** A private stdio session. The host only asks for auth. Only the guest starts threads.
  * Never put protocol messages (including auth responses) or CLI diagnostics in an error. */
 export async function withCodexServer<T>(
@@ -25,11 +31,7 @@ export async function withCodexServer<T>(
   env: NodeJS.ProcessEnv,
   flags: string[],
   signal: AbortSignal,
-  run: (rpc: {
-    call: (method: string, params: object) => Promise<unknown>
-    send: (message: object) => void
-    next: () => Promise<z.infer<typeof frame>>
-  }) => Promise<T>,
+  run: (rpc: CodexRpc) => Promise<T>,
 ): Promise<T> {
   signal.throwIfAborted()
   const child = spawn(binary, ['app-server', ...flags], { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'ignore'] })

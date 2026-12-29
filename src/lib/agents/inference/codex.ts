@@ -1,51 +1,11 @@
-import { homedir } from 'node:os'
 import { z } from 'zod'
-import { withCodexServer } from '#lib/coding/codexServer.ts'
-import { installed } from '#lib/coding/herdr.ts'
-import { isolatedWorkerEnv } from '#lib/jobs/mod.ts'
 import { PROFILES } from '#shared/ai/models.ts'
 import { codexPreset } from '#universal/ai/codex.ts'
+import { signIn } from './codexLogin.ts'
 import { checkIsolation, deniedResponse, type Call, type Reserve } from './policy.ts'
 import { failure, rejected } from './rejection.ts'
 
 const endpoint = 'https://chatgpt.com/backend-api/codex/responses'
-const credentials = z.object({ authMethod: z.literal('chatgpt'), authToken: z.string().min(1).nullish() })
-const accounts = z.object({
-  sessions: z.array(z.object({ isActive: z.boolean(), selectedWorkspaceAccountId: z.string().nullable() })),
-})
-
-/** Only the Mac's own CLI handles login, storage and refresh. There is no guest RPC passthrough. */
-async function login(mode: 'check' | 'request' | 'refresh', signal: AbortSignal) {
-  const binary = await installed('codex')
-  if (!binary) return
-  return withCodexServer(
-    binary,
-    homedir(),
-    isolatedWorkerEnv(),
-    ['-c', 'model_provider="openai"'],
-    AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-    async ({ call }) => {
-      const result = credentials.safeParse(
-        await call('getAuthStatus', { includeToken: mode !== 'check', refreshToken: mode === 'refresh' }),
-      )
-      if (!result.success) return
-      const active = accounts.safeParse(await call('accountSession/list', { refreshWorkspaceMetadata: false }))
-      const account = active.data?.sessions.find((session) => session.isActive)?.selectedWorkspaceAccountId
-      if (!account) return
-      return { token: result.data.authToken, account }
-    },
-  )
-}
-
-export async function codexSignedIn(signal: AbortSignal) {
-  return !!(await login('check', signal).catch(() => undefined))
-}
-
-async function signIn(refresh: boolean, signal: AbortSignal) {
-  const session = await login(refresh ? 'refresh' : 'request', signal)
-  if (session?.token) return { token: session.token, account: session.account }
-}
-
 const localTool = z.strictObject({
   type: z.enum(['function', 'custom']),
   name: z.string(),

@@ -142,10 +142,14 @@ test('The VM checks the Linux archive before extracting an executable', async ()
   const root = await mkdtemp('/tmp/sky-download-')
   const commands: string[] = []
   try {
-    const result = await codexBinary(AbortSignal.timeout(4000), undefined, root, 'x64', async (command, args = []) => {
-      commands.push(command)
-      await writeFile(args[args.indexOf('-o') + 1]!, 'invalid')
-      return { success: true, code: 0, stdout: '', stderr: '' }
+    const result = await codexBinary(AbortSignal.timeout(4000), undefined, {
+      root,
+      arch: 'x64',
+      run: async (command, args = []) => {
+        commands.push(command)
+        await writeFile(args[args.indexOf('-o') + 1]!, 'invalid')
+        return { success: true, code: 0, stdout: '', stderr: '' }
+      },
     }).catch((error) => error.message)
     assert({
       given: 'a damaged archive',
@@ -210,7 +214,8 @@ test(
     let calls = 0
     const network = (async () => {
       calls++
-      return new Response(null, { status: 401 })
+      // Materialize a native fetch response for Bun.serve even if an earlier Hono test wrapped Response.
+      return new Response(null, { status: 401 }).clone()
     }) as unknown as typeof fetch
     try {
       const result = await codexSession({

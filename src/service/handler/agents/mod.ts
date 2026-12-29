@@ -46,6 +46,7 @@ import { guestAssignments } from './assignments.ts'
 import { agentRequest, chatRequest, chatImage, chatView, updateRequest } from './bridge.ts'
 import { guestChat } from './chat.ts'
 import { streamReply } from './chatStream.ts'
+import { codexRoutes, ownerJson } from './codex.ts'
 import { previewDocument } from './document.ts'
 import { heartbeatRoutes } from './heartbeat.ts'
 import { trashAgent } from './remove.ts'
@@ -183,11 +184,6 @@ export function createAgentRoutes(
     host.requireOwner()
     await next()
   }
-  app.post('/codex/login-status', ownerOnly, async (c) => {
-    const { codexSignedIn } = await import('#lib/agents/inference/codex.ts')
-    c.header('Cache-Control', 'no-store')
-    return c.json({ signedIn: await codexSignedIn(c.req.raw.signal) })
-  })
   app.post(
     '/document',
     ownerOnly,
@@ -214,6 +210,8 @@ export function createAgentRoutes(
       const edit = profileEdit.safeParse(await c.req.json().catch(() => null))
       if (!edit.success)
         return c.json({ message: 'Check the name, role, photo size and resource limits. No changes were saved.' }, 400)
+      if (edit.data.action === 'harness' && !ownerJson(c))
+        return c.json({ message: 'Choose the coding harness from the owner’s Sky.' }, 403)
       return c.json(
         await host.workspace.edit(c.req.param('key'), edit.data, (source) => trashFile(source, removal.trashDir)),
       )
@@ -278,6 +276,7 @@ export function createAgentRoutes(
       c.json({ message: 'The message is too large. Shorten the message or attach a smaller document.' }, 413),
   })
   app.use('*', (c, next) => (c.req.path.endsWith('/chat') ? chatLimit : standardLimit)(c, next))
+  app.route('/codex', codexRoutes(ownerOnly))
   app.on('POST', ['/dictation', '/dictation/names'], ownerOnly)
   app.route('/', createDictationRoutes(null, undefined, dictation))
   app.route('/', requestRoutes(host, ownerOnly))
@@ -736,6 +735,8 @@ export function createAgentRoutes(
       )
     }
     const { setup, session, ...brief } = parsed.data
+    if (setup?.harness === 'codex' && !ownerJson(c))
+      return c.json({ message: 'Choose Codex from the owner’s Sky.' }, 403)
     if ((setup?.models || setup?.harness === 'codex') && !host.inference)
       return c.json(
         {
