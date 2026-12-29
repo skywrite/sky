@@ -1,5 +1,6 @@
 import { useComputedColorScheme } from '@mantine/core'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { AppChoice, type ChoiceState } from '#lib/views/decisions.ts'
 import type { DeckEdits } from '#lib/views/deckEdits.ts'
 import { type InlineMediaRef, ViewDraftAnswer, ViewInspectorDetail } from '#lib/views/schema.ts'
 import type { DeckReport, DeckTheme, ViewRenderMode } from './kit/context.ts'
@@ -9,7 +10,7 @@ import './ViewFrame.css'
 
 export interface CompiledViewPayload {
   compiled: string
-  feedback?: { registration: string; revision: string; workId: string }
+  feedback?: { registration: string; revision: string; workId: string; state?: ChoiceState; offline?: boolean }
   data: Record<string, unknown>
   photos: Record<string, { src: string; alt?: string }>
   title?: string
@@ -98,6 +99,8 @@ export interface ViewFrameProps {
     theme?: DeckTheme
     sharedState?: Record<string, unknown>
   }
+  choices?: Record<string, string>
+  onChoiceRequest?: (item: AppChoice | null) => void
   onFeedbackTarget?: (target: CompiledViewPayload['feedback']) => void
   onAnswerChange?: (answer: ViewDraftAnswer | null) => void
   onDeckChange?: (report: DeckReport) => void
@@ -148,6 +151,8 @@ export function ViewFrame({
   deckSync,
   onAnswerChange,
   onFeedbackTarget,
+  choices,
+  onChoiceRequest,
   onDeckChange,
   onSharedStateChange,
   onCloseStage,
@@ -174,6 +179,10 @@ export function ViewFrame({
   deckSyncRef.current = deckSync
   const onFeedbackTargetRef = useRef(onFeedbackTarget)
   onFeedbackTargetRef.current = onFeedbackTarget
+  const onChoiceRequestRef = useRef(onChoiceRequest)
+  onChoiceRequestRef.current = onChoiceRequest
+  const choicesRef = useRef(choices)
+  choicesRef.current = choices
   const onAnswerChangeRef = useRef(onAnswerChange)
   onAnswerChangeRef.current = onAnswerChange
   const onDeckChangeRef = useRef(onDeckChange)
@@ -208,6 +217,7 @@ export function ViewFrame({
     setError(null)
     onFeedbackTargetRef.current?.(undefined)
     onAnswerChangeRef.current?.(null)
+    onChoiceRequestRef.current?.(null)
 
     const fetchCompiled = (): Promise<CompiledViewPayload> => {
       if (compileInput) {
@@ -279,6 +289,7 @@ export function ViewFrame({
             type: 'sky-view:init',
             colorScheme: schemeRef.current,
             data: bundle.payload.data ?? {},
+            choices: choicesRef.current ?? bundle.payload.feedback?.state?.choices ?? {},
             photos: bundle.payload.photos ?? {},
             themes: themesRef.current.themes,
             defaultTheme: themesRef.current.defaultTheme,
@@ -294,6 +305,11 @@ export function ViewFrame({
       }
       if (msg.type === 'sky-view:resize' && typeof msg.height === 'number' && Number.isFinite(msg.height)) {
         setHeight(Math.max(120, Math.min(2800, Math.ceil(msg.height))))
+        return
+      }
+      if (msg.type === 'sky-view:show-choices') {
+        const result = AppChoice.nullable().safeParse(msg.item)
+        onChoiceRequestRef.current?.(result.success ? result.data : null)
         return
       }
       if (msg.type === 'sky-view:answer') {
@@ -331,6 +347,11 @@ export function ViewFrame({
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
   }, [bundle])
+
+  useEffect(() => {
+    if (choices && iframeReadyRef.current)
+      iframeRef.current?.contentWindow?.postMessage({ type: 'sky-view:choices', choices }, '*')
+  }, [choices])
 
   useEffect(() => {
     iframeRef.current?.contentWindow?.postMessage({ type: 'sky-view:theme', colorScheme }, '*')

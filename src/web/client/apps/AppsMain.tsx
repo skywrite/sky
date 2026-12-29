@@ -33,11 +33,19 @@ export function AppsMain({ route, navigate }: AppsMainProps) {
     async function load() {
       try {
         const response = await fetch('/apps/_api', { signal: controller.signal })
-        const json = (await response.json().catch(() => null)) as { items?: SkyAppSummary[]; message?: string } | null
+        const json = (await response.json().catch(() => null)) as {
+          items?: SkyAppSummary[]
+          message?: string
+          unavailable?: string[]
+        } | null
         if (controller.signal.aborted) return
         if (!response.ok || !json?.items) throw new Error(json?.message || 'Could not load apps.')
         setItems(json.items)
-        setLoadError('')
+        setLoadError(
+          json.unavailable?.length && !json.items.length
+            ? 'Sky couldn’t check all agent apps. Reconnect and retry.'
+            : '',
+        )
       } catch (err) {
         if (controller.signal.aborted) return
         setLoadError(err instanceof Error ? err.message : 'Could not load apps.')

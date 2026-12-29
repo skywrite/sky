@@ -298,10 +298,10 @@ export async function superviseAssignment(
       if (workspace)
         tools.read_app = tool({
           description:
-            'Inspect a saved app before updating it. Omit slug to list your apps. Read source, data or photo references separately.',
+            'Inspect a saved app before updating it. Omit slug to list your apps. Read source, data, photo references or owner choices separately.',
           inputSchema: z.strictObject({
             slug: AppSlug.optional(),
-            section: z.enum(['code', 'data', 'photos']).optional(),
+            section: z.enum(['code', 'data', 'photos', 'choices']).optional(),
           }),
           execute: (input) =>
             once(async () => {
@@ -321,6 +321,7 @@ export async function superviseAssignment(
                 (app.work && app.work.id !== checks.workId)
               )
                 return { error: 'No app with this slug is available to this assignment.' }
+              if (section === 'choices') return { choices: checks.appChoices(slug) }
               if (section === 'photos')
                 return {
                   photos: app.photos,

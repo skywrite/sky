@@ -1,10 +1,12 @@
 import { setTimeout as delay } from 'node:timers/promises'
+import { z } from 'zod'
 import type { SharedSource, SharedPassage } from '#lib/agents/collectionSources.ts'
 import { rejectionFrom } from '#lib/agents/inference/rejection.ts'
 import { changeState } from '#lib/agents/maintenance/diagnosis.ts'
 import type { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { AppsStore } from '#lib/views/apps.ts'
+import { ItemDecision } from '#lib/views/decisions.ts'
 import { WorkstreamError, type Activity, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { temporary, waitedEnough } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { verifyActionArtifact, type ActionVerification } from './actionOutcome.ts'
@@ -89,6 +91,19 @@ export function assignmentChecks(options: {
   return {
     terminal,
     workId: work.id,
+    appChoices(slug: string) {
+      const values = new Map<string, z.infer<typeof ItemDecision>>()
+      const schema = ItemDecision.extend({ slug: z.literal(slug) })
+      for (const entry of work.history) {
+        if (entry.kind !== 'steer' || entry.actor !== 'human' || !entry.appDecision) continue
+        const choice = schema.safeParse(entry.appDecision)
+        if (!choice.success) continue
+        const { id, title, value } = choice.data
+        if (value === null) values.delete(id)
+        else values.set(id, { id, title, value })
+      }
+      return [...values.values()]
+    },
     workspace: options.workspace,
     apps: options.apps,
     agentOwner: options.agentOwner,

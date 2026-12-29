@@ -134,7 +134,7 @@ export function AppDetail({
         const keptUrl = `/apps/_api/kept/${encodeURIComponent(slug)}`
         const kept = await fetchAppSummary(keptUrl, controller.signal)
         if (controller.signal.aborted) return
-        if (kept?.app) {
+        if (kept?.app && (!ownerKey || kept.app.ownerKey === ownerKey)) {
           const edits = kept.deckEdits ?? null
           const assets = kept.media ?? []
           setLoaded({
@@ -425,9 +425,15 @@ export function AppDetail({
             <div className="sky-app-detail-heading">
               <div className="sky-app-detail-meta">
                 <Badge variant="light" color={isLive ? 'teal' : isSlides ? 'yellow' : 'gray'} size="sm">
-                  {isLive ? 'Living App' : isSlides ? 'Sky Slides' : 'Kept from Chat'}
+                  {loaded.summary.offline
+                    ? 'Saved copy'
+                    : isLive
+                      ? 'Living App'
+                      : isSlides
+                        ? 'Sky Slides'
+                        : 'Kept from Chat'}
                 </Badge>
-                {loaded.summary.liveData && (
+                {loaded.summary.liveData && !loaded.summary.offline && (
                   <Badge variant="light" color="green" size="sm">
                     Live data
                   </Badge>
@@ -494,6 +500,11 @@ export function AppDetail({
             )}
           </header>
 
+          {loaded.summary.offline && (
+            <p role="status">
+              Showing the saved app. Choices will sync when the agent reconnects. Refresh then to load workspace photos.
+            </p>
+          )}
           {actionError && (
             <p className="sky-inline-view-error" role="alert">
               {actionError}

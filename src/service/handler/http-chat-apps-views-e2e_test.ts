@@ -242,6 +242,7 @@ test(
       list: async () => ({ agents: [agentSummary], available: true }),
       withAgent: async (_key: string, fn: (value: AgentSummary) => Promise<string>) => fn(agentSummary),
       assignmentPort: async (_key: string, registration?: string) => {
+        if (agentSummary.status === 'stopped') throw new Error('Offline')
         if (registration && registration !== agentSummary.registration) throw new Error('Wrong agent')
         return guestPort
       },
@@ -429,6 +430,108 @@ test(
           (await page.title()) === reviewTitle,
         ],
         expected: [36, 0, 0, 2, true, 'Map A — keep', true, 'atlas-map', false, true, true],
+      })
+
+      // A decision rendered by Sky is a single explicit click. No draft or sandbox message sends it.
+      const routes = await guestApps.save(
+        {
+          slug: 'route-review',
+          title: 'Route Review',
+          source: 'agent',
+          ownerKey: 'maya',
+          code: `import {useEffect} from 'react'
+import {useSkyView,Title,Card,Text} from '@sky/view'
+export default function View({data}){
+ const {choices,showChoices}=useSkyView()
+ const route=data.routes.find(r=>!choices[r.id])
+ useEffect(()=>{showChoices(route ? {id:route.id,title:route.name,options:['Keep','Skip']} : null)},[route,showChoices])
+ return route ? <Card><Text>Route {route.id} of 2</Text><Title order={2}>{route.name}</Title><Text>{route.description}</Text></Card>:<p>Review complete</p>
+}`,
+          data: '{"routes":[{"id":"1","name":"Cedar Grove","description":"A quiet woodland loop, 2 miles."},{"id":"2","name":"Lake Path","description":"A paved trail with open views, 3 miles."}]}',
+        },
+        { id: 'atlas' },
+      )
+      const choiceUrl = origin + '/agents/maya/apps/' + routes.slug
+      await page.goto(choiceUrl)
+      const options = page.locator('.sky-app-choices')
+      await options.getByText('Cedar Grove').waitFor()
+      const priorSent = sent.length
+      await options.getByRole('button', { name: 'Skip' }).click()
+      await options.getByText('Lake Path').waitFor()
+      await options.getByText('Saved', { exact: true }).waitFor()
+      const firstChoiceCount = sent.length
+      await page.reload()
+      await options.getByText('Lake Path').waitFor()
+      await options.getByRole('button', { name: 'Keep' }).click()
+      await page.frameLocator('.sky-app-detail iframe').getByText('Review complete').waitFor()
+      await options.getByText('Saved', { exact: true }).waitFor()
+      await options.getByRole('button', { name: 'Undo' }).click()
+      await options.getByText('Lake Path').waitFor()
+      await options.getByText('Saved', { exact: true }).waitFor()
+      assert({
+        given: 'three individual actions, including a reload and undo',
+        should: 'advance the review, persist decisions, deliver only the changed item and show no batch prompt',
+        actual: [
+          firstChoiceCount - priorSent,
+          sent.slice(priorSent).map((entry) => JSON.parse(entry.text).item),
+          sent.slice(priorSent).map((entry) => JSON.parse(entry.text).choice),
+          await page.locator('.sky-app-feedback').count(),
+        ],
+        expected: [1, ['1', '2', '2'], ['Skip', 'Keep', null], 0],
+      })
+      agentSummary.status = 'stopped'
+      const offline = await fetch(origin + '/apps/_api/agent/maya/atlas-map/view').then((response) => response.json())
+      const shelf = await fetch(origin + '/apps/_api?owner=maya').then((response) => response.json())
+      const choices = await fetch(origin + '/apps/_api/agent/maya/route-review/view').then((response) =>
+        response.json(),
+      )
+      const priorDecisions = sent.length
+      await page.reload()
+      await page.getByText('Saved copy', { exact: true }).first().waitFor()
+      await options.getByText('Lake Path').waitFor()
+      await options.getByRole('button', { name: 'Keep' }).click()
+      await page.frameLocator('.sky-app-detail iframe').getByText('Review complete').waitFor()
+      await options.getByRole('alert').waitFor()
+      const savedWhileOffline = sent.length === priorDecisions
+      const changed = await guestApps.save(
+        {
+          slug: routes.slug,
+          title: 'Trail Choices',
+          code: routes.code,
+          data: routes.data + ' ',
+          ownerKey: 'maya',
+          source: 'agent',
+        },
+        { id: 'atlas' },
+      )
+      agentSummary.status = 'running'
+      await page.reload()
+      await page.getByRole('heading', { name: changed.title }).first().waitFor()
+      await options.getByText('Saved', { exact: true }).waitFor()
+      await page.frameLocator('.sky-app-detail iframe').getByText('Review complete').waitFor()
+      assert({
+        given: 'the VM reconnects with a new version after the owner selected an option offline',
+        should: 'deliver the historical choice once, preserve progress and use the new title at the existing URL',
+        actual: [
+          savedWhileOffline,
+          sent.length - priorDecisions,
+          sent.at(-1)?.app?.revision,
+          changed.revision !== routes.revision,
+          page.url() === choiceUrl,
+          (await page.title()).includes(changed.title),
+        ],
+        expected: [true, 1, routes.revision, true, true, true],
+      })
+      assert({
+        given: 'an offline agent after a publication, photo preview and item decisions',
+        should: 'retain the shelf and choices while withholding photos that require a current grant',
+        actual: [
+          offline.offline,
+          !!offline.photos.map,
+          shelf.items.some((app: { slug: string; offline?: boolean }) => app.slug === routes.slug && app.offline),
+          choices.feedback.state.choices,
+        ],
+        expected: [true, false, true, { '1': 'Skip' }],
       })
 
       await page.goto(`${origin}/agents/maya`)

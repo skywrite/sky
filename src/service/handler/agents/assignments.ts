@@ -430,7 +430,11 @@ export function guestAssignments(host: AssignmentHost) {
     if (input.action !== 'steer' && input.action !== 'revise') return
     if (input.action === 'steer' && input.app)
       return {
-        direction: { scope: 'item' as const, answered: false, next: 'Use your selections in the app.' },
+        direction: {
+          scope: 'item' as const,
+          answered: false,
+          next: 'Consider this app feedback without treating it as approval.',
+        },
         lesson: null,
       }
     const work = await store.get(input.id)
@@ -474,7 +478,7 @@ export function guestAssignments(host: AssignmentHost) {
         app.work?.id !== work.id ||
         app.ownerKey !== agent ||
         app.source !== 'agent' ||
-        app.revision !== input.revision
+        (!(input.action === 'steer' && input.item) && app.revision !== input.revision)
       )
         throw new AgentError('The app changed. Refresh it and review your selections before sending again.')
       if (work.state === 'paused')
@@ -492,10 +496,10 @@ export function guestAssignments(host: AssignmentHost) {
     }
     const sampleCommand = (input.action === 'steer' && !app) || input.action === 'choose' || input.action === 'dismiss'
     const current = await describe(work, await assignmentsActive(), sampleCommand ? input.revision : undefined)
-    const expected = app?.revision ?? (sampleCommand ? current.steeringRevision : current.revision)
+    const expected = sampleCommand ? current.steeringRevision : current.revision
     const invitation = sampleCommand && current.invitations?.some((i) => i.revision === input.revision)
     if (
-      input.revision !== expected ||
+      (!app && input.revision !== expected) ||
       ['approved', 'canceled'].includes(current.status) ||
       (current.status === 'completed' && !invitation && !app && input.action !== 'revise')
     )
@@ -633,7 +637,8 @@ export function guestAssignments(host: AssignmentHost) {
         break
     }
     if (wake) delete assignment.resourceWait
-    if (input.action === 'revise' || input.action === 'steer' || input.action === 'choose') {
+    const item = app && input.action === 'steer' ? input.item : undefined
+    if (!item && (input.action === 'revise' || input.action === 'steer' || input.action === 'choose')) {
       const note = app ? `Feedback from app "${app.slug}" (selections only, no action approval):\n${summary}` : summary
       task.notes = [task.notes, note].filter(Boolean).join('\n\n')
       if (task.notes.length > 24000)
@@ -656,6 +661,7 @@ export function guestAssignments(host: AssignmentHost) {
       at,
       summary,
       ...(plan && { feedback: plan.direction }),
+      ...(app && item && { appDecision: { slug: app.slug, ...item }, appRevision: input.revision }),
       ...(requestTitle && { requestTitle: requestTitle.slice(0, 240) }),
       ...(input.action === 'revise' && current.status === 'waiting' && { inReplyTo: current.summary }),
       ...(assignment.awaitingGoAhead && input.action === 'revise' && { proposalOnly: true }),

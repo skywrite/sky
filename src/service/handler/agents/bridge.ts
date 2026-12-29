@@ -263,8 +263,8 @@ export async function chatImage(host: AgentsHost, key: string, requestId: string
 }
 
 /** List living apps maintained inside a running agent VM. Older guests return 404 → empty list. */
-export async function agentApps(host: AgentsHost, key: string) {
-  const port = await host.assignmentPort(key)
+export async function agentApps(host: AgentsHost, key: string, registration?: string) {
+  const port = await host.assignmentPort(key, registration)
   const response = await fetch('http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/apps', {
     redirect: 'error',
     signal: AbortSignal.timeout(3000),

@@ -13,6 +13,7 @@ import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
+import { decisionText } from '#lib/views/decisions.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { Id } from '#lib/workstreams/types.ts'
@@ -23,6 +24,7 @@ const Entry = z.strictObject({
   turn: AgentTurn,
   document: agentDocument.optional(),
   pending: ChatHandoff.optional(),
+  appReceipt: z.literal(true).optional(),
   // An explicitly discussed assignment can stay on screen without logging a new handoff.
   discussed: Id.optional(),
   broker: z.literal(true).optional(),
@@ -37,7 +39,7 @@ const Entry = z.strictObject({
 type Entry = z.infer<typeof Entry>
 
 function completed(entries: Entry[]) {
-  return entries.filter((entry) => !entry.pending).map((entry) => entry.turn)
+  return entries.filter((entry) => !entry.pending && !entry.appReceipt).map((entry) => entry.turn)
 }
 
 function page(turns: AgentTurn[], before?: string) {
@@ -63,7 +65,7 @@ export function guestChat(host: AssignmentHost) {
   async function report(agent: string, before?: string, includeLatestImage = false): Promise<AgentChat> {
     const entries = await load()
     const turns = completed(entries)
-    const last = entries.findLast((entry) => !entry.pending)
+    const last = entries.findLast((entry) => !entry.pending && !entry.appReceipt)
     const latest = last?.turn.workId ?? last?.discussed
     const current = page(turns, before)
     // A picture can be older than the newest 20 turns. Check at most one additional file,
@@ -102,11 +104,17 @@ export function guestChat(host: AssignmentHost) {
     if (input.app) {
       if (input.document || replyTo || input.asFeedback || input.viewAnswer || text.length > 4000)
         throw new AgentError('Send only the selections shown in the app.')
+      const item = 'item' in input.app ? input.app.item : undefined
+      if (item && decisionText(item) !== text) throw new AgentError('The choice changed. Check this item and retry.')
       const app = await apps.get(input.app.slug)
-      if (!app?.work || app.revision !== input.app.revision || app.ownerKey !== agent || app.source !== 'agent')
+      // An item event is a historical fact accepted by the parent against the displayed revision.
+      // It stays scoped to the same work across updates. Free-form drafts require the current revision.
+      const matches = 'workId' in input.app ? app?.work?.id === input.app.workId : app?.revision === input.app.revision
+      if (!app?.work || !matches || app.ownerKey !== agent || app.source !== 'agent')
         throw new AgentError('The app changed. Refresh it and review your selections before sending again.')
       return {
         digest,
+        ...(item && { appReceipt: true as const }),
         turn: {
           requestId,
           text,
@@ -114,7 +122,14 @@ export function guestChat(host: AssignmentHost) {
           question: app.title,
           reply: 'I saved your feedback for ' + app.title + '.',
         },
-        pending: { action: 'steer', id: app.work.id, app: app.slug, revision: app.revision, feedback: text },
+        pending: {
+          action: 'steer',
+          id: app.work.id,
+          app: app.slug,
+          item,
+          revision: input.app.revision,
+          feedback: text,
+        },
       }
     }
     const turns = completed(entries)
@@ -354,6 +369,8 @@ export function guestChat(host: AssignmentHost) {
         delete entry.pending
         await atomicWrite(file, JSON.stringify(entries))
       }
+      // Keep the receipt addressable for retries without consuming a visible chat turn per click.
+      if (entry.appReceipt) return { protocol: 1 as const, agent, items: [], turns: [entry.turn] }
       return report(agent)
     }).catch((error) => {
       if (error instanceof OutboxError) throw new AgentError('The agent is still replying. Wait a moment and retry.')

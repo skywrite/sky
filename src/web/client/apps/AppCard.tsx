@@ -18,9 +18,9 @@ export function AppCard({ app, showOwner = false, navigate }: AppCardProps) {
       <div className="sky-app-card-top">
         <span className="sky-app-card-badges">
           <Badge variant="light" color={isLive ? 'teal' : 'gray'} size="xs">
-            {isLive ? 'Living App' : 'Kept from Chat'}
+            {app.offline ? 'Saved copy' : isLive ? 'Living App' : 'Kept from Chat'}
           </Badge>
-          {app.liveData && (
+          {app.liveData && !app.offline && (
             <Badge variant="light" color="green" size="xs">
               Live data
             </Badge>

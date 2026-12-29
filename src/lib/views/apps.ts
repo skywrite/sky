@@ -135,6 +135,7 @@ export const SkyAppSummary = appRecord
     origin: z.enum(['kept', 'agent']).optional(),
     liveData: z.boolean().optional(),
     workId: Id.optional(),
+    offline: z.boolean().optional(),
   })
 export type SkyAppSummary = z.infer<typeof SkyAppSummary>
 

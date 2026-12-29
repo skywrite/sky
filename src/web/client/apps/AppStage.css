@@ -1,6 +1,4 @@
 .sky-app-feedback {
-  position: sticky;
-  bottom: 0;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -26,4 +24,30 @@
   margin: 0;
   max-height: 25vh;
   overflow-y: auto;
+}
+
+.sky-app-choices {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sky-border-soft);
+}
+
+.sky-app-choices [role='group'],
+.sky-app-choice-status {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.sky-app-choices strong {
+  flex: 1 1 240px;
+}
+.sky-app-choice-status {
+  color: var(--sky-text-2);
+  font-size: 14px;
+}
+.sky-app-choice-status [role='alert'] {
+  color: var(--sky-action-danger);
 }

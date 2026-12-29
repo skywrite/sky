@@ -15,6 +15,7 @@ import {
   slugifyAppTitle,
 } from '#lib/views/apps.ts'
 import { inspectSlideDeckCode } from '#lib/views/chatTool.ts'
+import { AppDecision } from '#lib/views/decisions.ts'
 import { exportViewPdf } from '#lib/views/exportPdf.ts'
 import {
   createPresentationHub,
@@ -34,9 +35,9 @@ import {
 } from '#lib/views/themes.ts'
 import { tweakView, type TweakViewModel, TweakViewRequest } from '#lib/views/tweakSlide.ts'
 import { getThemeAsset } from '../../../web/bundle.ts'
-import { agentApp, agentApps, chatRequest } from '../agents/bridge.ts'
-import { workspacePreviews } from '../agents/workspacePhotos.ts'
+import { chatRequest } from '../agents/bridge.ts'
 import { trashFile } from '../attachments/keep.ts'
+import { agentPublications } from './publications.ts'
 
 export interface ViewsRoutesOptions {
   apps: AppsStore
@@ -44,6 +45,7 @@ export interface ViewsRoutesOptions {
   datasets?: DatasetStore
   trashDir: string
   agents?: AgentsHost
+  publications?: ReturnType<typeof agentPublications>
   /** Test seam: override AI model used for `/apps/_api/kept/:slug/tweak`. */
   tweakModel?: TweakViewModel
   onSlideDeckSaved?: (deck: {
@@ -75,6 +77,7 @@ export function createViewsRoutes({
   themes,
   trashDir,
   agents,
+  publications = agents && agentPublications(apps.dir, agents),
   datasets,
   tweakModel,
   onSlideDeckSaved,
@@ -149,29 +152,23 @@ export function createViewsRoutes({
       .map((item): SkyAppSummary => ({ ...item, origin: 'kept' }))
     const agentItems: SkyAppSummary[] = []
 
-    if (agents && !agents.identity()) {
-      const { agents: roster } = await agents.list().catch(() => ({ agents: [] }))
-      const targets = roster.filter(
-        (entry) => (entry.status === 'running' || entry.status === 'degraded') && (!owner || entry.key === owner),
-      )
+    const unavailable: string[] = []
+    if (agents && publications && !agents.identity()) {
+      const result = await agents.list().catch(() => null)
+      if (!result) return c.json({ message: 'Sky could not check agent apps. Try refreshing the list.' }, 503)
+      const roster = result.agents
       await Promise.all(
-        targets.map(async (entry) => {
-          const list = await agentApps(agents, entry.key).catch(() => null)
-          if (!list) return
-          for (const item of list.apps) {
-            agentItems.push({
-              ...item,
-              ownerKey: entry.key,
-              ownerName: entry.name,
-              origin: 'agent',
-            })
-          }
-        }),
+        roster
+          .filter((entry) => !owner || entry.key === owner)
+          .map(async (entry) => {
+            const result = await publications.list(entry)
+            if (result.incomplete) unavailable.push(entry.name)
+            agentItems.push(...result.items)
+          }),
       )
     }
-
     const merged = [...agentItems, ...kept].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    return c.json({ items: merged })
+    return c.json({ items: merged, ...(unavailable.length && { unavailable }) })
   })
 
   const KeepRequestSchema = SkyAppInput.extend({
@@ -401,38 +398,50 @@ export function createViewsRoutes({
     const key = c.req.param('key')
     const slug = AppSlug.safeParse(c.req.param('slug'))
     if (!slug.success) return c.json({ message: 'App not found.' }, 404)
-    const detail = await agentApp(agents, key, slug.data).catch(() => null)
-    if (!detail) return c.json({ message: 'App not found.' }, 404)
-    const summary = appSummary(detail.app)
-    return c.json({ app: { ...summary, ownerKey: key, origin: 'agent' } })
+    const detail = await publications?.open(key, slug.data)
+    if (!detail) return c.json({ message: 'Could not reach this app. Check the agent and try again.' }, 503)
+    return c.json({ app: { ...appSummary(detail.app), ownerKey: key, origin: 'agent', offline: detail.offline } })
   })
 
-  async function compileAgentApp(host: AgentsHost, key: string, slug: string) {
-    // Bind the exact VM before reading a publication. The frame receives only data and images.
-    const registration = await host.withAgent?.(key, async (record) => record.registration).catch(() => undefined)
-    const detail = await agentApp(host, key, slug, registration).catch(() => null)
-    if (!detail) return
-    const { app: record } = detail
-    const compiled = await compileAppPayload(
-      record,
-      host.workspace ? (folder, file) => host.workspace!.reportPhoto(key, folder, file) : undefined,
-      registration && host.broker ? (query) => host.broker!.datasetView(key, registration, query) : undefined,
+  const choiceRequest = z.strictObject({
+    registration: z.string().min(1).max(128),
+    revision: AppDecision.shape.revision,
+    choice: AppDecision.optional(),
+  })
+  app.post('/agent/:key/:slug/choices', bodyLimit({ maxSize: 8192 }), async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (
+      !agents ||
+      !publications ||
+      agents.identity() ||
+      !sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')) ||
+      c.req.header('content-type')?.split(';')[0]?.trim() !== 'application/json'
     )
-    if (!compiled.ok) return compiled
-    const revision = record.revision
-    if (record.work?.workspacePhotos?.length)
-      Object.assign(
-        compiled.payload.photos,
-        await workspacePreviews(host, key, { slug, revision }, record.work.workspacePhotos, registration),
-      )
-    return {
-      ...compiled,
-      payload: {
-        ...compiled.payload,
-        ...(registration && record.work && { feedback: { registration, revision, workId: record.work.id } }),
-      },
+      return c.json({ message: 'Record choices in Sky.' }, 403)
+    agents.requireOwner()
+    const slug = AppSlug.safeParse(c.req.param('slug'))
+    const parsed = choiceRequest.safeParse(await c.req.json().catch(() => null))
+    if (!slug.success || !parsed.success) return c.json({ message: 'Check this choice and retry.' }, 400)
+    const { registration, revision, choice } = parsed.data
+    const owner = await publications.identify(c.req.param('key'))
+    if (!owner || owner.registration !== registration)
+      return c.json({ message: 'The agent changed. Reopen this app.' }, 409)
+    const saved = await publications.saved(owner, slug.data)
+    const store = saved && publications.decisions(owner, saved.app)
+    if (!store || saved.app.revision !== revision || (choice && revision !== choice.revision))
+      return c.json({ message: 'The app changed. Refresh before making another choice.' }, 409)
+    try {
+      if (choice) {
+        const state = await store.record(choice)
+        // The owner can navigate away as soon as the local receipt is returned.
+        if (state.pending) void store.state(true).catch(() => {})
+        return c.json(state)
+      }
+      return c.json(await store.state(true))
+    } catch {
+      return c.json({ message: 'Sky could not verify this choice. Retry to check.' }, 409)
     }
-  }
+  })
 
   const answer = z.strictObject({
     registration: z.string().min(1).max(128),
@@ -484,8 +493,8 @@ export function createViewsRoutes({
     const key = c.req.param('key')
     const slug = AppSlug.safeParse(c.req.param('slug'))
     if (!slug.success) return c.json({ message: 'App not found.' }, 404)
-    const compiled = await compileAgentApp(agents, key, slug.data)
-    if (!compiled) return c.json({ message: 'App not found.' }, 404)
+    const compiled = await publications?.compile(key, slug.data)
+    if (!compiled) return c.json({ message: 'Could not load the app. Check the agent and try again.' }, 503)
     if (!compiled.ok) return c.json({ message: compiled.error }, 422)
     return c.json(compiled.payload)
   })
@@ -584,8 +593,8 @@ export function createViewsRoutes({
       if (!slug.success) return c.json({ message: 'App not found.' }, 404)
       const opts = PdfOptionsInput.safeParse((await c.req.json().catch(() => ({}))) ?? {})
       if (!opts.success) return c.json({ message: 'Invalid PDF export options.' }, 400)
-      const compiled = await compileAgentApp(agents, key, slug.data)
-      if (!compiled) return c.json({ message: 'App not found.' }, 404)
+      const compiled = await publications?.compile(key, slug.data)
+      if (!compiled) return c.json({ message: 'Could not load the app. Check the agent and try again.' }, 503)
       if (!compiled.ok) return c.json({ message: compiled.error }, 422)
       try {
         const [runtime, themePack] = await Promise.all([loadViewRuntime(), loadResolvedThemes()])

@@ -34,11 +34,17 @@ export function AgentApps({ agent, selectedSlug, ready, navigate }: AgentAppsPro
         const response = await fetch(`/apps/_api?owner=${encodeURIComponent(agent.key)}`, {
           signal: controller.signal,
         })
-        const json = (await response.json().catch(() => null)) as { items?: SkyAppSummary[]; message?: string } | null
+        const json = (await response.json().catch(() => null)) as {
+          items?: SkyAppSummary[]
+          message?: string
+          unavailable?: string[]
+        } | null
         if (controller.signal.aborted) return
         if (!response.ok || !json?.items) throw new Error(json?.message || 'Could not load apps.')
         setItems(json.items)
-        setLoadError('')
+        setLoadError(
+          json.unavailable?.length && ready ? 'Sky couldn’t refresh these apps. Showing any saved copies.' : '',
+        )
       } catch (err) {
         if (controller.signal.aborted) return
         setLoadError(err instanceof Error ? err.message : 'Could not load apps.')
@@ -67,8 +73,7 @@ export function AgentApps({ agent, selectedSlug, ready, navigate }: AgentAppsPro
     <section className="sky-agent-apps" aria-label={`Apps by ${agent.name}`}>
       {!ready && (
         <p className="sky-agent-apps-offline" role="status">
-          {agent.name} is stopped. Kept apps remain available here; start {agent.name} to view live apps maintained in
-          its workspace.
+          Sky can’t reach {agent.name}. Saved apps remain available. Live updates will resume when connected.
         </p>
       )}
 
@@ -91,7 +96,7 @@ export function AgentApps({ agent, selectedSlug, ready, navigate }: AgentAppsPro
         </div>
       )}
 
-      {items && items.length === 0 && !loadError && (
+      {items && items.length === 0 && !loadError && ready && (
         <div className="sky-agent-apps-empty">
           <h2>No apps from {agent.name} yet</h2>
           <p>

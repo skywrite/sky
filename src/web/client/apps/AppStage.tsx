@@ -2,6 +2,7 @@ import { Button } from '@mantine/core'
 import { useRef, useState, type ComponentProps } from 'react'
 import type { ViewDraftAnswer } from '#lib/views/schema.ts'
 import { ViewFrame, type CompiledViewPayload } from '../views/ViewFrame.tsx'
+import { useAppChoices } from './useAppChoices.ts'
 import './AppStage.css'
 
 type Props = Pick<
@@ -14,6 +15,8 @@ type Props = Pick<
 
 /** Untrusted frames can draft an answer. Only the surrounding Sky page can address and send it. */
 export function AppStage({ ownerName, endpoint, ...frame }: Props) {
+  const feedback = useAppChoices(endpoint)
+  const { item, state } = feedback
   const [target, setTarget] = useState<CompiledViewPayload['feedback']>()
   const [answer, setAnswer] = useState<ViewDraftAnswer | null>(null)
   const [sent, setSent] = useState('')
@@ -53,11 +56,74 @@ export function AppStage({ ownerName, endpoint, ...frame }: Props) {
   }
   return (
     <div className="sky-app-detail-stage">
-      <ViewFrame {...frame} endpoint={endpoint} onFeedbackTarget={setTarget} onAnswerChange={setAnswer} />
-      {ownerName && answer && (
+      <ViewFrame
+        {...frame}
+        endpoint={endpoint}
+        onFeedbackTarget={(to) => {
+          setTarget(to)
+          feedback.initialize(to)
+        }}
+        onAnswerChange={setAnswer}
+        choices={state?.choices}
+        onChoiceRequest={feedback.show}
+      />
+      {ownerName && target && (item || state?.last || state?.pending || feedback.error) ? (
+        <div className="sky-app-choices">
+          {item && (
+            <div role="group" aria-label={item.title}>
+              <strong dir="auto">{item.title}</strong>
+              {item.options.map((option) => (
+                <Button
+                  type="button"
+                  key={option}
+                  variant="secondary"
+                  disabled={feedback.blocked}
+                  aria-pressed={state?.choices[item.id] === option}
+                  onClick={() => feedback.choose(item, option)}
+                >
+                  {option}
+                </Button>
+              ))}
+            </div>
+          )}
+          <div className="sky-app-choice-status">
+            {feedback.error ? (
+              <>
+                <span role="alert">{feedback.error}</span>
+                <Button size="xs" variant="subtle" onClick={feedback.retry}>
+                  Retry
+                </Button>
+              </>
+            ) : (
+              <span role="status">
+                {feedback.saving
+                  ? 'Saving…'
+                  : state?.pending
+                    ? 'Saved here · Sending…'
+                    : state?.last
+                      ? 'Saved'
+                      : 'Feedback for ' + ownerName}
+              </span>
+            )}
+            {state?.last && (
+              <Button
+                type="button"
+                variant="subtle"
+                size="xs"
+                disabled={feedback.blocked}
+                title={'Undo choice for ' + state.last.title}
+                onClick={() => feedback.choose(state.last!, null)}
+              >
+                Undo
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : null}
+      {ownerName && answer && !item && (
         <div className="sky-app-feedback">
           <div className="sky-app-feedback-text">
-            <p dir="auto">{answer.text}</p>
+            {sent !== answer.text && <p dir="auto">{answer.text}</p>}
             {failure?.text === answer.text && <span role="alert">{failure.message}</span>}
           </div>
           {!target ? (

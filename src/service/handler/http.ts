@@ -108,6 +108,7 @@ import { createSettingsRoutes, type SettingsRoutesOptions } from './settings/mod
 import { createStreaksRoutes, type StreaksRoutesOptions } from './streaks/mod.ts'
 import { createTrackingRoutes, type TrackingRoutesOptions } from './tracking/mod.ts'
 import { createViewsRoutes } from './views/mod.ts'
+import { agentPublications } from './views/publications.ts'
 import {
   backlinksOf,
   COMPLETION_KINDS,
@@ -600,11 +601,16 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   for (const route of ['/datasets', '/datasets/*'])
     app.get(route, (c) => (options.agents?.identity() ? c.redirect('/', 302) : c.html(renderAppHtml('sky · Datasets'))))
 
+  const publications =
+    options.agents && !options.agents.identity()
+      ? agentPublications(path.join(userDataDir, 'state/agent-apps'), options.agents)
+      : undefined
   const keptMadeStore = !options.agents?.identity() ? new MadeStore(madeDir(path.join(userDataDir, 'state'))) : null
   const keptTimeDir = chat?.timeDir ?? path.join(markdownBaseDir, 'time')
   app.route(
     '/apps/_api',
     createViewsRoutes({
+      publications,
       datasets,
       apps: createAppsStore(path.join(userDataDir, 'state/apps'), undefined, path.join(userDataDir, 'files/apps')),
       themes: createThemesStore(path.join(userDataDir, 'state/themes'), path.join(userDataDir, 'files/themes')),
@@ -685,7 +691,9 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   const moneyStore = options.money ?? createMoneyStore({ dataDir: path.join(userDataDir, 'money') })
   app.route('/money/_api', createMoneyRoutes({ store: moneyStore, agents: options.agents }))
   // Needs You and Waiting On list different sides of the same agents' work.
-  const askAgent = options.agents && createAgentAsk(options.agents, path.join(userDataDir, 'state/agent-requests'))
+  const askAgent =
+    options.agents &&
+    createAgentAsk(options.agents, path.join(userDataDir, 'state/agent-requests'), publications?.synchronize)
   const nameLinks = profiles ? async () => profileLinks(await profiles.index()) : undefined
   const hasOwner = () => !options.agents?.identity()
   app.route(

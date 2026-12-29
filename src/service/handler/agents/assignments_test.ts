@@ -29,6 +29,7 @@ import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
 import { createSaveAppTool } from '#lib/views/chatTool.ts'
+import { decisionText } from '#lib/views/decisions.ts'
 import { AssignmentView } from '#lib/views/schema.ts'
 import { pinWorkspacePhotos } from '#lib/views/workspacePhotos.ts'
 import * as models from '#shared/ai/models.ts'
@@ -1156,6 +1157,78 @@ const appInput = {
   ownerName: 'Atlas',
   source: 'agent' as const,
 }
+
+test('One-click feedback is a receipt scoped to the original assignment across app updates', async () => {
+  await withGuest(async ({ store, guest, assign }) => {
+    const id = await assign()
+    await store.putRun({
+      id: 'atlas-question',
+      workstreamId: id,
+      status: 'completed',
+      trigger: 'context',
+      started: now,
+      summary: 'Some options',
+      artifactIds: [],
+      preview: { summary: 'Source material', question: 'Include a glossary?', report: 'A few options.' },
+    })
+    const apps = createAppsStore(path.join(store.stateDir, 'apps'))
+    const app = await apps.save(appInput, { id })
+    const chat = guestChat({ store, now: () => now, planDay: async (key) => (await store.get(key))! })
+    const event = (value: string | null) => {
+      const item = { id: 'cedar', title: 'Cedar', value }
+      return {
+        requestId: randomUUID(),
+        text: decisionText(item),
+        app: { slug: app.slug, workId: id, revision: app.revision, item },
+      }
+    }
+    const before = await guest.details(id)
+    const keep = event('Keep')
+    await apps.save({ ...appInput, data: '{"round":2}' }, { id })
+    const receipt = await chat.send('atlas', keep)
+    const retry = await chat.send('atlas', keep)
+    await chat.send('atlas', event(null))
+    const work = (await store.get(id))!
+    const events = work.history.filter((it) => it.appDecision)
+    const report = await guest.report('atlas', id)
+    const wrong = event('Other')
+    wrong.app.workId = 'different-work'
+    const rejected = await chat.send('atlas', wrong).then(
+      () => false,
+      () => true,
+    )
+    assert({
+      given: 'delivery after republishing, a lost receipt, undo, and a mismatched assignment',
+      should: 'remember the original version, leave unrelated questions and Chat intact and grant no authority',
+      actual: [
+        receipt.turns[0]?.workId,
+        retry.turns[0]?.requestId,
+        events.map((it) => it.appDecision),
+        events[0]?.appRevision,
+        work.activities.find((it) => it.id === draftActivity)?.notes?.includes(keep.text) ?? false,
+        (await chat.report('atlas')).turns.length,
+        report.selected?.apps?.map(({ slug, title }) => ({ slug, title })),
+        !!before?.invitationRevision,
+        report.selected?.invitationRevision === before?.invitationRevision,
+        work.assignment?.approvedDigest,
+        rejected,
+      ],
+      expected: [
+        id,
+        keep.requestId,
+        ['Keep', null].map((value) => ({ slug: app.slug, id: 'cedar', title: 'Cedar', value })),
+        app.revision,
+        false,
+        0,
+        [{ slug: app.slug, title: app.title }],
+        true,
+        true,
+        undefined,
+        true,
+      ],
+    })
+  })
+})
 
 test('A published app sends durable feedback to its assignment without another model call', async () => {
   await withGuest(async ({ store, guest, assign, wakes }) => {
