@@ -8,6 +8,7 @@ import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import { CommandResult } from '#commands/mod.ts'
 import * as config from '#config'
+import * as guestMode from '#lib/agents/managedGuest.ts'
 import * as ai from '#lib/agents/work/ai.ts'
 import {
   assignmentEvidence,
@@ -445,26 +446,39 @@ test('An owner pause during a resource probe wins over the old recovery decision
   }
 })
 
-test('Heartbeat hands work off to a bounded worker that rechecks the automation before running', async () => {
+test('Managed handoffs and Heartbeat launch the same worker, which rechecks for a pause', async () => {
   const f = await fixture()
+  const managed = spyOn(guestMode, 'managedGuest').mockReturnValue(true)
   try {
     const charter = await readFile(f.charter, 'utf8')
     await writeFile(f.charter, charter.replace('status: active', 'status: paused'))
     const home = path.dirname(f.local.DIR_BASE)
     await mkdir(path.join(home, '.sky'))
     await writeFile(path.join(home, '.sky/config.jsonc'), guestConfig)
-    const worker = assignmentWorker({ ...f.local, DIR_HOME: home })
-    const started = await worker.start(day + ' 08:30')
+    const local = { ...f.local, DIR_HOME: home }
+    const worker = assignmentWorker(local)
+    const started = await wakeAgentWork(local, day + ' 08:30', 'context')
+    if (!started || !('input' in started)) throw new Error('Expected a detached handoff')
     const outcome = await worker.wait(started.id)
     await writeFile(f.charter, charter)
-    const active = await worker.wait((await worker.start(day + ' 08:35')).id)
+    const next = await wakeAgentWork(local, day + ' 08:35')
+    if (!next || !('input' in next)) throw new Error('Expected a detached Heartbeat')
+    const active = await worker.wait(next.id)
     assert({
-      given: 'a wake request and a paused Heartbeat',
-      should: 'acknowledge before the process finishes and leave Heartbeat paused',
-      actual: [started.status, outcome, active, (await f.store.list()).length],
-      expected: ['running', 'inactive', 'nothing', 0],
+      given: 'a handoff while paused and a scheduled check after reactivation',
+      should: 'acknowledge the handoff, honor the pause and run the scheduled check in the same queue',
+      actual: [
+        started.status,
+        started.input.trigger,
+        outcome,
+        next.input.trigger,
+        active,
+        (await f.store.list()).length,
+      ],
+      expected: ['running', 'context', 'inactive', 'scheduled', 'nothing', 0],
     })
   } finally {
+    managed.mockRestore()
     await f.close()
   }
 })

@@ -2,7 +2,7 @@ import type * as Config from '#config'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
-import { runAgentAssignments } from '../worker.ts'
+import { wakeAgentWork } from '../worker.ts'
 import type { AssignmentHost } from './handoff.ts'
 import { createAssignmentRuntime } from './runtime.ts'
 
@@ -17,7 +17,6 @@ export function createAssignmentHost(config: typeof Config): AssignmentHost {
     planDay: (id, activityId, day, revision) =>
       planWorkstreamDay({ store, timeDir: config.DIR_TIME, now: workstreamNow }, id, activityId, day, revision),
     assignmentsActive: async () => (await runtime.agentWorkload()?.enabled()) ?? false,
-    wakeAssignments: () =>
-      runAgentAssignments({ ...runtime, now: workstreamNow(), trigger: 'context', maxDurationMs: 2 * 60_000 }),
+    wakeAssignments: () => wakeAgentWork(config, workstreamNow(), 'context', runtime),
   }
 }

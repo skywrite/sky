@@ -10,7 +10,9 @@ import { runAgentWorkload, type AgentWorkload } from '#lib/agents/work/workload.
 import { createProcessJob } from '#lib/jobs/mod.ts'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { managedGuest } from './managedGuest.ts'
 import { migrateAgentState, PartialAgentUpgrade } from './migrations.ts'
+import { createAssignmentRuntime } from './work/runtime.ts'
 
 /** The accepted-work queue belongs to the agent. Heartbeat and immediate handoffs share its durable lock. */
 export async function runAgentAssignments(
@@ -19,7 +21,7 @@ export async function runAgentAssignments(
     limit?: number
     maxDurationMs?: number
     clock?: () => number
-    trigger?: 'context' | 'scheduled'
+    trigger?: WakeTrigger
   },
 ): Promise<AssignmentWorkReport> {
   const result: AssignmentWorkReport = {
@@ -59,19 +61,29 @@ export async function runAgentAssignments(
   return result
 }
 
-export async function wakeAgentWork(local: typeof config, now: string) {
-  const { createAssignmentRuntime } = await import('#lib/agents/work/runtime.ts')
-  const runtime = createAssignmentRuntime(local)
+type WakeTrigger = 'context' | 'scheduled'
+type Wake = { now: string; stateDir: string; trigger: WakeTrigger }
+
+async function processWake(runtime: ReturnType<typeof createAssignmentRuntime>, now: string, trigger: WakeTrigger) {
   if (!(await runtime.agentWorkload()?.enabled())) return
-  return runAgentAssignments({ ...runtime, now, maxDurationMs: 2 * 60_000 })
+  return runAgentAssignments({ ...runtime, now, trigger, maxDurationMs: 2 * 60_000 })
 }
 
-type Wake = { now: string; stateDir: string }
+/** A managed guest accepts handoffs into the same detached worker used by Heartbeat. */
+export function wakeAgentWork(
+  local: typeof config,
+  now: string,
+  trigger: WakeTrigger = 'scheduled',
+  runtime?: ReturnType<typeof createAssignmentRuntime>,
+) {
+  if (managedGuest()) return assignmentWorker(local).start(now, trigger)
+  return processWake(runtime ?? createAssignmentRuntime(local), now, trigger)
+}
 
-export default async function runWake({ now, stateDir }: Wake) {
+export default async function runWake({ now, stateDir, trigger }: Wake) {
   if (workstreamStoragePaths(config).stateDir !== stateDir)
     throw new Error('The agent workspace changed before work could start.')
-  return (await wakeAgentWork(config, now))?.outcome ?? 'inactive'
+  return (await processWake(createAssignmentRuntime(config), now, trigger))?.outcome ?? 'inactive'
 }
 
 /** The time budget applies between attempts. A single attempt may take much longer
@@ -79,7 +91,10 @@ export default async function runWake({ now, stateDir }: Wake) {
 export function assignmentWorker(local: typeof config) {
   const { stateDir } = workstreamStoragePaths(local)
   const worker = guestJob<Wake, Awaited<ReturnType<typeof runWake>>>(local, 'agent-work', import.meta.url)
-  return { start: (now: string) => worker.start({ now, stateDir }), wait: worker.wait }
+  return {
+    start: (now: string, trigger: WakeTrigger = 'scheduled') => worker.start({ now, stateDir, trigger }),
+    wait: worker.wait,
+  }
 }
 
 export function guestJob<Input, Result>(local: typeof config, name: string, module: string) {
