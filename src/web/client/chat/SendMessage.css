@@ -261,6 +261,13 @@
 .sky-send-message > :last-child {
   margin-bottom: 0;
 }
+.sky-send-scroll > .sky-chat-attachments {
+  margin-top: 20px;
+}
+.sky-send-scroll .sky-chat-file-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .sky-send-review .sky-send-footer,
 .sky-send-footer > div {
   display: flex;

@@ -93,6 +93,8 @@ Older drafts can recover these from the request and Gmail read that produced the
 The visible card resolves the sender and subject from Gmail headers before the picker opens.
 Saving a draft and sending both verify the original message and attach the same thread ID and reply headers.
 Choose New email to change the primary recipient or subject and leave the thread.
+For replies and new emails, the owner can [attach files](../../../commands/all/google/email/docs/README.md#outgoing-attachments)
+from the device or select Gmail downloads from the current chat.
 
 For new emails, the owner can edit To, Cc, Bcc and the subject before choosing Create draft or Review email.
 A leading Subject line supplies the initial subject and is omitted from the email body.

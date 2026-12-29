@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { emailDownloads } from '#lib/messaging/emailFiles.ts'
 import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import type { BranchPoint } from '../../../service/handler/chat/branchPoint.ts'
 import { objectTimeline, type ObjectVersion, type ReplyPart } from '../conversation/objects.ts'
@@ -21,7 +22,8 @@ export function useWritingObjects(
     () => writingDraftReplies(drafts, turns, runs, busy, replyMode ? inherited - 1 : undefined),
     [drafts, turns, runs, busy, replyMode, inherited],
   )
-  const delivery = useMessageDelivery(chatId, (draft) => initialEmail(draft, turns, positions, drafts))
+  const downloads = useMemo(() => emailDownloads(runs), [runs])
+  const delivery = useMessageDelivery(chatId, (draft) => initialEmail(draft, turns, positions, drafts), downloads)
   async function ask(draft: WritingDraftView) {
     const point = turns[positions.get(draft.id)!]?.branchPoint
     if (!replyMode && point && onReplyThread) {

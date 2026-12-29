@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer'
+import { digest } from '#lib/computerUse/files.ts'
 import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { assert, test } from '#test'
 import { ORIGINAL_DRAFT, writingDraftTestHost } from './chat/draftsTestHelpers.ts'
@@ -9,13 +10,18 @@ const message = '**Atlas update**\n\n' + ORIGINAL_DRAFT
 test(
   { name: 'Ghostwriter opens an existing Gmail conversation as a reply before the picker is clicked', timeout: 45000 },
   async (t) => {
+    const downloads = ['Chart.png', 'Timeline.pdf', 'Table.csv'].map((name) => ({
+      path: '/mock/Atlas/' + name,
+      bytes: name.length,
+      sha256: digest(name),
+    }))
     await runWysiwygE2e(
       t,
       {
         initialMarkdown: '# Mock notebook\n',
         tempPrefix: 'sky-gmail-reply-',
         day: true,
-        chat: (root) => writingDraftTestHost(root, { medium: 'Email', recipient: 'Jane Doe' }),
+        chat: (root) => writingDraftTestHost(root, { medium: 'Email', recipient: 'Jane Doe', downloads }),
       },
       async ({ page, origin, errors }) => {
         page.setDefaultTimeout(6000)
@@ -40,9 +46,25 @@ test(
         await page.route('**/chat/*/drafts/*/email-account', (route) =>
           route.fulfill({ json: { account, reply: { account, to, subject, ...replyTo } } }),
         )
-        await page.route('**/chat/*/drafts/*/send', (route) => {
-          const body = route.request().postDataJSON()
+        const attached: string[][] = []
+        await page.route('**/chat/*/drafts/*/send', async (route) => {
+          const request = route.request()
+          const type = request.headers()['content-type']!
+          const form = type.startsWith('multipart/form-data')
+            ? await new Response(new Uint8Array(request.postDataBuffer()!), {
+                headers: { 'content-type': type },
+              }).formData()
+            : undefined
+          const body = form ? JSON.parse(String(form.get('input'))) : request.postDataJSON()
           actions.push(body)
+          if (body.action === 'save-gmail-draft')
+            return route.fulfill({ json: { id: 'draft', url: 'https://example.com/draft' } })
+          const attachments = form?.getAll('file').map((part) => {
+            if (part instanceof File) return { name: decodeURIComponent(part.name), size: part.size }
+            const match = downloads.find((file) => part.endsWith(file.sha256))!
+            return { name: match.path.split('/').at(-1)!, size: match.bytes }
+          })
+          if (attachments) attached.push(attachments.map(({ name }) => name))
           return route.fulfill({
             json: {
               approvalId: 'preview',
@@ -54,6 +76,7 @@ test(
                 text: ORIGINAL_DRAFT,
                 replyTo,
                 cc: body.destination.cc,
+                attachments,
               },
             },
           })
@@ -119,6 +142,46 @@ test(
             ],
             [],
           ],
+        })
+        const back = modal.getByRole('button', { name: 'Back', exact: true })
+        await back.click()
+        await menu.getByRole('button', { name: 'From chat (3)' }).click()
+        await menu.getByRole('button', { name: 'Attach all 3' }).click()
+        await menu.getByRole('button', { name: 'Remove Table.csv' }).click()
+        await menu.locator('input[type=file]').setInputFiles([
+          { name: 'Notes "A" 100%.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') },
+          { name: 'Atlas.md', mimeType: 'text/markdown', buffer: Buffer.from('draft') },
+        ])
+        await menu.getByText('4 files attached', { exact: true }).waitFor()
+        await maybeScreenshot(menu, 'gmail-attachments.png', { animations: 'disabled' })
+        const chatTitle = await page.title()
+        await menu.getByRole('button', { name: 'Review reply' }).click()
+        await modal.getByText('4 files attached', { exact: true }).waitFor()
+        const names = ['Chart.png', 'Timeline.pdf', 'Notes "A" 100%.txt', 'Atlas.md']
+        assert({
+          given: 'selected chat downloads, one removal and two uploads',
+          should: 'show the selected names in order and stop at the titled review',
+          actual: [
+            await modal.locator('.sky-chat-file-name').allTextContents(),
+            await page.title(),
+            attached,
+            actions.length,
+          ],
+          expected: [names, 'sky · Review message · ' + to + ' · Gmail', [names], 2],
+        })
+        await back.click()
+        await menu.getByText('4 files attached', { exact: true }).waitFor()
+        await page.setViewportSize({ width: 390, height: 844 })
+        await maybeScreenshot(menu, 'gmail-attachments-mobile.png', { animations: 'disabled' })
+        const title = await page.title()
+        const fits = await menu.evaluate((node) => node.scrollWidth <= node.clientWidth)
+        await menu.getByRole('button', { name: 'Create draft' }).click()
+        await card.getByRole('link', { name: /Open in Gmail/ }).waitFor()
+        assert({
+          given: 'Back from review and a private draft on a narrow screen',
+          should: 'restore the chat title and files and confirm only the draft with no replacement input',
+          actual: [title, fits, attached, actions.at(-1), errors],
+          expected: [chatTitle, true, [names, names], { action: 'save-gmail-draft', approvalId: 'preview' }, []],
         })
       },
     )

@@ -8,6 +8,7 @@ import { ServiceLogo } from '../day/ServiceLogo.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { useDialogTitle } from '../lib/useDialogTitle.ts'
+import { FileClips } from './chatFiles.tsx'
 import { chatLinkHref, onChatLinkClick } from './chatLinks.ts'
 import { SlackMentionPreview } from './SlackMentionPreview.tsx'
 import './SendMessage.css'
@@ -147,6 +148,7 @@ export function SendReview({
         ) : (
           <RenderedHtml html={html} className="sky-send-message sky-rendered" />
         )}
+        {review.provider === 'gmail' && review.attachments && <FileClips files={review.attachments} />}
       </div>
       <div className="sky-dialog-footer sky-send-footer">
         <Button size="sm" onClick={() => setRaw(!raw)}>

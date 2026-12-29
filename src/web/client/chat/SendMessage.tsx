@@ -1,6 +1,7 @@
 import { Loader, Menu, Popover, UnstyledButton } from '@mantine/core'
 import { useState } from 'react'
 import type { BeeperRecipient, BeeperReply } from '#lib/beeper/destinations.ts'
+import type { EmailDownload } from '#lib/messaging/emailFiles.ts'
 import { currentDraftVersion, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import { ServiceLogo } from '../day/ServiceLogo.tsx'
 import { BeeperReceipt } from '../writing/BeeperReceipt.tsx'
@@ -51,6 +52,7 @@ export function SendMessage({
   const [separateEmail, setSeparateEmail] = useState(false)
   const source = draft.input.gmailReplyTo
   const [file, setFile] = useState<File>()
+  const [emailFiles, setEmailFiles] = useState<(File | EmailDownload)[]>([])
   const medium = draft.input.medium
   const network = medium.match(
     /\b(Beeper|Signal|iMessage|SMS|WhatsApp|Telegram|Discord|Messenger|Instagram|LinkedIn|Google Messages|Google Voice|Google Chat|Viber|WeChat|LINE|Tumblr|X DM)\b/i,
@@ -119,6 +121,7 @@ export function SendMessage({
       setQuery('')
       setSelectedThread(undefined)
       setFile(undefined)
+      setEmailFiles([])
     }
     delivery.chooseService(draft.id, value)
     setDrafting(false)
@@ -139,6 +142,7 @@ export function SendMessage({
     setMenu(undefined)
     void delivery.run(draft, {
       sender,
+      emailFiles,
       destination: {
         kind: 'gmail',
         account: sender,
@@ -397,6 +401,9 @@ export function SendMessage({
             ) : email ? (
               <EmailPicker
                 sender={sender}
+                files={emailFiles}
+                onFiles={setEmailFiles}
+                downloads={delivery.downloads}
                 canSend={!!canSend}
                 hint={draft.input.recipient}
                 thread={

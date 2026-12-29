@@ -3,6 +3,7 @@ import type { SlackRoot } from '#commands/all/slack/lib/dmReplies.ts'
 import type { SlackSuggestion } from '#commands/all/slack/read/lib/targets.ts'
 import type { BeeperRecipient, BeeperReply } from '#lib/beeper/destinations.ts'
 import { addressLabel, emailDraftParts, sameRecipients } from '#lib/messaging/email.ts'
+import type { EmailDownload } from '#lib/messaging/emailFiles.ts'
 import type { Destination, Review } from '#lib/messaging/send.ts'
 import { currentDraftVersion, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import type { EmailForm } from './emailRecipients.ts'
@@ -43,7 +44,11 @@ function matchesSlack(recipient: Recipient | undefined, review: Extract<Review, 
 }
 
 // The first provider write can replace a provisional card with its saved id while the request is still in flight.
-export function useMessageDelivery(chatId: string, initialEmail: (draft: WritingDraftView) => EmailForm) {
+export function useMessageDelivery(
+  chatId: string,
+  initialEmail: (draft: WritingDraftView) => EmailForm,
+  downloads: EmailDownload[],
+) {
   const [state, setState] = useState<Delivery>()
   // An explicit choice belongs to the draft, even when a new version moves its editor to another reply.
   const [services, setServices] = useState(() => new Map<string, string>())
@@ -64,6 +69,7 @@ export function useMessageDelivery(chatId: string, initialEmail: (draft: Writing
       | {
           recipient?: Recipient
           beeper?: { account: BeeperAccountChoice; chat: BeeperRecipient; reply?: BeeperReply; file?: File }
+          emailFiles?: (File | EmailDownload)[]
           destination: Destination
           saveDraft: boolean
           sender: string
@@ -78,11 +84,16 @@ export function useMessageDelivery(chatId: string, initialEmail: (draft: Writing
     const update = (change: Partial<Delivery>) => {
       if (!controller.signal.aborted) setState({ ...base, ...change })
     }
-    const post = async (input: unknown, file?: File) => {
-      const form = file ? new FormData() : undefined
-      if (form && file) {
+    const post = async (input: unknown, files: (File | EmailDownload)[] = []) => {
+      const form = files.length ? new FormData() : undefined
+      if (form) {
         form.set('input', JSON.stringify(input))
-        form.set('file', file)
+        const email = choice && 'destination' in choice && choice.destination.kind === 'gmail'
+        for (const file of files) {
+          if (!(file instanceof File)) form.append('file', file.key)
+          // FormData escapes quotes as %22. Encode the complete name so literal percent sequences survive too.
+          else form.append('file', file, email ? encodeURIComponent(file.name) : file.name)
+        }
       }
       const response = await fetch(`${draftPath(chatId, base.savedId ?? draft.id)}/send`, {
         method: 'POST',
@@ -115,7 +126,7 @@ export function useMessageDelivery(chatId: string, initialEmail: (draft: Writing
         return
       }
       if (choice) {
-        const { destination, recipient, saveDraft, sender, workspace, beeper } = choice
+        const { destination, recipient, saveDraft, sender, workspace, beeper, emailFiles = [] } = choice
         const provider = destination.kind === 'gmail' || destination.kind === 'beeper' ? destination.kind : 'slack'
         update({ pending: saveDraft && !recipient?.lookup ? 'Creating draft…' : 'Checking recipient…' })
         const data = await post(
@@ -124,10 +135,25 @@ export function useMessageDelivery(chatId: string, initialEmail: (draft: Writing
             revision: draft.revision,
             destination,
           },
-          beeper?.file,
+          beeper?.file ? [beeper.file] : emailFiles,
         )
         if (!data) return
         const review: Review = data.review
+        if (
+          review.provider === 'gmail' &&
+          ((review.attachments?.length ?? 0) !== emailFiles.length ||
+            emailFiles.some(
+              (file, i) => file.name !== review.attachments?.[i]?.name || file.size !== review.attachments[i]?.size,
+            ))
+        ) {
+          update({
+            result: {
+              error: true,
+              message: 'The attachment list changed. Review the files again. Nothing was saved or sent.',
+            },
+          })
+          return
+        }
         if (
           review.provider !== provider ||
           (review.provider === 'beeper'
@@ -220,6 +246,7 @@ export function useMessageDelivery(chatId: string, initialEmail: (draft: Writing
 
   return {
     initialEmail,
+    downloads,
     serviceFor: (id: string) => services.get(id),
     chooseService: (id: string, service: string) => setServices((current) => new Map(current).set(id, service)),
     forDraft: (draft: WritingDraftView) =>

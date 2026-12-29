@@ -1,4 +1,4 @@
-import { Button, CloseButton, Loader, UnstyledButton } from '@mantine/core'
+import { Button, CloseButton, FileButton, Loader, UnstyledButton } from '@mantine/core'
 import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import {
@@ -8,6 +8,8 @@ import {
   type GmailReplySource,
   type RecipientField,
 } from '#lib/messaging/email.ts'
+import { emailFileError, type EmailDownload } from '#lib/messaging/emailFiles.ts'
+import { FileClips, Paperclip } from './chatFiles.tsx'
 import { addAddresses, fieldLabels, parseAddresses, type EmailForm } from './emailRecipients.ts'
 import { useRecipientSearch } from './useRecipientSearch.ts'
 import './EmailPicker.css'
@@ -15,6 +17,9 @@ import './EmailPicker.css'
 const empty = { to: '', cc: '', bcc: '' }
 
 type Fields = {
+  files: (File | EmailDownload)[]
+  onFiles: (files: (File | EmailDownload)[]) => void
+  downloads: EmailDownload[]
   form: EmailForm
   onChange: (form: EmailForm) => void
   onSubmit: (form: EmailForm, saveDraft: boolean) => void
@@ -74,6 +79,9 @@ export function EmailPicker({ thread, ...fields }: Fields & { thread?: Thread })
 
 function EmailFields({
   form,
+  files,
+  onFiles,
+  downloads,
   onChange,
   onSubmit,
   sender,
@@ -86,6 +94,16 @@ function EmailFields({
   const [active, setActive] = useState<RecipientField>('to')
   const [queries, setQueries] = useState(empty)
   const [problem, setProblem] = useState('')
+  const [fromChat, setFromChat] = useState(false)
+  const remaining = downloads.filter((download) => !files.some((file) => 'key' in file && file.key === download.key))
+  const changeFiles = (next: (File | EmailDownload)[]) => {
+    const error = emailFileError(next)
+    setProblem(error ?? '')
+    if (!error) {
+      onFiles(next)
+      setFromChat(false)
+    }
+  }
   const fields = useRef<Partial<Record<RecipientField | 'subject', HTMLInputElement>>>({})
   const term = queries[active].trim()
   const suggestedName = active === 'to' && !form.to.length && !/[@,;]/.test(hint) ? hint : ''
@@ -313,6 +331,46 @@ function EmailFields({
             onChange({ ...form, subject: event.currentTarget.value })
           }}
         />
+      </div>
+      <div className="sky-email-files">
+        <div className="sky-email-file-actions">
+          <FileButton multiple onChange={(selected) => changeFiles([...files, ...selected])}>
+            {(props) => (
+              <UnstyledButton {...props} className="sky-email-link">
+                <Paperclip /> Attach files
+              </UnstyledButton>
+            )}
+          </FileButton>
+          {!!remaining.length && (
+            <UnstyledButton className="sky-email-link" aria-expanded={fromChat} onClick={() => setFromChat(!fromChat)}>
+              From chat ({remaining.length})
+            </UnstyledButton>
+          )}
+        </div>
+        {fromChat && !!remaining.length && (
+          <div className="sky-email-options" role="group" aria-label="Files from chat">
+            {remaining.length > 1 && (
+              <UnstyledButton
+                className="sky-send-row sky-email-link"
+                onClick={() => changeFiles([...files, ...remaining])}
+              >
+                Attach all {remaining.length}
+              </UnstyledButton>
+            )}
+            {remaining.map((file) => (
+              <UnstyledButton
+                key={file.key}
+                className="sky-send-row"
+                title={file.path}
+                onClick={() => changeFiles([...files, file])}
+              >
+                <span>{file.name}</span>
+                <small>{Math.ceil(file.size / 1024)} KB</small>
+              </UnstyledButton>
+            ))}
+          </div>
+        )}
+        <FileClips files={files} pending onRemove={(index) => changeFiles(files.filter((_, i) => i !== index))} />
       </div>
       {problem && <p role="alert">{problem}</p>}
       <div className="sky-email-actions">
