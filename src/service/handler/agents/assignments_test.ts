@@ -1198,6 +1198,56 @@ test('Chat can route a requested app update to the original assignment without a
   })
 })
 
+test('Chat and Work find the same live app after a snapshot upgrade', async () => {
+  await withGuest(async ({ root, store, guest, assign }) => {
+    const id = await assign()
+    const other = await assign('Another brief')
+    store.agentConfigFile = path.join(root, 'config.jsonc')
+    await writeFile(store.agentConfigFile, JSON.stringify({ agent: { name: 'Atlas', role: 'Writer' } }))
+    await createAppsStore(path.join(store.stateDir, 'apps')).save(appInput, { id })
+    const dir = path.join(root, 'app-servers')
+    await mkdir(dir)
+    await writeFile(
+      path.join(dir, appInput.slug + '.json'),
+      JSON.stringify({
+        title: 'Proof Review',
+        command: ['bun', 'server.ts'],
+        workId: id,
+      }),
+    )
+    const model = new MockLanguageModelV4({
+      doStream: [
+        chatStep({ name: 'list_apps', input: {} }),
+        chatStep({ name: 'prepare_action', input: { intent: 'steer', appSlug: appInput.slug } }),
+        chatStep('I will update the review.'),
+      ],
+    })
+    const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    const pins = spyOn(models, 'getTaskAssignments').mockReturnValue({})
+    try {
+      const listing = await guest.report('atlas', id)
+      const chat = guestChat({ store, now: () => now, planDay: async (key) => (await store.get(key))! })
+      const input = { requestId: randomUUID(), text: 'Make the title larger in Proof Review.' }
+      const receipt = await chat.send('atlas', input)
+      assert({
+        given: 'a server taking over an existing URL while other work is also open',
+        should: 'show it once and route a requested change to the original work',
+        actual: [
+          listing.selected?.apps?.map(({ title }) => title),
+          JSON.stringify(model.doStreamCalls[1]?.prompt).includes('Proof Review'),
+          receipt.turns.at(-1)?.workId,
+          (await store.get(id))?.history.find((entry) => entry.id === input.requestId)?.summary,
+          (await store.get(other))?.history.some((entry) => entry.id === input.requestId),
+        ],
+        expected: [['Proof Review'], true, id, input.text, false],
+      })
+    } finally {
+      select.mockRestore()
+      pins.mockRestore()
+    }
+  })
+})
+
 test('One-click feedback is a receipt scoped to the original assignment across app updates', async () => {
   await withGuest(async ({ store, guest, assign }) => {
     const id = await assign()

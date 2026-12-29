@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
+import { agentAppIndex, appLocal } from '#lib/agents/appRegistry.ts'
 import type {
   AssignmentCommand,
   ChatHandoff,
@@ -387,7 +388,9 @@ export function guestAssignments(host: AssignmentHost) {
     // Chat follows the work attached to its own turns. Independent requests belong in Needs You.
     const running = records.length > 0 && (await assignmentsActive())
     const items: AssignmentSummary[] = []
-    const publications = records.length ? await createAppsStore(path.join(store.stateDir, 'apps')).list(agent) : []
+    const publications = records.length
+      ? await agentAppIndex(createAppsStore(path.join(store.stateDir, 'apps')), agent, appLocal(store)).list()
+      : []
     let selected: AssignmentDetails | undefined
     for (const work of records) {
       if (items.length >= 100 && work.id !== selectedId) continue
@@ -471,15 +474,18 @@ export function guestAssignments(host: AssignmentHost) {
       return { id: work.id, wake: false }
     // The app is a versioned feedback target independent of any open question or draft.
     const appSlug = input.action === 'steer' ? input.app : undefined
-    const app = appSlug ? await createAppsStore(path.join(store.stateDir, 'apps')).get(appSlug) : undefined
+    // Prior snapshot decisions may already be in transit when the server takes over the slug.
+    // A new request to edit the app must still match the current registration.
+    const itemEvent = input.action === 'steer' && input.item
+    const app = appSlug
+      ? await agentAppIndex(
+          createAppsStore(path.join(store.stateDir, 'apps')),
+          agent,
+          itemEvent ? undefined : appLocal(store),
+        ).get(appSlug)
+      : undefined
     if (appSlug) {
-      if (
-        !app ||
-        app.work?.id !== work.id ||
-        app.ownerKey !== agent ||
-        app.source !== 'agent' ||
-        (!(input.action === 'steer' && input.item) && app.revision !== input.revision)
-      )
+      if (!app || app.workId !== work.id || (!itemEvent && app.revision !== input.revision))
         throw new AgentError('The app changed. Refresh it and review your selections before sending again.')
       if (work.state === 'paused')
         throw new AgentError('This assignment is paused. Resume it in Work before sending feedback.')

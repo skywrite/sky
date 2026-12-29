@@ -18,6 +18,7 @@ import { stateOfLog } from '#shared/models/Chat/document/resume.ts'
 import { env } from '#shared/sys/mod.ts'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { weekdayName } from '#universal/dates/whenLabel/mod.ts'
+import { agentAppIndex, appLocal } from './appRegistry.ts'
 import type { AgentTurn } from './assignments.ts'
 import { requestBroker } from './broker/client.ts'
 import { evidenceDescription, evidenceQuery, type InspectEvidence } from './chatEvidence.ts'
@@ -220,14 +221,14 @@ export async function runAgentSession(
   if (runtime?.apps && runtime.owner) {
     const { apps, owner } = runtime
     tools.list_apps = tool({
-      description:
-        'Find published apps and their owning assignments. Use the original assignment when revising an app.',
+      description: 'Find registered servers and snapshots. A workId identifies the assignment that owns an app.',
       inputSchema: z.strictObject({}),
       execute: async () => {
-        const publications = await apps.list(owner.key)
-        return publications.map(({ slug, title, summary, workId, revision, source }) => {
-          if (workId && source === 'agent') listed.set(slug, { slug, workId, revision })
-          return { slug, title, summary, workId }
+        const publications = await agentAppIndex(apps, owner.key, appLocal(runtime.store)).list()
+        listed.clear()
+        return publications.map(({ slug, title, summary, workId, revision, runtime }) => {
+          if (workId) listed.set(slug, { slug, workId, revision })
+          return { slug, title, summary, workId, runtime }
         })
       },
     })
@@ -304,8 +305,9 @@ export async function runAgentSession(
             ? 'The broker intent is available for explicit account, messaging or host browser requests. Only the current message goes to the broker for independent authorization.'
             : '',
         chat && runtime?.apps && runtime.owner
-          ? 'Keep one-time visuals inline. For persistent apps use list_apps. Route requested changes to the existing publication through prepare_action with intent steer and the listed appSlug. A new publication can use assign. The configured coding harness implements and tests it. Verify publication before claiming success.'
+          ? 'Keep one-time visuals inline. Use list_apps before changing an app. If it has a workId, route the owner’s request to that assignment through prepare_action with intent steer and the listed appSlug. For unassigned apps use build_app directly when available. Respect review and pause settings.'
           : '',
+        tools.build_app ? (await import('./work/appBuilder.ts')).appGuidance : '',
       ]
         .filter(Boolean)
         .join('\n\n'),

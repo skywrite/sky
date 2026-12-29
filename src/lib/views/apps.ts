@@ -137,6 +137,7 @@ export const SkyAppSummary = appRecord
     workId: Id.optional(),
     offline: z.boolean().optional(),
     server: z.enum(['starting', 'running', 'offline']).optional(),
+    serverRevision: appRecord.shape.revision.optional(),
   })
 export type SkyAppSummary = z.infer<typeof SkyAppSummary>
 
@@ -145,6 +146,8 @@ export const HostedApp = SkyAppSummary.pick({
   slug: true,
   title: true,
   summary: true,
+  workId: true,
+  serverRevision: true,
   createdAt: true,
   updatedAt: true,
   revision: true,

@@ -1,24 +1,18 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
-import { mkdir, open, readdir, readFile, stat } from 'node:fs/promises'
+import { mkdir, open, readdir } from 'node:fs/promises'
 import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 import process from 'node:process'
-import { z } from 'zod'
+import type { z } from 'zod'
 import { hash } from '#lib/outbox/files.ts'
 import type { HostedApp } from '#lib/views/apps.ts'
 import { AppSlug } from '#lib/views/schema.ts'
-import { Instant } from '#universal/dates/nbdt/mod.ts'
+import { type appManifest, readRegistration } from './appRegistry.ts'
 
-const manifest = z.strictObject({
-  title: z.string().trim().min(1).max(120),
-  summary: z.string().trim().max(240).optional(),
-  version: z.string().trim().min(1).max(120).optional(),
-  command: z.array(z.string().min(1).max(4096)).min(1).max(64),
-})
 type Entry = {
-  spec: z.infer<typeof manifest>
+  spec: z.infer<typeof appManifest>
   description: HostedApp
   child?: ChildProcess
   port?: number
@@ -103,7 +97,16 @@ export function guestAppServers(local: string) {
         const child = spawn(command, args, {
           cwd,
           detached: true,
-          env: { PATH, HOME, LANG, TZ, TMPDIR, HOST: host, PORT: String(port) },
+          env: {
+            PATH,
+            HOME,
+            LANG,
+            TZ,
+            TMPDIR,
+            HOST: host,
+            PORT: String(port),
+            ...(entry.spec.workspace && { SKY_APP_WORKSPACE: join(local, 'workspaces', entry.spec.workspace) }),
+          },
           stdio: ['ignore', log.fd, log.fd],
         })
         entry.child = child
@@ -135,14 +138,10 @@ export function guestAppServers(local: string) {
           const slug = file.slice(0, -5)
           if (!AppSlug.safeParse(slug).success) continue
           const old = entries.get(slug)
-          const spec = await readFile(join(root, file), 'utf8')
-            .then((raw) => manifest.parse(JSON.parse(raw)))
-            .catch(() => null)
+          const registration = await readRegistration(local, slug).catch(() => undefined)
           // A partial edit must not bring down a working app.
-          if (!spec || closed || JSON.stringify(spec) === JSON.stringify(old?.spec)) continue
-          const info = await stat(join(root, file)).catch(() => null)
-          if (!info || closed) continue
-          const stamp = Instant.fromEpochMilliseconds(Math.trunc(info.mtimeMs)).toString()
+          if (!registration || closed || registration.revision === old?.description.serverRevision) continue
+          const { spec, updatedAt: stamp } = registration
           const entry: Entry = {
             spec,
             failures: 0,
@@ -150,6 +149,8 @@ export function guestAppServers(local: string) {
               slug,
               title: spec.title,
               summary: spec.summary,
+              workId: spec.workId,
+              serverRevision: registration.revision,
               source: 'agent',
               kind: 'app',
               createdAt: old?.description.createdAt ?? stamp,
