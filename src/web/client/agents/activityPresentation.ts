@@ -188,6 +188,7 @@ export function describe(e: Activity, missing = false, totals?: ActivityPage['co
       )
     return simple('Folder action started', e.detail)
   }
+  if (e.source === 'work' && op === 'harness.fallback') return simple('Switched from Codex to Pi', e.detail)
   if (e.source === 'work' && op === 'maintenance') {
     if (e.status === 'complete') return simple('Recovery verified', e.detail, 'work', 'positive')
     if (e.status === 'started') return simple('Checking a problem', e.detail, 'work', 'quiet')

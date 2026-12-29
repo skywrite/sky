@@ -118,9 +118,39 @@ export const brokerToolAction = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('purchasing.status'), orderRef }),
   z.strictObject({ op: z.literal('purchasing.receipt'), orderRef }),
 ])
+// Internal reports carry codes only. The owner supplies all visible copy and timestamps.
+export const fallbackReason = z.enum(['rate_limit', 'sign_in', 'connection', 'provider', 'cli'])
+export type FallbackReason = z.infer<typeof fallbackReason>
+export const harnessFallback = z.strictObject({
+  op: z.literal('harness.fallback'),
+  reason: fallbackReason,
+  phase: z.enum(['started', 'completed', 'partial', 'blocked', 'failed', 'interrupted']),
+})
+export type HarnessFallback = z.infer<typeof harnessFallback>
+
+export function fallbackDetail({ reason, phase }: HarnessFallback) {
+  const cause = {
+    rate_limit: 'Codex reached a rate limit.',
+    sign_in: 'Codex needs a new sign-in.',
+    connection: 'The Codex connection was interrupted.',
+    provider: 'The Codex service was unavailable.',
+    cli: 'The Codex CLI was unavailable.',
+  }[reason]
+  const result = {
+    started: 'Starting Pi for this step.',
+    completed: 'Pi completed the step.',
+    partial: 'Pi returned a partial result.',
+    blocked: 'Pi reported a blocker.',
+    failed: 'Pi could not finish the step.',
+    interrupted: 'Work with Pi was interrupted.',
+  }[phase]
+  return cause + ' ' + result
+}
+
 // Calendar has dedicated model tools. Only Heartbeat requests a preview.
 export const action = z.discriminatedUnion('op', [
   ...brokerToolAction.options,
+  harnessFallback,
   z.strictObject({ op: z.literal('dataset'), request: datasetAction }),
   z.strictObject({ op: z.literal('calendar'), request: calendarAction }),
   z.strictObject({ op: z.literal('calendar.preview'), timezone: searchInput.shape.timezone }),
@@ -231,6 +261,7 @@ export type Report = {
   folderCount?: number
   calendarCount?: number
   activity: Activity[]
+  fallback?: Pick<Activity, 'id' | 'at' | 'detail'>
   connected: boolean
   network: boolean
   heartbeat?: number

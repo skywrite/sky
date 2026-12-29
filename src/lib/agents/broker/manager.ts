@@ -25,6 +25,7 @@ import {
   localOf,
   lockRegistry,
   logEvent,
+  now,
   policy,
   recent,
   registry,
@@ -342,6 +343,10 @@ export function createBrokerManager(
     const local = localOf(b)
     const signIn = command ? await change(b, command) : undefined
     const activity = await recent(local, 81, before)
+    // The unfiltered timeline can roll past a notice in seconds on a busy VM.
+    const notice = await readJson<NonNullable<Report['fallback']> & { registration: string }>(
+      join(directory(local), 'fallback.json'),
+    ).catch(() => null)
     return host.withAgent(key, async (record) => {
       if (record.registration !== b.registration) throw new AgentError(changed)
       const { version, settings, grants, pending, folders, calendars } = await policy(local, b.registration)
@@ -358,6 +363,10 @@ export function createBrokerManager(
         accounts,
         ...(await coverage(b)),
         signIn,
+        ...(notice?.registration === record.registration &&
+          now() - notice.at < 86_400_000 && {
+            fallback: { id: notice.id, at: notice.at, detail: notice.detail },
+          }),
         activity: activity.slice(0, 80),
         before: activity.length > 80 ? activity[79].id : undefined,
         findings: (await readJson<Activity[]>(join(directory(local), 'findings.json'))) ?? [],

@@ -29,7 +29,7 @@ import { broker, scrubHostPaths } from './dispatch.ts'
 import { createBrokerManager } from './manager.ts'
 import { beatFile } from './monitor.ts'
 import { createHostResolver, destination, permits, prelude, resolveAllowedHosts } from './network.ts'
-import { action, ownerCommand, type Account, type Permissions } from './protocol.ts'
+import { action, brokerToolAction, ownerCommand, type Account, type Permissions } from './protocol.ts'
 import { session, type Session } from './providers.ts'
 import { defaults, logEvent, policy, recent, savePolicy, saveRegistry } from './state.ts'
 
@@ -86,6 +86,50 @@ async function setup(runtime?: Parameters<typeof createBrokerManager>[3]) {
     },
   }
 }
+
+test('A harness handoff is an agent observation, never an owner request or a confirmed action', async () => {
+  const f = await setup()
+  try {
+    const api = broker(f.host, f.b, f.open)
+    const notice = { op: 'harness.fallback', reason: 'rate_limit', phase: 'started' }
+    const before = await f.manager.profile('atlas')
+    const started = await api.request(notice)
+    const finished = await api.request({ ...notice, phase: 'completed' })
+    const after = await f.manager.profile('atlas')
+    const page = await f.manager.activity('atlas', activityQuery.parse({ period: 'all', feed: 'highlights' }))
+    const reports = after.activity.filter((e) => e.operation === notice.op)
+    assert({
+      given: 'a registered guest reporting a rate limit and a successful recovery with Pi',
+      should: 'show the latest result in Work and Highlights, keeping both events and leaving policy alone',
+      actual: [
+        started.ok,
+        finished.ok,
+        after.fallback?.detail,
+        page.events.filter((e) => e.operation === notice.op).map((e) => e.id),
+        reports.map((e) => [e.status, e.evidence, e.turn, e.receipt]),
+        after.pending,
+        after.version,
+        (await policy(f.local, f.b.registration)).requests,
+        brokerToolAction.safeParse(notice).success,
+        action.safeParse({ ...notice, detail: 'Private text' }).success,
+      ],
+      expected: [
+        true,
+        true,
+        'Codex reached a rate limit. Pi completed the step.',
+        [after.fallback?.id],
+        Array(2).fill(['observed', 'reported', undefined, undefined]),
+        [],
+        before.version,
+        [],
+        false,
+        false,
+      ],
+    })
+  } finally {
+    await f.close()
+  }
+})
 
 test('Process sampling can attach to a running guest without the TCP gateway or a responding guest service', async () => {
   const steps: string[] = []

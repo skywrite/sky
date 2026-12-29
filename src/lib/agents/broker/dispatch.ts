@@ -17,6 +17,7 @@ import { openSession } from './accounts.ts'
 import { browser, webDecision } from './browser.ts'
 import {
   action,
+  fallbackDetail,
   turnRequest,
   type ActivityFacts,
   type Grant,
@@ -50,8 +51,9 @@ function upcoming(timezone: string) {
   return { op: 'calendar.search' as const, from, through: new PlainDate(from).addDays(13).ymd, timezone }
 }
 
-function isReadOnlyPoll(input: Action): boolean {
+function usesPollBudget(input: Action): boolean {
   return (
+    input.op === 'harness.fallback' ||
     input.op === 'accounts' ||
     (input.op === 'folders' && input.changes !== undefined) ||
     input.op === 'review.status' ||
@@ -110,7 +112,10 @@ function scopedOrderView(order: PurchaseOrder) {
 function authorize(
   state: Policy,
   accounts: Account[],
-  input: Exclude<Action, FolderAction | { op: 'review.status' | 'calendar' | 'calendar.preview' | 'dataset' }>,
+  input: Exclude<
+    Action,
+    FolderAction | { op: 'review.status' | 'calendar' | 'calendar.preview' | 'dataset' | 'harness.fallback' }
+  >,
 ) {
   if (state.settings.paused) throw new AgentError('Broker access is paused.')
   if (input.op === 'accounts')
@@ -243,7 +248,7 @@ export function broker(
             parsed.success &&
             parsed.data.op === 'calendar.preview' &&
             !state.calendars?.some((g) => g.access === 'details')
-          if (parsed.success && (idleCalendar || isReadOnlyPoll(parsed.data))) {
+          if (parsed.success && (idleCalendar || usesPollBudget(parsed.data))) {
             const polls = (state.pollRequests ?? []).filter((t) => current - t < 3600000)
             const pollLimit = Math.max(POLL_REQUESTS_PER_HOUR, state.settings.requestsPerHour)
             if (polls.length >= pollLimit) {
@@ -281,6 +286,22 @@ export function broker(
           }
         }
         if (!parsed.success) throw new AgentError('Invalid broker request.')
+        if (parsed.data.op === 'harness.fallback') {
+          // An observation from the VM can never serve as a receipt for an action or a chat turn.
+          const event = await logEvent(local, 'work', 'observed', fallbackDetail(parsed.data), undefined, {
+            operation: parsed.data.op,
+            actor: 'agent',
+            evidence: 'reported',
+          })
+          const { id, at, detail: message } = event
+          await writeJson(join(directory(local), 'fallback.json'), {
+            registration: b.registration,
+            id,
+            at,
+            detail: message,
+          })
+          return { result: { ok: true, message } }
+        }
         // Apply the owner's checkout preference even for raw broker requests and older guests.
         if (!automatic && parsed.data.op === 'purchasing.purchase')
           throw new AgentError('The owner reviews every order. Open this proposal in Money for approval.')

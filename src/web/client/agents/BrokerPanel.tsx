@@ -4,8 +4,10 @@ import type { OwnerCommand, Report } from '#lib/agents/broker/protocol.ts'
 import { changeDetails, describeChange } from '#lib/agents/folders/protocol.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import { changeDetails as datasetDetails, mutationLabel } from '#lib/datasets/protocol.ts'
+import { inPlace } from '../shell/inPlace.ts'
 import { AgentActivity } from './AgentActivity.tsx'
 import { request } from './request.ts'
+import { agentHref } from './routes.ts'
 import './BrokerPanel.css'
 
 type WithoutRegistration<T> = T extends unknown ? Omit<T, 'registration'> : never
@@ -26,11 +28,11 @@ export function BrokerPanel(props: Props) {
   return props.view === 'Activity' ? (
     <AgentActivity agent={props.agent} navigate={props.navigate} />
   ) : (
-    <BrokerApprovals agent={props.agent} onReviewed={props.onReviewed} />
+    <BrokerApprovals {...props} />
   )
 }
 
-function BrokerApprovals({ agent, onReviewed }: Pick<Props, 'agent' | 'onReviewed'>) {
+function BrokerApprovals({ agent, onReviewed, navigate }: Props) {
   const path = '/' + agent.key + '/broker'
   const [report, set] = useState<Report>()
   const [busy, saving] = useState(false)
@@ -89,9 +91,21 @@ function BrokerApprovals({ agent, onReviewed }: Pick<Props, 'agent' | 'onReviewe
     }
   }
 
-  if (!report?.pending.length && !error && !problem && !notice) return null
+  const activity = agentHref(agent.key, 'activity')
+  const fallback = report?.fallback && (
+    <aside className="sky-agent-info" role="status">
+      <strong>{agent.name} switched from Codex to Pi</strong> · {format(report.fallback.at)}
+      <p>
+        {report.fallback.detail}{' '}
+        <a href={activity} onClick={(event) => inPlace(event, () => navigate(activity))}>
+          View Activity
+        </a>
+      </p>
+    </aside>
+  )
+  if (!report?.pending.length && !error && !problem && !notice) return fallback ?? null
 
-  return (
+  const approvals = (
     <section className="sky-agent-info sky-broker" aria-label="Pending Approvals">
       {!!report?.pending.length && <h2>Pending Approvals</h2>}
       {(error || problem) && <p role="alert">{error || problem}</p>}
@@ -153,5 +167,11 @@ function BrokerApprovals({ agent, onReviewed }: Pick<Props, 'agent' | 'onReviewe
         </article>
       ))}
     </section>
+  )
+  return (
+    <>
+      {fallback}
+      {approvals}
+    </>
   )
 }

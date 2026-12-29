@@ -2936,9 +2936,12 @@ test(
       await maybeScreenshot(accounts, 'broker-profile.png')
       await page.setViewportSize({ width: 390, height: 844 })
       const fits = await accounts.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      await api.request({ op: 'harness.fallback', reason: 'rate_limit', phase: 'completed' })
       await accounts.getByRole('button', { name: 'Approvals · 1' }).click()
       const work = page.getByRole('region', { name: 'Pending Approvals' })
       await work.getByText('Sample pending message').waitFor()
+      const info = page.getByRole('status').filter({ hasText: 'Atlas switched from Codex to Pi' })
+      await info.getByText(/Codex reached a rate limit. Pi completed the step/).waitFor()
       const workTitle = await page.title()
       await work.getByRole('button', { name: 'Decline' }).click()
       await work.getByText('Request declined.').waitFor()
@@ -2946,7 +2949,8 @@ test(
       await accounts.getByRole('button', { name: 'Approvals · 0' }).waitFor()
       await page.goForward()
       await accounts.waitFor({ state: 'hidden' })
-      await page.getByRole('link', { name: 'Activity', exact: true }).click()
+      await info.getByRole('link', { name: 'View Activity' }).click()
+      await activity.getByText('Switched from Codex to Pi', { exact: true }).waitFor()
       await activity.getByText('Declined by owner').waitFor()
       assert({
         given: 'an agent with a pending Slack send and a denied network connection',
