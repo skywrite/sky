@@ -189,6 +189,9 @@ async function inGuest(
     return report
   }
   if (single) report.heartbeat.revision = revision
+  report.warning ??= await projects.store.requestReviews
+    ?.warning()
+    .catch(() => 'Could not read the last question review.')
   try {
     report.planning = await heartbeatPlanning(projects.store, identity, job)
   } catch {

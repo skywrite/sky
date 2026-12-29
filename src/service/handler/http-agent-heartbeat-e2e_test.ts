@@ -8,9 +8,13 @@ import * as config from '#config'
 import { readHeartbeat } from '#lib/agents/heartbeat.ts'
 import { heartbeatReport } from '#lib/agents/heartbeatReport.ts'
 import { createAgentsHost } from '#lib/agents/host.ts'
+import { requestReviewWorker } from '#lib/agents/requestReviewWorker.ts'
 import { pressRelations, selfKey, type AgentSummary } from '#lib/agents/types.ts'
+import { writeJson } from '#lib/jobs/files.ts'
+import { jobFile } from '#lib/jobs/mod.ts'
 import { hash } from '#lib/outbox/files.ts'
 import * as ai from '#lib/workstreams/ai.ts'
+import { acceptAssignment } from '#lib/workstreams/handoff.ts'
 import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
 import Automation from '#shared/models/Automation/mod.ts'
 import { env } from '#shared/sys/mod.ts'
@@ -165,8 +169,39 @@ async function fixture() {
     catalog.mockRestore()
     await rm(root, { recursive: true, force: true })
   }
-  return { file, owner, get, post, close, calls, mode, automations }
+  return { file, owner, get, post, close, calls, mode, automations, local, store }
 }
+
+test('Heartbeat shows a background review failure only while it applies to the assignment', async () => {
+  const { get, close, local, store, calls } = await fixture()
+  try {
+    const { id } = await acceptAssignment(
+      { store, now: () => '2025-06-01 12:00', planDay: async (key) => (await store.get(key))! },
+      { requestId: 'sample', title: 'Atlas survey', brief: 'Prepare a survey.' },
+    )
+    const work = (await store.get(id))!
+    store.requestReviews = requestReviewWorker(local, store)
+    const folder = path.join(store.stateDir, 'jobs', 'request-review')
+    const reason = 'The review model reached its output limit.'
+    await writeJson(jobFile(folder, 'a1'), {
+      id: 'a1',
+      status: 'complete',
+      result: { queued: 0, failures: [{ revision: work.revision, reason }] },
+    })
+    await writeJson(path.join(folder, 'current.json'), { id: 'a1' })
+    const first = await get()
+    await store.put({ ...work, state: 'paused' }, work.revision)
+    const later = await get()
+    assert({
+      given: 'a review that failed after the scheduled check returned, followed by an owner edit',
+      should: 'show the affected assignment and cause without starting work or retaining a stale alert',
+      actual: [first.warning?.includes(work.title), first.warning?.includes(reason), later.warning, calls.length],
+      expected: [true, true, undefined, 0],
+    })
+  } finally {
+    await close()
+  }
+})
 
 test('Heartbeat reads real scheduler history and edits only the reviewed charter', async () => {
   const { get, post, close, calls, file, automations } = await fixture()
@@ -349,7 +384,9 @@ test(
     timeout: 60000,
   },
   async () => {
-    const { owner, calls, close, file, mode } = await fixture()
+    const { owner, calls, close, file, mode, store } = await fixture()
+    const warning = 'Sky could not review the Atlas survey. The review model reached its output limit.'
+    store.requestReviews = { start: unexpected, warning: async () => warning }
     const server = serve({ fetch: owner.fetch, hostname: '127.0.0.1', port: 0 })
     let browser
     try {
@@ -367,6 +404,8 @@ test(
       const click = async (name: string) => main.getByRole('button', { name, exact: true }).click()
       const fits = () => page.locator('.sky-agents').evaluate((el) => el.scrollWidth <= el.clientWidth)
       await main.getByText('Every 5 minutes', { exact: true }).waitFor()
+      await main.getByRole('alert').filter({ hasText: warning }).waitFor()
+      store.requestReviews = undefined
       const title = await page.title()
       await maybeScreenshot(main, 'heartbeat.png')
       await main.getByRole('button', { name: / · Failed$/ }).click()
@@ -376,6 +415,7 @@ test(
       const viewed = calls.length
       await click('Pause')
       await main.getByRole('button', { name: 'Resume' }).waitFor()
+      await main.getByText(warning, { exact: true }).waitFor({ state: 'detached' })
       await click('Configure')
       await main.getByRole('spinbutton', { name: /Every/ }).fill('15')
       await main.getByLabel('Instructions', { exact: true }).fill('Track opening dates.')
