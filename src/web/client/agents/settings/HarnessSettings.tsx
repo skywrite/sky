@@ -103,7 +103,8 @@ export function HarnessSettings({
               <>
                 {current !== 'codex' && 'Sky installs Codex and opens ChatGPT on the Mac if you need to sign in. '}
                 This VM can use your subscription even when shared provider access is off. Tokens stay on the Mac.
-                Requests count toward the daily limit below.
+                Requests count toward the daily limit below. If Codex is unavailable, Pi continues with the Agent coding
+                model. Provider charges may apply. Work and Activity show the switch.
                 {current !== 'codex' && ' The default model is GPT-6.3 Astra (High).'}
               </>
             ) : current === 'codex' ? (

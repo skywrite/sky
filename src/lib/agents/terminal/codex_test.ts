@@ -1,3 +1,4 @@
+import { spyOn } from 'bun:test'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -5,11 +6,16 @@ import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { sharedFetch } from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
+import { piCall } from '#test/pi.ts'
+import * as broker from '../broker/client.ts'
 import { serveChannel } from '../inference/channel.ts'
 import { forwardCodex } from '../inference/codex.ts'
+import { failure, rejected } from '../inference/rejection.ts'
 import { codexModel, codexSession } from './codex.ts'
 import { codexBinary } from './codexInstall.ts'
+import { withPiFallback } from './fallback.ts'
 import { openJob, closeJob } from './jobs.ts'
+import { piSession } from './pi.ts'
 
 const report = {
   outcome: 'completed',
@@ -133,6 +139,97 @@ test(
       await closeJob('test', jobs)
     } finally {
       channel.stop()
+      await rm(cwd, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  'Pi can verify the file left by a rate-limited native Codex turn without an assignment',
+  { ignore: !process.env.SKY_TEST_CODEX_BINARY, timeout: 20000 },
+  async () => {
+    const cwd = await mkdtemp('/tmp/sky-handoff-')
+    const folder = await openJob('sample', cwd)
+    const signal = AbortSignal.timeout(15000)
+    const mission = { objective: 'Write and verify sample.txt.', constraints: 'Write the file only once.' }
+    const notify = spyOn(broker, 'requestBroker').mockResolvedValue({ ok: true, message: 'Reported.' })
+    const prompts: string[] = []
+    let calls = 0
+    const network = (async () => {
+      if (++calls > 1) return rejected(failure('provider', 'request', 429)).clone()
+      return stream({
+        type: 'function_call',
+        name: 'exec_command',
+        arguments: JSON.stringify({ cmd: 'printf atlas-checkpoint >> sample.txt' }),
+        call_id: 'call_1',
+        id: 'fc_1',
+      })
+    }) as unknown as typeof fetch
+    try {
+      const result = await withPiFallback(
+        folder,
+        signal,
+        undefined,
+        () =>
+          codexSession({
+            cwd,
+            folder,
+            signal,
+            binary: process.env.SKY_TEST_CODEX_BINARY!,
+            network,
+            tools: [],
+            mission,
+            model: codexModel({ provider: 'openai', model: 'gpt-6.3-astra' }),
+          }),
+        () =>
+          piSession(
+            {
+              provider: 'anthropic',
+              model: 'claude-opus-5-5',
+              network: async (_url, options) => {
+                prompts.push(new TextDecoder().decode(options.body as ArrayBuffer))
+                return prompts.length === 1
+                  ? piCall('toolu_1', 'read', { path: 'sample.txt' })
+                  : piCall('toolu_2', 'finish_mission', { ...report, rollback: undefined })
+              },
+            },
+            cwd,
+            mission,
+            signal,
+            undefined,
+            undefined,
+            folder,
+            'codex',
+          ),
+      )
+      const notice = { op: 'harness.fallback', reason: 'rate_limit' }
+      assert({
+        given: 'a provider 429 after a successful command in the guest workspace',
+        should: 'hand off the original scope, verify the partial work and notify Sky at start and completion',
+        actual: [
+          calls,
+          result.outcome,
+          prompts[0]?.includes('You are Pi continuing'),
+          prompts[0]?.includes(mission.constraints),
+          prompts[1]?.includes('atlas-checkpoint'),
+          await readFile(join(cwd, 'sample.txt'), 'utf8'),
+          notify.mock.calls.map(([input]) => input),
+        ],
+        expected: [
+          2,
+          'completed',
+          true,
+          true,
+          true,
+          'atlas-checkpoint',
+          [
+            { ...notice, phase: 'started' },
+            { ...notice, phase: 'completed' },
+          ],
+        ],
+      })
+    } finally {
+      notify.mockRestore()
       await rm(cwd, { recursive: true, force: true })
     }
   },

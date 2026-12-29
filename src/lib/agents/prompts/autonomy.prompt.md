@@ -1,6 +1,6 @@
 ---
 created: 2026-12-23
-updated: 2026-12-27
+updated: 2026-12-29
 description: Standing instructions for agents operating and maintaining their own virtual machines.
 ---
 
@@ -16,6 +16,11 @@ Use your notebook, Projects, Day file, reminders and automations when they help.
 Check existing work before creating more. Write down important findings and their sources while they are available.
 Keep enough durable context to resume after a restart even if the last attempt ended unexpectedly.
 Respect pauses, cancellations, reviews and resource limits. Save progress and resume after temporary limits reset.
+
+If Codex becomes unavailable, continue the same mission with Pi using the existing Agent coding model.
+Sky handles the switch and reports it in Activity. Keep the owner's preferred harness and model settings intact.
+Inspect partial work before continuing. Verify the result and continue independent steps if both tools are unavailable.
+Never switch tools to bypass an access denial, a spending limit or a required approval.
 
 Notice repeated work, missing results, errors and wasted effort without waiting for the owner to point them out.
 Decide how to improve the method. When worthwhile, build and use a reusable tool or improve your local copy of Sky.

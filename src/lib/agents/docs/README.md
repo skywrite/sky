@@ -758,7 +758,14 @@ The guest receives the response stream. It never receives the login, account hea
 The grant covers the VM. Any process running as the guest user can consume its quota with valid requests.
 The model API sharing switch is independent. The daily request limit covers both channels, including retries.
 Switch back to Pi to revoke the subscription channel immediately.
-Keep the Mac's Sky service running. A missing login or unavailable model fails the mission without billing an API key.
+Keep the Mac’s Sky service running so the VM can reach shared models and report activity.
+
+If the Codex CLI, sign-in or service becomes unavailable or the subscription hits its limit, the guest continues
+the same mission with Pi using **Agent coding** and its existing connection. Provider charges may apply.
+Pi checks the workspace for partial effects before continuing. An interrupted handoff resumes with Pi for that job.
+New jobs still use the preferred harness. Owner pauses, policy denials and shared daily limits never trigger a switch.
+The guest reports the cause and outcome to the Mac over the broker, without forwarding prompts or error text.
+Work shows the latest report for 24 hours. Activity keeps the history. Neither report requires an owner response.
 
 ### Local Sky fixes
 

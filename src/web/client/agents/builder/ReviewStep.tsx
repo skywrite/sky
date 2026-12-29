@@ -351,7 +351,8 @@ export function ReviewStep({
               <>
                 <p>
                   Creating this agent lets its VM use your Codex subscription. Sky installs Codex and opens ChatGPT on
-                  the Mac if you need to sign in. Tokens stay on the Mac. The supervisor uses its own connection.
+                  the Mac if you need to sign in. Tokens stay on the Mac. The supervisor uses its own connection. If
+                  Codex is unavailable, Pi continues with the Agent coding model. Provider charges may apply.
                 </p>
                 <Select
                   label="Codex model"
@@ -443,7 +444,7 @@ export function ReviewStep({
               checked={draft.shared}
               description={
                 draft.harness === 'codex'
-                  ? 'This controls API keys for other tasks. Codex uses your subscription separately.'
+                  ? 'This controls API keys for Pi and other tasks. Codex uses your subscription separately.'
                   : 'Your keys stay on this computer. Set optional daily limits below.'
               }
               onChange={(e) => update({ shared: e.currentTarget.checked })}

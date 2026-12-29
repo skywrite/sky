@@ -11,8 +11,11 @@ import * as config from '#shared/config/loader.ts'
 import { assert, test } from '#test'
 import { piCall as call } from '#test/pi.ts'
 import { withAgentAutonomy } from '../autonomyPrompt.ts'
+import * as broker from '../broker/client.ts'
 import { forward } from '../inference/policy.ts'
 import { failure, ModelRejection, rejected } from '../inference/rejection.ts'
+import { runCodex } from './codex.ts'
+import * as install from './codexInstall.ts'
 import * as jobs from './jobs.ts'
 import { legacyPublicRead, openJob } from './jobs.ts'
 import { createTerminalTools, delegateToTerminalAgent, terminalGuest, terminalMission } from './mod.ts'
@@ -68,7 +71,7 @@ test('Terminal completion needs a structured, verified and observed result', () 
 const reply = (useTool: boolean) =>
   useTool ? call('toolu_1', 'bash', { command: 'cat sample.txt' }) : call('toolu_2', 'finish_mission', result)
 
-test('Pi uses the current Neon effort even when continuing a saved job', async () => {
+test('Pi uses the current Neon effort on a saved job and when taking over from Codex', async () => {
   const root = await mkdtemp(join(tmpdir(), 'sky-neon-test-'))
   const agent = { name: 'Atlas', role: 'Research' }
   const job = 'b'.repeat(64) + '-0'
@@ -92,6 +95,8 @@ test('Pi uses the current Neon effort even when continuing a saved job', async (
     },
   })
   const sharing = spyOn(shared, 'sharingModels').mockReturnValue(true)
+  const binary = spyOn(install, 'codexBinary').mockRejectedValue(new install.CodexInstallError('CLI unavailable.'))
+  const notify = spyOn(broker, 'requestBroker').mockResolvedValue({ ok: true, message: 'Reported.' })
   const direct = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Called the provider directly.'))
   const seen: { level: string; contents: string }[] = []
   const relay = spyOn(shared, 'modelTransport').mockReturnValue((async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -135,7 +140,43 @@ test('Pi uses the current Neon effort even when continuing a saved job', async (
       ],
       expected: [['LOW', 'HIGH'], true, 0],
     })
+    const fresh = join(root, 'fresh')
+    await mkdir(fresh)
+    saved.mockResolvedValue(fresh)
+    await runCodex(
+      { objective: 'Inspect the sample.', constraints: 'Read only.' },
+      AbortSignal.timeout(10000),
+      undefined,
+      'fresh',
+    )
+    assert({
+      given: 'an unavailable Codex installation on a new job',
+      should: 'use the existing Pi preset and relay with only the new brief, preserving the scope',
+      actual: [
+        binary.mock.calls.length,
+        seen[2]?.level,
+        seen[2]?.contents.includes('You are Pi continuing'),
+        seen[2]?.contents.includes('Read only.'),
+        seen[2]?.contents.includes('Review the first sample.'),
+        direct.mock.calls.length,
+        notify.mock.calls.map(([input]) => input),
+      ],
+      expected: [
+        1,
+        'HIGH',
+        true,
+        true,
+        false,
+        0,
+        [
+          { op: 'harness.fallback', reason: 'cli', phase: 'started' },
+          { op: 'harness.fallback', reason: 'cli', phase: 'partial' },
+        ],
+      ],
+    })
   } finally {
+    notify.mockRestore()
+    binary.mockRestore()
     relay.mockRestore()
     direct.mockRestore()
     sharing.mockRestore()

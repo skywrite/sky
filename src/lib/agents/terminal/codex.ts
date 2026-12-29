@@ -15,6 +15,7 @@ import { withAgentAutonomy } from '../autonomyPrompt.ts'
 import { ModelRejection, readFailure } from '../inference/rejection.ts'
 import { instructions, interrupted } from './brief.ts'
 import { codexBinary } from './codexInstall.ts'
+import { CodexUnavailable, withPiFallback } from './fallback.ts'
 import { closeJob, openJob } from './jobs.ts'
 import { terminalGuest, type TerminalHarness, type TerminalMission, type TerminalProgress } from './mod.ts'
 import { incomplete, observedOutcome, reportRules, terminalResult, type TerminalResult } from './outcome.ts'
@@ -43,30 +44,86 @@ export function codexModel(profile: ModelProfile = getProfile(taskProfile('agent
 export const runCodex: TerminalHarness = async (mission, signal, progress, job) => {
   if (!terminalGuest()) throw new Error('Codex requires a managed Sky agent VM.')
   signal.throwIfAborted()
-  const model = codexModel()
-  const binary = await codexBinary(signal, progress)
   const key = job ?? 'codex-' + randomUUID()
   const folder = await openJob(key)
   try {
-    return await codexSession({
-      binary,
-      model,
-      cwd: homedir(),
-      mission,
+    return await withPiFallback(
+      folder,
       signal,
       progress,
-      folder,
-      ephemeral: !job,
-      tools: await guestTools(signal),
-      network: sharedFetch(join(DIR_SKY_LOCAL, 'codex.sock')),
-    })
+      async () => {
+        const model = codexModel()
+        return codexSession({
+          binary: await codexBinary(signal, progress),
+          model,
+          cwd: homedir(),
+          mission,
+          signal,
+          progress,
+          folder,
+          ephemeral: !job,
+          tools: await guestTools(signal),
+          network: sharedFetch(join(DIR_SKY_LOCAL, 'codex.sock')),
+        })
+      },
+      async () => (await import('./pi.ts')).runPi(mission, signal, progress, job, 'codex'),
+    )
   } finally {
     if (!job) await closeJob(key)
   }
 }
 
+function unavailable(status: number) {
+  if (status === 401)
+    return new CodexUnavailable('sign_in', 'Reconnect Codex in the agent’s AI & Shared Models settings on the Mac.')
+  if (status === 429) return new CodexUnavailable('rate_limit', 'Codex reached a rate limit.')
+  if (status === 408 || (status >= 500 && status < 600))
+    return new CodexUnavailable('provider', 'The Codex service was unavailable.')
+}
+
+export function codexRelayProblem(response: Response) {
+  if (response.ok) return
+  const failure = readFailure(response.headers)
+  if (failure && !['provider', 'disconnected', 'unavailable', 'busy'].includes(failure.rule))
+    return new ModelRejection(failure)
+  if (failure?.rule === 'busy') return new CodexUnavailable('connection', 'The Codex connection is busy.')
+  return (
+    unavailable(response.status) ??
+    new Error(
+      'Codex refused the request (HTTP ' +
+        response.status +
+        '). Check your plan and the Agent coding with Codex preset.',
+    )
+  )
+}
+
+// A successful HTTP response can still end in a failed native turn. Only use typed
+// availability signals, never error prose, refusal text or command output.
+export function codexTurnProblem(turn: unknown) {
+  const failed = z.object({ status: z.literal('failed'), error: z.object({ codexErrorInfo: z.unknown() }) })
+  const info = failed.safeParse(turn).data?.error.codexErrorInfo
+  if (info === 'rateLimitExceeded' || info === 'usageLimitExceeded') return unavailable(429)
+  if (info === 'unauthorized') return unavailable(401)
+  if (info === 'serverOverloaded' || info === 'internalServerError' || info === 'flexUnavailable')
+    return unavailable(503)
+  const connection = z.object({ httpStatusCode: z.number().int().nullable() })
+  const detail = z
+    .object({
+      httpConnectionFailed: connection.optional(),
+      responseStreamConnectionFailed: connection.optional(),
+      responseStreamDisconnected: connection.optional(),
+      responseTooManyFailedAttempts: connection.optional(),
+    })
+    .safeParse(info).data
+  if (!detail) return
+  const lost = detail.httpConnectionFailed ?? detail.responseStreamConnectionFailed ?? detail.responseStreamDisconnected
+  if (lost?.httpStatusCode === null) return new CodexUnavailable('connection', disconnected)
+  const status = lost?.httpStatusCode ?? detail.responseTooManyFailedAttempts?.httpStatusCode
+  if (status) return unavailable(status)
+}
+
 /** Translate the native CLI's localhost HTTP stream to the private host-initiated relay.
- * No API key, ChatGPT credential, proxy environment variable or provider fallback in the VM. */
+ * The bridge cannot sign requests or redirect them to another provider. */
 function bridge(network: typeof fetch, signal: AbortSignal, model: string) {
   const path = '/' + randomUUID() + '/backend-api'
   const refused = new AbortController()
@@ -79,40 +136,33 @@ function bridge(network: typeof fetch, signal: AbortSignal, model: string) {
       if (request.method !== 'POST' || new URL(request.url).pathname !== path + '/codex/responses')
         return new Response(null, { status: 404 })
       listener.timeout(request, 0)
+      let body: string
       try {
-        const body = await request.text()
-        if (JSON.parse(body).model !== model) return new Response(null, { status: 403 })
-        const response = await network('sky:codex', {
+        body = await request.text()
+        if (JSON.parse(body)?.model !== model) return new Response(null, { status: 403 })
+      } catch {
+        return new Response(null, { status: 400 })
+      }
+      let response: Response
+      try {
+        response = await network('sky:codex', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body,
           signal: AbortSignal.any([signal, request.signal]),
         })
-        const failure = readFailure(response.headers)
-        problem = response.ok
-          ? undefined
-          : response.status === 401
-            ? new Error(
-                'Reconnect Codex in the agent’s AI & Shared Models settings on the Mac, then retry this mission.',
-              )
-            : failure?.rule === 'daily_requests'
-              ? new ModelRejection(failure)
-              : response.status === 429
-                ? new Error('Codex usage limit reached. Check your plan and retry when capacity returns.')
-                : new Error(
-                    'Codex refused the request (HTTP ' +
-                      response.status +
-                      '). Check your plan and the Agent coding with Codex preset.',
-                  )
-        // The Mac has already tried one refresh. Native stream retries would otherwise repeat
-        // a login failure, a rejected model or an exhausted budget several times in one turn.
-        if (problem && response.status >= 400 && response.status < 500 && failure?.rule !== 'busy')
-          refused.abort(problem)
-        return response
       } catch {
-        problem = new Error(disconnected)
+        if (!signal.aborted && !request.signal.aborted) {
+          problem = new CodexUnavailable('connection', disconnected)
+          refused.abort(problem)
+        }
         return new Response(null, { status: 503 })
       }
+      problem = codexRelayProblem(response)
+      // The Mac has already tried refreshing the login. Don't spend the rest of the
+      // mission on native retries before the other harness can take over.
+      if (problem) refused.abort(problem)
+      return response
     },
   })
   const url = 'http://127.0.0.1:' + server.port + path
@@ -274,6 +324,7 @@ export async function codexSession({
             if (!z.object({ status: z.literal('completed') }).safeParse(params.turn).success)
               throw (
                 relay.problem() ??
+                codexTurnProblem(params.turn) ??
                 new Error('Codex did not complete the turn. Inspect partial changes before retrying.')
               )
             return outcome(answer, observed, lastFailed)

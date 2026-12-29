@@ -18,6 +18,13 @@ export const instructions = [
   'Report what changed, why, how to undo it, evidence, changed paths, tests, limitations and anything left undone.',
 ].join(' ')
 
+export const codexHandoff = [
+  'You are Pi continuing a mission interrupted while using Codex. The original scope and constraints still apply.',
+  'You share the VM and workspace. Inspect existing files, running processes and receipts before acting.',
+  'Preserve completed work. Never repeat an action whose effects are uncertain. Report any unresolved gap.',
+  'Continue from the first unfinished step and verify the result yourself.',
+].join(' ')
+
 // After a power cut the record can show a file as written while the disk holds an empty one.
 export const interrupted = [
   'Your earlier run of this job was cut off. Anything recorded from it is above. The disk may differ:',

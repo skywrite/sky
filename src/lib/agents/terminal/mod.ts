@@ -50,6 +50,7 @@ export const terminalDescription =
   'It can investigate and repair local problems, manage user tools and services, process files, write programs and test local Sky fixes. ' +
   'For authorized public research it has a real Chromium browser on a virtual display. Ask it to open the public URL with read_public_page, follow links and report rendered evidence under its network policy. Keep queries free of private data. ' +
   'Give it the outcome even when you do not know the steps. It sees only your brief and its environment. ' +
+  'If Codex is unavailable, Pi takes over the same mission automatically. Do not submit a duplicate mission. ' +
   'Use read-only investigation for questions. Respect the owner’s scope, approvals and privacy. ' +
   'Never bypass a refusal, access the parent notebook or authorize external actions through this tool. ' +
   'Review the returned evidence and outstanding issues before claiming success. Changes in the VM persist.'

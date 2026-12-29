@@ -24,9 +24,9 @@ import { withAgentAutonomy } from '../autonomyPrompt.ts'
 import { evidenceDescription, evidenceQuery, type InspectEvidence } from '../chatEvidence.ts'
 import { ModelRejection, readFailure, type ModelFailure } from '../inference/rejection.ts'
 import { proposalInput } from '../maintenance/localSky.ts'
-import { instructions, interrupted } from './brief.ts'
+import { codexHandoff, instructions, interrupted } from './brief.ts'
 import { openJob } from './jobs.ts'
-import { terminalGuest, type TerminalHarness, type TerminalMission, type TerminalProgress } from './mod.ts'
+import { terminalGuest, type TerminalMission, type TerminalProgress } from './mod.ts'
 import { incomplete, observedOutcome, reporting, terminalResult, type TerminalResult } from './outcome.ts'
 import { guestTools } from './tools.ts'
 
@@ -66,10 +66,17 @@ function codingConnection(profile: ModelProfile, taskLabel = 'Agent coding'): Co
   }
 }
 
-export const runPi: TerminalHarness = async (mission, signal, progress, job) => {
+export async function runPi(
+  mission: TerminalMission,
+  signal: AbortSignal,
+  progress?: TerminalProgress,
+  job?: string,
+  takeover?: 'codex',
+) {
+  signal.throwIfAborted()
   const connection = codingConnection(getProfile(taskProfile('agent-coding')))
   const folder = job && (await openJob(job))
-  return piSession(connection, homedir(), mission, signal, progress, undefined, folder)
+  return piSession(connection, homedir(), mission, signal, progress, undefined, folder, takeover)
 }
 
 // Only the selected provider's inference endpoint can receive a signed request. The SDK
@@ -131,6 +138,7 @@ export async function piSession(
   progress?: TerminalProgress,
   onUsage?: (stats: { tokens: { total: number }; cost: number }) => void,
   folder?: string,
+  takeover?: 'codex',
 ): Promise<TerminalResult> {
   signal.throwIfAborted()
   const reply = await runSession(connection, signal, {
@@ -139,7 +147,7 @@ export async function piSession(
     folder,
     progress,
     onUsage,
-    brief: JSON.stringify(mission),
+    brief: (takeover ? codexHandoff + '\n\n' : '') + JSON.stringify(mission),
     tools: terminalGuest() ? await guestTools(signal) : [],
     finish: { name: 'finish_mission', description: reporting, schema: terminalResult },
   })

@@ -16,6 +16,7 @@ const missingRollout = z.object({
   message: z.string().startsWith('no rollout found for thread id '),
 })
 export class MissingCodexThread extends Error {}
+export class CodexServerClosed extends Error {}
 
 export interface CodexRpc {
   call: (method: string, params: object) => Promise<unknown>
@@ -39,12 +40,12 @@ export async function withCodexServer<T>(
   const input = lines[Symbol.asyncIterator]()
   let active: { threadId: string; turnId: string } | undefined
   let stopped = false
-  const terminate = () => {
+  const terminate = (reason: NodeJS.Signals = 'SIGTERM') => {
     if (child.pid && child.exitCode === null && child.signalCode === null) {
       try {
-        process.kill(-child.pid, 'SIGTERM')
+        process.kill(-child.pid, reason)
       } catch {
-        child.kill()
+        child.kill(reason)
       }
     }
   }
@@ -72,7 +73,7 @@ export async function withCodexServer<T>(
   const next = async () => {
     const entry = await input.next()
     signal.throwIfAborted()
-    if (entry.done) throw new Error('Codex disconnected. Check the CLI installation and retry.')
+    if (entry.done) throw new CodexServerClosed('Codex disconnected. Check the CLI installation and retry.')
     try {
       return frame.parse(JSON.parse(entry.value))
     } catch {
@@ -108,5 +109,12 @@ export async function withCodexServer<T>(
   } finally {
     signal.removeEventListener('abort', stop)
     stop()
+    // The guest may immediately continue the same work with another harness.
+    // Wait for the interrupted CLI to release its tools before handing over.
+    if (active && child.pid && child.exitCode === null && child.signalCode === null) {
+      const force = setTimeout(() => terminate('SIGKILL'), 1500)
+      await new Promise<void>((resolve) => child.once('exit', () => resolve()))
+      clearTimeout(force)
+    }
   }
 }
