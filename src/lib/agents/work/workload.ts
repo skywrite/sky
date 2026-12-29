@@ -1,5 +1,7 @@
 import * as path from 'node:path'
 import { z } from 'zod'
+import { appLocal } from '#lib/agents/appRegistry.ts'
+import { pendingAppWakes, type AppWake } from '#lib/agents/appWake.ts'
 import { waitingForRetry } from '#lib/agents/maintenance/repair.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
@@ -21,6 +23,7 @@ import {
   prerequisitesMet,
   repairBaseline,
   repairIncident,
+  workAppWakes,
 } from './assignment.ts'
 import { plannedTodos, resumeHold } from './assignmentProgress.ts'
 import type { AssignmentWorkReport } from './runner.ts'
@@ -47,6 +50,7 @@ type Options = {
   agent: AgentWorkload
   current: () => AgentWorkload | undefined
   upgraded?: ReadonlySet<string>
+  appsOnly?: boolean
   store: AssignmentStore
   now: string
   limit?: number
@@ -81,6 +85,7 @@ type Ready = {
   grant: string
   evidence: string
   feedback: boolean
+  appWake: boolean
   score?: Rating
   reason: string
 }
@@ -91,13 +96,15 @@ async function inspect(
   work: WorkstreamRecord,
   records: WorkstreamRecord[],
   today: string,
+  wakes: AppWake[],
   previous?: Entry,
 ): Promise<string | Ready> {
   if (!isAssignment(work)) return 'Missing assignment.'
   const { store, now } = options
   const task = work.activities.find((a) => a.id === draftActivity)
   const grant = await store.getGrant(work.id)
-  const hold = assignmentHold(work, task, grant) ?? resumeHold(work, now)
+  const appWakes = workAppWakes(wakes, work)
+  const hold = assignmentHold(work, task, grant) ?? (appWakes.length ? undefined : resumeHold(work, now))
   if (hold || !task) return hold || 'Missing draft activity.'
   if (task.kind !== 'action' || task.subworkstreamId || !prerequisitesMet(task, records))
     return 'Waiting for a prerequisite.'
@@ -107,7 +114,8 @@ async function inspect(
     .at(-1)
   if (start && start > today) return 'Starts ' + start
   const shared = await assignmentEvidence(store, work, task)
-  if (task.state === 'waiting' && !shared.changed.length) return 'Waiting for input · ' + task.waitingFor
+  if (task.state === 'waiting' && !shared.changed.length && !appWakes.length)
+    return 'Waiting for input · ' + task.waitingFor
   const runs = await store.runs(work)
   const incident = repairIncident(work)
   if (incident && store.operationStatus) {
@@ -144,6 +152,7 @@ async function inspect(
       task.requires,
       revision,
       evidence,
+      ...appWakes.map(({ slug, token }) => [slug, token]),
     ])
   const input = fingerprint(grant.revision)
   // Replacing a generated grant is not new evidence for a failed action.
@@ -152,7 +161,16 @@ async function inspect(
     (previous?.failed && grant.migratedFrom && previous.failed === fingerprint(grant.migratedFrom))
   )
     return work.sky.error || 'Waiting for a retry or changed evidence.'
-  return { work, candidate, input, grant: grant.revision, evidence, feedback: pendingFeedback(work, runs), reason: '' }
+  return {
+    work,
+    candidate,
+    input,
+    grant: grant.revision,
+    evidence,
+    feedback: pendingFeedback(work, runs),
+    appWake: !!appWakes.length,
+    reason: '',
+  }
 }
 
 async function prioritize(
@@ -165,7 +183,7 @@ async function prioritize(
 ) {
   const { agent, store } = options
   // Never wait on background scoring before responding to the owner.
-  const directed = ready.some((item) => item.feedback)
+  const directed = ready.some((item) => item.feedback || item.appWake)
   const context = await workloadContext(store, agent.timeDir, today, agent.role, records)
   state.context = contextVersions(context)
   const changes = Object.keys(state.context).filter((k) => state.context[k] !== previous.context[k])
@@ -206,13 +224,16 @@ async function prioritize(
     item.score = entry.score
     item.reason = entry.reason = item.feedback
       ? 'New feedback from the owner.'
-      : priorityReason(item.candidate, entry.score, Boolean(entry.fallback))
+      : item.appWake
+        ? 'An app has new work to check.'
+        : priorityReason(item.candidate, entry.score, Boolean(entry.fallback))
   }
   const tomorrow = new PlainDate(today).addDays(1).ymd
   const urgent = (item: Ready) => (item.candidate.due && item.candidate.due <= tomorrow ? item.candidate.due : '9999')
   ready.sort(
     (a, b) =>
       Number(b.feedback) - Number(a.feedback) ||
+      Number(b.appWake) - Number(a.appWake) ||
       urgent(a).localeCompare(urgent(b)) ||
       (b.score?.value ?? 0) - (a.score?.value ?? 0) ||
       (a.candidate.due ?? '9999').localeCompare(b.candidate.due ?? '9999') ||
@@ -248,6 +269,8 @@ async function drain(options: Options) {
     )
   }
   while (await active()) {
+    const wakes = await pendingAppWakes(appLocal(store))
+    if (options.appsOnly && !wakes.some((wake) => wake.workId)) break
     const today = store.today()
     const records = (await store.report()).items
     const assignments = records
@@ -270,7 +293,7 @@ async function drain(options: Options) {
       seen.add(id)
       try {
         if (!isHealthInvestigation(work)) work = await carryAssignment(store, agent.timeDir, today, now, work)
-        const item = await inspect(options, work, records, today, previous.entries[id])
+        const item = await inspect(options, work, records, today, wakes, previous.entries[id])
         if (typeof item === 'string') {
           state.entries[id] = { reason: item, failed: previous.entries[id]?.failed }
           waiting.push({ work, reason: item })
@@ -280,6 +303,7 @@ async function drain(options: Options) {
         finished.add(id)
       }
     }
+    if (options.appsOnly && !ready.some((item) => item.appWake)) break
     if (ready.length) await prioritize(options, today, records, ready, state, previous)
     const plan = [
       ...ready,
@@ -320,9 +344,12 @@ async function drain(options: Options) {
     // Ready checkpoints can continue immediately. Give each other ready assignment a turn first,
     // persisting turn counts across bounded passes so round-robin fairness holds across scans.
     const next = ready
-      .filter((item) => !attempted.has(item.input))
+      .filter((item) => (!options.appsOnly || item.appWake) && !attempted.has(item.input))
       .sort(
-        (a, b) => Number(b.feedback) - Number(a.feedback) || (turns.get(a.work.id) ?? 0) - (turns.get(b.work.id) ?? 0),
+        (a, b) =>
+          Number(b.feedback) - Number(a.feedback) ||
+          Number(b.appWake) - Number(a.appWake) ||
+          (turns.get(a.work.id) ?? 0) - (turns.get(b.work.id) ?? 0),
       )[0]
     const timedOut =
       options.maxDurationMs !== undefined && attempted.size > 0 && nowMs() - startedAt >= options.maxDurationMs

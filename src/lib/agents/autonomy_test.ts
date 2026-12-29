@@ -2,6 +2,7 @@ import { spyOn } from 'bun:test'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { MockLanguageModelV4 } from 'ai/test'
 import { withDayNotebook } from '#commands/all/day/_testNotebook.ts'
 import DayStart from '#commands/all/day/start.ts'
@@ -19,6 +20,7 @@ import {
   openPreviews,
 } from '#lib/agents/work/assignment.ts'
 import { updateAssignmentTodos } from '#lib/agents/work/assignmentProgress.ts'
+import { agentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
 import { acceptAssignment } from '#lib/agents/work/handoff.ts'
 import * as modelCheck from '#lib/agents/work/modelCheck.ts'
 import { runAssignment } from '#lib/agents/work/runner.ts'
@@ -27,7 +29,7 @@ import { commandOutcome } from '#lib/automations/commandOutcome.ts'
 import { invokeAutomation } from '#lib/automations/invoke.ts'
 import runDueAutomations from '#lib/automations/runDue.ts'
 import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
-import { hash, readOptional } from '#lib/outbox/files.ts'
+import { hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { installation } from '#lib/upgrade/state.ts'
 import { guestChat } from '#service/handler/agents/chat.ts'
 import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
@@ -38,7 +40,8 @@ import { assert, test } from '#test'
 import { chatStep } from '#test/agentChatModel.ts'
 import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { blank, build } from '../../web/client/agents/builder/brief.ts'
-import { agentMemory } from './agentTurn.ts'
+import { agentMemory, turnLock } from './agentTurn.ts'
+import { appWakeFile, pendingAppWakes } from './appWake.ts'
 import { heartbeatPlanning, runHeartbeat } from './autonomy.ts'
 import * as brokerClient from './broker/client.ts'
 import { deliver } from './broker/delivery.ts'
@@ -56,7 +59,7 @@ import * as activity from './software/activity.ts'
 import * as jobs from './terminal/jobs.ts'
 import * as terminal from './terminal/mod.ts'
 import { observedOutcome } from './terminal/outcome.ts'
-import { assignmentWorker, wakeAgentWork, runAgentAssignments } from './worker.ts'
+import runWake, { assignmentWorker, dispatchAppWake, wakeAgentWork, runAgentAssignments } from './worker.ts'
 import { defaultWorkPolicy, type WorkPolicy } from './workPolicy.ts'
 
 const waitForRequest = 'Check the upcoming agenda when asked.'
@@ -3497,6 +3500,85 @@ test('A guest acts from its brief and resumes its own files and receipts with no
     create.mockRestore()
     cleanup.mockRestore()
     terminalRun.mockRestore()
+    await f.close()
+  }
+})
+
+test('A server can wake an idle agent through the existing worker without inventing a Chat message', async () => {
+  const f = await directFixture(
+    finishTurn('No work due.'),
+    { name: 'workspace', input: { request: { op: 'read', path: 'proofs-pending.md' } } },
+    { name: 'workspace', input: { request: { op: 'write', path: 'result.md', content: 'Proof checked.' } } },
+    finishTurn('Checked the pending proofs.'),
+  )
+  try {
+    const local = f.local.DIR_SKY_LOCAL
+    const workspace = agentWorkspace(local)
+    const root = path.join(local, 'app-servers')
+    const spec = { title: 'Proofs', command: ['bun', 'server.ts'], workspace: hash('agent') }
+    const file = appWakeFile(local, 'proofs', spec)
+    const token = crypto.randomUUID()
+    await mkdir(root)
+    await writeFile(path.join(root, 'proofs.json'), JSON.stringify(spec))
+    await runHeartbeat(f.local, day + ' 09:00')
+    await workspace.appFile('proofs-pending.md', 'Check the revised illustration.')
+    await writeFile(file, token)
+    const charter = await readFile(f.charter, 'utf8')
+    await writeFile(f.charter, charter.replace('status: active', 'status: paused'))
+    const attempts: string[] = []
+    const worker: ReturnType<typeof assignmentWorker> = {
+      start: async (now, trigger = 'scheduled', heartbeat) => {
+        const busy = attempts.length === 0
+        attempts.push(trigger)
+        const input = { now, stateDir: f.store.stateDir, trigger, heartbeat: busy ? undefined : heartbeat }
+        if (!busy) {
+          let run!: ReturnType<typeof runWake>
+          await withLock(turnLock(f.store), async () => {
+            run = runWake(input, f.local)
+            await delay(80)
+          })
+          await run
+        }
+        return {
+          id: 'job',
+          owner: 1,
+          status: 'running',
+          input,
+        }
+      },
+      wait: async () => {
+        attempts.push('wait')
+        return 'nothing'
+      },
+    }
+    const wake = () => dispatchAppWake(f.local, AbortSignal.timeout(5000), worker)
+    await wake()
+    const paused = [attempts.length, (await pendingAppWakes(local)).length]
+    await writeFile(f.charter, charter)
+    await wake()
+    const context = JSON.stringify(f.model.doStreamCalls[1]?.prompt)
+    await writeFile(file, token)
+    await wake()
+    await runHeartbeat(f.local, day + ' 09:05')
+    assert({
+      given: 'a pause, a collision with a busy job and a duplicate notification after success',
+      should: 'keep the signal, recheck after the job, deliver its slug once and leave Chat and Work untouched',
+      actual: [
+        paused,
+        attempts,
+        f.model.doStreamCalls.length,
+        context.includes('Current event: app-wake'),
+        context.includes('appWakes') && context.includes('proofs'),
+        context.includes(token),
+        JSON.stringify(f.model.doStreamCalls[2]?.prompt).includes('Check the revised illustration.'),
+        await workspace.appFile('result.md'),
+        (await pendingAppWakes(local)).length,
+        await readOptional(path.join(f.store.stateDir, 'agent-chat.json')),
+        (await f.store.list()).length,
+      ],
+      expected: [[0, 1], ['context', 'wait', 'context'], 4, true, true, false, true, 'Proof checked.', 0, undefined, 0],
+    })
+  } finally {
     await f.close()
   }
 })

@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import * as config from '#config'
+import { appWakeFile, pendingAppWakes } from '#lib/agents/appWake.ts'
 import { runHeartbeat } from '#lib/agents/autonomy.ts'
 import { receivedIndex } from '#lib/agents/collectionSources.ts'
 import { agentHeartbeatSetup } from '#lib/agents/heartbeat.ts'
@@ -20,6 +21,7 @@ import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import * as ai from './ai.ts'
 import { dailyEffortLimit, effortLimit } from './assignment.ts'
+import { assignmentWorkspaceKey } from './assignmentWorkspace.ts'
 import { acceptAssignment } from './handoff.ts'
 import { createAssignmentHost } from './host.ts'
 import { runAssignment, type RunAssignmentOptions } from './runner.ts'
@@ -396,6 +398,79 @@ test('Changing an explicit agent limit applies to accepted work without rewritin
       should: 'enforce it under the run lock and continue the same day with no change to authority',
       actual: [first.reviewed, stopped.summary, secondPass.reviewed, calls, (await f.store.getGrant(id)).revision],
       expected: [1, dailyEffortLimit, 1, 2, grant.revision],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('A live app wakes only its owning assignment, including a change during the first review', async () => {
+  const f = await fixture()
+  try {
+    const local = f.local.DIR_SKY_LOCAL
+    const id = await f.assign(first)
+    const inputs: ai.AgentWorkContext[] = []
+    const register = async (slug: string, workId: string) => {
+      const work = (await f.store.get(workId))!
+      const workspace = assignmentWorkspaceKey(workId, work.assignment!.requestHash)
+      const spec = { title: 'Proofs', command: ['bun', 'server.ts'], workspace, workId }
+      await f.put(path.join(local, 'app-servers', slug + '.json'), JSON.stringify(spec))
+      return appWakeFile(local, slug, spec)
+    }
+    const marker = await register('proofs', id)
+    const scan = (appsOnly: boolean) =>
+      runAgentAssignments({
+        ...f.runtime(),
+        now: today + ' 08:00',
+        appsOnly,
+        limit: 1,
+        draft: async (context) => {
+          inputs.push(context)
+          if (inputs.length === 2) await f.put(marker, randomUUID())
+          return {
+            draft: '',
+            question: '',
+            summary: 'Checked pending proofs.',
+            progress: { notes: 'Check for updates.', resumeInMinutes: 90 },
+          }
+        },
+      })
+    await scan(false)
+    const unrelated = await f.assign(second)
+    const held = await f.assign(third, undefined, true)
+    await f.put(await register('drafts', held), randomUUID())
+    await scan(true)
+    const before = inputs.length
+    await f.put(marker, randomUUID())
+    await scan(true)
+    const waiting = (await pendingAppWakes(local)).map((w) => w.slug)
+    await scan(true)
+    await scan(true)
+    assert({
+      given: 'a planned delay, another ready assignment, an unapproved proposal and an in-flight change',
+      should: 'process both versions in the correct workspace without claiming owner feedback or granting approval',
+      actual: [
+        before,
+        inputs.map((input) => [input.assignmentId, input.appWakes, input.newFeedback]),
+        waiting,
+        (await pendingAppWakes(local)).map((w) => w.slug),
+        (await f.store.runs(unrelated)).length,
+        (await f.store.runs(held)).length,
+        (await f.store.get(held))?.assignment?.awaitingGoAhead,
+      ],
+      expected: [
+        1,
+        [
+          [id, undefined, false],
+          [id, ['proofs'], false],
+          [id, ['proofs'], false],
+        ],
+        ['drafts', 'proofs'],
+        ['drafts'],
+        0,
+        0,
+        true,
+      ],
     })
   } finally {
     await f.close()

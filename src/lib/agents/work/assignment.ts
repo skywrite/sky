@@ -1,3 +1,4 @@
+import type { AppWake } from '#lib/agents/appWake.ts'
 import type { SharedSource } from '#lib/agents/collectionSources.ts'
 import { recentMessages } from '#lib/agents/deliveredMessages.ts'
 import { formatLessonsPrompt, readAgentLessons } from '#lib/agents/lessons.ts'
@@ -9,6 +10,7 @@ import { WorkstreamError, type Activity, type Workstream } from '#lib/workstream
 import type { draftAssignment } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
 import { plannedTodos, progress, readyTodos, type AssignmentAnswer } from './assignmentProgress.ts'
+import { assignmentWorkspaceKey } from './assignmentWorkspace.ts'
 import { assignmentPrefix, draftActivity, isAssignment } from './identity.ts'
 import type { AssignmentStore } from './store.ts'
 import { AssignmentPreview, type AssignmentGrant, type AssignmentRun } from './types.ts'
@@ -263,6 +265,12 @@ export function assignmentHold(work: Workstream, draft: Activity | undefined, gr
   return draft.waitingFor || 'No pending draft.'
 }
 
+export function workAppWakes(wakes: AppWake[], work: Workstream) {
+  if (!wakes.length || !work.assignment || isHealthInvestigation(work) || !canCommissionMission(work)) return []
+  const workspace = assignmentWorkspaceKey(work.id, work.assignment.requestHash)
+  return wakes.filter((wake) => wake.workId === work.id && wake.workspace === workspace)
+}
+
 export async function assignmentEvidence(store: AssignmentStore, work: Workstream, draft: Activity) {
   if (isHealthInvestigation(work)) return { documents: [], versions: {}, changed: [] }
   const preferred = work.assignment?.initiativeSource
@@ -354,6 +362,7 @@ export async function assignmentReview(
   checks?: AssignmentChecks,
   lessons = '',
   newFeedback = false,
+  appWakes: AppWake[] = [],
 ) {
   const activity = work.activities.find((a) => a.id === draftActivity)!
   const last = work.history.at(-1)
@@ -385,6 +394,7 @@ export async function assignmentReview(
           due: work.due,
           feedback: activity.notes,
           newFeedback,
+          ...(appWakes.length && { appWakes: appWakes.map(({ slug }) => slug) }),
           outstandingQuestion: activity.waitingFor || recheck?.inReplyTo,
           recheck: recheck?.summary,
           previousDraft: previous?.content,
@@ -424,6 +434,7 @@ export async function assignmentReview(
       'The agent stopped without saving progress, a draft or a question. Retry this assignment.',
     )
   return {
+    deliveredWakes: missing ? [] : appWakes,
     preview,
     view: preview ? undefined : result.view,
     progress: result.progress && progress.parse(result.progress),

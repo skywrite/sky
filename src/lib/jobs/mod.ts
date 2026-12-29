@@ -119,8 +119,9 @@ export function createProcessJob<TInput, TResult>(options: ProcessJobOptions) {
         return record
       }),
 
-    wait: async (id: string): Promise<TResult> => {
+    wait: async (id: string, signal?: AbortSignal): Promise<TResult> => {
       for (;;) {
+        signal?.throwIfAborted()
         const record = await withProcessLock(jobLock(dir), () => readRun<TResult, TInput>(dir, id))
         if (!record) throw new Error('Background job was not found.')
         if (record.status === 'complete') return record.result as TResult

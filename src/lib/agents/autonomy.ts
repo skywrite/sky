@@ -14,6 +14,7 @@ import {
   isHealthInvestigation,
   lastOwnerAction,
   latestFirst,
+  workAppWakes,
 } from '#lib/agents/work/assignment.ts'
 import { plannedTodos, resumeHold } from '#lib/agents/work/assignmentProgress.ts'
 import { acceptAssignment, agentProfile, type AssignmentHost } from '#lib/agents/work/handoff.ts'
@@ -32,6 +33,8 @@ import type { AgentIdentity } from '#shared/config/types.ts'
 import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { prepareTurn, runAgentTurn, scheduledRuntime, turnCheckpoint, turnDuty, turnLock } from './agentTurn.ts'
+import { appLocal } from './appRegistry.ts'
+import { acknowledgeAppWakes, pendingAppWakes } from './appWake.ts'
 import { requestBroker } from './broker/client.ts'
 import { changedDocuments, digest, type SharedSource } from './collectionSources.ts'
 import { changedMessages, type DeliveredMessage } from './deliveredMessages.ts'
@@ -182,6 +185,7 @@ const quiet = (message: string): HeartbeatResult => ({ outcome: 'nothing', messa
 const deferred = (message: string): HeartbeatResult => ({ ...quiet(message), deferred: true })
 
 export type InitiativeHost = AssignmentHost & {
+  waitForTurn?: boolean
   identity: () => AgentIdentity | undefined
   heartbeat: () => Promise<Heartbeat | undefined>
   invocation?: AutomationInvocation
@@ -305,11 +309,14 @@ async function wakeAssignments(host: InitiativeHost) {
 }
 
 async function hasPendingWork(store: AssignmentStore, now: string) {
+  const wakes = await pendingAppWakes(appLocal(store))
   for (const work of await store.list()) {
     if (!isAssignment(work) || work.state !== 'active' || work.sky.mode === 'off') continue
-    if (work.assignment?.awaitingGoAhead || resumeHold(work, now)) continue
+    if (work.assignment.awaitingGoAhead) continue
     const task = work.activities.find((a) => a.id === draftActivity)
     if (!task || task.executor !== 'sky') continue
+    if ((task.state === 'ready' || awaitingEvidence(task)) && workAppWakes(wakes, work).length) return true
+    if (resumeHold(work, now)) continue
     if (task.state === 'ready') return true
     if (awaitingEvidence(task)) {
       // The worker checks permissions and evidence again, and isolates unreadable inputs by assignment.
@@ -854,7 +861,13 @@ async function reviewInitiative(
         let worked = false
         const reminder = due || changedNotes.some(({ title }) => /reminders$/i.test(title))
         const result = await act({
-          event: turn.events.app ? 'app-feedback' : reminder ? 'reminder' : 'heartbeat',
+          event: turn.appWakes.length
+            ? 'app-wake'
+            : turn.events.app
+              ? 'app-feedback'
+              : reminder
+                ? 'reminder'
+                : 'heartbeat',
           runtime: await scheduledRuntime(host, agent, now, turn.events),
           readShared: store.readShared,
           duty,
@@ -866,6 +879,7 @@ async function reviewInitiative(
             ...context,
             agent,
             recentEvents: turn.events.recent,
+            ...(turn.appWakes.length && { appWakes: turn.appWakes.map((wake) => wake.slug) }),
             unavailable,
             issues,
             previousUpdate: previous?.summary,
@@ -903,6 +917,7 @@ async function reviewInitiative(
           delete review.planRetry
           delete review.modelHold
           await save()
+          await acknowledgeAppWakes(turn.appWakes)
           return worked ? { outcome: 'acted', message: result.summary } : quiet(result.summary)
         }
         if (!discovery && !result.task.continueId) throw new WorkstreamError(policy.initiative ? limitReached : waiting)
@@ -944,6 +959,7 @@ async function reviewInitiative(
       delete review.planRetry
       delete review.modelHold
       await save()
+      if (turn) await acknowledgeAppWakes(turn.appWakes)
       return id ? { outcome: 'acted' as const, message: review.summary, id } : quiet(review.summary)
     })
     if (outcome.outcome === 'acted') await wakeAssignments(host)
@@ -1002,6 +1018,30 @@ async function reviewInitiative(
   }
 }
 
+// Chat can own the turn lock without a detached worker. Only a pending app handoff waits behind it.
+// Never replay a turn that actually entered the lock and failed during an operation.
+async function withTurnLock(host: InitiativeHost, run: () => Promise<HeartbeatResult>, waitFor?: Heartbeat) {
+  const lock = turnLock(host.store)
+  if (!waitFor) return withLock(lock, run, false)
+  let entered = false
+  for (;;) {
+    try {
+      return await withLock(lock, async () => {
+        entered = true
+        const live = await host.heartbeat()
+        if (live?.status !== 'active' || live.revision !== waitFor.revision) return deferred('Heartbeat changed.')
+        return run()
+      })
+    } catch (error) {
+      if (entered || !(error instanceof OutboxError) || error.status !== 409) throw error
+      const live = await host.heartbeat()
+      if (live?.status !== 'active' || live.revision !== waitFor.revision) return deferred('Heartbeat changed.')
+      const pending = await pendingAppWakes(appLocal(host.store))
+      if (!pending.some((wake) => !wake.workId)) return quiet('No pending app requests.')
+    }
+  }
+}
+
 export async function scanInitiative(host: InitiativeHost, now: string): Promise<HeartbeatResult> {
   const agent = host.identity()
   if (!agent) return quiet('Heartbeat only runs in Agent mode.')
@@ -1011,8 +1051,8 @@ export async function scanInitiative(host: InitiativeHost, now: string): Promise
   await host.store.initialize()
   let wake = false
   try {
-    return await withLock(
-      turnLock(host.store),
+    return await withTurnLock(
+      host,
       async () => {
         // Follow-up on accepted work is independent of permission and budget to start new assignments.
         const active = async () => {
@@ -1062,7 +1102,7 @@ export async function scanInitiative(host: InitiativeHost, now: string): Promise
           .slice(0, 1200)
         return { ...result, outcome: queued.length ? ('acted' as const) : result.outcome, message }
       },
-      false,
+      host.waitForTurn ? job : undefined,
     )
   } catch (error) {
     if (error instanceof OutboxError && error.status === 409) return deferred('A Heartbeat check is already running.')
@@ -1079,11 +1119,12 @@ export function runHeartbeat(
   now: string,
   invocation?: AutomationInvocation,
   store = createAssignmentStore(config),
-  options?: { wakeAssignments?: () => Promise<unknown>; probeResource?: ResourceProbe },
+  options?: { wakeAssignments?: () => Promise<unknown>; probeResource?: ResourceProbe; waitForTurn?: boolean },
 ) {
   return scanInitiative(
     {
       store,
+      waitForTurn: options?.waitForTurn,
       act: managedGuest() ? runAgentTurn : undefined,
       identity: () => agentIdentity(readSkyConfigFile(path.join(config.DIR_SKY_LOCAL, 'config.jsonc'))?.parsed.agent),
       heartbeat: () => readHeartbeat(config, invocation?.name),

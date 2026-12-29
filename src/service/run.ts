@@ -20,6 +20,7 @@ import { migrateAgentState } from '#lib/agents/migrations.ts'
 import { createAgentSoftware } from '#lib/agents/software/manager.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { createAssignmentHost } from '#lib/agents/work/host.ts'
+import { dispatchAppWake } from '#lib/agents/worker.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
 import type { BeeperNotice } from '#lib/beeper/mod.ts'
 import { herdrDesktop } from '#lib/coding/herdr.ts'
@@ -303,7 +304,9 @@ const server = createServer({
   clock: createClockHost(config, env.toObject()),
   meetings: createMeetingsHost(config, () => server.markdownStore, store),
   agents,
-  appServers: guestMonitor ? guestAppServers(config.DIR_SKY_LOCAL) : undefined,
+  appServers: guestMonitor
+    ? guestAppServers(config.DIR_SKY_LOCAL, (signal) => dispatchAppWake(config, signal))
+    : undefined,
   money,
   automations: createAutomationsHost(config, env.toObject(), {
     connections: () => summarizeAvailableConnections(settings.connections),

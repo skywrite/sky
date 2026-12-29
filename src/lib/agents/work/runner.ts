@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
+import { appLocal } from '#lib/agents/appRegistry.ts'
+import { acknowledgeAppWakes, pendingAppWakes } from '#lib/agents/appWake.ts'
 import { describeFailure, rejectionFrom } from '#lib/agents/inference/rejection.ts'
 import { checkRecovery, repairOperation, waitingForRetry } from '#lib/agents/maintenance/repair.ts'
 import { assignmentLimits, workPolicy } from '#lib/agents/managedGuest.ts'
@@ -45,6 +47,7 @@ import {
   prerequisitesMet,
   repairBaseline,
   repairIncident,
+  workAppWakes,
 } from './assignment.ts'
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
@@ -380,10 +383,11 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Assignm
       const sharedVersions = evidence?.versions
       if (selection && selection.evidence !== hash(JSON.stringify(sharedVersions)))
         return nothing(id, now, trigger, 'Shared evidence changed during prioritization.')
+      const appWakes = workAppWakes(await pendingAppWakes(appLocal(store)), workstream)
       const recheckDraft = draft?.state === 'waiting'
-      if (recheckDraft && !evidence?.changed.length)
+      if (recheckDraft && !evidence?.changed.length && !appWakes.length)
         return nothing(id, now, trigger, 'No new shared evidence for the outstanding question.')
-      if (trigger !== 'manual' && resumeHold(workstream, now))
+      if (trigger !== 'manual' && !appWakes.length && resumeHold(workstream, now))
         return nothing(id, now, trigger, 'Waiting for the next planned check.')
       const limit =
         effortLimit(grant, runs, store.today(), store) ??
@@ -432,6 +436,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Assignm
       if (
         trigger !== 'manual' &&
         checkpoint &&
+        !appWakes.length &&
         !selection?.revise &&
         !cutOff(previous) &&
         checkpoint.fingerprint === inputFingerprint &&
@@ -652,6 +657,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Assignm
         if (
           checks &&
           !incident &&
+          !appWakes.length &&
           cutOff(previous) &&
           previous?.verificationCandidate &&
           previous.verificationFingerprint === verificationFingerprint() &&
@@ -697,6 +703,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Assignm
           guest ? checks : undefined,
           lessons,
           pendingFeedback(workstream, runs),
+          appWakes,
         )
         const next = structuredClone(workstream)
         next.understanding = assignment.summary || next.understanding
@@ -970,6 +977,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Assignm
             lastRunId: run.id,
           }),
         )
+        await acknowledgeAppWakes(assignment.deliveredWakes)
         return run
       } catch (error) {
         const refusal = !signal.aborted ? rejectionFrom(error) : undefined

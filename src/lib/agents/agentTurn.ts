@@ -10,6 +10,7 @@ import { createAppsStore } from '#lib/views/apps.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
+import { pendingAppWakes } from './appWake.ts'
 import { AgentTurn } from './assignments.ts'
 import { accountBrowserDescription, folderDescription } from './broker/client.ts'
 import { brokerOutput } from './broker/output.ts'
@@ -136,6 +137,7 @@ export async function prepareTurn(store: AssignmentStore, duty: string, saved?: 
   const previous = saved?.duty === duty ? saved : undefined
   const actions = agentActions(store)
   const events = await agentEvents(store, saved?.cursor)
+  const appWakes = (await pendingAppWakes(localDir(store))).filter((wake) => !wake.workId)
   await actions.recover()
   const signal = AbortSignal.timeout(15_000)
   await actions.reconcile(signal)
@@ -146,12 +148,13 @@ export async function prepareTurn(store: AssignmentStore, duty: string, saved?: 
   // Compare the receipt values, independent of the insertion order of those keys.
   const receipts = () =>
     hash(JSON.stringify(actions.receipts().map(({ id, state, reference }) => [id, state, reference])))
-  const changed = events.changed || receipts() !== previous?.receipts
+  const changed = !!appWakes.length || events.changed || receipts() !== previous?.receipts
   return {
     actions,
     events,
+    appWakes,
     changed,
-    resuming: !!(events.followUp || previous?.resume || (previous?.waiting && changed)),
+    resuming: !!(appWakes.length || events.followUp || previous?.resume || (previous?.waiting && changed)),
     record: (summary: string, resume: boolean) => ({
       duty,
       resume,

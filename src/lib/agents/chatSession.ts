@@ -47,7 +47,7 @@ const action = z.strictObject({
   sources: z.array(z.number().int().min(1).max(8)).max(8).optional(),
 })
 
-export type TurnEvent = 'chat' | 'heartbeat' | 'app-feedback' | 'reminder'
+export type TurnEvent = 'chat' | 'heartbeat' | 'app-feedback' | 'app-wake' | 'reminder'
 
 interface Execution {
   tools: ToolSet
