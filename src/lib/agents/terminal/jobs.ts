@@ -7,7 +7,7 @@ import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 const saved = join(DIR_SKY_LOCAL, 'terminal')
 const abandoned = 30 * 24 * 60 * 60_000
 
-/** The folder where Pi saves one unfinished job. Opening the same job again finds what the last run left.
+/** The folder where the harness saves one unfinished job. Opening the same job again finds what the last run left.
  * A canceled or revised assignment never comes back for its job, so clear old ones here. */
 export async function openJob(job: string, root = saved): Promise<string> {
   const folder = join(root, job)

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
 import { delegation } from '#lib/coding/harness.ts'
+import { readSkyConfigFile } from '#shared/config/loader.ts'
 import { brokerDescription, folderDescription, requestBroker } from '../broker/client.ts'
 import { brokerOutput } from '../broker/output.ts'
 import { brokerToolAction, type Action } from '../broker/protocol.ts'
@@ -56,7 +57,8 @@ export const terminalDescription =
 export const delegateToTerminalAgent: TerminalHarness = async (mission, signal, progress, job) => {
   if (!terminalGuest()) throw new Error('Terminal delegation requires a managed Sky agent VM.')
   signal.throwIfAborted()
-  const run = delegation('pi')
+  const harness = readSkyConfigFile()?.parsed.agent?.harness ?? 'pi'
+  const run = (harness === 'pi' || harness === 'codex') && delegation(harness)
   if (!run) throw new Error('The configured harness does not support guest assignments.')
   return betweenUpdates(() => run(terminalMission.parse(mission), signal, progress, job))
 }

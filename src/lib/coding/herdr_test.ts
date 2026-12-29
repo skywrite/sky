@@ -46,7 +46,7 @@ test('Reviewing code and delegating to the VM are independent harness capabiliti
   const installed = async (name: string) => (name === 'pi' ? undefined : name)
   assert({
     given: 'a bundled Pi and two desktop coding harnesses',
-    should: 'offer interactive review with each and leave guest execution on Pi',
+    should: 'offer interactive review with each and support Pi and Codex for guest work',
     actual: [
       (await reviewCommand('pi', '/sample', installed))?.[0],
       await reviewCommand('codex', '/sample', installed),
@@ -60,7 +60,7 @@ test('Reviewing code and delegating to the VM are independent harness capabiliti
       ['codex', '--sandbox', 'read-only'],
       ['claude', '--permission-mode', 'plan'],
       true,
-      false,
+      true,
       false,
     ],
   })

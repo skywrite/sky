@@ -25,7 +25,10 @@ interface Capabilities {
 // Each harness chooses its own interactive review mode. Coding harnesses that run
 // Sky tasks programmatically plug in through delegate and migrate.
 const adapters: Record<CodingHarness, Capabilities> = {
-  codex: { reviewArgs: ['--sandbox', 'read-only'] },
+  codex: {
+    reviewArgs: ['--sandbox', 'read-only'],
+    delegate: async (...args) => (await import('#lib/agents/terminal/codex.ts')).runCodex(...args),
+  },
   claude: { reviewArgs: ['--permission-mode', 'plan'] },
   pi: {
     reviewArgs: ['--no-extensions', '--no-skills', '--no-prompt-templates', '--tools', 'read,grep,find,ls'],
