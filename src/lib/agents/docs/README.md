@@ -724,13 +724,23 @@ The package is pinned in the app install and loads on first delegation.
 
 ### Codex in the VM
 
-Update Sky on both the Mac and the VM.
-Install the Codex CLI on the Mac and run `codex login` with **Sign in with ChatGPT**.
 In the owner’s Sky, open the agent’s **Settings → AI & Shared Models → Coding Harness**.
-Choose **Codex**, check the Mac’s sign-in and select **Enable Codex subscription**.
-New agents have the same choice in **Settings & Access**.
-The guest downloads its pinned Linux CLI on first use from the npm registry and verifies the archive before unpacking it.
-The adapter was tested with Codex CLI 0.180.0 on the Mac and Linux.
+Choose **Codex** and click **Connect Codex**.
+For a new agent, select **Codex** in **Settings & Access**. Creating the agent starts the same flow.
+Sky reuses the Mac’s existing Codex ChatGPT session or opens ChatGPT in the Mac’s browser.
+Sign in there if prompted. Canceling the connection leaves the draft or existing harness in place.
+**Settings → AI → Coding Harness** also lets the owner connect the Mac without authorizing a VM.
+
+The Mac and each VM have separate installations.
+If the Mac lacks a compatible CLI, Sky installs a private copy in `~/.sky/tools` without modifying the system CLI.
+Both platforms verify pinned Codex CLI 0.180.0 archives from the npm registry before extracting them.
+The Mac CLI owns the browser callback. Sky checks that a fresh process can see the selected ChatGPT workspace.
+The owner grants each VM access separately after this check. A stopped VM connects on its next start.
+
+When the channel opens, an unprivileged process in the VM prepares its Linux CLI and checks the guest’s preset.
+It runs the CLI and sends an empty request through the registered channel to the Mac.
+This verifies the connection without a billed model call. It cannot establish model availability on the plan.
+Keep both Sky installations updated. Reconnect after a failed setup or a revoked login.
 
 **AI → Models → By Task → Agent coding with Codex** in the guest defaults to GPT-6.3 Astra at High effort.
 Choose a standard OpenAI preset available on the signed-in plan.

@@ -1,3 +1,4 @@
+import { spyOn } from 'bun:test'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
@@ -6,6 +7,7 @@ import { serve } from '@hono/node-server'
 import { calendarGrants } from '#lib/agents/calendars.ts'
 import { readOnly, type LinkedFolder } from '#lib/agents/folders/protocol.ts'
 import { AgentError, createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
+import * as codexLogin from '#lib/agents/inference/codexLogin.ts'
 import type { InterviewReply, InterviewRequest } from '#lib/agents/interview.ts'
 import { addAgentLesson, applyAgentLessonCommand, readAgentLessonsDocument } from '#lib/agents/lessons.ts'
 import { plans } from '#lib/agents/resources.ts'
@@ -44,6 +46,7 @@ function fixture() {
       if (photo) photos.set(key, Buffer.from(photo))
       rows.push({
         ...brief,
+        ...(setup?.harness && { harness: setup.harness }),
         key,
         registration: key,
         ...(photo && { portraitVersion: 1 }),
@@ -670,21 +673,55 @@ test(
         ],
       })
       await page.getByRole('link', { name: /All Settings/ }).click()
+      await page.route('**/agents/_api/atlas/inference', (route) =>
+        route.fulfill({
+          json: {
+            enabled: false,
+            connected: false,
+            usage: { requests: 0, images: 0, models: {} },
+            ...(row.harness === 'codex' && {
+              codexConnected: true,
+              codexSetup: { state: 'ready', label: 'GPT 6.3 Astra · High' },
+            }),
+          },
+        }),
+      )
       await page.getByRole('link', { name: /AI & Shared Models/ }).click()
       const harness = page.getByRole('combobox', { name: 'Terminal agent in the VM', exact: true })
       await harness.click()
       await page.getByRole('option', { name: /Codex/ }).click()
       await page.route('**/agents/_api/codex/login-status', (route) => route.fulfill({ json: { signedIn: true } }))
-      await button('Check Codex sign-in').click()
-      await page.getByText('Codex is signed in with ChatGPT on this Mac.').waitFor()
-      await button('Enable Codex subscription').click()
+      let logins = 0
+      await page.route('**/agents/_api/codex/connect', (route) =>
+        route.fulfill({
+          contentType: 'application/x-ndjson',
+          body:
+            ++logins === 1
+              ? '{"step":"authorizing"}\n{"step":"failed","message":"ChatGPT sign-in did not finish."}\n'
+              : '{"step":"checking"}\n{"step":"ready"}\n',
+        }),
+      )
+      await button('Connect Codex').click()
+      await page.getByText('ChatGPT sign-in did not finish.').waitFor()
+      assert({
+        given: 'an incomplete sign-in',
+        should: 'leave the profile untouched and keep the selection for retry',
+        actual: [row.harness, await button('Connect Codex').isEnabled()],
+        expected: [undefined, true],
+      })
+      await button('Connect Codex').click()
+      await page.getByText('Connected · GPT 6.3 Astra · High').waitFor()
       const link = page.getByRole('link', { name: /Choose coding model/ })
       await link.waitFor()
       assert({
         given: 'the owner enables Codex',
         should: 'link to the independent guest task',
-        actual: [row.harness, (await link.getAttribute('href'))?.endsWith('/settings/ai/models/tasks/agent-codex')],
-        expected: ['codex', true],
+        actual: [
+          row.harness,
+          (await link.getAttribute('href'))?.endsWith('/settings/ai/models/tasks/agent-codex'),
+          logins,
+        ],
+        expected: ['codex', true, 2],
       })
       await page.reload()
       await harness.click()
@@ -1033,6 +1070,94 @@ test(
       await status.filter({ hasText: 'Moved to Trash' }).waitFor()
       await main.getByText('Create your first agent').waitFor()
     } finally {
+      await browser?.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
+    name: 'Create connects Codex once, allows cancellation and waits for the Mac before granting the new VM access',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 30000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-builder-codex-'))
+    const { agents, rows } = fixture()
+    agents.inference = {
+      harnessChanged: () => {},
+      disconnect: () => {},
+      start: () => () => {},
+      prepareChat: async () => {},
+      async settings() {
+        return { enabled: false, connected: false, usage: { day: '2026-01-01', requests: 0, images: 0, models: {} } }
+      },
+    }
+    const app = createTestHttpApp([path.join(root, 'time')], { agents })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    let attempts = 0
+    const canceled = Promise.withResolvers<void>()
+    const login = spyOn(codexLogin, 'connectCodex').mockImplementation(async (signal, progress) => {
+      progress('checking')
+      if (++attempts === 1) {
+        progress('authorizing')
+        signal.addEventListener('abort', () => canceled.resolve(), { once: true })
+        await canceled.promise
+        signal.throwIfAborted()
+      }
+      progress('verifying')
+    })
+    let browser
+    try {
+      const addr = server.address()
+      if (!addr || typeof addr === 'string') throw new Error('No test address')
+      const base = 'http://127.0.0.1:' + addr.port
+      const data = {
+        ...blank(),
+        shared: false,
+        harness: 'codex',
+        outcome: 'Prepare a weekly brief.',
+        edits: { name: 'Atlas' },
+      }
+      const session = await app.request(base + '/agents/_api/builder/sessions', {
+        method: 'POST',
+        headers: { origin: base, 'content-type': 'application/json' },
+        body: JSON.stringify({ data, step: 'review' }),
+      })
+      const { id } = await session.json()
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+      page.setDefaultTimeout(8000)
+      await page.goto(base + '/agents/new/' + id + '?step=review')
+      const create = page.getByRole('button', { name: 'Create Atlas' })
+      await create.click()
+      const dialog = page.getByRole('dialog', { name: 'Connect Codex' })
+      await dialog.getByText(/Finish signing in/).waitFor()
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      await Promise.race([
+        canceled.promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Login did not cancel')), 3000)),
+      ])
+      assert({
+        given: 'a canceled ChatGPT sign-in',
+        should: 'leave the draft ready and create no VM',
+        actual: [rows.length, attempts, await create.isEnabled()],
+        expected: [0, 1, true],
+      })
+      await create.click()
+      await page.waitForFunction(() => document.title === 'sky · Chat · Atlas · Agents')
+      assert({
+        given: 'a single click on Create with an existing session',
+        should: 'create exactly one agent with the requested grant',
+        actual: [attempts, rows.map((a) => a.harness)],
+        expected: [2, ['codex']],
+      })
+    } finally {
+      canceled.resolve()
+      login.mockRestore()
       await browser?.close()
       await new Promise<void>((resolve) => server.close(() => resolve()))
       await rm(root, { recursive: true, force: true })

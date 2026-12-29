@@ -1262,8 +1262,19 @@ test(
           page.setDefaultTimeout(8000)
           const button = (name: string) => page.getByRole('button', { name, exact: true })
           const origin = 'http://127.0.0.1:' + address.port
+          let signedIn = false
+          await page.route('**/agents/_api/codex/login-status', (route) => route.fulfill({ json: { signedIn } }))
+          await page.route('**/agents/_api/codex/connect', (route) => {
+            signedIn = true
+            return route.fulfill({
+              contentType: 'application/x-ndjson',
+              body: '{"step":"checking"}\n{"step":"ready"}\n',
+            })
+          })
           await page.goto(origin + '/settings')
           await page.getByRole('link', { name: /^Coding Harness/ }).click()
+          await button('Connect Codex').click()
+          await page.getByText('Signed in with ChatGPT').waitFor()
           const harness = page.getByLabel('Coding harness', { exact: true })
           const space = page.getByLabel('Herdr Space', { exact: true })
           const background = page.getByRole('switch', { name: 'Open in the background' })

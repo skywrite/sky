@@ -93,7 +93,7 @@ function bridge(network: typeof fetch, signal: AbortSignal, model: string) {
           ? undefined
           : response.status === 401
             ? new Error(
-                'Install or update Codex on the Mac, run codex login and sign in with ChatGPT. Then retry this mission.',
+                'Reconnect Codex in the agent’s AI & Shared Models settings on the Mac, then retry this mission.',
               )
             : failure?.rule === 'daily_requests'
               ? new ModelRejection(failure)

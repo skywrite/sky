@@ -109,7 +109,7 @@ export function ModelsSettings({
         key={agent.registration + '-' + agent.revision}
         agent={agent}
         notebook={ready ? notebook : undefined}
-        connected={status?.codexConnected}
+        setup={status?.codexSetup}
         refresh={refresh}
         onSaved={onSaved}
       />

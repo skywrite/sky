@@ -8,7 +8,6 @@ import { CollectionSelection } from '../../collections/CollectionSelection.tsx'
 import { GrantReview } from '../../collections/GrantReview.tsx'
 import { taskHref } from '../../settings/models/routes.ts'
 import { AgentPortrait } from '../AgentPortrait.tsx'
-import { CodexLogin } from '../CodexLogin.tsx'
 import { LinkedFolders } from '../LinkedFolders.tsx'
 import { photoAccept } from '../pictures.ts'
 import { ResourceFields } from '../ResourceFields.tsx'
@@ -351,11 +350,9 @@ export function ReviewStep({
             {draft.harness === 'codex' ? (
               <>
                 <p>
-                  Creating this agent gives its VM access to the Codex subscription signed in with{' '}
-                  <code>codex login</code> on this Mac. Tokens stay here. Codex downloads on first use. The supervisor
-                  still needs its own connection for Gemini 4 Neon.
+                  Creating this agent lets its VM use your Codex subscription. Sky installs Codex and opens ChatGPT on
+                  the Mac if you need to sign in. Tokens stay on the Mac. The supervisor uses its own connection.
                 </p>
-                <CodexLogin />
                 <Select
                   label="Codex model"
                   allowDeselect={false}

@@ -230,8 +230,8 @@ test(
       }).catch((error) => error.message)
       assert({
         given: 'the host could not obtain a subscription login',
-        should: 'name the recovery command and stop the turn',
-        actual: [calls, result.includes('codex login')],
+        should: 'point to the connection action and stop the turn',
+        actual: [calls, result.includes('Reconnect Codex')],
         expected: [1, true],
       })
     } finally {

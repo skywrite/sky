@@ -1,6 +1,8 @@
 import { Button, NativeSelect } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import { reviewSelection, type CodingHarness, type DesktopOptions, type ReviewDefaults } from '#lib/coding/desktop.ts'
+import { CodexLogin } from '../agents/CodexLogin.tsx'
+import { useCodexLogin } from '../agents/useCodexLogin.ts'
 import { reviewChoices } from '../lib/reviewChoices.ts'
 import { Block, OnOff, refusalOf, Row, UNREACHABLE } from './settingsBlocks.tsx'
 import './CodingHarnessPane.css'
@@ -153,10 +155,37 @@ function ReviewSettings() {
 }
 
 export function CodingHarnessPane({ agent }: { agent?: { harness?: 'pi' | 'codex' } }) {
+  const codex = useCodexLogin(!agent)
   return (
     <>
       {!agent && <ReviewSettings />}
       <Block head="Agent Work">
+        {!agent && (
+          <>
+            <Row
+              label="Codex subscription"
+              sub="Sign in once on this Mac. Choose which agent VMs can use the subscription in each agent’s settings."
+            >
+              {codex.signedIn ? (
+                <span role="status">Signed in with ChatGPT</span>
+              ) : (
+                <Button
+                  size="sm"
+                  loading={codex.signedIn === undefined || !!codex.step}
+                  onClick={() => void codex.connect()}
+                >
+                  Connect Codex
+                </Button>
+              )}
+            </Row>
+            {codex.error && (
+              <p className="sky-set-warn" role="alert">
+                {codex.error}
+              </p>
+            )}
+            <CodexLogin step={codex.step} cancel={codex.cancel} />
+          </>
+        )}
         <Row
           label="Terminal assignments"
           sub={

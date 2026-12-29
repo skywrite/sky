@@ -19,7 +19,7 @@ interface PollOptions<T> {
 }
 
 function useVisibilityPoll<T>(
-  fetcher: (signal: AbortSignal) => Promise<T>,
+  fetcher: (signal: AbortSignal, returning: boolean) => Promise<T>,
   { enabled, paused = false, intervalMs }: PollOptions<T>,
   deps: readonly unknown[],
 ) {
@@ -44,10 +44,10 @@ function useVisibilityPoll<T>(
       timer = window.setTimeout(() => void run(), intervalRef.current(latest))
     }
 
-    async function run() {
+    async function run(returning = false) {
       let latest: T | undefined
       try {
-        latest = await fetcherRef.current(controller.signal)
+        latest = await fetcherRef.current(controller.signal, returning)
         if (controller.signal.aborted) return
         setData(latest)
         setError('')
@@ -64,11 +64,11 @@ function useVisibilityPoll<T>(
         window.clearTimeout(timer)
       } else {
         window.clearTimeout(timer)
-        void run()
+        void run(true)
       }
     }
 
-    void run()
+    void run(true)
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       controller.abort()
@@ -150,13 +150,24 @@ export function useInferenceData(agent: AgentSummary, enabled: boolean, onToast?
   const [saveError, setSaveError] = useState('')
 
   const poll = useVisibilityPoll<InferenceSettings>(
-    (signal) => request<InferenceSettings>(path, { signal }),
+    (signal, returning) =>
+      request<InferenceSettings>(path, {
+        signal,
+        headers: returning && agent.harness === 'codex' ? { 'x-sky-check-codex': '1' } : undefined,
+      }),
     {
       enabled,
       paused: saving,
-      intervalMs: (latest) => (latest?.enabled && !latest.connected ? 4000 : 15000),
+      intervalMs: (latest) =>
+        agent.harness === 'codex' &&
+        (agent.status === 'running' || agent.status === 'degraded') &&
+        (!latest?.codexSetup || latest.codexSetup.state === 'preparing')
+          ? 2000
+          : latest?.enabled && !latest.connected
+            ? 4000
+            : 15000,
     },
-    [path, agent.registration],
+    [path, agent.registration, agent.harness, agent.revision],
   )
 
   const save = useCallback(

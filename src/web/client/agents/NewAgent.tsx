@@ -27,10 +27,12 @@ import { ReviewStep, type ReviewPhoto, type Submit } from './builder/ReviewStep.
 import { SessionTranscript } from './builder/SessionTranscript.tsx'
 import { SetupProgress } from './builder/SetupProgress.tsx'
 import { suggestedPath, type Handoff } from './builder/work.ts'
+import { CodexLogin } from './CodexLogin.tsx'
 import { LinkedFolders } from './LinkedFolders.tsx'
 import { cropPhoto } from './pictures.ts'
 import { request } from './request.ts'
 import { AGENTS_HREF, newAgentHref } from './routes.ts'
+import { useCodexLogin } from './useCodexLogin.ts'
 import './NewAgent.css'
 
 interface Props {
@@ -268,6 +270,7 @@ function Page({
   const [identityError, setIdentityError] = useState('')
   const [copyMessage, copied] = useState('')
   const [saving, savingNow] = useState(false)
+  const codex = useCodexLogin()
   const [pending, wait] = useState(false)
   const controller = useRef<AbortController | null>(null)
   const transcript = useRef<HTMLDivElement>(null)
@@ -331,7 +334,10 @@ function Page({
   }
   const exit = () => void checkpoint({ data: draft, step, failure }, () => navigate(AGENTS_HREF))
   const submit: Submit = (brief, access, setup) =>
-    checkpoint({ data: draft, step }, (ref) => save(brief, access, setup, ref))
+    checkpoint({ data: draft, step }, async (ref) => {
+      if (setup?.harness === 'codex' && !(await codex.connect())) return
+      await save(brief, access, setup, ref)
+    })
   const share = (copy: boolean) =>
     void checkpoint({ data: draft, step, failure }, async (ref) => {
       const url = sessionUrl(ref.id, step, ref.revision)
@@ -638,9 +644,10 @@ function Page({
             generating={pending}
             regenerate={regenerate}
             identityError={identityError}
-            error={error}
+            error={(draft.harness === 'codex' && codex.error) || error}
             busy={busy || saving}
           />
+          <CodexLogin step={codex.step} cancel={codex.cancel} />
         </div>
       ) : path && turn ? (
         <div className="sky-scroll builder-page">
