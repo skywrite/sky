@@ -388,7 +388,7 @@ test(
       // 1. Global Needs You: open the interactive ReviewDeck invitation directly in Needs You
       await page.goto(`${origin}/needs-you`)
       await row('Which of these 2 railing tables').waitFor()
-      await row('Which of these 2 railing tables').getByRole('button', { name: 'Answer' }).click()
+      await row('Which of these 2 railing tables').getByRole('button', { name: 'Review', exact: true }).click()
 
       const dialog = page.locator('.mantine-Modal-content')
       const iframe = dialog.locator('iframe.sky-view-iframe')
