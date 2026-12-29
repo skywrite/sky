@@ -145,6 +145,7 @@ export function registerUnwind(app: Hono, host: UnwindHost): void {
         plan: thread.plan.plan && thread.plan.plan.at <= kept ? thread.plan.plan : null,
         queued: [],
         title: thread.title,
+        replySource: kept ? thread.replySource : undefined,
         state: seed.state,
         attachments: seed.attachments,
         runs: thread.runs.filter((run) => run.at < kept),

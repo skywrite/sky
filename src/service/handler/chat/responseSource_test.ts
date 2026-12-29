@@ -1,8 +1,13 @@
+import * as path from 'node:path'
 import { createOpenAI } from '@ai-sdk/openai'
+import { replyBackground } from '#lib/needsResponse/replyChat.ts'
 import { proposed, replyFixture, revised } from '#lib/needsResponse/replyTestHelpers.ts'
+import { listChatAutosaves, writeChatAutosave } from '#shared/models/Chat/ChatStore/autosave.ts'
+import { loadResumeSession } from '#shared/models/Chat/ChatStore/mod.ts'
 import { assert, test } from '#test'
 import { createChatRoutes } from './mod.ts'
 import { replyThreadTestHost, type ReplyTestCall } from './replyThreadsTestHelpers.ts'
+import { restoredReplySource } from './responseSource.ts'
 
 type Fixture = Awaited<ReturnType<typeof replyFixture>>
 function start(f: Fixture, options: Parameters<typeof replyThreadTestHost>[1]) {
@@ -77,6 +82,7 @@ test('An ordinary chat keeps the source of a short question across restart', asy
     const { id, version } = f.first
     const { chatId, draft } = await f.service.run(id, version, { action: 'compose' })
     const first = await chat.ask(chatId!, 'Why?')
+    const original = await (await chat.preview(chatId!)).json()
     const changed = await f.service.run(id, version, {
       action: 'rewrite',
       draftId: draft!.id,
@@ -88,6 +94,12 @@ test('An ordinary chat keeps the source of a short question across restart', asy
     const second = await restarted.ask(chatId!, 'What else?')
     const history = JSON.stringify(calls[1]?.messages)
     assert({
+      given: 'the reply changed after the question was asked',
+      should: 'show the same original conversation, recommendation and draft after a restart',
+      actual: recovered.replySource,
+      expected: original.replySource,
+    })
+    assert({
       given: 'a chat about the first version followed by a rewrite and restart',
       should: 'resume the original discussion with its original evidence and no invented transcript messages',
       actual: [
@@ -97,12 +109,147 @@ test('An ordinary chat keeps the source of a short question across restart', asy
         recovered.turns.map((turn: { role: string }) => turn.role),
         recovered.turns[0].content,
         calls.some((call) => call.reply),
-        history.includes(proposed),
+        history.split(proposed).length - 1,
         history.includes(revised),
         history.includes('What else?'),
         f.sent,
       ],
-      expected: [[200, true], [200, true], true, ['user', 'assistant'], 'Why?', false, true, false, true, []],
+      expected: [[200, true], [200, true], true, ['user', 'assistant'], 'Why?', false, 1, false, true, []],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+async function dismissedChat(f: Fixture, answer?: string) {
+  const { id, version } = f.first
+  const { chatId } = await f.service.run(id, version, { action: 'compose', answer })
+  const chat = start(f, {})
+  await chat.ask(chatId!, 'Why?')
+  const { replySource } = await (await chat.preview(chatId!)).json()
+  await f.host.dismiss(id, version)
+  const [snapshot] = await listChatAutosaves(path.join(f.root, 'state'))
+  const saved = await loadResumeSession(snapshot!.path, { snapshot: true })
+  return { chatId: chatId!, replySource, snapshot: snapshot!, saved }
+}
+
+test('A dismissed request keeps its read-only card in the chat snapshot', async () => {
+  const f = await replyFixture()
+  try {
+    const { chatId, replySource, saved } = await dismissedChat(f, 'Ask for details.')
+    const restored = await (await start(f, {}).preview(chatId)).json()
+    assert({
+      given: 'the original request was dismissed before the service restarted',
+      should: 'keep the chosen answer with the thread without reopening the request or sending anything',
+      actual: [await f.service.chatSource(chatId), saved.recovery?.host?.replySource, restored.replySource, f.sent],
+      expected: [undefined, replySource, replySource, []],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('Older reply chats recover the original card from their first model input', async () => {
+  const f = await replyFixture()
+  try {
+    const { chatId, replySource, saved, snapshot } = await dismissedChat(f)
+    await writeChatAutosave(snapshot.path, {
+      turns: saved.state.conversation,
+      startTime: snapshot.startTime,
+      resume: null,
+      contextLog: saved.state.contextLog,
+      recovery: { version: 1, modelMessages: saved.state.modelMessages },
+    })
+    const calls: ReplyTestCall[] = []
+    const restarted = start(f, { calls })
+    const restored = await (await restarted.preview(chatId)).json()
+    await restarted.ask(chatId, 'What else?')
+    const upgraded = await loadResumeSession(snapshot.path, { snapshot: true })
+    assert({
+      given: 'an older chat that only recorded the card in model history',
+      should: 'recover the original card once, keeping the owner’s words separate, and persist it on the next turn',
+      actual: [
+        restored.replySource,
+        restored.turns[0].content,
+        JSON.stringify(calls[0]?.messages).split(proposed).length - 1,
+        upgraded.recovery?.host?.replySource,
+      ],
+      expected: [replySource, 'Why?', 1, replySource],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('Recovery only exposes the original read-only reply fields', async () => {
+  const f = await replyFixture()
+  try {
+    const { chatId, saved, replySource } = await dismissedChat(f)
+    const host = saved.recovery!.host!
+    host.replySource = { ...replySource, target: f.first.target, draft: { ...replySource.draft, id: 'unrelated' } }
+    const card = restoredReplySource(saved, chatId)
+    host.replySource = { draft: 'invalid' }
+    const otherChat = restoredReplySource(saved, 'unrelated-chat')
+    saved.state.modelMessages = [
+      { role: 'user', content: 'First question' },
+      { role: 'assistant', content: 'Reply' },
+      { role: 'user', content: replyBackground(replySource) },
+    ]
+    assert({
+      given: 'extra delivery fields, a malformed card, an unrelated chat or a later quote of the instructions',
+      should: 'return only a validated card from the original exchange',
+      actual: [card, otherChat, restoredReplySource(saved, chatId)],
+      expected: [replySource, undefined, undefined],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('A restart while answering the first question keeps even a multi-block source for retry', async () => {
+  const f = await replyFixture()
+  try {
+    f.first.context!.prior = 'Earlier exchange. '.repeat(1500)
+    await f.seed(f.first)
+    const { chatId, replySource, saved, snapshot } = await dismissedChat(f)
+    const background = replyBackground(replySource)
+    await writeChatAutosave(snapshot.path, {
+      turns: saved.state.conversation.slice(0, 1),
+      startTime: snapshot.startTime,
+      resume: null,
+      contextLog: [],
+      recovery: {
+        version: 1,
+        modelMessages: [
+          { role: 'user', content: background.slice(0, 20_000) },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: background.slice(20_000) },
+              { type: 'text', text: 'Why?' },
+            ],
+          },
+        ],
+      },
+    })
+    const calls: ReplyTestCall[] = []
+    const restarted = start(f, { calls })
+    const restored = await (await restarted.preview(chatId)).json()
+    await restarted.ask(chatId, 'New question')
+    const history = JSON.stringify(calls[0]?.messages)
+    assert({
+      given: 'the last source block shared a model message with an interrupted first question',
+      should: 'restore the whole card and give the next question exactly one copy of the source',
+      actual: [
+        restored.replySource?.conversation.prior === f.first.context!.prior,
+        restored.interrupted.message,
+        restored.turns,
+        history.split('The owner opened this chat from Needs Response').length - 1,
+        history.includes(proposed),
+        history.includes('Why?'),
+        history.includes('New question'),
+      ],
+      expected: [true, 'Why?', [], 1, true, false, true],
     })
   } finally {
     await f.dispose()

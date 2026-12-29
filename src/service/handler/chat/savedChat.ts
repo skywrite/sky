@@ -9,6 +9,7 @@
  */
 
 import * as path from 'node:path'
+import type { ReplySource } from '#lib/needsResponse/replyChat.ts'
 import { chatHref } from '#lib/notebook/chatPage.ts'
 import type { TokenUsage } from '#shared/ai/usage.ts'
 import { exists, readTextFile } from '#shared/fs/mod.ts'
@@ -37,6 +38,7 @@ import { type EnrichedContextDoc, type EnrichedTimelineEntry, enrichContextPaylo
 import { type ChatFileItem, chatFilesOf } from './enrichment.ts'
 import type { ChatSettingsHost, SavedBranch } from './mod.ts'
 import type { ReplyThreadSummary } from './replyThreads.ts'
+import { restoredReplySource } from './responseSource.ts'
 import { timelineOf } from './timeline.ts'
 
 const CHAT_PATH_RE = /^time\/(\d{4})\/(?:[^/]+\/){1,2}(\d{2})-(\d{2})\/actions\/ai-chats\/(.+)\.md$/
@@ -71,6 +73,7 @@ export interface SavedChatView {
   title: string
   created: string | null
   summarySection: ChatSummary | null
+  replySource?: ReplySource
   turns: ConversationMessage[]
   inherited: number
   parent: {
@@ -252,6 +255,7 @@ export async function readSavedChatView(input: {
     title: resume.summary || fileTitle(rel),
     created: resume.created,
     summarySection: resume.summarySection ?? null,
+    replySource: restoredReplySource(resume),
     turns,
     inherited: resume.inherited,
     parent: resume.parent

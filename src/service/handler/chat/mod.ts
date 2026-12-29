@@ -23,7 +23,7 @@ import type { CalendarPreparedDraft } from '#lib/calendarScheduler/types.ts'
 import type { LegalReviewStore } from '#lib/legalReview/store.ts'
 import type { MadeObserver } from '#lib/made/observe.ts'
 import type { MessageHost } from '#lib/messaging/send.ts'
-import { replyBackground, replyChatId, type ReplySource } from '#lib/needsResponse/replyChat.ts'
+import { replyChatId, type ReplySource } from '#lib/needsResponse/replyChat.ts'
 import type { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
 import { WriterModelSchema, type WriterModel } from '#lib/writingVoice/types.ts'
 import type { ModelProfile as ModelConfig, ResolvedModel } from '#shared/ai/models.ts'
@@ -92,6 +92,7 @@ import { registerLegalReviewRoutes } from './legalReview.ts'
 import { restoredModelPrefs } from './modelSettings.ts'
 import { ChatPlanController } from './plan.ts'
 import { registerReplyThreads, type ReplyThreadHost } from './replyThreads.ts'
+import { replyContextBlocks, restoredReplySource } from './responseSource.ts'
 import { chatHref, chatPathOf, readSavedChatView, savedContextOf, updateSavedChatMetadata } from './savedChat.ts'
 import { registerSelectionStarts, type SelectionStartOptions } from './selection.ts'
 import { sourceChatHref, type ChatSourceLinks } from './sourceLinks.ts'
@@ -198,6 +199,7 @@ export interface ToolRun {
  */
 export interface ThreadRestore {
   id: string
+  replySource?: ReplySource
   plan?: unknown
   queued?: unknown
   deliveredInstructions?: unknown
@@ -915,13 +917,11 @@ export function createChatRoutes(
           owner = session
           // Opening the page only previews the source. Resolve it again at the first question so a
           // changed draft cannot silently become the subject of a different conversation.
-          let replySource: ReplySource | undefined
+          let replySource = restore?.replySource
           if (!restore && replyChatId.test(id)) {
             replySource = await readReplySource(id)
             if (!replySource) throw new UnavailableReply(REPLY_CHANGED)
-            // queueContext bounds each block to 20,000 characters. A long draft can span several.
-            const background = replyBackground(replySource)
-            for (let i = 0; i < background.length; i += 20_000) session.queueContext(background.slice(i, i + 20_000))
+            for (const block of replyContextBlocks(replySource)) session.queueContext(block)
           }
           const chosen = options.settings?.resolve(
             prefs.profile ?? options.settings.defaultModel,
@@ -1013,6 +1013,7 @@ export function createChatRoutes(
             modelSettingsLocked: thread.modelSettingsLocked,
             modelConfig: thread.modelConfig,
             title: thread.title,
+            replySource: thread.replySource,
             parentId: thread.parent?.id ?? null,
             saved: savedOf(thread, baseDir),
             runs: thread.runs,
@@ -1887,6 +1888,7 @@ export function createChatRoutes(
         markdownStore: options.markdownStore,
       })
       if (!view) return c.json({ message: 'Chat not found.' }, 404)
+      if (view.replySource) c.header('Cache-Control', 'no-store')
       return c.json(view)
     } catch (error) {
       return c.json({ message: error instanceof Error ? error.message : 'Could not read this chat.' }, 400)
@@ -1990,13 +1992,13 @@ export function createChatRoutes(
     await restored
     const id = c.req.param('id')
     const thread = threads.get(id)
-    if (replyChatId.test(id)) {
+    if (replyChatId.test(id) || thread?.replySource) {
       c.header('Cache-Control', 'no-store')
       if (!thread) {
         const replySource = await readReplySource(id)
         return c.json({ id, turns: [], documents: 0, replySource, replyError: replySource ? undefined : REPLY_CHANGED })
       }
-      // A restored conversation already has its model history. Only look up the preview when visited.
+      // Last resort for older snapshots without a readable source. Only an exact, still-pending preview qualifies.
       thread.replySource ??= await readReplySource(id)
     }
     if (!thread) return c.json({ message: 'no such thread' }, 404)
@@ -2262,6 +2264,7 @@ export function createChatRoutes(
       startTime: found.startTime,
       state: found.resume.state,
       resume: found.resume,
+      replySource: restoredReplySource(found.resume),
       parent: found.resume.parent,
       parentId: null,
       attachments: found.resume.attachments,

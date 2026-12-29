@@ -106,7 +106,7 @@ import { unsavedDraftsOf } from './drafts.ts'
 import { defaultLiveChatEnricher } from './enrichment.ts'
 import { chatFileContext } from './files.ts'
 import { prepareChatImageResult } from './images.ts'
-import { interruptedOf } from './interrupted.ts'
+import { snapshotConversation } from './interrupted.ts'
 import type {
   AskApproval,
   ChatRoutesOptions,
@@ -813,7 +813,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
         // A snapshot holds the whole thread, parent turns included; the key says which are inherited.
         const loaded = await readSession(ref.path, { baseDir: config.DIR_BASE, snapshot: true })
         // A snapshot ending on the person's message is a thread the service went down answering.
-        const { state, interrupted } = interruptedOf(loaded.state)
+        const { state, interrupted, replySource } = snapshotConversation(ref.session, loaded)
         if (state.conversation.length > 0 || interrupted) {
           const { approvals, parent } = loaded
           const recovery = loaded.recovery
@@ -833,6 +833,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
           const saved = typeof host?.saved === 'string' ? await openSaved(host.saved) : null
           restores.push({
             id: ref.session,
+            replySource,
             plan: host?.plan,
             queued: host?.queued,
             deliveredInstructions: host?.deliveredInstructions,

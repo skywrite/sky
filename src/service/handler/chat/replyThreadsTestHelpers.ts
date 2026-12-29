@@ -11,7 +11,7 @@ import { chatLogDirOf } from '#shared/models/Chat/ChatStore/logFile.ts'
 import { loadResumeSession } from '#shared/models/Chat/ChatStore/mod.ts'
 import { setUserSpeakerLabel } from '#shared/models/Chat/document/mod.ts'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
-import { interruptedOf } from './interrupted.ts'
+import { snapshotConversation } from './interrupted.ts'
 import type { ChatRoutesOptions, ThreadRestore, ToolOutputEvent, ToolRun } from './mod.ts'
 import { restoreToolRuns } from './toolRuns.ts'
 
@@ -93,11 +93,12 @@ export function replyThreadTestHost(
       const restores: ThreadRestore[] = []
       for (const ref of await listChatAutosaves(stateDir)) {
         const loaded = await loadResumeSession(ref.path, { baseDir, snapshot: true })
-        const { state, interrupted } = interruptedOf(loaded.state)
+        const { state, interrupted, replySource } = snapshotConversation(ref.session, loaded)
         const host = loaded.recovery?.host
         const saved = typeof host?.saved === 'string' ? await openSaved(host.saved) : null
         restores.push({
           id: ref.session,
+          replySource,
           startTime: ref.startTime,
           state,
           interrupted,
