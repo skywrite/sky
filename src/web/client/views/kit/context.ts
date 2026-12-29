@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useState } from 'react'
 import type { ViewDraftAnswer, ViewInspectorDetail } from '#lib/views/schema.ts'
+import type { ResolvedSlideTheme } from '#lib/views/themeTypes.ts'
 
 export type ViewRenderMode = 'interactive' | 'stage' | 'presenter-current' | 'presenter-next' | 'print'
-export type DeckTheme = 'keynote' | 'editorial' | 'sky'
+export type DeckTheme = string
 
 export interface DeckSlideMeta {
   kicker?: string
@@ -36,6 +37,8 @@ export interface FocusRegion {
 export interface SkyViewContextValue {
   data: Record<string, unknown>
   photos: Record<string, SkyViewPhoto>
+  themes: readonly ResolvedSlideTheme[]
+  defaultTheme: string | null
   renderMode: ViewRenderMode
   deckSync: {
     index?: number
@@ -55,6 +58,8 @@ const noop = () => {}
 export const SkyViewContext = createContext<SkyViewContextValue>({
   data: {},
   photos: {},
+  themes: [],
+  defaultTheme: null,
   renderMode: 'interactive',
   deckSync: { sharedState: {} },
   setAnswer: noop,

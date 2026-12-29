@@ -32,6 +32,8 @@ export interface InlineViewCardProps {
   compileInput?: { title?: string; code: string; data?: string }
   savePayload?: KeepAppPayload
   initialApp?: SavedAppLink
+  manageHref?: string
+  manageLabel?: string
   expanded?: boolean
   onExpand?: () => void
   onSubmitAnswer?: (answer: ViewDraftAnswer) => void
@@ -85,6 +87,8 @@ export function InlineViewCard({
   compileInput,
   savePayload,
   initialApp,
+  manageHref,
+  manageLabel,
   expanded = false,
   onExpand,
   onSubmitAnswer,
@@ -218,6 +222,18 @@ export function InlineViewCard({
             <button type="button" className="sky-inline-view-chip" onClick={onExpand}>
               Expand
             </button>
+          )}
+          {manageHref && (
+            <a
+              href={manageHref}
+              className="sky-inline-view-chip"
+              data-kept="true"
+              onClick={(event) => {
+                if (onOpenApp) inPlace(event, () => onOpenApp(manageHref))
+              }}
+            >
+              {manageLabel ?? 'Manage →'}
+            </a>
           )}
           {(keptApp || savePayload) &&
             (keptApp ? (

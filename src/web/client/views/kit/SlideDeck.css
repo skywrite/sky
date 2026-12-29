@@ -51,8 +51,10 @@ body[data-sky-view-mode='print'] {
   box-shadow:
     0 16px 44px rgba(15, 23, 42, 0.12),
     0 0 0 1px var(--slide-border);
-  background: var(--slide-bg);
+  background-color: var(--slide-bg);
+  background-image: var(--slide-bg-image, none);
   color: var(--slide-fg);
+  font-family: var(--slide-body-font, inherit);
   transition:
     background-color 220ms ease,
     color 220ms ease;
@@ -152,8 +154,16 @@ body[data-sky-view-mode='print'] {
   position: absolute;
   inset: -20%;
   background:
-    radial-gradient(circle at 75% 20%, rgba(125, 180, 240, 0.14), transparent 46%),
-    radial-gradient(circle at 20% 85%, rgba(89, 198, 173, 0.09), transparent 44%);
+    radial-gradient(
+      circle at 75% 20%,
+      color-mix(in srgb, var(--slide-accent, #7db4f0) 18%, transparent),
+      transparent 46%
+    ),
+    radial-gradient(
+      circle at 20% 85%,
+      color-mix(in srgb, var(--slide-accent-2, #59c6ad) 12%, transparent),
+      transparent 44%
+    );
   pointer-events: none;
 }
 
@@ -163,7 +173,64 @@ body[data-sky-view-mode='print'] {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: calc(1.2 * var(--u));
   margin-bottom: calc(1.25 * var(--u));
+}
+
+.sky-slide-chrome-left,
+.sky-slide-chrome-right {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(1 * var(--u));
+  min-width: 0;
+}
+
+.sky-slide-brand-logo {
+  display: block;
+  width: auto;
+  max-width: calc(16 * var(--u));
+  object-fit: contain;
+  flex: none;
+}
+
+.sky-slide-chrome-bottom {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: calc(1.2 * var(--u));
+  margin-top: calc(0.9 * var(--u));
+}
+
+.sky-slide-footer-text {
+  font-size: calc(0.98 * var(--u));
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--slide-muted);
+  opacity: 0.85;
+}
+
+.sky-slide-theme-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.sky-slide-theme-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sky-slide-theme-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1.5px solid transparent;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.14);
+  flex: none;
 }
 
 .sky-slide-kicker,
@@ -422,7 +489,7 @@ body[data-sky-view-mode='print'] {
 
 .sky-slide-progress-fill {
   height: 100%;
-  background: var(--chart-1);
+  background: linear-gradient(90deg, var(--slide-accent, var(--chart-1)), var(--slide-accent-2, var(--chart-1)));
 }
 
 /* Filmstrip dock below stage */

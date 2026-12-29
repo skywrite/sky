@@ -26,6 +26,7 @@ import { createRoot } from 'react-dom/client'
 import * as jsxRuntime from 'react/jsx-runtime'
 import type { SkyViewExportName } from '#lib/views/exports.ts'
 import type { ViewDraftAnswer, ViewInspectorDetail } from '#lib/views/schema.ts'
+import type { ResolvedSlideTheme } from '#lib/views/themeTypes.ts'
 import { skyTheme } from '../shell/theme.ts'
 import { BarChart } from './kit/BarChart.tsx'
 import {
@@ -56,6 +57,8 @@ interface PrintInitPayload {
   colorScheme?: 'light' | 'dark'
   data?: Record<string, unknown>
   photos?: Record<string, SkyViewPhoto>
+  themes?: ResolvedSlideTheme[]
+  defaultTheme?: string | null
   renderMode?: ViewRenderMode
   deckTheme?: DeckTheme
   sharedState?: Record<string, unknown>
@@ -151,7 +154,20 @@ function isRenderMode(val: unknown): val is ViewRenderMode {
 }
 
 function isDeckTheme(val: unknown): val is DeckTheme {
-  return val === 'keynote' || val === 'editorial' || val === 'sky'
+  return typeof val === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(val)
+}
+
+function buildThemeFontsCss(themes: readonly ResolvedSlideTheme[]): string {
+  const rules: string[] = []
+  for (const theme of themes) {
+    for (const face of theme.fontFaces ?? []) {
+      const family = face.family.replace(/['\\]/g, '')
+      rules.push(
+        `@font-face{font-family:'${family}';src:url(${face.dataUri}) format('${face.format}');font-weight:${face.weight};font-style:${face.style};font-display:swap;}`,
+      )
+    }
+  }
+  return rules.join('\n')
 }
 
 function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
@@ -160,6 +176,8 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
   const [initialized, setInitialized] = useState(Boolean(printInit))
   const [data, setData] = useState<Record<string, unknown>>(printInit?.data ?? {})
   const [photos, setPhotos] = useState<Record<string, SkyViewPhoto>>(printInit?.photos ?? {})
+  const [themes, setThemes] = useState<ResolvedSlideTheme[]>(printInit?.themes ?? [])
+  const [defaultTheme, setDefaultTheme] = useState<string | null>(printInit?.defaultTheme ?? null)
   const [renderMode, setRenderMode] = useState<ViewRenderMode>(printInit?.renderMode ?? 'interactive')
   const [deckSync, setDeckSync] = useState<{
     index?: number
@@ -174,6 +192,22 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
   useEffect(() => {
     document.body.dataset.skyViewMode = renderMode
   }, [renderMode])
+
+  useEffect(() => {
+    const css = buildThemeFontsCss(themes)
+    const id = 'sky-theme-fonts'
+    let el = document.getElementById(id) as HTMLStyleElement | null
+    if (!css) {
+      el?.remove()
+      return
+    }
+    if (!el) {
+      el = document.createElement('style')
+      el.id = id
+      document.head.appendChild(el)
+    }
+    el.textContent = css
+  }, [themes])
 
   useEffect(() => {
     if (printInit) {
@@ -197,6 +231,12 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
         if (msg.photos && typeof msg.photos === 'object' && !Array.isArray(msg.photos)) {
           setPhotos(msg.photos as Record<string, SkyViewPhoto>)
         }
+        if (Array.isArray(msg.themes)) {
+          setThemes(msg.themes as ResolvedSlideTheme[])
+        }
+        if (typeof msg.defaultTheme === 'string' || msg.defaultTheme === null) {
+          setDefaultTheme(msg.defaultTheme)
+        }
         if (isRenderMode(msg.renderMode)) setRenderMode(msg.renderMode)
         setDeckSync({
           index: typeof msg.deckIndex === 'number' ? msg.deckIndex : undefined,
@@ -210,6 +250,9 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
       } else if (msg.type === 'sky-view:theme' && (msg.colorScheme === 'dark' || msg.colorScheme === 'light')) {
         setColorScheme(msg.colorScheme)
         document.documentElement.setAttribute('data-mantine-color-scheme', msg.colorScheme)
+      } else if (msg.type === 'sky-view:themes') {
+        if (Array.isArray(msg.themes)) setThemes(msg.themes as ResolvedSlideTheme[])
+        if (typeof msg.defaultTheme === 'string' || msg.defaultTheme === null) setDefaultTheme(msg.defaultTheme)
       } else if (msg.type === 'sky-view:deck-sync') {
         setDeckSync((prev) => ({
           index: typeof msg.index === 'number' ? msg.index : prev.index,
@@ -280,6 +323,8 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
           value={{
             data,
             photos,
+            themes,
+            defaultTheme,
             renderMode,
             deckSync,
             setAnswer,

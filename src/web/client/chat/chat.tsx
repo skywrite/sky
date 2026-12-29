@@ -3265,7 +3265,9 @@ export function ChatMain({
               title={expandedView.view.title}
               compileInput={expandedView.view}
               initialApp={expandedView.savedApp}
-              savePayload={{ ...expandedView.view, ownerName: 'Sky' }}
+              manageHref={expandedView.themeHref}
+              manageLabel={expandedView.themeHref ? 'Manage Theme →' : undefined}
+              savePayload={expandedView.themeHref ? undefined : { ...expandedView.view, ownerName: 'Sky' }}
               onClose={() => setExpandedView(null)}
               onSubmitAnswer={sendViewAnswer}
               onOpenApp={onNavigate}
@@ -3523,7 +3525,9 @@ export function TurnView({
             title={entry.view.title}
             compileInput={entry.view}
             initialApp={entry.savedApp}
-            savePayload={{ ...entry.view, ownerName: 'Sky' }}
+            manageHref={entry.themeHref}
+            manageLabel={entry.themeHref ? 'Manage Theme →' : undefined}
+            savePayload={entry.themeHref ? undefined : { ...entry.view, ownerName: 'Sky' }}
             expanded={expandedViewKey === entry.key}
             onExpand={onExpandView ? () => onExpandView(entry) : undefined}
             onSubmitAnswer={onSubmitViewAnswer}

@@ -1,7 +1,9 @@
-import { Button, SegmentedControl } from '@mantine/core'
+import { Button, SegmentedControl, Select } from '@mantine/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { BUILTIN_THEMES } from '#lib/views/themeTypes.ts'
 import { createDeckChannel, type SyncedDeckState } from '../views/deckSync.ts'
 import type { DeckReport, DeckTheme } from '../views/kit/context.ts'
+import { useSlideThemes } from '../views/slideThemes.ts'
 import { ViewFrame } from '../views/ViewFrame.tsx'
 import './PresenterConsole.css'
 
@@ -36,6 +38,7 @@ export function PresenterConsole({
   onExportPdf,
   onEnd,
 }: PresenterConsoleProps) {
+  const slideThemes = useSlideThemes()
   const [index, setIndex] = useState(initialDeck.index)
   const [theme, setTheme] = useState<DeckTheme>(initialDeck.theme)
   const [sharedState, setSharedState] = useState<Record<string, unknown>>(initialSharedState)
@@ -155,16 +158,37 @@ export function PresenterConsole({
         </div>
 
         <div className="sky-presenter-controls">
-          <SegmentedControl
-            size="xs"
-            value={theme}
-            onChange={(val) => changeTheme(val as DeckTheme)}
-            data={[
-              { label: 'Keynote Dark', value: 'keynote' },
-              { label: 'Editorial Paper', value: 'editorial' },
-              { label: 'Sky', value: 'sky' },
-            ]}
-          />
+          {slideThemes.themes.length === 0 ? (
+            <SegmentedControl
+              size="xs"
+              value={theme}
+              onChange={(val) => changeTheme(val as DeckTheme)}
+              data={[
+                { label: 'Keynote Dark', value: 'keynote' },
+                { label: 'Editorial Paper', value: 'editorial' },
+                { label: 'Sky', value: 'sky' },
+              ]}
+            />
+          ) : (
+            <Select
+              size="xs"
+              aria-label="Slide theme"
+              allowDeselect={false}
+              value={theme}
+              onChange={(val) => val && changeTheme(val)}
+              data={[
+                {
+                  group: 'Custom Themes',
+                  items: slideThemes.themes.map((t) => ({ value: t.slug, label: t.name })),
+                },
+                {
+                  group: 'Built-in',
+                  items: BUILTIN_THEMES.map((b) => ({ value: b.slug, label: b.name })),
+                },
+              ]}
+              styles={{ input: { minWidth: 150 } }}
+            />
+          )}
           <Button variant="subtle" size="xs" loading={exportingPdf} onClick={() => onExportPdf(theme, sharedState)}>
             Export PDF
           </Button>

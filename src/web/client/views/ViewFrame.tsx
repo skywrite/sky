@@ -2,6 +2,7 @@ import { useComputedColorScheme } from '@mantine/core'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ViewDraftAnswer, ViewInspectorDetail } from '#lib/views/schema.ts'
 import type { DeckReport, DeckTheme, ViewRenderMode } from './kit/context.ts'
+import { refreshSlideThemes, useSlideThemes } from './slideThemes.ts'
 import { ViewInspectorDrawer } from './ViewInspectorDrawer.tsx'
 import './ViewFrame.css'
 
@@ -91,7 +92,7 @@ function parseDeckReport(raw: unknown): DeckReport | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
   if (typeof r.index !== 'number' || typeof r.slideCount !== 'number') return null
-  if (r.theme !== 'keynote' && r.theme !== 'editorial' && r.theme !== 'sky') return null
+  if (typeof r.theme !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(r.theme)) return null
   const slides = Array.isArray(r.slides)
     ? r.slides
         .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
@@ -131,6 +132,9 @@ export function ViewFrame({
   onUnavailable,
 }: ViewFrameProps) {
   const colorScheme = useComputedColorScheme('light', { getInitialValueInEffect: true })
+  const slideThemes = useSlideThemes()
+  const themesRef = useRef(slideThemes)
+  themesRef.current = slideThemes
   const [bundle, setBundle] = useState<{ runtime: RuntimeBundle; payload: CompiledViewPayload } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [height, setHeight] = useState<number>(renderMode === 'presenter-next' ? 200 : 280)
@@ -197,7 +201,7 @@ export function ViewFrame({
       })
     }
 
-    Promise.all([loadRuntimeBundle(), fetchCompiled()])
+    Promise.all([loadRuntimeBundle(), fetchCompiled(), refreshSlideThemes()])
       .then(([runtime, payload]) => {
         if (!active) return
         initialSchemeRef.current = schemeRef.current
@@ -237,6 +241,8 @@ export function ViewFrame({
             colorScheme: schemeRef.current,
             data: bundle.payload.data ?? {},
             photos: bundle.payload.photos ?? {},
+            themes: themesRef.current.themes,
+            defaultTheme: themesRef.current.defaultTheme,
             renderMode: renderModeRef.current,
             ...(deckSyncRef.current?.index !== undefined && { deckIndex: deckSyncRef.current.index }),
             ...(deckSyncRef.current?.theme !== undefined && { deckTheme: deckSyncRef.current.theme }),
@@ -289,6 +295,18 @@ export function ViewFrame({
   useEffect(() => {
     iframeRef.current?.contentWindow?.postMessage({ type: 'sky-view:theme', colorScheme }, '*')
   }, [colorScheme])
+
+  useEffect(() => {
+    if (!iframeReadyRef.current) return
+    iframeRef.current?.contentWindow?.postMessage(
+      {
+        type: 'sky-view:themes',
+        themes: slideThemes.themes,
+        defaultTheme: slideThemes.defaultTheme,
+      },
+      '*',
+    )
+  }, [slideThemes.themes, slideThemes.defaultTheme])
 
   const deckSyncKey = deckSync
     ? JSON.stringify([renderMode, deckSync.index, deckSync.theme, deckSync.sharedState ?? {}])

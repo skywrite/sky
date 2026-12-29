@@ -1,4 +1,5 @@
 import { Badge } from '@mantine/core'
+import { useState } from 'react'
 import { useSkyView } from './context.ts'
 
 export interface DecisionChoiceOption {
@@ -20,8 +21,8 @@ export interface DecisionListItem {
 
 export interface DecisionListProps {
   items: readonly DecisionListItem[]
-  choices: Record<string, string | undefined>
-  onChange: (id: string, value: string | undefined) => void
+  choices?: Record<string, string | undefined>
+  onChange?: (id: string, value: string | undefined) => void
   options?: readonly DecisionChoiceOption[]
 }
 
@@ -33,10 +34,19 @@ const DEFAULT_OPTIONS: readonly DecisionChoiceOption[] = [
 
 export function DecisionList({ items, choices, onChange, options = DEFAULT_OPTIONS }: DecisionListProps) {
   const { photos } = useSkyView()
+  const [localChoices, setLocalChoices] = useState<Record<string, string | undefined>>({})
+  const resolvedChoices = choices ?? localChoices
+  const handleSelect = (id: string, next: string | undefined) => {
+    if (onChange) {
+      onChange(id, next)
+    } else {
+      setLocalChoices((prev) => ({ ...prev, [id]: next }))
+    }
+  }
   return (
     <div className="sky-vk-dlist">
-      {items.map((item) => {
-        const picked = choices[item.id]
+      {(items ?? []).map((item) => {
+        const picked = resolvedChoices[item.id]
         const photo = item.photoId ? photos[item.photoId] : undefined
         return (
           <div key={item.id} className="sky-vk-drow" data-decided={Boolean(picked) || undefined}>
@@ -66,7 +76,7 @@ export function DecisionList({ items, choices, onChange, options = DEFAULT_OPTIO
                     data-active={active || undefined}
                     data-tone={opt.tone ?? 'default'}
                     aria-pressed={active}
-                    onClick={() => onChange(item.id, active ? undefined : opt.value)}
+                    onClick={() => handleSelect(item.id, active ? undefined : opt.value)}
                   >
                     {opt.label}
                   </button>

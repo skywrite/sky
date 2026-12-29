@@ -2,6 +2,7 @@ import { StaticChartPreviewProvider } from '@bklit/ui'
 import { Badge, SegmentedControl } from '@mantine/core'
 import {
   Children,
+  type CSSProperties,
   Fragment,
   isValidElement,
   type ReactElement,
@@ -13,6 +14,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { BUILTIN_THEMES, type ResolvedSlideTheme } from '#lib/views/themeTypes.ts'
 import { type DeckTheme, useSkyView } from './context.ts'
 
 export type SlideLayout = 'cover' | 'chart' | 'split' | 'content' | 'decision'
@@ -166,11 +168,62 @@ function SlideCanvasContent({ slide }: { slide: NormalizedSlide }) {
   )
 }
 
+function customThemeVars(theme: ResolvedSlideTheme): CSSProperties {
+  const isDark = theme.scheme === 'dark'
+  const card = theme.card ?? theme.surface
+  const popover = isDark ? 'rgba(18, 20, 30, 0.96)' : 'rgba(255, 255, 255, 0.97)'
+  const chart = (idx: number) => theme.chartColors[idx % theme.chartColors.length]!
+  return {
+    '--slide-bg': theme.bg,
+    '--slide-bg-image': theme.bgGradient ?? 'none',
+    '--slide-surface': theme.surface,
+    '--slide-border': theme.border,
+    '--slide-fg': theme.fg,
+    '--slide-muted': theme.muted,
+    '--slide-accent': theme.accent,
+    '--slide-accent-2': theme.accentSecondary ?? theme.accent,
+    '--slide-heading-font': theme.headingFont,
+    '--slide-body-font': theme.bodyFont ?? "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+    '--sky-bg': theme.bg,
+    '--sky-side': theme.surface,
+    '--sky-card': card,
+    '--sky-border-soft': theme.border,
+    '--sky-text': theme.fg,
+    '--sky-text-2': theme.fg,
+    '--sky-dim': theme.muted,
+    '--sky-hover': theme.surface,
+    '--sky-accent': theme.accent,
+    '--bklit-background': theme.bg,
+    '--bklit-card': card,
+    '--bklit-popover': popover,
+    '--bklit-foreground': theme.fg,
+    '--bklit-popover-foreground': theme.fg,
+    '--bklit-muted-foreground': theme.muted,
+    '--bklit-border': theme.border,
+    '--chart-background': theme.bg,
+    '--chart-foreground': theme.fg,
+    '--chart-foreground-muted': theme.muted,
+    '--chart-grid': theme.border,
+    '--chart-label': theme.muted,
+    '--chart-tooltip-background': popover,
+    '--chart-tooltip-foreground': theme.fg,
+    '--chart-tooltip-muted': theme.muted,
+    '--chart-1': chart(0),
+    '--chart-2': chart(1),
+    '--chart-3': chart(2),
+    '--chart-4': chart(3),
+    '--chart-5': chart(4),
+    '--chart-positive': theme.positive,
+    '--chart-negative': theme.negative,
+  } as CSSProperties
+}
+
 function SlideSurface({
   slide,
   index,
   total,
   theme,
+  customTheme,
   className = '',
   style,
   stageRef,
@@ -180,24 +233,55 @@ function SlideSurface({
   index: number
   total: number
   theme: DeckTheme
+  customTheme?: ResolvedSlideTheme
   className?: string
-  style?: React.CSSProperties
+  style?: CSSProperties
   stageRef?: React.RefObject<HTMLDivElement | null>
   animateDirection?: number
 }) {
-  const colorScheme = theme === 'keynote' ? 'dark' : theme === 'editorial' ? 'light' : undefined
+  const colorScheme = customTheme
+    ? customTheme.scheme
+    : theme === 'keynote'
+      ? 'dark'
+      : theme === 'editorial'
+        ? 'light'
+        : undefined
+  const mergedStyle: CSSProperties | undefined = customTheme ? { ...customThemeVars(customTheme), ...style } : style
+  const showAmbient = customTheme ? customTheme.ambientGlow !== false : theme === 'keynote'
+  const logo = customTheme?.logoDataUri && customTheme.logo ? customTheme.logo : null
+  const showLogo = Boolean(logo && (!logo.onCoverOnly || slide.layout === 'cover'))
+  const logoPos = logo?.position ?? 'top-right'
+  const logoHeightU = logo ? Number((logo.height / 11.2).toFixed(3)) : 2.1
+  const logoEl =
+    showLogo && customTheme?.logoDataUri ? (
+      <img
+        className="sky-slide-brand-logo"
+        src={customTheme.logoDataUri}
+        alt=""
+        style={{ height: `calc(${logoHeightU} * var(--u))`, opacity: logo?.opacity ?? 0.92 }}
+      />
+    ) : null
+  const showBottomBar =
+    Boolean(customTheme?.footerText) || (showLogo && (logoPos === 'bottom-left' || logoPos === 'bottom-right'))
+
   return (
     <div
       ref={stageRef}
-      className={`sky-slide-stage theme-${theme} ${className}`.trim()}
+      className={`sky-slide-stage ${customTheme ? 'theme-custom' : `theme-${theme}`} ${className}`.trim()}
       data-mantine-color-scheme={colorScheme}
-      style={style}
+      style={mergedStyle}
     >
-      {theme === 'keynote' && <div className="sky-slide-ambient" aria-hidden="true" />}
+      {showAmbient && <div className="sky-slide-ambient" aria-hidden="true" />}
       <div className="sky-slide-chrome-top">
-        <span className="sky-slide-kicker">{slide.kicker ?? ''}</span>
-        <span className="sky-slide-counter">
-          {String(index + 1).padStart(2, '0')} / {String(total).padStart(2, '0')}
+        <span className="sky-slide-chrome-left">
+          {logoPos === 'top-left' && logoEl}
+          <span className="sky-slide-kicker">{slide.kicker ?? ''}</span>
+        </span>
+        <span className="sky-slide-chrome-right">
+          {logoPos === 'top-right' && logoEl}
+          <span className="sky-slide-counter">
+            {String(index + 1).padStart(2, '0')} / {String(total).padStart(2, '0')}
+          </span>
         </span>
       </div>
       <div className="sky-slide-body">
@@ -209,6 +293,15 @@ function SlideSurface({
           <SlideCanvasContent slide={slide} />
         </div>
       </div>
+      {showBottomBar && (
+        <div className="sky-slide-chrome-bottom">
+          <span className="sky-slide-chrome-left">
+            {logoPos === 'bottom-left' && logoEl}
+            {customTheme?.footerText && <span className="sky-slide-footer-text">{customTheme.footerText}</span>}
+          </span>
+          <span className="sky-slide-chrome-right">{logoPos === 'bottom-right' && logoEl}</span>
+        </div>
+      )}
       <div className="sky-slide-progress-track">
         <div className="sky-slide-progress-fill" style={{ width: `${((index + 1) / Math.max(1, total)) * 100}%` }} />
       </div>
@@ -224,6 +317,7 @@ function ScaledSlideFrame({
   index,
   total,
   theme,
+  customTheme,
   interactive = false,
   animateDirection,
 }: {
@@ -231,6 +325,7 @@ function ScaledSlideFrame({
   index: number
   total: number
   theme: DeckTheme
+  customTheme?: ResolvedSlideTheme
   interactive?: boolean
   animateDirection?: number
 }) {
@@ -256,6 +351,7 @@ function ScaledSlideFrame({
       index={index}
       total={total}
       theme={theme}
+      customTheme={customTheme}
       className="sky-slide-scaled-inner"
       animateDirection={interactive ? animateDirection : undefined}
       style={{
@@ -274,34 +370,54 @@ function ScaledSlideFrame({
   )
 }
 
-const DECK_THEMES: readonly DeckTheme[] = ['keynote', 'editorial', 'sky']
-
-function nextDeckTheme(theme: DeckTheme): DeckTheme {
-  const idx = DECK_THEMES.indexOf(theme)
-  return DECK_THEMES[(idx + 1) % DECK_THEMES.length]!
-}
-
-function deckThemeShortLabel(theme: DeckTheme): string {
-  if (theme === 'editorial') return 'Paper'
-  if (theme === 'sky') return 'Sky'
-  return 'Dark'
-}
-
-export function SlideDeck({ title, defaultTheme = 'keynote', children }: SlideDeckProps) {
-  const { renderMode, deckSync, reportDeck, requestCloseStage } = useSkyView()
+export function SlideDeck({ title, defaultTheme, children }: SlideDeckProps) {
+  const { renderMode, deckSync, themes, defaultTheme: hostDefaultTheme, reportDeck, requestCloseStage } = useSkyView()
   const slides = useMemo(() => collectSlides(children), [children])
   const count = slides.length
   const [localIndex, setLocalIndex] = useState(0)
-  const [localTheme, setLocalTheme] = useState<DeckTheme>(defaultTheme)
+  const [localTheme, setLocalTheme] = useState<DeckTheme | undefined>(undefined)
   const [direction, setDirection] = useState(1)
   const [viewMode, setViewMode] = useState<'stage' | 'grid'>('stage')
   const [showNotes, setShowNotes] = useState(false)
   const stageRef = useRef<HTMLDivElement | null>(null)
 
+  const themeOptions = useMemo(
+    () => [
+      ...themes.map((t) => ({ slug: t.slug, label: t.name, shortLabel: t.name, swatch: t.accent, bg: t.bg })),
+      ...BUILTIN_THEMES.map((b) => ({
+        slug: b.slug,
+        label: b.name,
+        shortLabel: b.shortLabel,
+        swatch: b.accent,
+        bg: b.bg,
+      })),
+    ],
+    [themes],
+  )
+
+  const resolveValidTheme = useCallback(
+    (candidate: string | undefined | null): DeckTheme => {
+      if (candidate && themeOptions.some((opt) => opt.slug === candidate)) return candidate
+      if (hostDefaultTheme && themeOptions.some((opt) => opt.slug === hostDefaultTheme)) return hostDefaultTheme
+      return 'keynote'
+    },
+    [themeOptions, hostDefaultTheme],
+  )
+
   const index = Math.max(0, Math.min(count - 1, deckSync.index ?? localIndex))
-  const theme: DeckTheme = deckSync.theme ?? localTheme
+  const theme: DeckTheme = resolveValidTheme(deckSync.theme ?? localTheme ?? defaultTheme ?? hostDefaultTheme)
+  const customTheme = useMemo(() => themes.find((t) => t.slug === theme), [themes, theme])
   const current = slides[index]
   const hasNotes = slides.some((s) => s.notesList.length > 0)
+
+  const nextThemeSlug = useCallback(
+    (currentSlug: DeckTheme): DeckTheme => {
+      const idx = themeOptions.findIndex((o) => o.slug === currentSlug)
+      return themeOptions[(idx + 1) % themeOptions.length]?.slug ?? 'keynote'
+    },
+    [themeOptions],
+  )
+  const activeShortLabel = themeOptions.find((o) => o.slug === theme)?.shortLabel ?? 'Dark'
 
   const slidesMeta = useMemo(
     () => slides.map((s) => ({ kicker: s.kicker, title: s.title, notes: s.notesList })),
@@ -378,7 +494,14 @@ export function SlideDeck({ title, defaultTheme = 'keynote', children }: SlideDe
         <div className="sky-slide-print-deck">
           {slides.map((slide, idx) => (
             <div key={idx} className="sky-slide-print-page">
-              <SlideSurface slide={slide} index={idx} total={count} theme={theme} className="sky-slide-print-stage" />
+              <SlideSurface
+                slide={slide}
+                index={idx}
+                total={count}
+                theme={theme}
+                customTheme={customTheme}
+                className="sky-slide-print-stage"
+              />
             </div>
           ))}
         </div>
@@ -394,6 +517,7 @@ export function SlideDeck({ title, defaultTheme = 'keynote', children }: SlideDe
           index={index}
           total={count}
           theme={theme}
+          customTheme={customTheme}
           className="sky-slide-fluid"
           animateDirection={direction}
           stageRef={stageRef}
@@ -424,11 +548,11 @@ export function SlideDeck({ title, defaultTheme = 'keynote', children }: SlideDe
             <button
               type="button"
               className="sky-slide-hover-btn sky-slide-hover-theme"
-              aria-label={`Switch slide theme (current: ${deckThemeShortLabel(theme)})`}
+              aria-label={`Switch slide theme (current: ${activeShortLabel})`}
               title="Switch theme"
-              onClick={() => changeTheme(nextDeckTheme(theme))}
+              onClick={() => changeTheme(nextThemeSlug(theme))}
             >
-              {deckThemeShortLabel(theme)}
+              {activeShortLabel}
             </button>
             <button
               type="button"
@@ -465,6 +589,7 @@ export function SlideDeck({ title, defaultTheme = 'keynote', children }: SlideDe
           index={index}
           total={count}
           theme={theme}
+          customTheme={customTheme}
           interactive
           animateDirection={direction}
         />
@@ -479,7 +604,7 @@ export function SlideDeck({ title, defaultTheme = 'keynote', children }: SlideDe
     }
     return (
       <div className="sky-slide-presenter-wrap">
-        <ScaledSlideFrame slide={nextSlide} index={index + 1} total={count} theme={theme} />
+        <ScaledSlideFrame slide={nextSlide} index={index + 1} total={count} theme={theme} customTheme={customTheme} />
       </div>
     )
   }
@@ -487,16 +612,37 @@ export function SlideDeck({ title, defaultTheme = 'keynote', children }: SlideDe
   return (
     <div className="sky-slide-deck">
       <div className="sky-slide-toolbar">
-        <SegmentedControl
-          size="xs"
-          value={theme}
-          onChange={(val) => changeTheme(val as DeckTheme)}
-          data={[
-            { label: 'Keynote Dark', value: 'keynote' },
-            { label: 'Editorial Paper', value: 'editorial' },
-            { label: 'Sky', value: 'sky' },
-          ]}
-        />
+        {themes.length === 0 ? (
+          <SegmentedControl
+            size="xs"
+            value={theme}
+            onChange={(val) => changeTheme(val as DeckTheme)}
+            data={[
+              { label: 'Keynote Dark', value: 'keynote' },
+              { label: 'Editorial Paper', value: 'editorial' },
+              { label: 'Sky', value: 'sky' },
+            ]}
+          />
+        ) : (
+          <div className="sky-slide-theme-pills" role="group" aria-label="Slide theme">
+            {themeOptions.map((opt) => (
+              <button
+                key={opt.slug}
+                type="button"
+                className="sky-vk-chip sky-slide-theme-pill"
+                data-active={theme === opt.slug || undefined}
+                onClick={() => changeTheme(opt.slug)}
+              >
+                <span
+                  className="sky-slide-theme-dot"
+                  aria-hidden="true"
+                  style={{ background: opt.swatch, borderColor: opt.bg }}
+                />
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <div className="sky-slide-toolbar-right">
           <button
             type="button"
@@ -532,7 +678,7 @@ export function SlideDeck({ title, defaultTheme = 'keynote', children }: SlideDe
                 setViewMode('stage')
               }}
             >
-              <ScaledSlideFrame slide={slide} index={idx} total={count} theme={theme} />
+              <ScaledSlideFrame slide={slide} index={idx} total={count} theme={theme} customTheme={customTheme} />
               <div className="sky-slide-preview-caption">
                 <span className="sky-slide-preview-idx">{String(idx + 1).padStart(2, '0')}</span>
                 <span className="sky-slide-preview-name">{slide.title || slide.kicker || `Slide ${idx + 1}`}</span>
@@ -547,6 +693,7 @@ export function SlideDeck({ title, defaultTheme = 'keynote', children }: SlideDe
             index={index}
             total={count}
             theme={theme}
+            customTheme={customTheme}
             animateDirection={direction}
             stageRef={stageRef}
           />

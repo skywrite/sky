@@ -14,6 +14,8 @@ export interface SplitViewCanvasProps {
   compileInput?: { title?: string; code: string; data?: string }
   savePayload?: KeepAppPayload
   initialApp?: SavedAppLink
+  manageHref?: string
+  manageLabel?: string
   onClose: () => void
   onSubmitAnswer?: (answer: ViewDraftAnswer) => void
   onOpenApp?: (href: string) => void
@@ -25,6 +27,8 @@ export function SplitViewCanvas({
   compileInput,
   savePayload,
   initialApp,
+  manageHref,
+  manageLabel,
   onClose,
   onSubmitAnswer,
   onOpenApp,
@@ -135,6 +139,18 @@ export function SplitViewCanvas({
             <Button variant="secondary" size="xs" loading={exportingPdf} onClick={() => void handleExportPdf()}>
               Export PDF
             </Button>
+          )}
+          {manageHref && (
+            <a
+              href={manageHref}
+              className="sky-inline-view-chip"
+              data-kept="true"
+              onClick={(event) => {
+                if (onOpenApp) inPlace(event, () => onOpenApp(manageHref))
+              }}
+            >
+              {manageLabel ?? 'Manage →'}
+            </a>
           )}
           {(keptApp || savePayload) &&
             (keptApp ? (
