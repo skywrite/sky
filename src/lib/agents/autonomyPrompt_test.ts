@@ -480,6 +480,12 @@ test('Agent AI tasks register in By Task, resolve runtime overrides, cache promp
         actual: [review.reviews[0].category, cacheModel.doGenerateCalls[1].tools?.length ?? 0],
         expected: ['question', 0],
       })
+      assert({
+        given: 'verification and outstanding question review',
+        should: 'leave the output allowance to the selected model',
+        actual: select.mock.calls.slice(-2).map(([, options]) => options?.maxOutputTokens),
+        expected: [undefined, undefined],
+      })
       const step0 = cacheModel.doStreamCalls[0]!.prompt
       const step1 = cacheModel.doStreamCalls[1]!.prompt
       const verifyCall = cacheModel.doGenerateCalls[0]!.prompt
@@ -555,13 +561,15 @@ test('superviseAssignment resolves agent-supervise overrides and restores defaul
   const aiConfig: SkyConfig['ai'] = {
     models: { strong: '', fast: '', transcription: '' },
     roles: { reasoning: 'default-opus-5.6', balanced: 'default-sonnet-5.6' },
-    profiles: { atlas: { provider: 'ollama', model: 'sample-local' } },
+    profiles: { atlas: { provider: 'ollama', model: 'sample-local', options: { maxOutputTokens: 4096 } } },
     taskAssignments: {},
   }
   const settings = spyOn(config, 'readSkyConfigFile').mockReturnValue({ text: '{}', parsed: { ai: aiConfig } })
   const seenModels: string[] = []
+  const budgets: (number | undefined)[] = []
   const runTurn = spyOn(ChatEngine.prototype, 'runTurn').mockImplementation(async function (this: ChatEngine) {
     const resolved = (this as unknown as { model: models.ResolvedModel }).model
+    budgets.push(resolved.maxOutputTokens)
     seenModels.push(typeof resolved.model === 'string' ? resolved.model : resolved.model.modelId)
     return {
       text: 'Continue on the next turn.',
@@ -607,6 +615,12 @@ test('superviseAssignment resolves agent-supervise overrides and restores defaul
     await superviseAssignment({}, AbortSignal.timeout(5000), checks, 'Supervise.')
     aiConfig.taskAssignments = {}
     await superviseAssignment({}, AbortSignal.timeout(5000), checks, 'Supervise.')
+    assert({
+      given: 'assignment supervision with a pinned preset and a role change',
+      should: 'respect an explicit preset budget without inventing a ceiling on other calls',
+      actual: budgets,
+      expected: [undefined, 4096, undefined, undefined],
+    })
     assert({
       given: 'superviseAssignment across default, preset pin, role override, and reset for agent-supervise',
       should: 'switch ChatEngine to the configured task model and restore reasoning default on reset',

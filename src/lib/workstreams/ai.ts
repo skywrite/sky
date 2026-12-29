@@ -277,8 +277,7 @@ async function generateOngoingWork<T extends z.ZodType>(
 ): Promise<z.output<T>> {
   const { task, capability = '', cachePrompt = false } = options
   signal.throwIfAborted()
-  // Leave room for reasoning as well as the visible result; preserve the user's named profile override.
-  const limits = { maxRetries: 0, maxOutputTokens: 16_000 }
+  const limits = { maxRetries: 0 }
   const model = task ? agentTaskModel(task, limits) : resolveProfile(getProfile(ASTRA_PROFILE), limits)
   const guidance = [await instructions(purpose), capability].filter(Boolean).join('\n\n')
   const baseInstructions = `${guidance}\n\nReturn a complete, concise structured result. Use null for optional fields that do not apply.`

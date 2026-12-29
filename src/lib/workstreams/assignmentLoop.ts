@@ -468,7 +468,7 @@ export async function superviseAssignment(
     })
   }
   const engine = new ChatEngine({
-    model: agentTaskModel('agent-supervise', { maxRetries: 0, maxOutputTokens: 16_000 }),
+    model: agentTaskModel('agent-supervise', { maxRetries: 0 }),
     maxSteps: checks.steps ?? Math.max(12, (terminal?.missionLimit ?? 0) + 8),
     approvalHandler: async () => ({ approved: false, reason: 'Assignments have no authority to approve actions.' }),
   })
