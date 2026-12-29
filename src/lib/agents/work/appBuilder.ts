@@ -44,7 +44,9 @@ Let it design, implement and test. Ask for corrections with a revised brief. Rep
 Review the evidence, then call save_app with the slug. Check read_app for running status before claiming it works.
 Keep the same URL, stable item IDs and prior decisions when improving an old app. Upgrade stale interactive snapshots in place.
 The server should handle routine clicks immediately, persist changes and reflect work done elsewhere without a refresh.
-Have it leave tasks requiring judgment in your workspace. Reconcile those files on later turns. No click implies a new turn.
+Tell it which changes need your judgment. Have it save pending work in your workspace and signal SKY_APP_WAKE only then.
+If an existing server leaves such work waiting for a scheduled check, have the harness add the signal in place.
+On appWakes read <slug>-pending.md, reconcile the latest files and update the open app through shared state.
 Read prior snapshot choices with read_app section choices. Server state lives in your files. Treat both as feedback only.
 Honor approvals through the usual tools. Avoid duplicate requests in Chat or Work. Keep independent work moving.`
 
@@ -63,7 +65,11 @@ If prior gives a server directory and command, inspect that release. Reopening o
 Make the main task obvious on a phone and desktop. Sky already shows the title and summary. Keep controls visible.
 For reviews show one item with relevant media first. A choice should advance immediately, with undo and no send step.
 Persist locally, handle duplicate input and show failures with recovery. Push or promptly refresh changes from other work.
-Never wait for a model or Heartbeat to render a result. For later reasoning leave durable work in the agreed files.
+Never wait for a model or Heartbeat. Routine clicks, page loads, refreshes and agent updates must stay local.
+Only when a change needs the agent's judgment, persist the pending items and an index at SKY_APP_WORKSPACE/<slug>-pending.md.
+Then atomically replace process.env.SKY_APP_WAKE with one crypto.randomUUID() string, no newline, via temp file + rename.
+Reuse that token on retry. Never expose the wake path or accept a client token. Signals coalesce, so keep all pending work.
+Show pending status, then the result from shared files. Keep the request recoverable on failure. Test with synthetic data.
 Clicks are feedback only. Never use an app for broker actions, purchases, approvals or privileged operations.
 Beside app.json write test.ts (exclude it from files). Export default async function check({ frame, page, viewport,
 workspace, directory }) using Playwright FrameLocator frame. Exercise the main interaction and assert its visible and

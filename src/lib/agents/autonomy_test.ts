@@ -3382,12 +3382,14 @@ test('An independent turn can commission a live app without creating tracked wor
       actual: [
         mission?.context?.includes('previewServer.ts'),
         mission?.constraints?.includes('SKY_APP_WORKSPACE'),
+        mission?.constraints?.includes('SKY_APP_WAKE'),
+        terminal.terminalMission.safeParse(mission).success,
         mission?.expectedOutcome,
         f.model.doStreamCalls[0]?.tools?.some((tool) => tool.name === 'save_app'),
         !!(await readOptional(path.join(f.local.DIR_SKY_LOCAL, 'app-servers/proofs.json'))),
         (await f.store.list()).length,
       ],
-      expected: [true, true, 'Skip and reload.', true, false, 0],
+      expected: [true, true, true, true, 'Skip and reload.', true, false, 0],
     })
   } finally {
     run.mockRestore()

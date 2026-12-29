@@ -281,7 +281,8 @@ One guest lock protects tools that can change the agent’s files or action hist
 Chat can still inspect progress while the worker holds the lock.
 The guest records the request before a direct Chat tool can act and marks an independent turn unfinished before acting.
 On restart the agent can check uncertain broker actions and continue the interrupted coding job.
-An app choice is delivered only after its receipt and the corresponding feedback are both saved.
+A snapshot choice is delivered only after its receipt and the corresponding feedback are both saved.
+[Agent-hosted apps](#agent-hosted-apps) can signal that work is ready in their shared workspace.
 The guest rechecks that context before using a tool and after its result, including pauses or intervening feedback.
 
 Use a tracked handoff for a deliverable in Work, a required approach review or eligible follow-up on an
@@ -522,6 +523,7 @@ That context helps order the work. The drafter still needs authorized evidence f
 
 The first eligible attempt after owner feedback takes priority over background scoring and the rotation.
 The saved run names the owner action it received, so a restart cannot spend the same priority twice.
+Pending live app signals come next. They can bring a planned check forward within the owning workspace.
 Otherwise deadlines through tomorrow come first. If scoring fails, deadlines and request order break ties.
 One ready assignment needs no scoring call.
 After each attempt, reread the assignments so new evidence, cancellations, approvals and dependencies take effect.
@@ -1005,8 +1007,30 @@ Use `import.meta.dir` for shipped assets and the working directory for app data 
 `SKY_APP_WORKSPACE` points to the workspace the app and agent share.
 Use explicit data paths and serve only the intended resources.
 The app handles routine interactions and updates the open page when that data changes.
-For decisions that need judgment, leave the evidence where the agent can reconcile it on a later turn.
-A request to the app has no implicit model call or approval authority.
+
+When a change needs the agent's judgment, first persist the pending work.
+Keep a short index at `SKY_APP_WORKSPACE/<slug>-pending.md` pointing to the current data and results.
+Then signal the [guest worker](../worker.ts) from the server using a fresh UUID per change.
+Save this token with the change and reuse it on retry. Keep both the token and the path private.
+
+```ts
+import { rename } from 'node:fs/promises'
+
+async function wakeAgent(token: string) {
+  const file = process.env.SKY_APP_WAKE!
+  const temp = file + '.' + crypto.randomUUID() + '.tmp'
+  await Bun.write(temp, token)
+  await rename(temp, file)
+}
+```
+
+The guest coalesces signals and passes only the app slugs in `appWakes` to the owning turn.
+The app owns its queue. Reconcile every outstanding item against the latest state, including undo and retries.
+The worker acknowledges the token it observed after saving the turn. Newer tokens remain pending.
+The guest checks again after a busy worker exits, at startup and on scheduled Heartbeats.
+Paused work retains its signal. A wake grants no authority and creates no Chat message or owner decision.
+Keep ordinary clicks, reloads and updates from the agent local. Render pending state immediately and show results
+from the shared files as they arrive. Preview signals stay inside the disposable preview.
 
 Provide a sibling `test.ts` outside the runtime file list.
 Its optional `seed({ workspace, directory })` prepares synthetic files before the server starts.
@@ -1032,6 +1056,7 @@ Register it by writing a sibling manifest such as `~/.sky/app-servers/counter.js
 ```
 
 The [guest service](../appServers.ts) runs the command directly in that directory at startup and on registration.
+A standalone server defaults to the agent's workspace. Use the builder for an assignment's scoped registration.
 Run in the foreground, listen on the supplied `HOST` and `PORT`, and serve the entry page at `/`.
 Use relative URLs for assets, HTTP requests, WebSockets and server-sent events so they stay under the frame URL.
 Keep persistent data on disk. The frame has an opaque origin and no cookie or browser storage contract.
