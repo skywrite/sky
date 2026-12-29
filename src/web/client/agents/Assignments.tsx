@@ -22,6 +22,7 @@ import { AgentMarkdown } from './AgentMarkdown.tsx'
 import { AssignmentLimit } from './AssignmentLimit.tsx'
 import { BrokerPanel } from './BrokerPanel.tsx'
 import { Conversation } from './Conversation.tsx'
+import { HarnessNotice } from './HarnessNotice.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { chatPicture } from './pictures.ts'
 import { ProductReview } from './ProductReview.tsx'
@@ -887,6 +888,9 @@ export function Assignments({
           </ImagePreview>
         )}
       </nav>
+      {(view !== 'Work' || selected) && (
+        <HarnessNotice agent={agent} navigate={view === 'Activity' ? undefined : navigate} />
+      )}
       {children}
       {(view === 'Work' || view === 'Activity') && !selected && (
         <BrokerPanel

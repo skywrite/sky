@@ -1,4 +1,5 @@
 import type { AgentIdentity } from '#shared/config/types.ts'
+import type { Report as BrokerReport } from './broker/protocol.ts'
 import type { Selection as FolderSelection } from './folders/protocol.ts'
 import type { AgentPlan, Resources } from './resources.ts'
 import type { WorkPolicy } from './workPolicy.ts'
@@ -69,6 +70,7 @@ export interface AgentSummary extends AgentBrief {
   harness?: AgentIdentity['harness']
   workPolicy?: WorkPolicy
   maintenance?: MaintenanceItem[]
+  fallback?: BrokerReport['fallback']
   /** A confirmation for one registration must never apply to a replacement with the same key. */
   registration: string
   revision?: number

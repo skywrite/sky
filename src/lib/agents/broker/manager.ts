@@ -337,16 +337,23 @@ export function createBrokerManager(
       return { ...page, registration, ...(await coverage(b)), settings: { monitor, paused, auditor, network } }
     })
   }
+  // Keep the latest handoff visible even when a busy VM pushes it off the activity page.
+  // The directory reads only this small host file, without opening a connection to the guest.
+  async function fallback(key: string, registration: string): Promise<Report['fallback']> {
+    const local = config.agentRoots(key).DIR_SKY_LOCAL
+    const notice = await readJson<NonNullable<Report['fallback']> & { registration: string }>(
+      join(directory(local), 'fallback.json'),
+    ).catch(() => null)
+    if (notice?.registration === registration && now() - notice.at < 86_400_000)
+      return { id: notice.id, at: notice.at, detail: notice.detail }
+  }
   async function profile(key: string, command?: OwnerCommand, before?: string): Promise<Report> {
     const b = await host.withAgent(key, async (r) => binding(key, r.registration))
     if (command && command.registration !== b.registration) throw new AgentError(changed)
     const local = localOf(b)
     const signIn = command ? await change(b, command) : undefined
     const activity = await recent(local, 81, before)
-    // The unfiltered timeline can roll past a notice in seconds on a busy VM.
-    const notice = await readJson<NonNullable<Report['fallback']> & { registration: string }>(
-      join(directory(local), 'fallback.json'),
-    ).catch(() => null)
+    const notice = await fallback(key, b.registration)
     return host.withAgent(key, async (record) => {
       if (record.registration !== b.registration) throw new AgentError(changed)
       const { version, settings, grants, pending, folders, calendars } = await policy(local, b.registration)
@@ -363,10 +370,7 @@ export function createBrokerManager(
         accounts,
         ...(await coverage(b)),
         signIn,
-        ...(notice?.registration === record.registration &&
-          now() - notice.at < 86_400_000 && {
-            fallback: { id: notice.id, at: notice.at, detail: notice.detail },
-          }),
+        ...(notice && { fallback: notice }),
         activity: activity.slice(0, 80),
         before: activity.length > 80 ? activity[79].id : undefined,
         findings: (await readJson<Activity[]>(join(directory(local), 'findings.json'))) ?? [],
@@ -376,6 +380,7 @@ export function createBrokerManager(
   return {
     profile,
     activity,
+    fallback,
     async datasetView(key: string, registration: string, input: ViewQuery) {
       const request = viewQuery.parse(input)
       return (await broker(host, binding(key, registration)).request({ op: 'dataset', request })).dataset

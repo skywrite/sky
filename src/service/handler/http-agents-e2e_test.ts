@@ -2976,6 +2976,24 @@ test(
           0,
         ],
       })
+      await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas')
+      const tabs = page.getByRole('navigation', { name: 'Atlas', exact: true })
+      for (const tab of ['Chat', 'Heartbeat', 'Needs You', 'Work', 'Activity']) {
+        const link = tabs.getByRole('link', { name: tab, exact: true })
+        if (tab !== 'Chat') await link.click()
+        await tabs.locator('[aria-current="page"]').filter({ hasText: tab }).waitFor()
+        await info.getByText(/Codex reached a rate limit. Pi completed the step/).waitFor()
+        assert({
+          given: 'a recent harness switch on ' + tab,
+          should: 'show a single timed notice even without a guest connection',
+          actual: [
+            await info.count(),
+            await info.locator('span').innerText().then(Boolean),
+            await info.getByRole('link').count(),
+          ],
+          expected: [1, true, tab === 'Activity' ? 0 : 1],
+        })
+      }
     } finally {
       await browser?.close()
       server.close()

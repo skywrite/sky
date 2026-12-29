@@ -4,10 +4,9 @@ import type { OwnerCommand, Report } from '#lib/agents/broker/protocol.ts'
 import { changeDetails, describeChange } from '#lib/agents/folders/protocol.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import { changeDetails as datasetDetails, mutationLabel } from '#lib/datasets/protocol.ts'
-import { inPlace } from '../shell/inPlace.ts'
 import { AgentActivity } from './AgentActivity.tsx'
+import { HarnessNotice } from './HarnessNotice.tsx'
 import { request } from './request.ts'
-import { agentHref } from './routes.ts'
 import './BrokerPanel.css'
 
 type WithoutRegistration<T> = T extends unknown ? Omit<T, 'registration'> : never
@@ -91,19 +90,8 @@ function BrokerApprovals({ agent, onReviewed, navigate }: Props) {
     }
   }
 
-  const activity = agentHref(agent.key, 'activity')
-  const fallback = report?.fallback && (
-    <aside className="sky-agent-info" role="status">
-      <strong>{agent.name} switched from Codex to Pi</strong> · {format(report.fallback.at)}
-      <p>
-        {report.fallback.detail}{' '}
-        <a href={activity} onClick={(event) => inPlace(event, () => navigate(activity))}>
-          View Activity
-        </a>
-      </p>
-    </aside>
-  )
-  if (!report?.pending.length && !error && !problem && !notice) return fallback ?? null
+  const fallback = <HarnessNotice agent={agent} latest={report?.fallback} navigate={navigate} />
+  if (!report?.pending.length && !error && !problem && !notice) return fallback
 
   const approvals = (
     <section className="sky-agent-info sky-broker" aria-label="Pending Approvals">

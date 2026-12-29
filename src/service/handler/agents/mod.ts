@@ -346,7 +346,16 @@ export function createAgentRoutes(
       return c.json({ message: failure.message }, 503, { 'Cache-Control': 'private, no-store' })
     }
   })
-  app.get('/', ownerOnly, async (c) => c.json(await host.list(), 200, { 'Cache-Control': 'no-store' }))
+  app.get('/', ownerOnly, async (c) => {
+    const report = await host.list()
+    const agents = await Promise.all(
+      report.agents.map(async (agent) => {
+        const fallback = await host.broker?.fallback?.(agent.key, agent.registration)
+        return fallback ? { ...agent, fallback } : agent
+      }),
+    )
+    return c.json({ ...report, agents }, 200, { 'Cache-Control': 'no-store' })
+  })
   app.post('/accounts/detach', ownerOnly, async (c) => {
     const input = z.strictObject({ id: z.uuid() }).safeParse(await c.req.json().catch(() => null))
     if (!input.success || !host.broker || !c.req.header('content-type')?.startsWith('application/json'))

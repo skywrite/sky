@@ -1,0 +1,14 @@
+.sky-agent-info.sky-harness-notice {
+  margin: 12px 0;
+  padding: 12px 16px;
+  font-size: 16px;
+}
+.sky-harness-notice > span {
+  display: inline-block;
+  margin-left: 10px;
+  color: var(--sky-text-2);
+  font-size: 14px;
+}
+.sky-harness-notice a {
+  white-space: nowrap;
+}
