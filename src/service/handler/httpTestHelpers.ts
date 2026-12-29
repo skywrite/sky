@@ -67,6 +67,7 @@ export function createTestHttpApp(
     tracking?: TrackingRoutesOptions
     streaks?: StreaksRoutesOptions
     made?: MadeRoutesOptions
+    tweakViewModel?: import('#lib/views/tweakSlide.ts').TweakViewModel
     referenceFiles?: ReferenceHost
     future?: import('./future/mod.ts').FutureRoutesOptions
     outbox?: OutboxRoutesOptions
@@ -128,6 +129,7 @@ export function createTestHttpApp(
     tracking: options.tracking,
     streaks: options.streaks,
     made: options.made,
+    tweakViewModel: options.tweakViewModel,
     referenceFiles: options.referenceFiles,
     future: options.future,
     outbox: options.outbox,

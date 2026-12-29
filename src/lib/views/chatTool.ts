@@ -4,7 +4,8 @@ import type { AssignmentWorkspace } from '#lib/workstreams/assignmentWorkspace.t
 import { AppSlug, type AppsStore, inspectSlideDeckCode, SkyAppInput, slugifyAppTitle } from './apps.ts'
 import { compileView } from './compile.ts'
 import { resolveViewData, viewBindings, type ViewLookup } from './dataset.ts'
-import { AssignmentView, distinctPhotos, photoRule, workspacePhotos } from './schema.ts'
+import { type LocalAssetRoots, resolveLocalFile } from './localFiles.ts'
+import { AssignmentView, distinctPhotos, type InlineMediaRef, PhotoId, photoRule, workspacePhotos } from './schema.ts'
 import { pinWorkspacePhotos } from './workspacePhotos.ts'
 
 const DATASET_VIEW_INSTRUCTIONS = `Use \`datasets\` for named reads, e.g. \`{"runs":{"id":"atlas","op":"query","limit":10},"total":{"id":"orbit","op":"aggregate","fn":"sum","column":"score"}}\`.
@@ -21,7 +22,8 @@ answers the question faster and clearer than a wall of text, call \`render_view\
 
 Available \`@sky/view\` exports:
 - Charts: \`TimeSeriesChart\` (\`data: [{ date: "YYYY-MM-DD", label?, ...numbers }]\`, \`series: [{ key, label, color?, dashed?, area? }]\`, \`projection?: [{ date, value }]\`, \`threshold?\`, \`format?: "usd" | "number" | "percent"\`, \`unit?\`, \`height?\`, \`caption?\`), \`BarChart\` (\`data: [{ label, fullLabel?, value, kind?: "total" | "delta" }]\`, \`mode?: "bar" | "waterfall"\`, \`format?\`, \`height?\`, \`caption?\`), \`RingGauge\` (\`items: [{ label, value, target, displayValue?, subtitle?, color? }]\`), \`SankeyChart\` (\`data: { nodes: [{ name }], links: [{ source, target, value }] }\`, \`unit?\`, \`height?\`).
-- Interactive Slide Decks: \`SlideDeck\` (\`title?\`, \`defaultTheme?: "keynote" | "editorial" | "sky"\`), \`Slide\` (\`kicker?\`, \`title?\`, \`subtitle?\`, \`badge?\`, \`callout?\`, \`calloutTone?\`, \`layout?: "cover" | "chart" | "split" | "content" | "decision"\`, \`notes?: string | string[]\`, \`aside?\`), \`SlideMetrics\` (\`items: [{ label, value, tone?, note? }]\`), \`useDeckState(key, initial)\` (syncs interactive sliders/toggles live between Presenter Console, Audience Stage, and PDF export). Whenever the owner asks for slides, a deck, or a presentation, wrap the slides in \`SlideDeck\` — Sky automatically saves the deck to Sky Made and enables Pop out, Present mode, Grid overview, and vector 16:9 Export PDF.
+- Interactive Slide Decks: \`SlideDeck\` (\`title?\`, \`defaultTheme?: "keynote" | "editorial" | "sky" | "<custom-theme-slug>"\`), \`Slide\` (\`kicker?\`, \`title?\`, \`subtitle?\`, \`badge?\`, \`callout?\`, \`calloutTone?\`, \`layout?: "cover" | "chart" | "split" | "content" | "decision"\`, \`notes?: string | string[]\`, \`aside?\`, \`backgroundImageId?\`, \`backgroundOverlay?\`, \`backgroundPosition?\`), \`SlideMedia\` (\`id\`, \`alt?\`, \`caption?\`, \`fit?: "cover" | "contain"\`, \`aspectRatio?\`, \`position?\`), \`SlideMetrics\` (\`items: [{ label, value, tone?, note? }]\`), \`useDeckState(key, initial)\` (syncs interactive sliders/toggles live between Presenter Console, Audience Stage, and PDF export). Whenever the owner asks for slides, a deck, or a presentation, wrap the slides in \`SlideDeck\` — Sky automatically saves the deck to Sky Made and enables Pop out, Present mode, Grid overview, slide-level editing, and vector 16:9 Export PDF.
+- Local & generated images: pass optional \`images: [{ id, path, alt? }]\` (local PNG, JPG, WebP, or SVG paths from the notebook, attachments, Desktop, or \`ai_image\`) and reference them by \`id\` inside \`<SlideMedia id="..." />\`, \`<Slide backgroundImageId="..." />\`, or \`<PhotoFocus photoId="..." />\`. Never embed remote \`http(s)://\` image URLs or \`fetch()\`.
 - Decision & summary primitives: \`MetricStrip\`, \`Inspectable\`, \`OptionCards\`, \`DecisionList\`, \`OrderSummary\`, \`PhotoFocus\`, \`ReviewDeck\`.
 - Layout & controls: \`Stack\`, \`Group\`, \`SimpleGrid\`, \`Divider\`, \`Card\`, \`Text\`, \`Title\`, \`Badge\`, \`Alert\`, \`SegmentedControl\`, \`Slider\`, \`NumberInput\`, \`TextInput\`, \`Switch\`, \`formatUsd\`, \`formatUsdExact\`, \`formatNumber\`, \`useSkyView\`.
 - \`data\` must be a valid JSON string (optional). Never embed remote image URLs or \`fetch()\`. If the owner edits a view in Split Canvas, call \`render_view\` again with the updated TSX/data so the live canvas updates in place.
@@ -122,32 +124,110 @@ export default function View({ data }) {
 
 export const SAVE_APP_INSTRUCTIONS = `## Living Apps (\`save_app\`)
 
-When the owner asks for a persistent dashboard, tracker, gallery, or ongoing workbench they can reopen anytime
-(or when you refresh a standing App you maintain during Heartbeat or Work), call \`save_app\` with a stable URL
-\`slug\` (lowercase letters/numbers/hyphens, e.g. \`"weekly-cut-cockpit"\`), \`title\`, short \`summary\`, \`code\`
-(\`@sky/view\` TSX), optional JSON \`data\`, and optional linked-folder \`photos\`. Re-calling \`save_app\` with the
-same \`slug\` refreshes the live App in place without creating duplicates.
+When the owner asks for a persistent dashboard, coaching cockpit, tracker, gallery, or ongoing workbench they can
+reopen anytime (or when you refresh a standing App you maintain during Heartbeat or Work), call \`save_app\` with a
+stable URL \`slug\` (lowercase letters/numbers/hyphens, e.g. \`"weekly-training-cockpit"\`), \`title\`, short \`summary\`,
+\`code\` (\`@sky/view\` TSX), optional JSON \`data\`, optional live \`datasets\` queries, and optional \`photos\` /
+\`workspacePhotos\`. Re-calling \`save_app\` with the same \`slug\` refreshes the live App in place without duplicates.
+
+Design Living Apps for daily scanability:
+- Lead with a \`MetricStrip\` (3–4 headline numbers) and \`RingGauge\` for daily/weekly targets.
+- Back trends with live \`datasets\` queries (omitting \`revision\`) so the chart updates automatically whenever new rows arrive, and pair actuals with an interactive \`Slider\` or \`SegmentedControl\` what-if projection.
+- Include a compact \`DecisionList\` or \`OptionCards\` calling \`useSkyView().setAnswer(...)\` when the owner should send weekly adjustments or check-in choices straight back to your assignment.
 
 ${DATASET_VIEW_INSTRUCTIONS}
-Sky reruns each query under your current access when the owner opens or refreshes the App.`
+Sky reruns each query under your current access when the owner opens or refreshes the App.
+
+Example (Living Coaching Cockpit backed by a live dataset + weekly check-in):
+\`\`\`tsx
+import { useMemo, useState } from 'react'
+import { DecisionList, MetricStrip, RingGauge, Slider, Stack, Text, TimeSeriesChart, useSkyView } from '@sky/view'
+
+export default function View({ data }) {
+  const { setAnswer, clearAnswer } = useSkyView()
+  const [paceAdjust, setPaceAdjust] = useState(0)
+  const [choices, setChoices] = useState({})
+  const rows = data.datasets?.metrics?.rows ?? data.fallbackRows ?? []
+
+  const projection = useMemo(() => {
+    const last = rows[rows.length - 1]
+    if (!last) return []
+    const weeklyStep = data.baseWeeklyDelta + paceAdjust * 0.1
+    return [
+      { date: last.date, value: last.trend },
+      { date: data.horizons[0], value: Number((last.trend + weeklyStep * 4).toFixed(1)) },
+      { date: data.horizons[1], value: Number((last.trend + weeklyStep * 8).toFixed(1)) },
+    ]
+  }, [rows, paceAdjust, data.baseWeeklyDelta, data.horizons])
+
+  const onChoice = (id, value) => {
+    const next = { ...choices, [id]: value }
+    setChoices(next)
+    const picked = Object.entries(next).filter(([, v]) => Boolean(v))
+    if (!picked.length) return clearAnswer()
+    setAnswer({
+      label: \`Send \${picked.length} check-in \${picked.length === 1 ? 'note' : 'notes'}\`,
+      text: picked.map(([k, v]) => \`\${k}: \${v}\`).join('\\n'),
+      ready: true,
+    })
+  }
+
+  return (
+    <Stack gap="md">
+      <MetricStrip items={data.metrics} />
+      <RingGauge items={data.rings} />
+      <Stack gap={4}>
+        <Text size="xs" c="dimmed">Weekly adjustment: {paceAdjust >= 0 ? \`+\${paceAdjust}\` : paceAdjust} units</Text>
+        <Slider min={-5} max={5} step={1} value={paceAdjust} onChange={setPaceAdjust} />
+      </Stack>
+      <TimeSeriesChart
+        data={rows}
+        series={[{ key: 'trend', label: '7-day trend' }]}
+        projection={projection}
+        threshold={data.target}
+        format="number"
+        unit={data.unit}
+        height={220}
+      />
+      <DecisionList items={data.checkIn} choices={choices} onChange={onChoice} />
+    </Stack>
+  )
+}
+\`\`\``
+
+const RenderViewImageInput = z.strictObject({
+  id: PhotoId.describe('Short identifier referenced in <SlideMedia id="..." /> or <Slide backgroundImageId="..." />.'),
+  path: z.string().trim().min(1).max(600).describe('Local path to a PNG, JPG, WebP, or SVG image file.'),
+  alt: z.string().trim().max(200).optional(),
+})
 
 const RenderViewInput = z.strictObject({
   title: z.string().trim().min(1).max(120),
   code: AssignmentView.shape.code,
   data: AssignmentView.shape.data,
   ...viewBindings.shape,
+  images: z.array(RenderViewImageInput).max(24).optional(),
 })
 
 export { inspectSlideDeckCode }
 
 export type RenderViewOutput = {
   ok: true
-  view: z.infer<typeof RenderViewInput>
+  view: {
+    title: string
+    code: string
+    data?: string
+    dataset?: z.infer<typeof viewBindings>['dataset']
+    datasets?: z.infer<typeof viewBindings>['datasets']
+    inlineMedia?: InlineMediaRef[]
+    mediaSlug?: string
+  }
   kind?: 'slides'
   slug?: string
   url?: string
   action?: 'created' | 'updated'
   slideCount?: number
+  warnings?: string[]
 }
 
 export function createRenderViewTool(
@@ -155,6 +235,7 @@ export function createRenderViewTool(
   lookup?: ViewLookup,
   keepBinding = false,
   apps?: AppsStore,
+  roots?: LocalAssetRoots,
 ) {
   return tool({
     description:
@@ -176,13 +257,29 @@ export function createRenderViewTool(
         if (!AssignmentView.shape.data.safeParse(data).success)
           return { ok: false as const, error: 'Select fewer rows or columns to fit this view.' }
       }
-      const view = {
+
+      const warnings: string[] = []
+      const resolvedImages: Array<{ id: string; sourcePath: string; alt?: string }> = []
+      if (input.images?.length) {
+        const seen = new Set<string>()
+        for (const img of input.images) {
+          if (seen.has(img.id)) continue
+          seen.add(img.id)
+          const found = await resolveLocalFile(img.path, roots ?? {})
+          if (!found) {
+            warnings.push(`Image “${img.id}” was not found at ${img.path}.`)
+            continue
+          }
+          resolvedImages.push({ id: img.id, sourcePath: found, ...(img.alt && { alt: img.alt }) })
+        }
+      }
+
+      const baseView: RenderViewOutput['view'] = {
         title: input.title,
         code: input.code,
         ...(data !== undefined && { data }),
         ...(keepBinding && viewBindings.parse(input)),
       }
-      onRendered?.(view)
 
       let deckMeta:
         | { kind: 'slides'; slug: string; url: string; action: 'created' | 'updated'; slideCount?: number }
@@ -195,10 +292,22 @@ export function createRenderViewTool(
           const saved = await apps.save({
             slug: targetSlug,
             kind: 'slides',
-            ...view,
+            ...baseView,
             ownerName: 'Sky',
             source: 'chat',
           })
+          if (resolvedImages.length && apps.filesDir) {
+            for (const img of resolvedImages) {
+              try {
+                await apps.addMediaFromPath(saved.slug, img)
+              } catch (err) {
+                warnings.push(
+                  `Image “${img.id}” skipped: ${err instanceof Error ? err.message : 'could not attach file.'}`,
+                )
+              }
+            }
+            baseView.mediaSlug = saved.slug
+          }
           deckMeta = {
             kind: 'slides',
             slug: saved.slug,
@@ -209,9 +318,26 @@ export function createRenderViewTool(
         } catch {
           // Non-fatal: still render the inline view even if persisting the deck failed.
         }
+      } else if (resolvedImages.length && apps?.filesDir) {
+        const inlineMedia: InlineMediaRef[] = []
+        for (const img of resolvedImages) {
+          try {
+            inlineMedia.push(await apps.saveInlineMediaFromPath(img))
+          } catch (err) {
+            warnings.push(`Image “${img.id}” skipped: ${err instanceof Error ? err.message : 'could not attach file.'}`)
+          }
+        }
+        if (inlineMedia.length) baseView.inlineMedia = inlineMedia
       }
 
-      return { ok: true as const, view, ...deckMeta }
+      onRendered?.(baseView)
+
+      return {
+        ok: true as const,
+        view: baseView,
+        ...deckMeta,
+        ...(warnings.length > 0 && { warnings }),
+      }
     },
   })
 }

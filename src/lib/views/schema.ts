@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { photoPath } from '#lib/agents/folders/protocol.ts'
+import { AssetFilename } from './themeTypes.ts'
 
 export const VIEW_MAX_CODE_CHARS = 32_000
 export const VIEW_MAX_DATA_CHARS = 64_000
@@ -11,7 +12,28 @@ export const AppSlug = z
   .regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'Use lowercase letters, numbers, and hyphens (1-64 chars).')
   .refine((slug) => slug !== '_api' && slug !== 'new', 'Reserved app slug.')
 
-const photoId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/)
+export const PhotoId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/)
+const photoId = PhotoId
+
+export const AppMediaMime = z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'])
+export type AppMediaMime = z.infer<typeof AppMediaMime>
+
+export const AppMediaAsset = z.strictObject({
+  id: photoId,
+  filename: AssetFilename,
+  mime: AppMediaMime,
+  alt: z.string().trim().max(200).optional(),
+})
+export type AppMediaAsset = z.infer<typeof AppMediaAsset>
+
+/** Lightweight host-managed inline image reference (resolved from `<filesDir>/_inline/` on compile). */
+export const InlineMediaRef = z.strictObject({
+  id: photoId,
+  filename: AssetFilename,
+  mime: AppMediaMime,
+  alt: z.string().trim().max(200).optional(),
+})
+export type InlineMediaRef = z.infer<typeof InlineMediaRef>
 
 function isValidJson(text: string): boolean {
   try {
@@ -49,14 +71,16 @@ export const workspacePhotos = z.array(WorkspacePhotoRef).max(VIEW_MAX_PHOTOS).o
 export function distinctPhotos({
   photos = [],
   workspacePhotos = [],
+  media = [],
 }: {
   photos?: ViewPhotoRef[]
   workspacePhotos?: WorkspacePhotoRef[]
+  media?: AppMediaAsset[]
 }) {
-  const refs = [...photos, ...workspacePhotos]
+  const refs = [...photos, ...workspacePhotos, ...media]
   return refs.length <= VIEW_MAX_PHOTOS && new Set(refs.map((ref) => ref.id)).size === refs.length
 }
-export const photoRule = 'Use distinct photo IDs and at most 24 photos across linked folders and the workspace.'
+export const photoRule = 'Use distinct photo IDs and at most 24 photos across linked folders, workspace, and media.'
 
 /**
  * Bounded, untrusted interactive React view attached to an agent assignment or progress update.

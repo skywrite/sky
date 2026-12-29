@@ -46,6 +46,7 @@ export const SKY_VIEW_EXPORTS = [
   // Interactive Slide Decks
   'SlideDeck',
   'Slide',
+  'SlideMedia',
   'SlideMetrics',
   'useDeckState',
   // Layout & interactive controls (Mantine)

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from '#test'
@@ -172,3 +172,125 @@ export default function View() {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test(
+  { name: 'createAppsStore manages deckEdits, sanitized media assets, Trash cleanup, and render_view images' },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-apps-media-'))
+    const apps = createAppsStore(
+      path.join(root, 'state/apps'),
+      () => '2026-12-28 11:00 UTC',
+      path.join(root, 'files/apps'),
+    )
+    const trashed: string[] = []
+    const moveToTrash = async (filePath: string) => {
+      trashed.push(path.basename(filePath))
+      await rm(filePath, { recursive: true, force: true })
+    }
+
+    try {
+      const heroPath = path.join(root, 'studio-banner.svg')
+      await writeFile(
+        heroPath,
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" onclick="evil()"><script>alert(1)</script><rect width="120" height="60" fill="#1e293b"/></svg>',
+        'utf8',
+      )
+
+      const deckCode = `
+import { Slide, SlideDeck, SlideMedia } from '@sky/view'
+export default function View() {
+  return (
+    <SlideDeck title="Studio Showcase">
+      <Slide layout="cover" backgroundImageId="hero" title="Studio Showcase" />
+      <Slide layout="split" title="Visual Detail"><SlideMedia id="hero" caption="Studio banner" /></Slide>
+    </SlideDeck>
+  )
+}`
+      const renderTool = createRenderViewTool(undefined, undefined, true, apps, { notebookDir: root })
+      const exec = renderTool.execute!
+      const ctx = {
+        toolCallId: 'call-img',
+        messages: [],
+        abortSignal: new AbortController().signal,
+      } as unknown as Parameters<typeof exec>[1]
+
+      const res = (await exec(
+        {
+          title: 'Studio Showcase',
+          code: deckCode,
+          images: [
+            { id: 'hero', path: 'studio-banner.svg', alt: 'Studio banner' },
+            { id: 'missing', path: 'does-not-exist.png' },
+          ],
+        },
+        ctx,
+      )) as {
+        ok: boolean
+        slug?: string
+        warnings?: string[]
+        view?: { mediaSlug?: string }
+      }
+
+      const stored = await apps.get('studio-showcase')
+      const compiled = await compileAppPayload(stored!, undefined, undefined, (asset) =>
+        apps.readMediaDataUri(stored!.slug, asset),
+      )
+      const heroDataUri = compiled.ok ? compiled.payload.photos.hero?.src : ''
+      const decodedSvg = heroDataUri
+        ? Buffer.from(heroDataUri.replace(/^data:image\/svg\+xml;base64,/, ''), 'base64').toString('utf8')
+        : ''
+
+      const edited = await apps.patchDeckEdits('studio-showcase', {
+        order: [1, 0],
+        hidden: [0],
+        notes: { '1': ['Walk through the product photo first.'] },
+      })
+
+      const plainRes = (await exec(
+        {
+          title: 'Inline Photo Card',
+          code: `import { PhotoFocus } from '@sky/view'\nexport default function View() { return <PhotoFocus photoId="shot" /> }`,
+          images: [{ id: 'shot', path: 'studio-banner.svg', alt: 'Inline shot' }],
+        },
+        ctx,
+      )) as { ok: boolean; view?: { inlineMedia?: Array<{ id: string; filename: string; mime: string }> } }
+      const inlineUri = plainRes.view?.inlineMedia?.[0]
+        ? await apps.readInlineMediaDataUri(plainRes.view.inlineMedia[0] as never)
+        : undefined
+
+      await apps.removeMedia('studio-showcase', 'hero', moveToTrash)
+      const afterMediaDelete = await apps.get('studio-showcase')
+      await apps.remove('studio-showcase', moveToTrash)
+
+      assert({
+        given: 'a SlideDeck with attached local SVG, deck edits, inline media, and Trash removal',
+        should: 'sanitize SVGs, resolve data URIs, persist deck edits, and move deleted assets & folders to Trash',
+        actual: {
+          renderOk: res.ok,
+          mediaSlug: res.view?.mediaSlug,
+          warningCount: res.warnings?.length,
+          svgSanitized:
+            !decodedSvg.includes('<script') && !decodedSvg.includes('onclick') && decodedSvg.includes('<rect'),
+          editsOrder: edited?.deckEdits?.order,
+          editsHidden: edited?.deckEdits?.hidden,
+          inlineMediaResolved: Boolean(inlineUri?.startsWith('data:image/svg+xml;base64,')),
+          remainingMediaAfterDelete: afterMediaDelete?.media?.length ?? 0,
+          trashedFiles: trashed,
+        },
+        expected: {
+          renderOk: true,
+          mediaSlug: 'studio-showcase',
+          warningCount: 1,
+          svgSanitized: true,
+          editsOrder: [1, 0],
+          editsHidden: [0],
+          inlineMediaResolved: true,
+          remainingMediaAfterDelete: 0,
+          trashedFiles: ['hero.svg', 'studio-showcase.json', 'studio-showcase'],
+        },
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)

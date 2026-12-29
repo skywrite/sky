@@ -1,8 +1,6 @@
-import { stat } from 'node:fs/promises'
-import * as os from 'node:os'
-import * as path from 'node:path'
 import { tool } from 'ai'
 import { z } from 'zod'
+import { type LocalAssetRoots, resolveLocalFile } from './localFiles.ts'
 import {
   BUILTIN_THEMES,
   CssColor,
@@ -82,28 +80,7 @@ const SaveThemeToolInput = z.strictObject({
   setAsDefault: z.boolean().optional().describe('Set this theme as the default theme for new Sky Slides decks.'),
 })
 
-export interface ThemeAssetRoots {
-  notebookDir?: string
-  userDataDir?: string
-  homeDir?: string
-}
-
-async function resolveLocalFile(rawPath: string, roots: ThemeAssetRoots): Promise<string | null> {
-  const home = roots.homeDir ?? os.homedir()
-  const expanded = rawPath.startsWith('~/') ? path.join(home, rawPath.slice(2)) : rawPath
-  const candidates = path.isAbsolute(expanded)
-    ? [expanded]
-    : [
-        ...(roots.notebookDir ? [path.resolve(roots.notebookDir, expanded)] : []),
-        ...(roots.userDataDir ? [path.resolve(roots.userDataDir, expanded)] : []),
-        path.resolve(home, expanded),
-      ]
-  for (const candidate of candidates) {
-    const info = await stat(candidate).catch(() => null)
-    if (info?.isFile()) return candidate
-  }
-  return null
-}
+export type ThemeAssetRoots = LocalAssetRoots
 
 /** Build a live 3-slide `@sky/view` preview deck showcasing a newly created or updated theme. */
 export function buildThemePreviewView(theme: SlideThemeRecord): { title: string; code: string; data: string } {

@@ -1,6 +1,7 @@
 import { useComputedColorScheme } from '@mantine/core'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ViewDraftAnswer, ViewInspectorDetail } from '#lib/views/schema.ts'
+import type { DeckEdits } from '#lib/views/deckEdits.ts'
+import { type InlineMediaRef, ViewDraftAnswer, ViewInspectorDetail } from '#lib/views/schema.ts'
 import type { DeckReport, DeckTheme, ViewRenderMode } from './kit/context.ts'
 import { refreshSlideThemes, useSlideThemes } from './slideThemes.ts'
 import { ViewInspectorDrawer } from './ViewInspectorDrawer.tsx'
@@ -12,6 +13,7 @@ export interface CompiledViewPayload {
   data: Record<string, unknown>
   photos: Record<string, { src: string; alt?: string }>
   title?: string
+  deckEdits?: DeckEdits
 }
 
 interface RuntimeBundle {
@@ -48,11 +50,17 @@ function escapeStyleBody(css: string): string {
   return css.replace(/<\/style/gi, '<\\/style')
 }
 
-function buildSrcDoc(runtime: RuntimeBundle, compiled: string, colorScheme: 'light' | 'dark'): string {
+function buildSrcDoc(
+  runtime: RuntimeBundle,
+  compiled: string,
+  colorScheme: 'light' | 'dark',
+  reloadKey: number,
+): string {
   // Strict zero-egress CSP: no network requests, no same-origin access, no eval, no forms.
   const csp =
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none';"
   return `<!doctype html>
+<!-- r:${reloadKey} -->
 <html lang="en" data-mantine-color-scheme="${colorScheme}">
   <head>
     <meta charset="UTF-8" />
@@ -72,9 +80,19 @@ export interface ViewFrameProps {
   /** Host API GET endpoint returning `CompiledViewPayload` (JSON). Mutually exclusive with `compileInput`. */
   endpoint?: string
   /** Inline Chat view payload compiled via `POST /apps/_api/compile`. */
-  compileInput?: { title?: string; code: string; data?: string }
+  compileInput?: {
+    title?: string
+    code: string
+    data?: string
+    inlineMedia?: InlineMediaRef[]
+    mediaSlug?: string
+  }
+  /** Increment to refetch `endpoint` in place without unmounting or collapsing the frame height. */
+  reloadKey?: number
   title?: string
   renderMode?: ViewRenderMode
+  /** Live slide-level overrides (reorder, hide, edited speaker notes) pushed into the iframe without reload. */
+  deckEdits?: DeckEdits | null
   deckSync?: {
     index?: number
     theme?: DeckTheme
@@ -96,10 +114,12 @@ function parseDeckReport(raw: unknown): DeckReport | null {
   const slides = Array.isArray(r.slides)
     ? r.slides
         .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
-        .map((s) => ({
+        .map((s, idx) => ({
+          sourceIndex: typeof s.sourceIndex === 'number' ? s.sourceIndex : idx,
           ...(typeof s.kicker === 'string' && { kicker: s.kicker }),
           ...(typeof s.title === 'string' && { title: s.title }),
           notes: Array.isArray(s.notes) ? s.notes.filter((n): n is string => typeof n === 'string') : [],
+          ...(s.hidden === true && { hidden: true }),
         }))
     : []
   return {
@@ -121,8 +141,10 @@ function parseDeckReport(raw: unknown): DeckReport | null {
 export function ViewFrame({
   endpoint,
   compileInput,
+  reloadKey = 0,
   title,
   renderMode = 'interactive',
+  deckEdits,
   deckSync,
   onAnswerChange,
   onFeedbackTarget,
@@ -146,6 +168,8 @@ export function ViewFrame({
   schemeRef.current = colorScheme
   const renderModeRef = useRef(renderMode)
   renderModeRef.current = renderMode
+  const deckEditsRef = useRef(deckEdits)
+  deckEditsRef.current = deckEdits
   const deckSyncRef = useRef(deckSync)
   deckSyncRef.current = deckSync
   const onFeedbackTargetRef = useRef(onFeedbackTarget)
@@ -161,13 +185,26 @@ export function ViewFrame({
   const onUnavailableRef = useRef(onUnavailable)
   onUnavailableRef.current = onUnavailable
   const compileKey = compileInput
-    ? JSON.stringify([compileInput.title ?? '', compileInput.code, compileInput.data ?? ''])
+    ? JSON.stringify([
+        compileInput.title ?? '',
+        compileInput.code,
+        compileInput.data ?? '',
+        compileInput.mediaSlug ?? '',
+        compileInput.inlineMedia ?? [],
+      ])
     : ''
+
+  const prevSourceRef = useRef<string>('')
 
   useEffect(() => {
     let active = true
+    const sourceId = `${endpoint ?? ''}|${compileKey}`
+    const isSameSourceReload = prevSourceRef.current === sourceId && sourceId !== '|'
+    prevSourceRef.current = sourceId
     iframeReadyRef.current = false
-    setBundle(null)
+    if (!isSameSourceReload) {
+      setBundle(null)
+    }
     setError(null)
     onFeedbackTargetRef.current?.(undefined)
     onAnswerChangeRef.current?.(null)
@@ -182,6 +219,8 @@ export function ViewFrame({
             ...(compileInput.title && { title: compileInput.title }),
             code: compileInput.code,
             ...(compileInput.data !== undefined && { data: compileInput.data }),
+            ...(compileInput.inlineMedia?.length && { inlineMedia: compileInput.inlineMedia }),
+            ...(compileInput.mediaSlug && { mediaSlug: compileInput.mediaSlug }),
           }),
         }).then(async (response) => {
           const json = await response.json().catch(() => null)
@@ -218,12 +257,12 @@ export function ViewFrame({
     return () => {
       active = false
     }
-  }, [endpoint, compileKey])
+  }, [endpoint, compileKey, reloadKey])
 
   const srcDoc = useMemo(() => {
     if (!bundle) return undefined
-    return buildSrcDoc(bundle.runtime, bundle.payload.compiled, initialSchemeRef.current)
-  }, [bundle])
+    return buildSrcDoc(bundle.runtime, bundle.payload.compiled, initialSchemeRef.current, reloadKey)
+  }, [bundle, reloadKey])
 
   useEffect(() => {
     if (!bundle) return
@@ -243,6 +282,7 @@ export function ViewFrame({
             photos: bundle.payload.photos ?? {},
             themes: themesRef.current.themes,
             defaultTheme: themesRef.current.defaultTheme,
+            deckEdits: deckEditsRef.current !== undefined ? deckEditsRef.current : (bundle.payload.deckEdits ?? null),
             renderMode: renderModeRef.current,
             ...(deckSyncRef.current?.index !== undefined && { deckIndex: deckSyncRef.current.index }),
             ...(deckSyncRef.current?.theme !== undefined && { deckTheme: deckSyncRef.current.theme }),
@@ -307,6 +347,20 @@ export function ViewFrame({
       '*',
     )
   }, [slideThemes.themes, slideThemes.defaultTheme])
+
+  const deckEditsKey = deckEdits === undefined ? '__uncontrolled__' : JSON.stringify(deckEdits)
+
+  useEffect(() => {
+    if (!iframeReadyRef.current || deckEdits === undefined) return
+    iframeRef.current?.contentWindow?.postMessage(
+      {
+        type: 'sky-view:deck-edits',
+        deckEdits,
+        ...(deckSyncRef.current?.index !== undefined && { index: deckSyncRef.current.index }),
+      },
+      '*',
+    )
+  }, [deckEditsKey])
 
   const deckSyncKey = deckSync
     ? JSON.stringify([renderMode, deckSync.index, deckSync.theme, deckSync.sharedState ?? {}])

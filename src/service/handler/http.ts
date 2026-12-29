@@ -187,6 +187,8 @@ export interface HttpHandlerOptions {
   streaks?: StreaksRoutesOptions
   /** What Sky has made, for the Sky Made page; without it the page says it is unavailable */
   made?: MadeRoutesOptions
+  /** Test seam: override AI model for `/apps/_api/kept/:slug/tweak` */
+  tweakViewModel?: import('#lib/views/tweakSlide.ts').TweakViewModel
   /** What is kept to start new things from, for the Reference Files in Sky Made and for a chat's attachments */
   referenceFiles?: ReferenceHost
   future?: FutureRoutesOptions
@@ -603,10 +605,11 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     '/apps/_api',
     createViewsRoutes({
       datasets,
-      apps: createAppsStore(path.join(userDataDir, 'state/apps')),
+      apps: createAppsStore(path.join(userDataDir, 'state/apps'), undefined, path.join(userDataDir, 'files/apps')),
       themes: createThemesStore(path.join(userDataDir, 'state/themes'), path.join(userDataDir, 'files/themes')),
       trashDir: trashDir ?? defaultTrashDir(userDataDir),
       agents: options.agents,
+      tweakModel: options.tweakViewModel,
       onSlideDeckSaved: keptMadeStore
         ? async (deck) => {
             const url = `/slides/${encodeURIComponent(deck.slug)}`

@@ -423,7 +423,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
     secrets: CommandContext.server(config, env).secrets,
   }
   const sourceLinks = chatSourceLinks(path.join(config.DIR_STATE_AI_CHATS, 'source-links'))
-  const apps = createAppsStore(path.join(config.DIR_STATE, 'apps'))
+  const apps = createAppsStore(path.join(config.DIR_STATE, 'apps'), undefined, path.join(config.DIR_FILES, 'apps'))
   const themes = createThemesStore(path.join(config.DIR_STATE, 'themes'), path.join(config.DIR_FILES, 'themes'))
   // A chat opened from the decision wizard is told the decision each turn, and its saved file points to it.
   const decisions = createDecisionChat(path.join(config.DIR_USER_DATA, 'future', 'decisions'))
@@ -656,7 +656,11 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               : {}),
             send_message: messageTool.tool,
             google_email_trash_batch: trashBatch.tool,
-            render_view: createRenderViewTool(undefined, chatDatasetLookup(config), true, apps),
+            render_view: createRenderViewTool(undefined, chatDatasetLookup(config), true, apps, {
+              notebookDir: config.DIR_BASE,
+              userDataDir: config.DIR_USER_DATA,
+              homeDir: config.DIR_HOME,
+            }),
             ...createThemeTools(themes, {
               notebookDir: config.DIR_BASE,
               userDataDir: config.DIR_USER_DATA,

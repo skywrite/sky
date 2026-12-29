@@ -8,6 +8,8 @@ import {
   appSummary,
   compileAppPayload,
   type AppsStore,
+  DeckEdits,
+  InlineMediaRef,
   SkyAppInput,
   type SkyAppSummary,
   slugifyAppTitle,
@@ -21,7 +23,7 @@ import {
   PresentationSessionKey,
   PresentationSyncEventSchema,
 } from '#lib/views/present.ts'
-import { AssignmentView, ViewDraftAnswer } from '#lib/views/schema.ts'
+import { AssignmentView, PhotoId, ViewDraftAnswer } from '#lib/views/schema.ts'
 import {
   BUILTIN_THEMES,
   CustomThemeSlug,
@@ -30,6 +32,7 @@ import {
   ThemeSlug,
   type ThemesStore,
 } from '#lib/views/themes.ts'
+import { tweakView, type TweakViewModel, TweakViewRequest } from '#lib/views/tweakSlide.ts'
 import { getThemeAsset } from '../../../web/bundle.ts'
 import { agentApp, agentApps, chatRequest } from '../agents/bridge.ts'
 import { workspacePreviews } from '../agents/workspacePhotos.ts'
@@ -41,6 +44,8 @@ export interface ViewsRoutesOptions {
   datasets?: DatasetStore
   trashDir: string
   agents?: AgentsHost
+  /** Test seam: override AI model used for `/apps/_api/kept/:slug/tweak`. */
+  tweakModel?: TweakViewModel
   onSlideDeckSaved?: (deck: {
     slug: string
     ownerKey?: string
@@ -65,10 +70,54 @@ function sameOrigin(reqUrl: string, origin: string | undefined, fetchSite: strin
  * - `GET /apps/_api/agent/:key/:slug/view` — fetch, compile & proxy photos for an agent-owned App
  * - `POST /apps/_api/compile` — compile an inline Sky Chat `render_view` payload for `<ViewFrame>`
  */
-export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, onSlideDeckSaved }: ViewsRoutesOptions) {
+export function createViewsRoutes({
+  apps,
+  themes,
+  trashDir,
+  agents,
+  datasets,
+  tweakModel,
+  onSlideDeckSaved,
+}: ViewsRoutesOptions) {
   const app = new Hono()
   const presentHub = createPresentationHub()
   const decoder = new TextDecoder()
+  const undoSnapshots = new Map<string, { code: string; data?: string; summary?: string }>()
+
+  function rememberUndo(slug: string, snapshot: { code: string; data?: string; summary?: string }) {
+    if (undoSnapshots.size >= 40) {
+      const oldest = undoSnapshots.keys().next().value
+      if (oldest) undoSnapshots.delete(oldest)
+    }
+    undoSnapshots.set(slug, snapshot)
+  }
+
+  async function resolveInlinePhotos(
+    inlineMedia?: readonly InlineMediaRef[],
+    mediaSlug?: string,
+  ): Promise<Record<string, { src: string; alt?: string }>> {
+    const photos: Record<string, { src: string; alt?: string }> = {}
+    if (mediaSlug) {
+      const rec = await apps.get(mediaSlug)
+      if (rec?.media?.length) {
+        await Promise.all(
+          rec.media.map(async (asset) => {
+            const src = await apps.readMediaDataUri(rec.slug, asset)
+            if (src) photos[asset.id] = { src, ...(asset.alt && { alt: asset.alt }) }
+          }),
+        )
+      }
+    }
+    if (inlineMedia?.length) {
+      await Promise.all(
+        inlineMedia.map(async (ref) => {
+          const src = await apps.readInlineMediaDataUri(ref)
+          if (src) photos[ref.id] = { src, ...(ref.alt && { alt: ref.alt }) }
+        }),
+      )
+    }
+    return photos
+  }
 
   async function loadResolvedThemes() {
     if (!themes) return { themes: [], defaultTheme: null as string | null }
@@ -125,6 +174,10 @@ export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, on
     return c.json({ items: merged })
   })
 
+  const KeepRequestSchema = SkyAppInput.extend({
+    inlineMedia: z.array(InlineMediaRef).max(24).optional(),
+  })
+
   app.post(
     '/kept',
     bodyLimit({
@@ -136,7 +189,7 @@ export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, on
       if (agents?.identity()) return c.json({ message: 'Only the owner’s Sky can save apps.' }, 403)
       if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
         return c.json({ message: 'Save apps from Sky.' }, 403)
-      const parsed = SkyAppInput.safeParse(await c.req.json().catch(() => null))
+      const parsed = KeepRequestSchema.safeParse(await c.req.json().catch(() => null))
       if (!parsed.success) {
         const field = parsed.error.issues[0]?.path[0]
         const message =
@@ -146,12 +199,15 @@ export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, on
         return c.json({ message }, 400)
       }
       try {
-        const targetSlug = parsed.data.slug ?? slugifyAppTitle(parsed.data.title)
+        const { inlineMedia, ...input } = parsed.data
+        const targetSlug = input.slug ?? slugifyAppTitle(input.title)
         const existed = Boolean(await apps.get(targetSlug))
-        const deck = inspectSlideDeckCode(parsed.data.code)
+        const adoptedMedia = inlineMedia?.length ? await apps.adoptInlineMedia(targetSlug, inlineMedia) : undefined
+        const deck = inspectSlideDeckCode(input.code)
         const saved = await apps.save({
-          ...parsed.data,
-          ...(deck.isDeck && !parsed.data.kind ? { kind: 'slides' as const } : {}),
+          ...input,
+          ...(adoptedMedia?.length && { media: [...(input.media ?? []), ...adoptedMedia] }),
+          ...(deck.isDeck && !input.kind ? { kind: 'slides' as const } : {}),
         })
         if (deck.isDeck && onSlideDeckSaved) {
           await onSlideDeckSaved({
@@ -177,7 +233,12 @@ export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, on
     const record = await apps.get(slug.data)
     if (!record) return c.json({ message: 'App not found.' }, 404)
     const summary = appSummary(record)
-    return c.json({ app: { ...summary, origin: 'kept' } })
+    return c.json({
+      app: { ...summary, origin: 'kept' },
+      deckEdits: record.deckEdits ?? null,
+      media: record.media ?? [],
+      canUndoTweak: undoSnapshots.has(slug.data),
+    })
   })
 
   app.get('/kept/:slug/view', async (c) => {
@@ -195,9 +256,130 @@ export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, on
       record,
       resolvePhoto,
       datasets && !agents?.identity() && !record.ownerKey ? (query) => datasets.read(query) : undefined,
+      (asset) => apps.readMediaDataUri(record.slug, asset),
     )
     if (!compiled.ok) return c.json({ message: compiled.error }, 422)
     return c.json(compiled.payload)
+  })
+
+  app.patch('/kept/:slug/deck-edits', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (agents?.identity()) return c.json({ message: 'Only the owner’s Sky can edit slides.' }, 403)
+    if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+      return c.json({ message: 'Edit slides from Sky.' }, 403)
+    const slug = AppSlug.safeParse(c.req.param('slug'))
+    if (!slug.success) return c.json({ message: 'Deck not found.' }, 404)
+    const parsed = z.strictObject({ deckEdits: DeckEdits.nullable() }).safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ message: 'Invalid slide edit payload.' }, 400)
+    const updated = await apps.patchDeckEdits(slug.data, parsed.data.deckEdits)
+    if (!updated) return c.json({ message: 'Deck not found.' }, 404)
+    return c.json({ deckEdits: updated.deckEdits ?? null, updatedAt: updated.updatedAt })
+  })
+
+  app.post('/kept/:slug/tweak', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (agents?.identity()) return c.json({ message: 'Only the owner’s Sky can tweak views.' }, 403)
+    if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+      return c.json({ message: 'Tweak views from Sky.' }, 403)
+    const slug = AppSlug.safeParse(c.req.param('slug'))
+    if (!slug.success) return c.json({ message: 'View not found.' }, 404)
+    const record = await apps.get(slug.data)
+    if (!record) return c.json({ message: 'View not found.' }, 404)
+    const parsed = TweakViewRequest.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ message: 'Enter a clear tweak instruction.' }, 400)
+    const tweaked = await tweakView(record, parsed.data, tweakModel, c.req.raw.signal)
+    if (!tweaked.ok) return c.json({ message: tweaked.error }, 422)
+    rememberUndo(slug.data, {
+      code: record.code,
+      ...(record.data !== undefined && { data: record.data }),
+      ...(record.summary !== undefined && { summary: record.summary }),
+    })
+    const { createdAt: _c, updatedAt: _u, revision: _r, work, ...rest } = record
+    const saved = await apps.save(
+      {
+        ...rest,
+        code: tweaked.result.code,
+        ...(tweaked.result.data !== undefined ? { data: tweaked.result.data } : {}),
+      },
+      work,
+    )
+    const summary = appSummary(saved)
+    return c.json({
+      app: { ...summary, origin: 'kept' },
+      summary: tweaked.result.summary,
+      canUndoTweak: true,
+    })
+  })
+
+  app.post('/kept/:slug/undo-tweak', async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (agents?.identity()) return c.json({ message: 'Only the owner’s Sky can undo tweaks.' }, 403)
+    if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+      return c.json({ message: 'Undo tweaks from Sky.' }, 403)
+    const slug = AppSlug.safeParse(c.req.param('slug'))
+    if (!slug.success) return c.json({ message: 'View not found.' }, 404)
+    const snapshot = undoSnapshots.get(slug.data)
+    if (!snapshot) return c.json({ message: 'Nothing to undo for this view.' }, 404)
+    const record = await apps.get(slug.data)
+    if (!record) return c.json({ message: 'View not found.' }, 404)
+    const { createdAt: _c, updatedAt: _u, revision: _r, data: _d, summary: _s, work, ...rest } = record
+    const restored = await apps.save(
+      {
+        ...rest,
+        code: snapshot.code,
+        ...(snapshot.data !== undefined && { data: snapshot.data }),
+        ...(snapshot.summary !== undefined && { summary: snapshot.summary }),
+      },
+      work,
+    )
+    undoSnapshots.delete(slug.data)
+    return c.json({ app: { ...appSummary(restored), origin: 'kept' }, canUndoTweak: false })
+  })
+
+  app.post(
+    '/kept/:slug/media',
+    bodyLimit({ maxSize: 6 * 1024 * 1024, onError: (c) => c.json({ message: 'Image upload exceeds 6 MB.' }, 413) }),
+    async (c) => {
+      c.header('Cache-Control', 'private, no-store')
+      if (agents?.identity()) return c.json({ message: 'Only the owner’s Sky can upload images.' }, 403)
+      if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+        return c.json({ message: 'Upload images from Sky.' }, 403)
+      const slug = AppSlug.safeParse(c.req.param('slug'))
+      if (!slug.success) return c.json({ message: 'View not found.' }, 404)
+      const form = await c.req.formData().catch(() => null)
+      const file = form?.get('file')
+      if (!(file instanceof File)) return c.json({ message: 'Select a PNG, JPEG, WebP, or SVG image.' }, 400)
+      const rawId = form?.get('id')
+      const id = typeof rawId === 'string' && rawId.trim() ? rawId.trim() : undefined
+      if (id && !PhotoId.safeParse(id).success) {
+        return c.json({ message: 'Use letters, numbers, hyphens, or underscores for the image ID.' }, 400)
+      }
+      const rawAlt = form?.get('alt')
+      const alt = typeof rawAlt === 'string' && rawAlt.trim() ? rawAlt.trim() : undefined
+      try {
+        const { record, asset } = await apps.addMedia(slug.data, {
+          ...(id && { id }),
+          name: file.name,
+          bytes: new Uint8Array(await file.arrayBuffer()),
+          ...(alt && { alt }),
+        })
+        return c.json({ asset, media: record.media ?? [] }, 201)
+      } catch (err) {
+        return c.json({ message: err instanceof Error ? err.message : 'Could not save image.' }, 422)
+      }
+    },
+  )
+
+  app.delete('/kept/:slug/media/:id', async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (agents?.identity()) return c.json({ message: 'Only the owner’s Sky can remove images.' }, 403)
+    if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+      return c.json({ message: 'Remove images from Sky.' }, 403)
+    const slug = AppSlug.safeParse(c.req.param('slug'))
+    if (!slug.success) return c.json({ message: 'View not found.' }, 404)
+    const updated = await apps.removeMedia(slug.data, c.req.param('id'), (filePath) => trashFile(filePath, trashDir))
+    if (!updated) return c.json({ message: 'View not found.' }, 404)
+    return c.json({ media: updated.media ?? [] })
   })
 
   app.delete('/kept/:slug', async (c) => {
@@ -209,6 +391,7 @@ export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, on
     if (!slug.success) return c.json({ message: 'App not found.' }, 404)
     const removed = await apps.remove(slug.data, (filePath) => trashFile(filePath, trashDir))
     if (!removed) return c.json({ message: 'App not found.' }, 404)
+    undoSnapshots.delete(slug.data)
     return c.json({ removed: true, slug: slug.data })
   })
 
@@ -323,6 +506,8 @@ export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, on
           title: AssignmentView.shape.title,
           code: AssignmentView.shape.code,
           data: AssignmentView.shape.data,
+          inlineMedia: z.array(InlineMediaRef).max(24).optional(),
+          mediaSlug: AppSlug.optional(),
         })
         .safeParse(await c.req.json().catch(() => null))
       if (!parsed.success) return c.json({ message: 'Invalid view payload.' }, 400)
@@ -332,6 +517,8 @@ export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, on
         data: parsed.data.data,
       })
       if (!compiled.ok) return c.json({ message: compiled.error }, 422)
+      const mediaPhotos = await resolveInlinePhotos(parsed.data.inlineMedia, parsed.data.mediaSlug)
+      Object.assign(compiled.payload.photos, mediaPhotos)
       return c.json(compiled.payload)
     },
   )
@@ -357,6 +544,7 @@ export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, on
         record,
         resolvePhoto,
         datasets && !agents?.identity() && !record.ownerKey ? (query) => datasets.read(query) : undefined,
+        (asset) => apps.readMediaDataUri(record.slug, asset),
       )
       if (!compiled.ok) return c.json({ message: compiled.error }, 422)
       try {
@@ -367,6 +555,7 @@ export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, on
           compiled: compiled.payload.compiled,
           data: compiled.payload.data,
           photos: compiled.payload.photos,
+          deckEdits: compiled.payload.deckEdits,
           theme: opts.data.theme,
           sharedState: opts.data.sharedState,
           colorScheme: opts.data.colorScheme,
@@ -433,6 +622,8 @@ export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, on
           title: AssignmentView.shape.title,
           code: AssignmentView.shape.code,
           data: AssignmentView.shape.data,
+          inlineMedia: z.array(InlineMediaRef).max(24).optional(),
+          mediaSlug: AppSlug.optional(),
           theme: DeckThemeSchema.optional(),
           sharedState: z.record(z.string().max(64), z.unknown()).optional(),
           colorScheme: z.enum(['light', 'dark']).optional(),
@@ -445,6 +636,8 @@ export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, on
         data: parsed.data.data,
       })
       if (!compiled.ok) return c.json({ message: compiled.error }, 422)
+      const mediaPhotos = await resolveInlinePhotos(parsed.data.inlineMedia, parsed.data.mediaSlug)
+      Object.assign(compiled.payload.photos, mediaPhotos)
       try {
         const [runtime, themePack] = await Promise.all([loadViewRuntime(), loadResolvedThemes()])
         const pdf = await exportViewPdf({

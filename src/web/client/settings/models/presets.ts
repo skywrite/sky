@@ -12,6 +12,7 @@ export const taskIcon: Record<TaskId, ModelIconName> = {
   'chat-summary': 'chat',
   'chat-enrichment': 'layers',
   'chat-enrichment-final': 'thinking',
+  'slide-tweak': 'layers',
   'photo-description': 'vision',
   'moment-tags': 'layers',
   'decision-framing': 'decision',

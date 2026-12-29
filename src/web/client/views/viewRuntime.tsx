@@ -24,6 +24,7 @@ import {
 import React, { Component, type ComponentType, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import * as jsxRuntime from 'react/jsx-runtime'
+import type { DeckEdits } from '#lib/views/deckEdits.ts'
 import type { SkyViewExportName } from '#lib/views/exports.ts'
 import type { ViewDraftAnswer, ViewInspectorDetail } from '#lib/views/schema.ts'
 import type { ResolvedSlideTheme } from '#lib/views/themeTypes.ts'
@@ -48,7 +49,7 @@ import { PhotoFocus } from './kit/PhotoFocus.tsx'
 import { ReviewDeck } from './kit/ReviewDeck.tsx'
 import { RingGauge } from './kit/RingGauge.tsx'
 import { SankeyChart } from './kit/SankeyChart.tsx'
-import { Slide, SlideDeck, SlideMetrics } from './kit/SlideDeck.tsx'
+import { Slide, SlideDeck, SlideMedia, SlideMetrics } from './kit/SlideDeck.tsx'
 import { TimeSeriesChart } from './kit/TimeSeriesChart.tsx'
 
 type GuestComponent = ComponentType<{ data: Record<string, unknown>; photos: Record<string, SkyViewPhoto> }>
@@ -59,6 +60,7 @@ interface PrintInitPayload {
   photos?: Record<string, SkyViewPhoto>
   themes?: ResolvedSlideTheme[]
   defaultTheme?: string | null
+  deckEdits?: DeckEdits | null
   renderMode?: ViewRenderMode
   deckTheme?: DeckTheme
   sharedState?: Record<string, unknown>
@@ -79,6 +81,7 @@ const skyViewKit: Record<SkyViewExportName, unknown> = {
   SankeyChart,
   SlideDeck,
   Slide,
+  SlideMedia,
   SlideMetrics,
   useDeckState,
   Alert,
@@ -178,6 +181,7 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
   const [photos, setPhotos] = useState<Record<string, SkyViewPhoto>>(printInit?.photos ?? {})
   const [themes, setThemes] = useState<ResolvedSlideTheme[]>(printInit?.themes ?? [])
   const [defaultTheme, setDefaultTheme] = useState<string | null>(printInit?.defaultTheme ?? null)
+  const [deckEdits, setDeckEdits] = useState<DeckEdits | null>(printInit?.deckEdits ?? null)
   const [renderMode, setRenderMode] = useState<ViewRenderMode>(printInit?.renderMode ?? 'interactive')
   const [deckSync, setDeckSync] = useState<{
     index?: number
@@ -237,6 +241,9 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
         if (typeof msg.defaultTheme === 'string' || msg.defaultTheme === null) {
           setDefaultTheme(msg.defaultTheme)
         }
+        if ('deckEdits' in msg) {
+          setDeckEdits((msg.deckEdits as DeckEdits | null) ?? null)
+        }
         if (isRenderMode(msg.renderMode)) setRenderMode(msg.renderMode)
         setDeckSync({
           index: typeof msg.deckIndex === 'number' ? msg.deckIndex : undefined,
@@ -253,6 +260,11 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
       } else if (msg.type === 'sky-view:themes') {
         if (Array.isArray(msg.themes)) setThemes(msg.themes as ResolvedSlideTheme[])
         if (typeof msg.defaultTheme === 'string' || msg.defaultTheme === null) setDefaultTheme(msg.defaultTheme)
+      } else if (msg.type === 'sky-view:deck-edits') {
+        setDeckEdits((msg.deckEdits as DeckEdits | null) ?? null)
+        if (typeof msg.index === 'number') {
+          setDeckSync((prev) => ({ ...prev, index: msg.index as number }))
+        }
       } else if (msg.type === 'sky-view:deck-sync') {
         setDeckSync((prev) => ({
           index: typeof msg.index === 'number' ? msg.index : prev.index,
@@ -325,6 +337,7 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
             photos,
             themes,
             defaultTheme,
+            deckEdits,
             renderMode,
             deckSync,
             setAnswer,

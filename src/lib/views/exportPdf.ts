@@ -7,6 +7,7 @@ import { browserBinary } from '#lib/browser/mcp/browserDriver.ts'
 import { NoBrowserError } from '#lib/browser/persistentContext.ts'
 import type { DeckTheme } from '../../web/client/views/kit/context.ts'
 import { escapeInlineScript } from './compile.ts'
+import type { DeckEdits } from './deckEdits.ts'
 import type { ResolvedSlideTheme } from './themes.ts'
 
 export interface ExportViewPdfOptions {
@@ -15,6 +16,7 @@ export interface ExportViewPdfOptions {
   compiled: string
   data: Record<string, unknown>
   photos: Record<string, { src: string; alt?: string }>
+  deckEdits?: DeckEdits
   theme?: DeckTheme
   themes?: ResolvedSlideTheme[]
   defaultTheme?: string | null
@@ -34,6 +36,7 @@ function buildPrintHtml(options: ExportViewPdfOptions): string {
       colorScheme: options.colorScheme ?? 'light',
       data: options.data ?? {},
       photos: options.photos ?? {},
+      ...(options.deckEdits && { deckEdits: options.deckEdits }),
       renderMode: 'print',
       ...(options.theme && { deckTheme: options.theme }),
       ...(options.themes?.length && { themes: options.themes }),

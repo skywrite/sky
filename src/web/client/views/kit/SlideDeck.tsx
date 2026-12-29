@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { applyDeckEdits, type EditedSlide } from '#lib/views/deckEdits.ts'
 import { BUILTIN_THEMES, type ResolvedSlideTheme } from '#lib/views/themeTypes.ts'
 import { type DeckTheme, useSkyView } from './context.ts'
 
@@ -29,11 +30,58 @@ export interface SlideProps {
   notes?: string | string[]
   layout?: SlideLayout
   aside?: ReactNode
+  /** Optional attached image ID rendered full-bleed behind this slide with a theme-aware contrast scrim. */
+  backgroundImageId?: string
+  /** Optional scrim opacity (0.2–0.92) controlling contrast over `backgroundImageId`. */
+  backgroundOverlay?: number
+  /** Optional CSS `object-position` for `backgroundImageId` (e.g. `"center top"`). */
+  backgroundPosition?: string
   children?: ReactNode
 }
 
 export function Slide({ children }: SlideProps) {
   return <>{children}</>
+}
+
+export interface SlideMediaProps {
+  id: string
+  alt?: string
+  caption?: string
+  fit?: 'cover' | 'contain'
+  aspectRatio?: string
+  position?: string
+  rounded?: boolean
+}
+
+/** Framed visual media inside a slide (references attached images by `id` via zero-egress `data:` URIs). */
+export function SlideMedia({
+  id,
+  alt,
+  caption,
+  fit = 'cover',
+  aspectRatio,
+  position = 'center',
+  rounded = true,
+}: SlideMediaProps) {
+  const { photos } = useSkyView()
+  const photo = photos[id]
+
+  if (!photo) {
+    return (
+      <div className="sky-slide-media-missing" style={aspectRatio ? { aspectRatio } : undefined}>
+        <span>Image “{id}” not attached</span>
+      </div>
+    )
+  }
+
+  return (
+    <figure className="sky-slide-media" data-rounded={rounded || undefined}>
+      <div className="sky-slide-media-frame" style={aspectRatio ? { aspectRatio } : undefined}>
+        <img src={photo.src} alt={alt ?? photo.alt ?? ''} style={{ objectFit: fit, objectPosition: position }} />
+      </div>
+      {caption && <figcaption className="sky-slide-media-caption">{caption}</figcaption>}
+    </figure>
+  )
 }
 
 export interface SlideMetricItem {
@@ -228,8 +276,9 @@ function SlideSurface({
   style,
   stageRef,
   animateDirection,
+  showHiddenBadge = false,
 }: {
-  slide: NormalizedSlide
+  slide: EditedSlide<NormalizedSlide>
   index: number
   total: number
   theme: DeckTheme
@@ -238,7 +287,9 @@ function SlideSurface({
   style?: CSSProperties
   stageRef?: React.RefObject<HTMLDivElement | null>
   animateDirection?: number
+  showHiddenBadge?: boolean
 }) {
+  const { photos } = useSkyView()
   const colorScheme = customTheme
     ? customTheme.scheme
     : theme === 'keynote'
@@ -248,6 +299,9 @@ function SlideSurface({
         : undefined
   const mergedStyle: CSSProperties | undefined = customTheme ? { ...customThemeVars(customTheme), ...style } : style
   const showAmbient = customTheme ? customTheme.ambientGlow !== false : theme === 'keynote'
+  const bgPhoto = slide.backgroundImageId ? photos[slide.backgroundImageId] : undefined
+  const defaultOverlay = colorScheme === 'light' ? 0.78 : 0.62
+  const scrimOpacity = Math.max(0.2, Math.min(0.92, slide.backgroundOverlay ?? defaultOverlay))
   const logo = customTheme?.logoDataUri && customTheme.logo ? customTheme.logo : null
   const showLogo = Boolean(logo && (!logo.onCoverOnly || slide.layout === 'cover'))
   const logoPos = logo?.position ?? 'top-right'
@@ -269,8 +323,25 @@ function SlideSurface({
       ref={stageRef}
       className={`sky-slide-stage ${customTheme ? 'theme-custom' : `theme-${theme}`} ${className}`.trim()}
       data-mantine-color-scheme={colorScheme}
+      data-has-bg-photo={bgPhoto ? 'true' : undefined}
       style={mergedStyle}
     >
+      {bgPhoto && (
+        <>
+          <img
+            className="sky-slide-bg-photo"
+            src={bgPhoto.src}
+            alt=""
+            aria-hidden="true"
+            style={{ objectPosition: slide.backgroundPosition ?? 'center' }}
+          />
+          <div
+            className="sky-slide-bg-scrim"
+            aria-hidden="true"
+            style={{ '--slide-scrim-opacity': String(scrimOpacity) } as CSSProperties}
+          />
+        </>
+      )}
       {showAmbient && <div className="sky-slide-ambient" aria-hidden="true" />}
       <div className="sky-slide-chrome-top">
         <span className="sky-slide-chrome-left">
@@ -278,6 +349,7 @@ function SlideSurface({
           <span className="sky-slide-kicker">{slide.kicker ?? ''}</span>
         </span>
         <span className="sky-slide-chrome-right">
+          {showHiddenBadge && slide.hidden && <span className="sky-slide-hidden-tag">Hidden from Stage &amp; PDF</span>}
           {logoPos === 'top-right' && logoEl}
           <span className="sky-slide-counter">
             {String(index + 1).padStart(2, '0')} / {String(total).padStart(2, '0')}
@@ -321,7 +393,7 @@ function ScaledSlideFrame({
   interactive = false,
   animateDirection,
 }: {
-  slide: NormalizedSlide
+  slide: EditedSlide<NormalizedSlide>
   index: number
   total: number
   theme: DeckTheme
@@ -371,8 +443,21 @@ function ScaledSlideFrame({
 }
 
 export function SlideDeck({ title, defaultTheme, children }: SlideDeckProps) {
-  const { renderMode, deckSync, themes, defaultTheme: hostDefaultTheme, reportDeck, requestCloseStage } = useSkyView()
-  const slides = useMemo(() => collectSlides(children), [children])
+  const {
+    renderMode,
+    deckSync,
+    deckEdits,
+    themes,
+    defaultTheme: hostDefaultTheme,
+    reportDeck,
+    requestCloseStage,
+  } = useSkyView()
+  const rawSlides = useMemo(() => collectSlides(children), [children])
+  const includeHidden = renderMode === 'interactive'
+  const slides = useMemo(
+    () => applyDeckEdits(rawSlides, deckEdits, { includeHidden }),
+    [rawSlides, deckEdits, includeHidden],
+  )
   const count = slides.length
   const [localIndex, setLocalIndex] = useState(0)
   const [localTheme, setLocalTheme] = useState<DeckTheme | undefined>(undefined)
@@ -380,6 +465,12 @@ export function SlideDeck({ title, defaultTheme, children }: SlideDeckProps) {
   const [viewMode, setViewMode] = useState<'stage' | 'grid'>('stage')
   const [showNotes, setShowNotes] = useState(false)
   const stageRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (deckSync.index !== undefined) {
+      setLocalIndex(Math.max(0, Math.min(Math.max(0, count - 1), deckSync.index)))
+    }
+  }, [deckSync.index, count])
 
   const themeOptions = useMemo(
     () => [
@@ -404,7 +495,10 @@ export function SlideDeck({ title, defaultTheme, children }: SlideDeckProps) {
     [themeOptions, hostDefaultTheme],
   )
 
-  const index = Math.max(0, Math.min(count - 1, deckSync.index ?? localIndex))
+  const index = Math.max(
+    0,
+    Math.min(count - 1, renderMode === 'interactive' ? localIndex : (deckSync.index ?? localIndex)),
+  )
   const theme: DeckTheme = resolveValidTheme(deckSync.theme ?? localTheme ?? defaultTheme ?? hostDefaultTheme)
   const customTheme = useMemo(() => themes.find((t) => t.slug === theme), [themes, theme])
   const current = slides[index]
@@ -420,7 +514,14 @@ export function SlideDeck({ title, defaultTheme, children }: SlideDeckProps) {
   const activeShortLabel = themeOptions.find((o) => o.slug === theme)?.shortLabel ?? 'Dark'
 
   const slidesMeta = useMemo(
-    () => slides.map((s) => ({ kicker: s.kicker, title: s.title, notes: s.notesList })),
+    () =>
+      slides.map((s) => ({
+        sourceIndex: s.sourceIndex,
+        kicker: s.kicker,
+        title: s.title,
+        notes: s.notesList,
+        ...(s.hidden && { hidden: true }),
+      })),
     [slides],
   )
 
@@ -669,9 +770,10 @@ export function SlideDeck({ title, defaultTheme, children }: SlideDeckProps) {
         <div className="sky-slide-overview-grid">
           {slides.map((slide, idx) => (
             <button
-              key={idx}
+              key={slide.sourceIndex}
               type="button"
               className={`sky-slide-preview-card ${idx === index ? 'active' : ''}`}
+              data-hidden={slide.hidden || undefined}
               aria-label={`Open slide ${idx + 1}: ${slide.title ?? slide.kicker ?? ''}`}
               onClick={() => {
                 goTo(idx)
@@ -682,6 +784,7 @@ export function SlideDeck({ title, defaultTheme, children }: SlideDeckProps) {
               <div className="sky-slide-preview-caption">
                 <span className="sky-slide-preview-idx">{String(idx + 1).padStart(2, '0')}</span>
                 <span className="sky-slide-preview-name">{slide.title || slide.kicker || `Slide ${idx + 1}`}</span>
+                {slide.hidden && <span className="sky-slide-preview-hidden">Hidden</span>}
               </div>
             </button>
           ))}
@@ -696,21 +799,24 @@ export function SlideDeck({ title, defaultTheme, children }: SlideDeckProps) {
             customTheme={customTheme}
             animateDirection={direction}
             stageRef={stageRef}
+            showHiddenBadge
           />
 
           <div className="sky-slide-dock">
             <div className="sky-slide-filmstrip" role="tablist" aria-label="Slides">
               {slides.map((slide, idx) => (
                 <button
-                  key={idx}
+                  key={slide.sourceIndex}
                   type="button"
                   role="tab"
                   aria-selected={idx === index}
                   className={`sky-slide-film-pill ${idx === index ? 'active' : ''}`}
+                  data-hidden={slide.hidden || undefined}
                   onClick={() => goTo(idx)}
                 >
                   <span className="sky-slide-film-idx">{String(idx + 1).padStart(2, '0')}</span>
                   <span>{(slide.kicker || slide.title || `Slide ${idx + 1}`).replace(/^\d+\s*·\s*/, '')}</span>
+                  {slide.hidden && <span className="sky-slide-film-hidden">Hidden</span>}
                 </button>
               ))}
             </div>

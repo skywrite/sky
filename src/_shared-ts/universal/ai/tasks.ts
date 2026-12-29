@@ -114,6 +114,14 @@ export const TASK_GROUPS = [
           'Review the full conversation at Save & close and reconcile automatic links and tags while preserving your edits.',
         role: 'reasoning',
       },
+      {
+        id: 'slide-tweak',
+        label: 'Slide & view tweaks',
+        description: 'Revise a single slide or kept view in place from a short instruction',
+        instructions:
+          'Apply the requested edit to the targeted slide or view while preserving untouched slides, data, theme, and imports.',
+        role: 'reasoning',
+      },
     ],
   },
   {
