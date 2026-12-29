@@ -7,19 +7,24 @@
  *   skymarkdown:sel --graphql '{ meetings { path } }' --server
  */
 
+import { Kind, parse } from 'graphql'
 import colors from 'picocolors'
 import { Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams, InferParamsInput } from '#commands/mod.ts'
 import { AI_ERROR_LOG_DISPLAY, logAIError } from '#shared/ai/errorLog.ts'
-import { PORT_SERVER } from '#shared/config.ts'
+import { notebookRoots, type NotebookScope, PORT_SERVER } from '#shared/config.ts'
+import { parseNotebookScope } from '#shared/config/notebookRoots.ts'
 import { type ExecuteResult, executeQuery } from '#shared/models/DomainCollection/query/execute.ts'
 import { dropInvalidSelections, normalizeGraphQLQuery } from '#shared/models/DomainCollection/query/normalize.ts'
 import { parseSelector } from '#shared/models/DomainCollection/query/parser.ts'
 import type { QueryTruncation } from '#shared/models/DomainCollection/query/resolvers/shared.ts'
 import { selectorToGraphQL } from '#shared/models/DomainCollection/query/transpiler.ts'
+import { notebookResponseError, notebookUrl } from '#shared/models/Markdown/notebookRequest.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
+import { OwnerUnavailable } from '#shared/models/Markdown/Store/owner.ts'
 
 const params = {
+  scope: Flag.string('Notebook to query, self (default) or owner (read-only)', { optional: true }),
   dsl: Flag.string('CSS-like selector query', { short: 'd', optional: true }),
   graphql: Flag.string('GraphQL query', { short: 'g', optional: true }),
   server: Flag.stringOrBool('Service host/URL — bare --server (or server: true) queries the local service', {
@@ -88,9 +93,9 @@ async function fetchGraphQL(url: string, query: string, output: CommandArgs['con
 /**
  * Resolve --server value to a full GraphQL URL.
  */
-function resolveServerUrl(server: string): string {
+function resolveServerUrl(server: string, scope: NotebookScope): string {
   const url = new URL('/graphql', server.startsWith('http') ? server : `http://${server}`)
-  return url.href
+  return notebookUrl(url.href, scope)
 }
 
 function shortenPath(fullPath: string, baseDir: string): string {
@@ -163,7 +168,10 @@ export default class MarkdownSelectorTask extends Command {
   async run({ args, context }: CommandArgs<Params>): Promise<CommandResult<QueryResult>> {
     const { config, output } = context
     const { dsl, graphql, server, raw, json, limit } = args
-    const baseDir = config.DIR_BASE as string
+    const scope = parseNotebookScope(args.scope)
+    if (!scope) return CommandResult.fail('Choose a notebook scope of self or owner.')
+    const roots = notebookRoots(scope)
+    const baseDir = scope === 'self' ? (config.DIR_BASE as string) : roots.DIR_BASE
 
     // Validate: exactly one of --dsl or --graphql must be provided
     if (!dsl && !graphql) {
@@ -181,17 +189,34 @@ export default class MarkdownSelectorTask extends Command {
     // a hoistable stray arg costs its whole selection at salvage.
     const normalizedGraphql = graphql ? normalizeGraphQLQuery(graphql) : undefined
 
+    // A pre-scope service might apply a mutation to self before the client can check the response header.
+    if (scope === 'owner' && normalizedGraphql) {
+      try {
+        // Bare selections are wrapped by normalization. Inspect an explicit operation before that step too.
+        const submitted = graphql?.trim() ?? ''
+        const document = parse(/^(mutation|subscription)\b/.test(submitted) ? submitted : normalizedGraphql)
+        if (document.definitions.some((def) => def.kind === Kind.OPERATION_DEFINITION && def.operation !== 'query')) {
+          return CommandResult.fail('The owner notebook is read-only. Use a GraphQL query.')
+        }
+      } catch (err) {
+        return CommandResult.fail(`Invalid owner query: ${(err as Error).message}`)
+      }
+    }
+
     // --server: send query directly to the running service
     if (server) {
-      const url = resolveServerUrl(server)
+      const url = resolveServerUrl(server, scope)
       const query = dsl ? selectorToGraphQL(dsl).query : normalizedGraphql!
       return this.executeGraphQLViaServer(query, url, { raw, json, limit, baseDir, context })
     }
 
     // Build store locally
-    const store = await this.buildStore()
-    if (!store) {
-      return CommandResult.fail('Failed to build store')
+    let store: MarkdownStore
+    try {
+      store = await MarkdownStore.buildFromAll(roots)
+    } catch (err) {
+      if (err instanceof OwnerUnavailable) return CommandResult.fail(err.message)
+      throw err
     }
 
     // Execute the appropriate query type
@@ -200,10 +225,6 @@ export default class MarkdownSelectorTask extends Command {
     } else {
       return this.executeSelector(dsl!, store, { raw, limit, baseDir, context })
     }
-  }
-
-  private async buildStore(): Promise<MarkdownStore | null> {
-    return MarkdownStore.buildFromAll()
   }
 
   private async executeGraphQLViaServer(
@@ -227,7 +248,12 @@ export default class MarkdownSelectorTask extends Command {
       return CommandResult.fail(message)
     }
 
+    const scopeError = notebookResponseError(url, response)
+    if (scopeError) return CommandResult.fail(scopeError)
     if (!response.ok) {
+      if (response.status === 503 && new URL(url).searchParams.get('scope') === 'owner') {
+        return CommandResult.fail(new OwnerUnavailable().message)
+      }
       const message = `Server error: ${response.status} ${response.statusText}`
       output.log(colors.red(message))
       await logAIError({ source: 'markdown:sel', stage: 'query:server', message, query })
@@ -405,7 +431,7 @@ export default class MarkdownSelectorTask extends Command {
     } catch {
       return null
     }
-    if (!response.ok) return null
+    if (!response.ok || notebookResponseError(url, response)) return null
 
     const result = (await response.json()) as { data?: unknown; errors?: Array<{ message: string }> }
     if (result.errors?.length) return null
