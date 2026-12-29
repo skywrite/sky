@@ -401,7 +401,8 @@ export function createAgentRoutes(
     if (host.identity() || !host.inference) return c.notFound()
     const key = c.req.param('key')
     c.header('Cache-Control', 'no-store')
-    if (c.req.method === 'GET') return c.json(await host.inference.settings(key))
+    if (c.req.method === 'GET')
+      return c.json(await host.inference.settings(key, undefined, c.req.header('x-sky-check-codex') === '1'))
     const grant = Access.safeParse(await c.req.json().catch(() => null))
     if (!grant.success)
       return c.json(

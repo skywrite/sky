@@ -6,6 +6,7 @@ import * as commands from '#lib/coding/herdr.ts'
 import { assert, test } from '#test'
 import * as installer from '../terminal/codexInstall.ts'
 import { forwardCodex } from './codex.ts'
+import { prepareGuestCodex } from './codexGuest.ts'
 import { codexSignedIn } from './codexLogin.ts'
 import { ledger } from './manager.ts'
 import { forward, type Call } from './policy.ts'
@@ -35,6 +36,46 @@ function call(changes: object = {}, url = 'sky:codex'): Call {
     data: Buffer.from(JSON.stringify({ ...payload, ...changes })).toString('base64'),
   }
 }
+
+test('Codex verifies the VM connection without a prompt, login token or quota charge', async () => {
+  const signal = AbortSignal.timeout(3000)
+  const check: Call = { id: 1, url: 'sky:check-codex', data: '', beta: '', type: '' }
+  let credentials = 0
+  const auth = async () => {
+    credentials++
+    return undefined
+  }
+  const probe = await forwardCodex(
+    check,
+    signal,
+    async (provider, model, image, checking) => provider === 'codex' && model === '' && !image && checking === true,
+    fetch,
+    auth,
+  )
+  const revoked = await forwardCodex(check, signal, async () => false, fetch, auth)
+  const payload = await forwardCodex(call({}, check.url), signal, async () => true, fetch, auth)
+  const roots = { DIR_SKY_LOCAL: '/sample/local', DIR_BASE: '/sample/base', DIR_USER_DATA: '/sample/data' }
+  const inspect = async (model: string) =>
+    prepareGuestCodex('/sample/smolvm', roots, signal, async (_, args = []) => ({
+      code: 0,
+      stderr: '',
+      success: args[1] === '/sample/local/vm' && args[args.indexOf('--user') + 1] === 'sky',
+      stdout: JSON.stringify({ model, effort: 'high' }),
+    }))
+  assert({
+    given: 'an authorized guest, a revoked grant, an attempt to attach a prompt and two guest model reports',
+    should: 'check the grant for free and display only a known model and effort',
+    actual: [
+      await probe.json(),
+      revoked.status,
+      payload.ok,
+      credentials,
+      await inspect(model),
+      await inspect('foreign-model'),
+    ],
+    expected: [{ ready: true }, 403, false, 0, { state: 'ready', label: 'GPT 6.3 Astra · High' }, { state: 'model' }],
+  })
+})
 
 test('Codex subscription requests use only the owner-approved route and local tools', async () => {
   let auth = 0

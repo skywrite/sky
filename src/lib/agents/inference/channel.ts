@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { guestRelay } from '../relay.ts'
 import type { Roots } from '../runtime.ts'
+import type { CodexSetup } from './codexGuest.ts'
 import { callSchema, forward, type Call, type Reserve } from './policy.ts'
 import { failure, rejected } from './rejection.ts'
 
@@ -14,11 +15,45 @@ export async function connect(
   closed: () => void,
   hold: () => () => void,
   subscription = false,
-) {
+): Promise<ReturnType<typeof serveChannel> & { codexSetup?: (refresh: boolean) => CodexSetup }> {
   const script = await readFile(new URL('./guestRelay.ts', import.meta.url), 'utf8')
-  const request = subscription ? (await import('./codex.ts')).forwardCodex : forward
-  const child = guestRelay(binary, roots, subscription ? 'const codexChannel=true;\n' + script : script)
-  return serveChannel(child, reserve, closed, request, hold)
+  if (!subscription) return serveChannel(guestRelay(binary, roots, script), reserve, closed, forward, hold)
+  const { forwardCodex } = await import('./codex.ts')
+  const { prepareGuestCodex } = await import('./codexGuest.ts')
+  const child = guestRelay(binary, roots, 'const codexChannel=true;\n' + script)
+  let status: CodexSetup = { state: 'preparing' }
+  const setup = new AbortController()
+  function verify() {
+    status = { state: 'preparing' }
+    void prepareGuestCodex(binary, roots, setup.signal)
+      .catch(() => ({ state: 'relay' as const }))
+      .then((result) => {
+        if (!setup.signal.aborted && status.state === 'preparing') status = result
+      })
+  }
+  const channel = serveChannel(
+    child,
+    reserve,
+    () => {
+      setup.abort()
+      closed()
+    },
+    async (call, signal, check) => {
+      const response = await forwardCodex(call, signal, check)
+      if (response.status === 401) status = { state: 'sign-in' }
+      return response
+    },
+    hold,
+    verify,
+  )
+  return {
+    ...channel,
+    codexSetup(refresh) {
+      // The model is edited in the guest notebook. Check it on return, never on every poll.
+      if (refresh && channel.ready() && (status.state === 'ready' || status.state === 'model')) verify()
+      return status
+    },
+  }
 }
 
 export function serveChannel(
@@ -27,6 +62,7 @@ export function serveChannel(
   closed: () => void,
   request: (call: Call, signal: AbortSignal, reserve: Reserve) => Promise<Response> = forward,
   hold: () => () => void = () => () => {},
+  onReady?: () => void,
 ) {
   const active = new Map<number, AbortController>()
   let stopped = false
@@ -115,8 +151,10 @@ export function serveChannel(
         pieces = []
         length = 0
         if (frame.ready === true) {
+          if (ready) return stop()
           ready = true
           clearTimeout(timer)
+          onReady?.()
         } else if (frame.cancel === true) {
           active.get(frame.id)?.abort()
         } else {

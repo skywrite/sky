@@ -90,6 +90,10 @@ export async function forwardCodex(
   network: typeof fetch = fetch,
   auth = signIn,
 ) {
+  if (call.url === 'sky:check-codex' && !call.data && !call.beta && !call.type) {
+    // Check the live registration and grant without looking up credentials or using quota.
+    return deniedResponse(await reserve('codex', '', false, true)) ?? Response.json({ ready: true })
+  }
   let data
   try {
     data = parse(call)

@@ -155,7 +155,7 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
       await pending
       for (let i = 0; i < 100 && channels.has(key) && !channels.get(key)?.ready(); i++) await delay(25)
     },
-    async settings(key: string, update?: z.infer<typeof Access>) {
+    async settings(key: string, update?: z.infer<typeof Access>, verifyCodex = false) {
       const usage = await host.withAgent(key, async () => {
         const usage = ledger(config.agentRoots(key).DIR_SKY_LOCAL)
         if (update) await usage.save(update)
@@ -163,11 +163,13 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
         return usage
       })
       if (update?.enabled) await reconcile(key)
+      const channel = codex.get(key)
+      const setup = channel?.codexSetup?.(verifyCodex)
       return {
         ...(await usage.access()),
         usage: await usage.counts(),
         connected: channels.get(key)?.ready() ?? false,
-        ...(codex.has(key) && { codexConnected: codex.get(key)?.ready() ?? false }),
+        ...(channel && { codexConnected: channel.ready() && setup?.state === 'ready', codexSetup: setup }),
       }
     },
     start() {
