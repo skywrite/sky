@@ -1,9 +1,12 @@
 import { readFile } from 'node:fs/promises'
+import * as path from 'node:path'
 import { replyFixture, replyDay, proposed, revised } from '#lib/needsResponse/replyTestHelpers.ts'
+import { chatHref } from '#lib/notebook/chatPage.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { replyThreadTestHost } from './chat/replyThreadsTestHelpers.ts'
+import { createChatRoutes } from './chat/mod.ts'
+import { REPLY_TEST_DAY, replyThreadTestHost } from './chat/replyThreadsTestHelpers.ts'
 import { maybeScreenshot, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 test(
@@ -281,6 +284,71 @@ test({ name: 'Open in Chat takes a Needs Response reply to a full conversation',
           should: 'keep both in their own editors and send neither',
           actual: [savedQuestion, (await edit.innerText()).trim(), calls.length, f.sent, errors],
           expected: ['Is there another option?', 'Could you share both questions?', 2, [], []],
+        })
+      },
+    )
+  } finally {
+    await f.dispose()
+  }
+})
+
+test({ name: 'A dismissed reply stays visible after restart, filing and continuation', timeout: 60000 }, async (t) => {
+  const f = await replyFixture()
+  try {
+    const { id, version } = f.first
+    const { chatId } = await f.service.run(id, version, { action: 'compose' })
+    const previous = createChatRoutes({ ...replyThreadTestHost(f.root), replySource: f.service.chatSource })
+    const response = await previous.request('/' + chatId + '/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Why?', saves: true, profile: 'test-thread-model' }),
+    })
+    await response.text()
+    await f.host.dismiss(id, version)
+
+    await runWysiwygE2e(
+      t,
+      {
+        tempPrefix: 'chat-reply-recovery-',
+        file: 'time/' + dayFile(REPLY_TEST_DAY),
+        initialMarkdown: '---\nstarted: 08:00\ntz: UTC\n---\n',
+        day: true,
+        now: new ZonedDateTime({ date: REPLY_TEST_DAY.ymd, time: '10:30', timezone: 'UTC' }),
+        chat: () => replyThreadTestHost(f.root),
+      },
+      async ({ page, origin, errors }) => {
+        const source = page.locator('.sky-chat-reply-source')
+        await page.goto(origin + '/thread/' + chatId + '?returnTo=%2F')
+        await source.getByText(f.first.summary).waitFor()
+        const liveTitle = await page.title()
+        const [ended] = await Promise.all([
+          page.waitForResponse((r) => r.url().endsWith('/' + chatId + '/end')),
+          page.getByRole('button', { name: 'Save & close' }).click(),
+        ])
+        const { saved } = await ended.json()
+        await page.waitForURL(origin + '/')
+        await page.goto(origin + chatHref(path.relative(f.root, saved.path)))
+        await source.getByText('Sky’s Take').waitFor()
+        const savedTitle = await page.title()
+        await page.goBack()
+        await page.goForward()
+        await source.getByText('Sky’s Take').waitFor()
+        const forwardTitle = await page.title()
+        await page.reload()
+        await source.getByText(/Draft to Jane Doe/).click()
+        await source.getByText(proposed).waitFor()
+        const editor = page.getByRole('textbox', { name: 'Continue this chat…' })
+        await editor.fill('What else?')
+        await editor.press('Enter')
+        await page.waitForURL('**/thread/**')
+        await page.getByText('What else?', { exact: true }).last().waitFor()
+        await source.getByText(f.first.summary).waitFor()
+        await page.waitForFunction((title) => document.title === title, savedTitle)
+        assert({
+          given: 'a restored conversation saved and continued without the original Needs Response queue',
+          should: 'keep its source and title through navigation without sending a reply',
+          actual: [liveTitle, savedTitle, forwardTitle, await page.title(), await source.count(), f.sent, errors],
+          expected: ['sky:chat - Reply to Jane Doe', 'sky:chat - Mock conversation', savedTitle, savedTitle, 1, [], []],
         })
       },
     )

@@ -384,9 +384,9 @@ function Canvas() {
   const fromReply = threadId !== null && history.state?.fromReply === true
   const chatTitle =
     currentChat?.title ??
-    (currentChat?.replySource ? 'Reply to ' + currentChat.replySource.sender : null) ??
     (currentChat?.replyError ? 'Needs Response' : null) ??
     threads.find((thread) => thread.id === threadId)?.title ??
+    (currentChat?.replySource ? 'Reply to ' + currentChat.replySource.sender : null) ??
     (currentChat ? threadTitle(currentChat.turns, currentChat.inherited) : null) ??
     (currentChat?.parent ? 'New branch' : 'New chat')
   // Return to the day the conversation was opened from; filing stays anchored to its original day.

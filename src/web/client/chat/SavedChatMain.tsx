@@ -28,6 +28,7 @@ import { renderChatMarkdown } from './chatMarkdown.ts'
 import { ChatTurnNavigation } from './chatNavigation.tsx'
 import { ChatRail, type ChatRailBranch } from './ChatRail.tsx'
 import { ComposerEditor, type ComposerEditorHandle } from './composerEditor.tsx'
+import { ReplySource } from './ReplySource.tsx'
 import { chatHref } from './routes.ts'
 import { useComposerRoom } from './useComposerRoom.ts'
 import { useTapToWrite } from './useTapToWrite.ts'
@@ -419,6 +420,7 @@ export function SavedChatMain({
                       </section>
                     )}
 
+                    {view.replySource && <ReplySource source={view.replySource} />}
                     <div className="sky-chat-transcript" onClick={onChatLinkClick}>
                       {turns.map((turn, i) => {
                         const existingReply = turn.branchPoint
