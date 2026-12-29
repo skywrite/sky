@@ -119,6 +119,8 @@ export function standInFor(request: Asked, origin: string): StandIn | null {
   if (request.method !== 'GET') return null
   const url = new URL(request.url)
   if (url.origin !== origin) return null
+  // A frame URL grants access to one live process. Never persist it, its pages or its responses.
+  if (url.pathname.startsWith('/_sky-app/') || /^\/apps\/_api\/agent\/[^/]+\/[^/]+\/?$/.test(url.pathname)) return null
   if (SAVED.includes(url.pathname)) return { path: url.pathname, own: true }
   if (request.mode === 'navigate') return { path: SHELL, own: false }
   // What page code asks for itself. A picture, a sound or a script is the browser's own to fetch and keep.

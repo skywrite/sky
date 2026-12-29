@@ -110,6 +110,7 @@ import { entriesOf, searchAllNotebook } from './search/notebook.ts'
 import { createSettingsRoutes, type SettingsRoutesOptions } from './settings/mod.ts'
 import { createStreaksRoutes, type StreaksRoutesOptions } from './streaks/mod.ts'
 import { createTrackingRoutes, type TrackingRoutesOptions } from './tracking/mod.ts'
+import { appPrefix, type AppGateway } from './views/appGateway.ts'
 import { createViewsRoutes } from './views/mod.ts'
 import { agentPublications } from './views/publications.ts'
 import {
@@ -175,6 +176,7 @@ export interface HttpHandlerOptions {
   /** The automations page's host; absent, /automations/_api is not served */
   automations?: AutomationsRoutesOptions
   agents?: AgentsHost
+  appGateway?: AppGateway
   money?: MoneyStore
   collectionsService?: ReturnType<typeof collections>
   outbox?: OutboxRoutesOptions
@@ -319,6 +321,10 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       trashDir,
     })
   app.route('/shared', collectionService.connections)
+
+  // Only a session issued on the owner's authenticated app route admits an opaque sandbox origin.
+  const gateway = options.appGateway
+  if (gateway) app.all(appPrefix + '*', (c) => gateway.http(c.req.raw))
 
   // Sky's own pages and programs on this Mac; see localRequest.ts
   app.use('*', localRequestsOnly())
@@ -597,6 +603,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         () => (markdownStore ? notebookIdeas(entriesOf(markdownStore, path.resolve(markdownBaseDir))) : []),
         dictation,
         automations,
+        gateway?.guest,
       ),
     )
 
@@ -617,6 +624,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     '/apps/_api',
     createViewsRoutes({
       publications,
+      gateway,
       datasets,
       apps: createAppsStore(path.join(userDataDir, 'state/apps'), undefined, path.join(userDataDir, 'files/apps')),
       themes: createThemesStore(path.join(userDataDir, 'state/themes'), path.join(userDataDir, 'files/themes')),

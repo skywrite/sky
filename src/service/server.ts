@@ -62,6 +62,7 @@ import { warmSearchIndex } from './handler/search/notebook.ts'
 import type { SettingsRoutesOptions } from './handler/settings/mod.ts'
 import type { StreaksRoutesOptions } from './handler/streaks/mod.ts'
 import type { TrackingRoutesOptions } from './handler/tracking/mod.ts'
+import { appPrefix, createAppGateway } from './handler/views/appGateway.ts'
 import { scoresFrom } from './handler/vocabulary/mod.ts'
 import type { VoiceRoutesOptions } from './handler/voice/mod.ts'
 import { createWebSocketHandler } from './handler/websocket.ts'
@@ -114,6 +115,7 @@ export interface ServerOptions {
   /** The automations page's host; absent, /automations/_api is not served */
   automations?: AutomationsRoutesOptions
   agents?: AgentsHost
+  appServers?: import('#lib/agents/appServers.ts').GuestAppServers
   money?: MoneyStore
   outbox?: OutboxRoutesOptions
   extensions?: ExtensionRoutesOptions
@@ -302,6 +304,7 @@ export function createServer(options: ServerOptions): Server {
   const markdownBaseDir = findCommonAncestor(markdownDirs.map((dir) => path.dirname(dir)))
   const notebookChanges = new NotebookChanges(markdownBaseDir, paths.time)
   let wsHandler: ReturnType<typeof createWebSocketHandler> | null = null
+  const appGateway = options.agents && createAppGateway(options.agents, options.appServers, options.tailnet)
 
   // Create Hono app (called after markdownStore is ready)
   let stopCollections: (() => void) | undefined
@@ -340,6 +343,7 @@ export function createServer(options: ServerOptions): Server {
       people: options.people,
       places: options.places,
       agents: options.agents,
+      appGateway,
       money: options.money,
       assignments: options.assignments,
       workstreams: options.workstreams,
@@ -386,6 +390,8 @@ export function createServer(options: ServerOptions): Server {
 
       // Create Hono app after markdownStore is ready
       const app = createApp()
+      // A broken app must never prevent Sky itself from coming up.
+      void options.appServers?.start().catch(() => logServer.warn('Could not start the guest app servers.'))
 
       // TODO: Add file watcher support when enableFileWatcher is true
 
@@ -433,6 +439,10 @@ export function createServer(options: ServerOptions): Server {
             socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 15\r\nConnection: close\r\n\r\n')
             return
           }
+          if (appGateway && request.url?.startsWith(appPrefix)) {
+            void appGateway.upgrade(request, socket, head)
+            return
+          }
           handleUpgrade(request, socket, head)
         })
       })
@@ -440,6 +450,7 @@ export function createServer(options: ServerOptions): Server {
 
     stop() {
       stopCollections?.()
+      appGateway?.close()
       wsHandler?.close()
       wsHandler = null
       notebookChanges.close()

@@ -3,15 +3,15 @@ import { join } from 'node:path'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
-import { AppSlug, appSummary, compileAppPayload, SkyAppRecord, type SkyAppSummary } from '#lib/views/apps.ts'
+import { AppSlug, appSummary, compileAppPayload, HostedApp, SkyAppRecord, type SkyAppSummary } from '#lib/views/apps.ts'
 import { compileView } from '#lib/views/compile.ts'
 import { agentApp, agentApps } from '../agents/bridge.ts'
 import { workspacePreviews } from '../agents/workspacePhotos.ts'
 import { appChoices } from './choices.ts'
 
-type Copy = { app: SkyAppRecord }
+type Copy = { app: SkyAppRecord | HostedApp }
 type Owner = Pick<AgentSummary, 'key' | 'registration'>
-type Publication = Copy & { offline: boolean }
+type Publication = Copy & { offline: boolean; port?: number }
 const online = (agent: AgentSummary) => agent.status === 'running' || agent.status === 'degraded'
 
 // A publication belongs to one registration. A VM restart or a partial list isn't a deletion.
@@ -26,14 +26,20 @@ export function agentPublications(root: string, host: AgentsHost) {
     try {
       const raw = await readOptional(path(owner, slug))
       if (!raw) return
-      const value = { app: SkyAppRecord.parse(JSON.parse(raw)) }
+      const parsed = JSON.parse(raw)
+      if (parsed?.server) {
+        const app = HostedApp.parse(parsed)
+        if (app.slug === slug) return { app }
+        return
+      }
+      const value = { app: SkyAppRecord.parse(parsed) }
       if (value.app.ownerKey === owner.key && value.app.source === 'agent' && value.app.slug === slug) return value
     } catch {
       return
     }
   }
-  function decisions(owner: Owner, app: SkyAppRecord) {
-    if (!app.work) return
+  function decisions(owner: Owner, app: Copy['app']) {
+    if ('server' in app || !app.work) return
     return choices({ ...owner, slug: app.slug, workId: app.work.id })
   }
   async function read(owner: Owner, slug: string, known?: Copy): Promise<Publication | null> {
@@ -46,11 +52,10 @@ export function agentPublications(root: string, host: AgentsHost) {
       const current = await agentApp(host, owner.key, slug, owner.registration).catch(() => undefined)
       if (!current) return last
       const app = current.app
-      const compiled = await compileView(app.code)
-      if (!compiled.ok) return last
+      if (!('server' in app) && !(await compileView(app.code)).ok) return last
       if (!prior || prior.app.revision !== app.revision || prior.app.updatedAt !== app.updatedAt)
         await atomicWrite(file, JSON.stringify(app), { sync: true })
-      return { app, offline: false }
+      return { app, offline: false, port: current.port }
     })().finally(() => updating.delete(file))
     updating.set(file, operation)
     return operation
@@ -90,8 +95,20 @@ export function agentPublications(root: string, host: AgentsHost) {
   async function list(agent: AgentSummary) {
     const [existing, live] = await Promise.all([local(agent), fetchList(agent)])
     const summaries = new Map<string, SkyAppSummary>()
-    for (const [slug, prior] of existing) summaries.set(slug, { ...appSummary(prior.app), offline: true })
-    for (const item of live?.apps ?? []) summaries.set(item.slug, item)
+    for (const [slug, { app }] of existing) {
+      if ('server' in app) {
+        if (!live) summaries.set(slug, { ...app, server: 'offline', offline: true })
+      } else summaries.set(slug, { ...appSummary(app), offline: true })
+    }
+    for (const item of live?.apps ?? []) {
+      summaries.set(item.slug, item)
+      // A stopped VM has no page to render. Remember only the name and identity for the offline entry.
+      if (item.server && item.revision !== existing.get(item.slug)?.app.revision) {
+        const description = HostedApp.safeParse(item)
+        if (description.success)
+          await atomicWrite(path(agent, item.slug), JSON.stringify(description.data), { sync: true })
+      }
+    }
     if (live) synchronize(agent, live.apps)
     return {
       incomplete: !live,
@@ -114,6 +131,7 @@ export function agentPublications(root: string, host: AgentsHost) {
     const publication = await open(key, slug)
     if (!publication) return
     const { app, offline, owner } = publication
+    if ('server' in app) return
     const { registration } = owner
     const compiled = await compileAppPayload(
       app,

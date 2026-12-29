@@ -265,7 +265,7 @@ export async function chatImage(host: AgentsHost, key: string, requestId: string
 /** List living apps maintained inside a running agent VM. Older guests return 404 → empty list. */
 export async function agentApps(host: AgentsHost, key: string, registration?: string) {
   const port = await host.assignmentPort(key, registration)
-  const response = await fetch('http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/apps', {
+  const response = await fetch('http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/apps?servers=1', {
     redirect: 'error',
     signal: AbortSignal.timeout(3000),
   })
@@ -277,7 +277,13 @@ export async function agentApps(host: AgentsHost, key: string, registration?: st
 export async function agentApp(host: AgentsHost, key: string, slug: string, registration?: string) {
   const port = await host.assignmentPort(key, registration)
   const response = await fetch(
-    'http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/apps/' + encodeURIComponent(slug) + '?workspacePhotos=1',
+    'http://127.0.0.1:' +
+      port +
+      '/agents/_api/' +
+      selfKey +
+      '/apps/' +
+      encodeURIComponent(slug) +
+      '?workspacePhotos=1&servers=1',
     {
       redirect: 'error',
       signal: AbortSignal.timeout(4000),
@@ -285,8 +291,9 @@ export async function agentApp(host: AgentsHost, key: string, slug: string, regi
   )
   if (response.status === 404) return null
   const detail = await readReport(response, key, AgentAppDetail, 256_000)
-  if (detail.app.slug !== slug || detail.app.ownerKey !== key || detail.app.source !== 'agent') return null
-  return detail
+  if (detail.app.slug !== slug || detail.app.source !== 'agent') return null
+  if (!('server' in detail.app) && detail.app.ownerKey !== key) return null
+  return { ...detail, port }
 }
 
 const ChatViewReport = z.strictObject({

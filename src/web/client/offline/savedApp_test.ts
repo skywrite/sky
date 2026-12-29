@@ -129,6 +129,17 @@ test('the worker stands in for pages, the app’s files, and what pages read', (
   const standIn = (path: string, more?: Parameters<typeof asked>[1]) => standInFor(asked(path, more), ORIGIN)
 
   assert({
+    given: 'a live agent app, its private frame and a read from that frame',
+    should: 'keep the session and app traffic out of the offline cache',
+    actual: [
+      standIn('/apps/_api/agent/atlas/counter'),
+      standIn('/_sky-app/sample/', { mode: 'navigate' }),
+      standIn('/_sky-app/sample/value'),
+    ],
+    expected: [null, null, null],
+  })
+
+  assert({
     given: 'the shell, the script and the stylesheet',
     should: 'stand in for each with its own copy, whatever the query',
     actual: [standIn('/', { mode: 'navigate' }), standIn('/?view=record', { mode: 'navigate' }), standIn(SCRIPT)],

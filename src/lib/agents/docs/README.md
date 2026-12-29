@@ -983,6 +983,40 @@ Shared model limits, device resources, approvals and broker policies still apply
 The journal retains evidence across attempts and restarts. The supervisor sees the latest eight terminal reports
 and can read earlier reports by their stable IDs.
 
+### Agent-hosted Apps
+
+An agent can run an HTTP server in its own VM at the existing `/agents/<key>/apps/<slug>` page.
+The app owns its files, logic and live connections.
+It can respond to an interaction without scheduling an agent turn.
+The server runs with the guest user's access, under the same VM and broker policies as the agent.
+Apps in the same VM share that user.
+
+Inside a managed guest, put the program in `~/.sky/app-servers/<slug>/`.
+Register it by writing a sibling manifest such as `~/.sky/app-servers/counter.json` atomically.
+
+```json
+{
+  "title": "Counter",
+  "summary": "Track the current tally.",
+  "command": ["bun", "server.ts"],
+  "version": "1"
+}
+```
+
+The [guest service](../appServers.ts) runs the command directly in that directory at startup and on registration.
+Run in the foreground, listen on the supplied `HOST` and `PORT`, and serve the entry page at `/`.
+Use relative URLs for assets, HTTP requests, WebSockets and server-sent events so they stay under the frame URL.
+Keep persistent data on disk. The frame has an opaque origin and no cookie or browser storage contract.
+The guest writes stdout and stderr to `server.log` in the app directory and restarts failed processes with backoff.
+Change the optional version to restart after a code change. Rename the manifest to `counter.json.disabled` to stop.
+A registered server takes precedence over a static publication with the same slug.
+
+The [gateway](../../../service/handler/views/appGateway.ts) uses the agent's verified Sky connection.
+No manifest can select a host destination. Only a live, authenticated app lookup can issue a frame URL.
+Each URL is specific to the owner's origin, registration and running instance.
+Sky strips credentials, cookies and redirects, and limits the sandbox to the scoped app URL.
+It caches the listing for offline display. A new process gets a new frame when the page reconnects.
+
 ### Reviews in Apps
 
 The agent owns the outcome and acceptance checks. Chat can commission new work or route a requested change

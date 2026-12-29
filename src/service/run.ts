@@ -6,6 +6,7 @@ import { sweepTotals, syncGmailFollowAccounts } from '#commands/all/google/email
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
+import { guestAppServers } from '#lib/agents/appServers.ts'
 import { createBrokerManager } from '#lib/agents/broker/manager.ts'
 import { agentHeartbeatSetup, readHeartbeat } from '#lib/agents/heartbeat.ts'
 import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
@@ -302,6 +303,7 @@ const server = createServer({
   clock: createClockHost(config, env.toObject()),
   meetings: createMeetingsHost(config, () => server.markdownStore, store),
   agents,
+  appServers: guestMonitor ? guestAppServers(config.DIR_SKY_LOCAL) : undefined,
   money,
   automations: createAutomationsHost(config, env.toObject(), {
     connections: () => summarizeAvailableConnections(settings.connections),

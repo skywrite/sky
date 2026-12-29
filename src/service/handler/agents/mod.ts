@@ -179,6 +179,7 @@ export function createAgentRoutes(
   ideas: () => Idea[] = () => [],
   dictation?: DictationNames,
   automations?: AutomationsRoutesOptions,
+  servers?: import('#lib/agents/appServers.ts').GuestAppServers,
 ) {
   const app = new Hono()
   app.onError((error, c) => {
@@ -542,7 +543,11 @@ export function createAgentRoutes(
     c.header('Cache-Control', 'no-store')
     const agent = identity.folder ?? agentKey(identity.name)
     const apps = createAppsStore(path.join(assignments.store.stateDir, 'apps'))
-    const list = await apps.list()
+    const hosted = c.req.query('servers') === '1' && servers ? await servers.list() : []
+    const list = [
+      ...hosted,
+      ...(await apps.list()).filter((item) => !hosted.some((server) => server.slug === item.slug)),
+    ]
     return c.json(AgentAppsReport.parse({ protocol: 1, agent, apps: list }))
   })
   app.get('/_self/apps/:slug', async (c) => {
@@ -552,6 +557,8 @@ export function createAgentRoutes(
     const slug = AppSlug.safeParse(c.req.param('slug'))
     if (!slug.success) return c.notFound()
     const agent = identity.folder ?? agentKey(identity.name)
+    const server = c.req.query('servers') === '1' && (await servers?.get(slug.data))
+    if (server) return c.json(AgentAppDetail.parse({ protocol: 1, agent, app: server }))
     const apps = createAppsStore(path.join(assignments.store.stateDir, 'apps'))
     const record = await apps.get(slug.data)
     if (!record) return c.notFound()

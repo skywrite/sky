@@ -136,8 +136,24 @@ export const SkyAppSummary = appRecord
     liveData: z.boolean().optional(),
     workId: Id.optional(),
     offline: z.boolean().optional(),
+    server: z.enum(['starting', 'running', 'offline']).optional(),
   })
 export type SkyAppSummary = z.infer<typeof SkyAppSummary>
+
+// Only this description crosses the VM boundary. Launch commands and listening ports stay in the guest.
+export const HostedApp = SkyAppSummary.pick({
+  slug: true,
+  title: true,
+  summary: true,
+  createdAt: true,
+  updatedAt: true,
+  revision: true,
+}).extend({
+  server: SkyAppSummary.shape.server.unwrap(),
+  source: z.literal('agent'),
+  kind: z.literal('app'),
+})
+export type HostedApp = z.infer<typeof HostedApp>
 
 const summaryFields = z.object(SkyAppSummary.shape)
 export function appSummary(record: SkyAppRecord): SkyAppSummary {
@@ -161,7 +177,7 @@ export type AgentAppsReport = z.infer<typeof AgentAppsReport>
 export const AgentAppDetail = z.strictObject({
   protocol: z.literal(1),
   agent: z.string().max(40),
-  app: SkyAppRecord,
+  app: z.union([SkyAppRecord, HostedApp]),
 })
 export type AgentAppDetail = z.infer<typeof AgentAppDetail>
 

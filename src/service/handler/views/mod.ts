@@ -46,6 +46,7 @@ export interface ViewsRoutesOptions {
   trashDir: string
   agents?: AgentsHost
   publications?: ReturnType<typeof agentPublications>
+  gateway?: import('./appGateway.ts').AppGateway
   /** Test seam: override AI model used for `/apps/_api/kept/:slug/tweak`. */
   tweakModel?: TweakViewModel
   onSlideDeckSaved?: (deck: {
@@ -78,6 +79,7 @@ export function createViewsRoutes({
   trashDir,
   agents,
   publications = agents && agentPublications(apps.dir, agents),
+  gateway,
   datasets,
   tweakModel,
   onSlideDeckSaved,
@@ -400,6 +402,23 @@ export function createViewsRoutes({
     if (!slug.success) return c.json({ message: 'App not found.' }, 404)
     const detail = await publications?.open(key, slug.data)
     if (!detail) return c.json({ message: 'Could not reach this app. Check the agent and try again.' }, 503)
+    if ('server' in detail.app) {
+      const { app, owner, port } = detail
+      const frame =
+        gateway && !detail.offline && port && app.server === 'running'
+          ? gateway.open(new URL(c.req.url).origin, owner, port, app)
+          : undefined
+      return c.json({
+        app: {
+          ...app,
+          ownerKey: key,
+          origin: 'agent',
+          server: detail.offline ? 'offline' : app.server,
+          offline: !frame,
+        },
+        frame,
+      })
+    }
     return c.json({ app: { ...appSummary(detail.app), ownerKey: key, origin: 'agent', offline: detail.offline } })
   })
 
