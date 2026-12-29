@@ -1,7 +1,14 @@
 import { Buffer } from 'node:buffer'
+import { emailFileError } from '#lib/messaging/emailFiles.ts'
 import type { GmailAddress } from './gmail.ts'
 
-// RFC 5322 / MIME message builder for Gmail. A reviewed export reply can include one checked PDF.
+export interface MimeAttachment {
+  filename: string
+  contentType: string
+  data: Uint8Array
+}
+
+// RFC 5322 / MIME message builder for Gmail.
 // HTML (not text/plain) so Gmail opens the draft in its normal rich compose,
 // where paragraphs flow — a text/plain draft opens in plain-text mode, which
 // hard-wraps lines at ~76 columns on send.
@@ -18,6 +25,8 @@ export interface MimeMessageInput {
   references?: string
   /** HTML body (see emailHtml.ts); any line-ending style, normalized to CRLF. */
   html: string
+  attachments?: readonly MimeAttachment[]
+  /** The computer-use export flow has a separate, stricter single-PDF contract. */
   pdf?: { filename: string; data: Uint8Array }
 }
 
@@ -45,34 +54,51 @@ export function buildMimeMessage(input: MimeMessageInput): string {
   }
   idHeader('In-Reply-To', input.inReplyTo)
   idHeader('References', input.references)
-  headers.push('MIME-Version: 1.0', 'Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64')
-
-  const body = Buffer.from(input.html.replace(/\r\n?|\n/g, CRLF), 'utf-8').toString('base64')
+  headers.push('MIME-Version: 1.0')
+  const html = [
+    'Content-Type: text/html; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    base64Lines(Buffer.from(input.html.replace(/\r\n?|\n/g, CRLF), 'utf-8')),
+  ]
+  let files = input.attachments ?? []
   if (input.pdf) {
     const { filename, data } = input.pdf
-    if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,115}\.pdf$/i.test(filename) || !data.byteLength || data.byteLength > 9_000_000)
+    if (
+      files.length ||
+      !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,115}\.pdf$/i.test(filename) ||
+      !data.byteLength ||
+      data.byteLength > 9_000_000
+    )
       throw new Error('Invalid PDF attachment.')
-    const boundary = 'sky-' + crypto.randomUUID()
-    const part = headers.splice(-2)
-    return [
-      ...headers,
-      'Content-Type: multipart/mixed; boundary="' + boundary + '"',
-      '',
+    files = [{ filename, data, contentType: 'application/pdf' }]
+  }
+  if (!files.length) return [...headers, ...html, ''].join(CRLF)
+  const problem = emailFileError(files.map(({ filename, data }) => ({ name: filename, size: data.byteLength })))
+  if (problem) throw new Error(problem)
+  const boundary = 'sky-' + crypto.randomUUID()
+  const parts = [...headers, 'Content-Type: multipart/mixed; boundary="' + boundary + '"', '', '--' + boundary, ...html]
+  for (const { filename, data, contentType } of files) {
+    const type =
+      /^[\w.+-]+\/[\w.+-]+$/.test(contentType) && !/^multipart\//i.test(contentType)
+        ? contentType
+        : 'application/octet-stream'
+    // MIME parameters use RFC 2231 for UTF-8. Only the leaf name goes on the wire.
+    const parameter = isPrintableAscii(filename)
+      ? 'filename="' + filename.replaceAll('"', '\\"') + '"'
+      : "filename*=UTF-8''" +
+        encodeURIComponent(filename).replace(/['()*]/g, (ch) => '%' + ch.charCodeAt(0).toString(16))
+    parts.push(
       '--' + boundary,
-      ...part,
-      '',
-      ...chunk(body, BASE64_LINE),
-      '--' + boundary,
-      'Content-Type: application/pdf',
-      'Content-Disposition: attachment; filename="' + filename + '"',
+      'Content-Type: ' + type,
+      'Content-Disposition: attachment; ' + parameter,
       'Content-Transfer-Encoding: base64',
       '',
-      ...chunk(Buffer.from(data).toString('base64'), BASE64_LINE),
-      '--' + boundary + '--',
-      '',
-    ].join(CRLF)
+      base64Lines(data),
+    )
   }
-  return [...headers, '', ...chunk(body, BASE64_LINE)].join(CRLF) + CRLF
+  parts.push('--' + boundary + '--', '')
+  return parts.join(CRLF)
 }
 
 /** `"Jane Doe" <jane@example.com>`; a non-ASCII display name becomes an encoded-word. */
@@ -115,8 +141,9 @@ function encodeWords(text: string): string {
   return words.map((w) => `=?UTF-8?B?${Buffer.from(w, 'utf-8').toString('base64')}?=`).join(`${CRLF} `)
 }
 
-function chunk(text: string, size: number): string[] {
+function base64Lines(bytes: Uint8Array): string {
+  const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
   const lines: string[] = []
-  for (let i = 0; i < text.length; i += size) lines.push(text.slice(i, i + size))
-  return lines
+  for (let i = 0; i < text.length; i += BASE64_LINE) lines.push(text.slice(i, i + BASE64_LINE))
+  return lines.join(CRLF)
 }

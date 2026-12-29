@@ -73,6 +73,63 @@ test('buildMimeMessage body wrapping', () => {
   })
 })
 
+test('Gmail puts the HTML first and encodes each attachment independently', () => {
+  const data = Buffer.alloc(64_000, 0xfe)
+  const message = buildMimeMessage({
+    html: '<p>Atlas</p>',
+    inReplyTo: '<original@example.com>',
+    attachments: [
+      { filename: 'Chart "A".png', contentType: 'image/png', data },
+      { filename: 'Résumé (1).pdf', contentType: 'application/pdf', data: Buffer.from('report') },
+    ],
+  })
+  const boundary = message.match(/boundary="([^"]+)"/)![1]!
+  const [headers, body, first, second, end] = message.split('--' + boundary)
+  const bytes = (part: string) => Buffer.from(part.split(CRLF + CRLF)[1]!, 'base64')
+  assert({
+    given: 'a reply, binary data, quotes, and a Unicode filename',
+    should: 'keep the threading headers, folded base64 bytes, encoded filenames and closing boundary',
+    actual: [
+      headers!.includes('In-Reply-To: <original@example.com>'),
+      headers!.includes('Content-Type: multipart/mixed;'),
+      bytes(body!).toString(),
+      first!.includes('Content-Type: image/png'),
+      first!.includes('Content-Disposition: attachment; filename="Chart \\"A\\".png"'),
+      first!.split(CRLF).every((line) => line.length <= 76),
+      data.equals(bytes(first!)),
+      second!.includes("filename*=UTF-8''R%C3%A9sum%C3%A9%20%281%29.pdf"),
+      bytes(second!).toString(),
+      end,
+    ],
+    expected: [true, true, '<p>Atlas</p>', true, true, true, true, true, 'report', '--\r\n'],
+  })
+})
+
+test('Gmail rejects unsafe attachment names and excludes injected MIME headers', () => {
+  const file = {
+    filename: 'Atlas.bin',
+    data: Buffer.from('sample'),
+    contentType: 'text/plain\r\nBcc: jane@example.com',
+  }
+  const refused = ['../secret.txt', 'unsafe\\file', 'Atlas\r\nBcc: jane@example.com', 'Atlas\u202egnp.exe'].map(
+    (filename) => {
+      try {
+        buildMimeMessage({ html: 'Test', attachments: [{ ...file, filename }] })
+        return false
+      } catch {
+        return true
+      }
+    },
+  )
+  const safe = buildMimeMessage({ html: 'Test', attachments: [file] })
+  assert({
+    given: 'untrusted filenames and a malformed content type',
+    should: 'reject path and control characters and fall back to an opaque binary type',
+    actual: [refused, safe.includes('Bcc:'), safe.includes('Content-Type: application/octet-stream')],
+    expected: [[true, true, true, true], false, true],
+  })
+})
+
 test('encodeHeaderText', () => {
   const long = 'Café ünïcode – '.repeat(8)
   const encoded = encodeHeaderText(long)
