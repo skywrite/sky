@@ -1,4 +1,6 @@
 import * as path from 'node:path'
+import type { NotebookRoots } from '#shared/config/notebookRoots.ts'
+import { isRelativeAttachmentPath } from '#shared/models/Markdown/Document/attachment.ts'
 import { isActionPath } from '#shared/nbfs/actionKinds.ts'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
 import parseTimePath from '#shared/nbfs/parseTimePath.ts'
@@ -53,10 +55,31 @@ export function attachmentDestination(
  */
 export function attachmentCandidates(
   fileRelativePath: string,
-  userDataDir: string,
+  data: string | NotebookRoots,
   documentRelativePath?: string,
-  attachmentsRoot = path.join(userDataDir, 'attachments'),
+  attachmentsRoot?: string,
 ): string[] {
+  if (typeof data !== 'string') {
+    if (
+      !isRelativeAttachmentPath(fileRelativePath) ||
+      (documentRelativePath !== undefined && !isRelativeAttachmentPath(documentRelativePath))
+    )
+      return []
+    const candidates = attachmentCandidates(
+      fileRelativePath,
+      data.DIR_USER_DATA,
+      documentRelativePath,
+      data.DIR_DAY_ATTACHMENTS,
+    )
+    // Only the two portable roots can be mounted. Legacy mirrors may point into private state.
+    return data.scope === 'self'
+      ? candidates
+      : candidates.filter(
+          (file) => file.startsWith(data.DIR_FILES + path.sep) || file.startsWith(data.DIR_DAY_ATTACHMENTS + path.sep),
+        )
+  }
+  const userDataDir = data
+  attachmentsRoot ??= path.join(userDataDir, 'attachments')
   const time = parseTimePath(fileRelativePath)
   if (time?.kind !== 'day') {
     return [path.join(userDataDir, 'files', fileRelativePath), path.join(userDataDir, fileRelativePath)]

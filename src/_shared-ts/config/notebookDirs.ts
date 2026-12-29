@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs'
+import { type Dirent, readdirSync } from 'node:fs'
 import * as path from 'node:path'
 import { isAgentPath } from './roots.ts'
 
@@ -7,10 +7,10 @@ import { isAgentPath } from './roots.ts'
  * Hidden folders and the agents/ tree of independent notebooks stay out.
  * A notebook that isn't there yet leaves just the named folders.
  */
-export function notebookDirs(base: string, named: string[]): string[] {
+export function notebookDirs(base: string, named: string[], listing?: Dirent[]): string[] {
   let found: string[]
   try {
-    found = readdirSync(base, { withFileTypes: true })
+    found = (listing ?? readdirSync(base, { withFileTypes: true }))
       .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && !isAgentPath(entry.name))
       .map((entry) => path.join(base, entry.name))
   } catch {

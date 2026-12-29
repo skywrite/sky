@@ -72,10 +72,14 @@ export interface ExecuteResult<T = unknown> {
 // store counter, which is why it is a counter and not a dirty flag one cache
 // would clear for the other.
 const NO_OPTIONS: DomainResolverOptions = {}
-let cachedResolversStore: MarkdownStore | null = null
-let cachedResolversVersion = -1
-let cachedResolvers: ReturnType<typeof createDomainResolvers> | null = null
-let cachedResolversOptions: DomainResolverOptions | null = null
+const cache = new WeakMap<
+  MarkdownStore,
+  {
+    version: number
+    options: DomainResolverOptions
+    resolvers: ReturnType<typeof createDomainResolvers>
+  }
+>()
 
 export async function executeQuery<T = unknown>(
   query: string,
@@ -85,18 +89,11 @@ export async function executeQuery<T = unknown>(
 ): Promise<ExecuteResult<T>> {
   const schema = await getSchema()
 
-  // Reuse resolvers while the same store instance sits at the same version;
-  // any set()/delete() moves the version and forces a rebuild here.
-  if (
-    store !== cachedResolversStore ||
-    store.version !== cachedResolversVersion ||
-    options !== cachedResolversOptions ||
-    !cachedResolvers
-  ) {
-    cachedResolvers = createDomainResolvers(store, options)
-    cachedResolversStore = store
-    cachedResolversVersion = store.version
-    cachedResolversOptions = options
+  // Alternating scopes keep separate caches. Detached mounts can be collected with their store.
+  let entry = cache.get(store)
+  if (!entry || store.version !== entry.version || options !== entry.options) {
+    entry = { version: store.version, options, resolvers: createDomainResolvers(store, options) }
+    cache.set(store, entry)
   }
 
   // Resolvers report capped root fields here; see QueryTruncation.
@@ -104,7 +101,7 @@ export async function executeQuery<T = unknown>(
   const result = await graphql({
     schema,
     source: query,
-    rootValue: cachedResolvers,
+    rootValue: entry.resolvers,
     contextValue: { truncations },
   })
 

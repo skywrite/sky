@@ -37,14 +37,19 @@ export default class DocumentStore {
 
   private constructor() {}
 
+  static empty(dirs: string[] = []): DocumentStore {
+    const store = new DocumentStore()
+    store.baseDirs = dirs
+    return store
+  }
+
   /**
    * Build a DocumentStore by walking directories.
    *
    * @param dirs - Directories to walk
    */
   static async build(dirs: string[]): Promise<DocumentStore> {
-    const store = new DocumentStore()
-    store.baseDirs = dirs
+    const store = DocumentStore.empty(dirs)
 
     for (const dir of dirs) {
       for await (const entry of walk(dir)) {

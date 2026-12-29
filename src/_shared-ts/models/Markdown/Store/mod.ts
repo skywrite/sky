@@ -64,6 +64,8 @@ export type ResolveContext = {
 const URL_PATTERN = /^https?:\/\//i
 
 export interface MarkdownStoreConfig {
+  /** Mounted notebooks may only follow references to indexed documents. */
+  scope?: config.NotebookScope
   peopleDirs: string[]
   orgDirs: string[]
   projectsDir?: string
@@ -91,8 +93,24 @@ function isInside(filePath: string, dir: string): boolean {
   return filePath.startsWith(dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`)
 }
 
-/** The notebook's top-level folders (config.DIRS_MARKDOWN) that no typed sub-store claims. */
-function otherNotebookDirs(dirs: MarkdownStoreConfig): string[] {
+/** Derive all sub-stores from one notebook, including its custom folders. */
+function storeConfig(roots: config.NotebookRoots, markdownDirs = roots.DIRS_MARKDOWN): MarkdownStoreConfig {
+  const dirs: MarkdownStoreConfig = {
+    scope: roots.scope,
+    peopleDirs: [roots.DIR_PEOPLE, roots.DIR_PEOPLE_OLD],
+    orgDirs: [roots.DIR_ORGS],
+    projectsDir: roots.DIR_PROJECTS,
+    decisionsDir: roots.DIR_DECISIONS,
+    goalsDir: roots.DIR_GOALS,
+    streaksDir: roots.DIR_STREAKS,
+    trackingDir: roots.DIR_TRACKING,
+    ideasDir: roots.DIR_IDEAS,
+    placesDir: roots.DIR_PLACES,
+    groupsDir: roots.DIR_GROUPS,
+    libraryDir: roots.DIR_LIBRARY,
+    aiDir: roots.DIR_AI,
+    timeDirs: [roots.DIR_TIME],
+  }
   const claimed = new Set<string | undefined>([
     ...dirs.peopleDirs,
     ...dirs.orgDirs,
@@ -108,7 +126,7 @@ function otherNotebookDirs(dirs: MarkdownStoreConfig): string[] {
     dirs.libraryDir,
     dirs.aiDir,
   ])
-  return config.DIRS_MARKDOWN.filter((dir) => !claimed.has(dir))
+  return { ...dirs, otherDirs: markdownDirs.filter((dir) => !claimed.has(dir)) }
 }
 
 /** Unified store for markdown documents with entity resolution */
@@ -223,23 +241,34 @@ export default class MarkdownStore {
    * Loads people, orgs, groups, projects, decisions, goals, ideas, places, time,
    * the library, and every other notebook folder as plain documents.
    */
-  static buildFromAll(): Promise<MarkdownStore> {
-    const dirs: MarkdownStoreConfig = {
-      peopleDirs: [config.DIR_PEOPLE, config.DIR_PEOPLE_OLD],
-      orgDirs: [config.DIR_ORGS],
-      projectsDir: config.DIR_PROJECTS,
-      decisionsDir: config.DIR_DECISIONS,
-      goalsDir: config.DIR_GOALS,
-      streaksDir: config.DIR_STREAKS,
-      trackingDir: config.DIR_TRACKING,
-      ideasDir: config.DIR_IDEAS,
-      placesDir: config.DIR_PLACES,
-      groupsDir: config.DIR_GROUPS,
-      libraryDir: config.DIR_LIBRARY,
-      aiDir: config.DIR_AI,
-      timeDirs: [config.DIR_TIME],
+  static async buildFromAll(roots = config.notebookRoots()): Promise<MarkdownStore> {
+    if (roots.scope === 'owner') {
+      const { OwnerNotebook } = await import('./owner.ts')
+      return (await new OwnerNotebook(roots).snapshot()).store
     }
-    return MarkdownStore.build({ ...dirs, otherDirs: otherNotebookDirs(dirs) })
+    return MarkdownStore.build(storeConfig(roots))
+  }
+
+  /** Start with the same path routing, but let the mount supply the exact set of readable files. */
+  static async emptyFor(roots: config.NotebookRoots, markdownDirs: string[]): Promise<MarkdownStore> {
+    const dirs = storeConfig(roots, markdownDirs)
+    return new MarkdownStore(
+      await PeopleStore.build([]),
+      await OrgStore.build([]),
+      ProjectStore.empty(),
+      DecisionStore.empty(),
+      GoalStore.empty(),
+      StreakStore.empty(),
+      TrackingStore.empty(),
+      IdeaStore.empty(),
+      PlaceStore.empty(roots.DIR_PLACES),
+      DocumentStore.empty([roots.DIR_TIME]),
+      DocumentStore.empty(),
+      DocumentStore.empty(),
+      DocumentStore.empty(),
+      DocumentStore.empty(),
+      dirs,
+    )
   }
 
   /**
@@ -264,6 +293,10 @@ export default class MarkdownStore {
 
   get groupsDir(): string | undefined {
     return this.dirs.groupsDir
+  }
+
+  get scope(): config.NotebookScope {
+    return this.dirs.scope ?? 'self'
   }
 
   get version(): number {
@@ -337,7 +370,7 @@ export default class MarkdownStore {
       // Try exact path first, then with .md extension
       const candidates = [resolved, `${resolved}.md`]
       for (const candidate of candidates) {
-        if (existsSync(candidate)) {
+        if (this.scope === 'owner' ? this.findByPath(candidate) : existsSync(candidate)) {
           return { type: 'file', value: null, path: candidate, raw }
         }
       }
@@ -505,6 +538,12 @@ export default class MarkdownStore {
 
     const goal = this.goals.findByPath(filePath)
     if (goal) return { doc: goal, type: 'goal' }
+
+    const streak = this.streaks.findByPath(filePath)
+    if (streak) return { doc: streak, type: 'streak' }
+
+    const tracking = this.tracking.findByPath(filePath)
+    if (tracking) return { doc: tracking, type: 'tracking' }
 
     const idea = this.ideas.findByPath(filePath)
     if (idea) return { doc: idea, type: 'idea' }

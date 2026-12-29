@@ -52,8 +52,10 @@ export default class PlaceStore {
   /**
    * Create an empty PlaceStore (for when no placesDir is configured).
    */
-  static empty(): PlaceStore {
-    return new PlaceStore()
+  static empty(placesDir = ''): PlaceStore {
+    const store = new PlaceStore()
+    store.placesDir = placesDir
+    return store
   }
 
   /**
@@ -62,8 +64,7 @@ export default class PlaceStore {
    * @param placesDir - Base places directory (e.g., DIR_PLACES_LOCATIONS)
    */
   static async build(placesDir: string): Promise<PlaceStore> {
-    const store = new PlaceStore()
-    store.placesDir = placesDir
+    const store = PlaceStore.empty(placesDir)
 
     for await (const entry of walk(placesDir)) {
       if (path.extname(entry.path) !== '.md') continue

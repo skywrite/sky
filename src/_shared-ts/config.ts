@@ -3,13 +3,14 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import { loadSkyConfig } from './config/loader.ts'
-import { notebookDirs } from './config/notebookDirs.ts'
+import { notebookPaths, ownerNotebookRoots, type NotebookRoots, type NotebookScope } from './config/notebookRoots.ts'
 import { AGENTS_FOLDER, DIR_SKY_LOCAL, isGuestBuild } from './config/roots.ts'
 import type { AiProfileConfig } from './config/types.ts'
 
 export type { AiProfileConfig, OpenSavedTarget, SkyConfig } from './config/types.ts'
 export { SKY_CONFIG_PATH } from './config/loader.ts'
 export { DIR_SKY_LOCAL }
+export type { NotebookRoots, NotebookScope }
 
 const skyConfig = loadSkyConfig()
 
@@ -65,13 +66,37 @@ export const DIR_USER_SERVICES =
     : path.join(DIR_HOME, 'Library', 'LaunchAgents')
 export const DIR_TMP_SYS = os.tmpdir()
 
-// Date-keyed day captures (`attachments/YYYY/MM/DD/`): screenshots, voice memos, PDFs,
-// chat and meeting files. Kept at `attachments/` on disk to avoid moving synced history.
-export const DIR_DAY_ATTACHMENTS = path.join(DIR_USER_DATA, 'attachments')
-// Durable, synced binary files owned by non-day notebook entities (people, orgs, library,
-// projects, places), organized under `files/<domain>/` instead of calendar dates.
-export const DIR_FILES = path.join(DIR_USER_DATA, 'files')
-export const DIR_FILES_PEOPLE = path.join(DIR_FILES, 'people')
+const selfRoots = notebookPaths('self', DIR_BASE, DIR_USER_DATA)
+
+export function notebookRoots(scope: NotebookScope = 'self'): NotebookRoots {
+  if (scope === 'owner') return ownerNotebookRoots(DIR_HOME)
+  if (scope === 'self') return selfRoots
+  throw new Error('Unknown notebook scope')
+}
+
+export const {
+  DIR_AI,
+  DIR_DECISIONS,
+  DIR_GOALS,
+  DIR_GROUPS,
+  DIR_IDEAS,
+  DIR_LIBRARY,
+  DIR_ME,
+  DIR_ORGS,
+  DIR_PEOPLE,
+  DIR_PEOPLE_OLD,
+  DIR_PLACES,
+  DIR_PROJECTS,
+  DIR_STREAKS,
+  DIR_TIME,
+  DIR_TRACKING,
+  FILE_ABOUT_ME,
+  DIR_DAY_ATTACHMENTS,
+  DIR_FILES,
+  DIR_FILES_PEOPLE,
+  DIRS_MARKDOWN,
+} = selfRoots
+
 export const DIR_STATE = path.join(DIR_USER_DATA, 'state')
 // Run-state for automations, deliberately outside the notebook: a five-minute
 // charter would otherwise rewrite its own frontmatter into notebook git and
@@ -107,7 +132,6 @@ export const DIR_CODE_SERVICES = path.join(DIR_CODE, 'services')
 // AI-owned space: the assistant may create/update/delete inside ai/ (today
 // just ai/memory/, the cross-session chat memory) without per-item approval —
 // unlike the rest of the notebook, which only deliberate capture flows write.
-export const DIR_AI = path.join(DIR_BASE, 'ai')
 export const DIR_AI_MEMORY = path.join(DIR_AI, 'memory')
 
 // Charters for work the system does on its owner's behalf, one file each
@@ -120,42 +144,8 @@ export const DIR_DATA_LOCATION = path.join(DIR_DATA, 'location')
 export const DIR_DATA_TRACKING = path.join(DIR_DATA, 'tracking')
 export const DIR_DATA_WEATHER = path.join(DIR_DATA, 'weather')
 
-export const DIR_DECISIONS = path.join(DIR_BASE, 'decisions')
-export const DIR_GOALS = path.join(DIR_BASE, 'goals')
-export const DIR_IDEAS = path.join(DIR_BASE, 'ideas')
-export const DIR_LIBRARY = path.join(DIR_BASE, 'library')
-export const DIR_ME = path.join(DIR_BASE, 'me')
-export const DIR_PEOPLE = path.join(DIR_BASE, 'people')
-export const DIR_PEOPLE_OLD = path.join(DIR_BASE, 'people-old')
-export const DIR_PLACES = path.join(DIR_BASE, 'places')
 export const DIR_PLACES_LOCATIONS = path.join(DIR_PLACES, 'locations')
-export const DIR_PROJECTS = path.join(DIR_BASE, 'projects')
 export const DIR_PROJECTS_OPEN = path.join(DIR_PROJECTS, 'open')
-export const DIR_STREAKS = path.join(DIR_BASE, 'streaks')
-export const DIR_TIME = path.join(DIR_BASE, 'time')
-export const DIR_TRACKING = path.join(DIR_BASE, 'tracking')
-export const DIR_GROUPS = path.join(DIR_BASE, 'groups')
-export const DIR_ORGS = path.join(DIR_BASE, 'orgs')
-
-// Walk order matters: DIR_ORGS before DIR_PROJECTS so orgs are loaded when tracking project references.
-// Other visible folders in this notebook follow these. Agent notebooks have their own scans.
-export const DIRS_MARKDOWN = notebookDirs(DIR_BASE, [
-  DIR_AI,
-  DIR_DECISIONS,
-  DIR_GOALS,
-  DIR_GROUPS,
-  DIR_IDEAS,
-  DIR_LIBRARY,
-  DIR_ME,
-  DIR_ORGS,
-  DIR_PEOPLE,
-  DIR_PEOPLE_OLD,
-  DIR_PLACES,
-  DIR_PROJECTS,
-  DIR_STREAKS,
-  DIR_TIME,
-  DIR_TRACKING,
-])
 
 export const FILE_SKY_CODE_ENV = path.join(DIR_CODE_SRC, '.env')
 
@@ -170,8 +160,6 @@ export const FILE_SCHEDULE_PERSONAL = path.join(DIR_TIME, 'schedule-personal.md'
 
 export const FILE_REMINDERS = path.join(DIR_TIME, 'reminders.md')
 export const FILE_WHITEBOARD = path.join(DIR_TIME, 'whiteboard.md')
-
-export const FILE_ABOUT_ME = path.join(DIR_ME, 'about.md')
 
 export const FILE_GOALS_PERSONAL = path.join(DIR_GOALS, 'personal.md')
 export const FILE_GOALS_PROFESSIONAL = path.join(DIR_GOALS, 'professional.md')
