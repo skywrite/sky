@@ -1,9 +1,11 @@
 import { spyOn } from 'bun:test'
-import { readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { continueLimit, lastOwnerAction } from '#lib/agents/work/assignment.ts'
 import { acceptAssignment } from '#lib/agents/work/handoff.ts'
 import { runAssignment } from '#lib/agents/work/runner.ts'
+import { assignmentTerminal } from '#lib/agents/work/terminalAssignment.ts'
 import type { AssignmentRun } from '#lib/agents/work/types.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
@@ -255,6 +257,100 @@ test('The same failing operation on multiple assignments has a single incident a
       ],
       expected: [true, 2, 'failing', 'unknown'],
     })
+  })
+})
+
+test('Heartbeat can resume a pre-fallback Codex interruption once, using the same job', async () => {
+  await withAssignment('Check the sample.', async (store, id) => {
+    const work = (await store.get(id))!
+    const grant = await store.getGrant(id)
+    const monitor = operationalMonitor(store.stateDir)
+    const jobs: string[] = []
+    const interrupt = (attempt: typeof work) =>
+      assignmentTerminal(store, attempt, grant.revision, async (_mission, _signal, _progress, job) => {
+        jobs.push(job!)
+        throw new Error('Codex usage limit reached. Check your plan and retry when capacity returns.')
+      })
+        .delegate({ objective: 'Inspect the saved sample.' }, new AbortController().signal)
+        .then(
+          () => '',
+          (error: Error) => error.message,
+        )
+    const error = await interrupt(work)
+    work.sky!.error = error
+    const saved = await store.put(work, work.revision)
+    const last: AssignmentRun = {
+      id: 'attempt',
+      workstreamId: id,
+      trigger: 'scheduled',
+      status: 'failed',
+      summary: 'Interrupted',
+      error,
+      started: now,
+      finished: now,
+      sequence: 1,
+      ownerAction: lastOwnerAction(work),
+      grantRevision: grant.revision,
+      artifactIds: [],
+      sharedModels: true,
+      terminalFailed: true,
+      interruptedJob: hash(jobs[0]),
+    }
+    const root = join(dirname(store.agentConfigFile!), 'terminal', jobs[0])
+    const check = async (change: Partial<AssignmentRun> = {}, snapshot = saved) => {
+      await store.putRun({ ...last, ...change })
+      return (await checkAssignments(store, [snapshot], monitor, now, async () => true)).queued.length
+    }
+    const ready = spyOn(shared, 'sharedModelReady').mockResolvedValue(true)
+    try {
+      const absent = await check()
+      await mkdir(join(root, 'codex'), { recursive: true })
+      await writeFile(join(root, 'codex', 'thread.json'), JSON.stringify(randomUUID()))
+      const rejected = await check({ modelFailure: failure('endpoint') })
+      const other = await check({ interruptedJob: hash('other') })
+      const stale = await check({ grantRevision: 'stale' })
+      const changed = await check({ ownerAction: 'other' })
+      const paused = await check({}, { ...saved, state: 'paused' })
+      const refused = await check({ error: error.replace('Codex usage limit reached.', 'Permission denied.') })
+      const tool = await check({ toolFailures: { read: 1 } })
+      ready.mockResolvedValue(false)
+      const offline = await check()
+      assert({
+        given: 'missing or mismatched evidence, a hold, a different failure or an unavailable model',
+        should: 'leave the failed attempt and retry counter untouched',
+        actual: [
+          absent,
+          rejected,
+          other,
+          stale,
+          changed,
+          paused,
+          refused,
+          tool,
+          offline,
+          (await store.get(id))?.revision,
+        ],
+        expected: [0, 0, 0, 0, 0, 0, 0, 0, 0, saved.revision],
+      })
+      ready.mockResolvedValue(true)
+      const queued = await check()
+      const resumed = (await store.get(id))!
+      const repeated = await check({}, resumed)
+      const secondError = await interrupt(resumed)
+      const retry = resumed.history.at(-1)
+      const cleared = !resumed.sky!.error
+      resumed.sky!.error = secondError
+      const failed = await store.put(resumed, resumed.revision)
+      const again = await check({ id: 'next', sequence: 2, error: secondError }, failed)
+      assert({
+        given: 'a matching thread, an extra poll and even another failed run on that thread',
+        should: 'renew only the unfinished job and keep the original failure linked',
+        actual: [queued, repeated, cleared, retry?.retryOf, jobs, again, (await store.get(id))?.assignment?.retries],
+        expected: [1, 0, true, last.id, [jobs[0], jobs[0]], 0, work.assignment!.retries + 1],
+      })
+    } finally {
+      ready.mockRestore()
+    }
   })
 })
 

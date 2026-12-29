@@ -63,6 +63,24 @@ function storedReceipt(saved: unknown, work: WorkstreamRecord, key: string): Rec
 export const unfinishedMission = 'Resume the unfinished terminal mission before starting a different one.'
 const retry = 'Select Retry to continue it. The terminal agent checks for partial changes first.'
 const stopped = 'Terminal work stopped before reporting. ' + retry
+// Pre-fallback releases wrapped these specific transport errors in a manual retry instruction.
+// This only identifies candidates for an ordinary retry. The harness still needs a live,
+// typed availability failure before it can switch to Pi.
+export function legacyCodexInterruption(error: string | undefined) {
+  const prefix = 'Terminal work stopped. '
+  if (!error?.startsWith(prefix) || !error.endsWith(' ' + retry)) return false
+  const reason = error.slice(prefix.length, -retry.length - 1)
+  return (
+    reason === 'Codex usage limit reached. Check your plan and retry when capacity returns.' ||
+    reason === 'Reconnect Codex in the agent’s AI & Shared Models settings on the Mac, then retry this mission.' ||
+    reason ===
+      'Codex is disconnected. Enable Codex in the agent’s AI & Shared Models settings on the Mac and start its Sky service.' ||
+    /^Codex refused the request \(HTTP (?:408|5\d\d)\)\. Check your plan and the Agent coding with Codex preset\.$/.test(
+      reason,
+    )
+  )
+}
+
 const normalize = (text: string) =>
   text
     .toLowerCase()
@@ -75,7 +93,7 @@ export type AssignmentTerminal = ReturnType<typeof assignmentTerminal>
 /** The assignment lock serializes this journal. New attempts renew the mission budget,
  * but only a new brief resets the record of what happened.
  * Write the pending mission before starting it. Generation retries recover its result, never its effects.
- * A mission without a result waits for the owner's Retry unless the last attempt was cut off and can resume. */
+ * An unfinished mission resumes after a cutoff, an owner retry or a checked recovery. */
 export function assignmentTerminal(
   store: Pick<AssignmentStore, 'stateDir' | 'get' | 'getGrant'>,
   work: WorkstreamRecord,

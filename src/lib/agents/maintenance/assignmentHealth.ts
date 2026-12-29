@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { dirname, join } from 'node:path'
 import {
   assignmentHold,
   canCommissionMission,
@@ -17,13 +18,13 @@ import { assignmentActions } from '#lib/agents/work/assignmentActions.ts'
 import { readyTodos, resumeHold } from '#lib/agents/work/assignmentProgress.ts'
 import { strandedByRestart } from '#lib/agents/work/modelCheck.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
-import { assignmentTerminal, unfinishedMission } from '#lib/agents/work/terminalAssignment.ts'
+import { assignmentTerminal, legacyCodexInterruption, unfinishedMission } from '#lib/agents/work/terminalAssignment.ts'
 import type { AssignmentRecord, AssignmentGrant, AssignmentRun } from '#lib/agents/work/types.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { sharedModelReady } from '#shared/ai/sharedInference.ts'
 import { repairableRequest } from '../inference/rejection.ts'
-import { legacyPublicRead } from '../terminal/jobs.ts'
+import { interruptedCodexThread, legacyPublicRead } from '../terminal/jobs.ts'
 import {
   failureThreshold,
   type AssignmentObservation,
@@ -36,6 +37,36 @@ type Candidate = {
   grant: AssignmentGrant
   runs: AssignmentRun[]
   sample: AssignmentObservation
+}
+
+async function codexRecovery(store: AssignmentStore, { work, grant, runs: [last] }: Candidate) {
+  if (
+    !work.sky.error ||
+    last.status !== 'failed' ||
+    !last.terminalFailed ||
+    !last.sharedModels ||
+    !last.interruptedJob ||
+    last.modelFailure ||
+    Object.keys(last.toolFailures ?? {}).length ||
+    !legacyCodexInterruption(last.error)
+  )
+    return
+  // Key the retry to the job, so a second failure with a new run id cannot keep rearming it.
+  const recovery = hash(JSON.stringify(['codex-fallback', last.interruptedJob]))
+  if (work.history.some((entry) => entry.recoveryKey === recovery)) return
+  const journal = assignmentTerminal(store, work, grant.revision, undefined, true)
+  const { key, missions } = await journal.recover()
+  const mission = missions.at(-1)
+  const job = key + '-' + (missions.length - 1)
+  if (
+    !journal.pending() ||
+    mission?.diagnostic ||
+    mission?.attempt !== work.assignment!.retries ||
+    last.interruptedJob !== hash(job)
+  )
+    return
+  const root = store.agentConfigFile && join(dirname(store.agentConfigFile), 'terminal')
+  if (await interruptedCodexThread(job, root)) return recovery
 }
 
 async function blockedInlineRead(store: AssignmentStore, item: Candidate) {
@@ -293,6 +324,23 @@ export async function checkAssignments(
         }
       }
       if (last.ownerAction !== lastOwnerAction(work)) continue
+      const codex =
+        grant.actionPolicies[draftActivity].activityTitle === task.title && (await codexRecovery(store, item))
+      if (codex) {
+        if (await ready(false)) {
+          const result = await queue(
+            store,
+            item,
+            active,
+            now,
+            codex,
+            'Resuming the interrupted Codex job with Pi available as a fallback.',
+          )
+          if (result) queued.push(result)
+        }
+        sample.pending = true
+        continue
+      }
       const issue = last.modelFailure?.rule
       const quota = issue === 'daily_requests' || issue === 'daily_images'
       const inline = last.status === 'failed' && (await blockedInlineRead(store, item))

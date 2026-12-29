@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, rm, stat, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
+import { z } from 'zod'
 import { DIR_SKY_LOCAL } from '#config'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 
@@ -24,6 +25,18 @@ export async function openJob(job: string, root = saved): Promise<string> {
 /** Only once the job's result is recorded elsewhere, or a crash in between would lose the work. */
 export async function closeJob(job: string, root = saved): Promise<void> {
   await rm(join(root, job), { recursive: true, force: true })
+}
+
+// A saved Codex thread without a Pi takeover can be resumed with today's harness.
+export async function interruptedCodexThread(job: string, root = saved) {
+  if (!/^[a-f0-9]{64}-\d+$/.test(job)) return false
+  const dir = join(root, job)
+  try {
+    if ((await readdir(dir)).includes('fallback.json')) return false
+    return z.uuid().safeParse(JSON.parse(await readFile(join(dir, 'codex', 'thread.json'), 'utf8'))).success
+  } catch {
+    return false
+  }
 }
 
 // Older installations kept only a generic failure on the project. Recover this one known
