@@ -16,9 +16,16 @@ export function AppCard({ app, showOwner = false, navigate }: AppCardProps) {
   return (
     <a className="sky-app-card" href={href} onClick={(event) => inPlace(event, () => navigate(href))}>
       <div className="sky-app-card-top">
-        <Badge variant="light" color={isLive ? 'teal' : 'gray'} size="xs">
-          {isLive ? 'Living App' : 'Kept from Chat'}
-        </Badge>
+        <span className="sky-app-card-badges">
+          <Badge variant="light" color={isLive ? 'teal' : 'gray'} size="xs">
+            {isLive ? 'Living App' : 'Kept from Chat'}
+          </Badge>
+          {app.liveData && (
+            <Badge variant="light" color="green" size="xs">
+              Live data
+            </Badge>
+          )}
+        </span>
         {showOwner && <span className="sky-app-card-owner">{app.ownerName ?? 'Sky'}</span>}
       </div>
       <strong className="sky-app-card-title">{app.title}</strong>

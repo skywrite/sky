@@ -273,18 +273,32 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
         </details>
       )}
 
-      {showTextarea && (
-        <Textarea
-          className="sky-ny-draft"
-          label="Your answer"
-          autosize
-          minRows={2}
-          autoFocus={!hasActiveView}
-          maxLength={4000}
-          value={answer}
-          onChange={(event) => setAnswer(event.currentTarget.value)}
-        />
-      )}
+      {showTextarea &&
+        (hasActiveView ? (
+          <details className="sky-ny-view-details" open={answer.trim().length > 0 || undefined}>
+            <summary>Or write a custom reply instead</summary>
+            <Textarea
+              className="sky-ny-draft"
+              label="Your answer"
+              autosize
+              minRows={2}
+              maxLength={4000}
+              value={answer}
+              onChange={(event) => setAnswer(event.currentTarget.value)}
+            />
+          </details>
+        ) : (
+          <Textarea
+            className="sky-ny-draft"
+            label="Your answer"
+            autosize
+            minRows={2}
+            autoFocus
+            maxLength={4000}
+            value={answer}
+            onChange={(event) => setAnswer(event.currentTarget.value)}
+          />
+        ))}
       <Actions
         navigate={navigate}
         ready={ready}

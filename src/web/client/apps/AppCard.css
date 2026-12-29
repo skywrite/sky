@@ -36,6 +36,13 @@
   flex-wrap: wrap;
 }
 
+.sky-app-card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .sky-app-card-owner {
   font-size: 13px;
   font-weight: 500;

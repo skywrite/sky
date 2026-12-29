@@ -699,8 +699,14 @@
   cursor: pointer;
   font-weight: 500;
 }
-.sky-ny-view-details[open] .sky-ny-paper {
+.sky-ny-view-details[open] .sky-ny-paper,
+.sky-ny-view-details[open] .sky-ny-draft {
   margin-top: 10px;
+}
+
+.sky-ny-interactive-tag {
+  color: var(--sky-accent);
+  font-weight: 550;
 }
 
 /* What to do stays in sight, however long the conversation above it gets. A phone has no room for

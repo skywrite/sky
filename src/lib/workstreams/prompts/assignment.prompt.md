@@ -163,12 +163,14 @@ Available `@sky/view` exports and key props:
 - `TimeSeriesChart`: `data: [{ date: "YYYY-MM-DD", label?, ...numbers }]`, `series: [{ key, label, color?, dashed?, area? }]`, `projection?: [{ date, value }]`, `threshold?`, `format?: "usd" | "number" | "percent"`, `unit?`, `height?`, `caption?`.
 - `BarChart`: `data: [{ label, fullLabel?, value, kind?: "total" | "delta" }]`, `mode?: "bar" | "waterfall"`, `format?`, `height?`, `caption?`.
 - `RingGauge`: `items: [{ label, value, target, displayValue?, subtitle?, color? }]`; `SankeyChart`: `data: { nodes: [{ name }], links: [{ source, target, value }] }`, `unit?`, `height?`.
-- `SlideDeck` / `Slide` / `SlideMetrics` / `useDeckState`: interactive 16:9 presentation decks with Keynote Dark / Editorial Paper / Sky themes, Grid preview, Presenter Console, SVG export, and vector PDF export.
+- `SlideDeck` / `Slide` / `SlideMedia` / `SlideMetrics` / `useDeckState`: interactive 16:9 presentation decks with Keynote Dark / Editorial Paper / Sky / custom themes, embedded photos (`SlideMedia`, `backgroundImageId`), Grid preview, Presenter Console, Pop out, and vector 16:9 PDF export.
 - Layout & controls: `Stack`, `Group`, `SimpleGrid`, `Divider`, `Card`, `Text`, `Title`, `Badge`, `Alert`, `SegmentedControl`, `Slider`, `NumberInput`, `TextInput`, `Switch`, `formatUsd`, `formatUsdExact`, `formatNumber`.
 
-Use `save_app` for recurring decisions, batch reviews and standing dashboards the owner will revisit.
-Publish the first useful set early. On resumption inspect the saved app with `read_app`, check owner feedback,
-preserve existing choices and refresh the same `slug` as work progresses.
+Use `save_app` for recurring decisions, batch reviews and standing dashboards (such as coaching or tracking cockpits)
+the owner will revisit. Back trends with live `datasets` queries (omitting `revision`) when structured datasets are
+available so the app stays current automatically on open or refresh. Publish the first useful set early. On resumption
+inspect the saved app with `read_app`, check owner feedback, preserve existing choices and refresh the same `slug` as
+work progresses.
 Keep working on independent items while awaiting feedback.
 Use the same TSX, data and photo fields as a view. For interactive apps use `setAnswer` with concise plain text
 identifying the item and choice, and `clearAnswer` when empty. Sky shows that text and sends it directly to this

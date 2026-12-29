@@ -64,7 +64,8 @@ export function Row({
   navigate: (path: string) => void
 }) {
   if (settled) return <SettledRow settled={settled} navigate={navigate} />
-  const review = inAgent && interactiveReview(need) ? need : null
+  const hasInteractiveView = interactiveReview(need)
+  const review = inAgent && hasInteractiveView ? need : null
   const category =
     (!inAgent || need.requestCategory === 'decision') && need.requestCategory && requestLabels[need.requestCategory]
   const state = need.type === 'code-review' && need.requestState === 'finished' ? undefined : need.requestState
@@ -80,7 +81,7 @@ export function Row({
         ? (need.action ?? 'Open')
         : need.type === 'assignment' && need.status === 'failed'
           ? 'Open'
-          : review
+          : hasInteractiveView
             ? 'Review'
             : VERB[need.kind]
   const go = () => (page ? navigate(page) : open(need))
@@ -101,7 +102,7 @@ export function Row({
           </span>
         )}
         <span className="sky-ny-row-line">
-          {(category || state || need.prompt || need.time) && (
+          {(category || state || need.prompt || need.time || (!inAgent && hasInteractiveView)) && (
             <span className="sky-ny-context">
               {need.prompt && !inAgent && source && (
                 <>
@@ -112,11 +113,17 @@ export function Row({
               {category && state && ' · '}
               {state && <span data-progress={state}>{progress[state]}</span>}
               {state && need.urgent && !need.due && <span className="sky-ny-urgent"> · Urgent</span>}
-              {!review && (category || state) && need.prompt && ' · '}
+              {!inAgent && hasInteractiveView && (
+                <>
+                  {(category || state) && ' · '}
+                  <span className="sky-ny-interactive-tag">Interactive view</span>
+                </>
+              )}
+              {!review && (category || state || (!inAgent && hasInteractiveView)) && need.prompt && ' · '}
               {!review && need.prompt?.context}
               {need.time && (
                 <>
-                  {(category || state || (!review && need.prompt)) && ' · '}
+                  {(category || state || (!inAgent && hasInteractiveView) || (!review && need.prompt)) && ' · '}
                   <RequestTime time={need.time} />
                 </>
               )}
