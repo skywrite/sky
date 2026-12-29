@@ -22,6 +22,11 @@ export async function installIdentity(
   }
   const edits: { path: string[]; value: unknown }[] = []
   // Seed the assignment once. Later guest edits and resets survive every restart.
+  if (next.harness && next.harness !== current?.harness) edits.push({ path: ['agent', 'harness'], value: next.harness })
+  if (next.codexModel && current?.codexModel !== next.codexModel) {
+    edits.push({ path: ['ai', 'taskAssignments', 'agent-codex'], value: { kind: 'preset', value: next.codexModel } })
+    edits.push({ path: ['agent', 'codexModel'], value: next.codexModel })
+  }
   if (next.codingModel && current?.codingModel !== next.codingModel) {
     edits.push({ path: ['ai', 'taskAssignments', 'agent-coding'], value: { kind: 'preset', value: next.codingModel } })
     if (next.useForReasoning) edits.push({ path: ['ai', 'roles', 'reasoning'], value: next.codingModel })

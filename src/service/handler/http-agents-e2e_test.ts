@@ -594,6 +594,7 @@ test(
         if (input.registration !== row.registration || key !== row.key || input.revision !== (row.revision ?? 0))
           throw new AgentError('Wrong registration')
         if (input.action === 'workPolicy') row.workPolicy = input.workPolicy
+        else if (input.action === 'harness') row.harness = input.harness
         else if (input.action === 'resources') row.plan = input.plan
         else {
           row.name = input.name
@@ -2348,6 +2349,7 @@ test('Only the owner can change shared model access for an agent', async () => {
   const route = 'http://localhost/agents/_api/atlas/inference'
   const seen: unknown[] = []
   agents.inference = {
+    harnessChanged: () => {},
     disconnect: () => {},
     start: () => () => {},
     prepareChat: async () => {},

@@ -80,7 +80,9 @@ export const agentBrief = z.strictObject({
   personality: z.string().trim().min(1).max(4000),
 })
 const keyPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const harness = z.enum(['pi', 'codex'])
 const preferences = agentBrief.pick({ name: true, role: true }).extend({
+  harness: harness.optional(),
   workPolicy: storedWorkPolicy.optional(),
   revision: z.number().int().nonnegative(),
   plan: planSchema.optional(),
@@ -91,6 +93,7 @@ export const profileVersion = z.strictObject({
   revision: z.number().int().nonnegative(),
 })
 export const profileEdit = z.discriminatedUnion('action', [
+  profileVersion.extend({ action: z.literal('harness'), harness }),
   profileVersion.extend({ action: z.literal('workPolicy'), workPolicy: WorkPolicy }),
   profileVersion.extend({ action: z.literal('resources'), plan: planSchema }),
   profileVersion.extend({
@@ -112,10 +115,17 @@ export const portraitPreview = profileVersion.extend({
 })
 const settingsFile = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'profile.json')
 
-async function codingModels() {
+async function codingModels(codex = false) {
+  const { codexPreset } = await import('#universal/ai/codex.ts')
+  const { prettyModel } = await import('#universal/ai/modelName.ts')
+  const { effortLabel, presetEffort } = await import('#universal/ai/effort.ts')
   const { PROFILES } = await import('#shared/ai/models.ts')
   const seen = new Set<string>()
   return Object.entries(PROFILES).flatMap(([value, profile]) => {
+    if (codex)
+      return codexPreset(profile)
+        ? [{ value, label: prettyModel(profile.model) + ' · ' + effortLabel(presetEffort(profile)) }]
+        : []
     if (!['anthropic', 'openai', 'gemini', 'openrouter'].includes(profile.provider) || seen.has(profile.model))
       return []
     seen.add(profile.model)
@@ -124,7 +134,9 @@ async function codingModels() {
 }
 
 const recordSchema = agentBrief.extend({
+  harness: harness.optional(),
   workPolicy: storedWorkPolicy.optional(),
+  codexModel: z.string().optional(),
   codingModel: z.string().optional(),
   useForReasoning: z.boolean().optional(),
   plan: planSchema.optional(),
@@ -268,6 +280,7 @@ export function createAgentsHost(
     return {
       ...record,
       ...saved,
+      harness: saved?.harness,
       responsibilities: original?.text ?? record.responsibilities,
       workPolicy: saved?.workPolicy ?? record.workPolicy ?? original?.policy ?? defaultWorkPolicy,
       registration: [info.ino, info.birthtimeMs, record.port].join('-'),
@@ -318,6 +331,8 @@ export function createAgentsHost(
       ...(record.hidePortrait && { hidePortrait: true }),
       ...(record.plan && { work: record.plan.work }),
       ...(record.workPolicy && { workPolicy: record.workPolicy }),
+      ...(record.harness && { harness: record.harness }),
+      ...(record.codexModel && { codexModel: record.codexModel }),
       ...(record.codingModel && { codingModel: record.codingModel }),
       ...(record.useForReasoning && { useForReasoning: true }),
     }
@@ -609,11 +624,13 @@ export function createAgentsHost(
             name: record.name,
             role: record.role,
             plan: record.plan,
+            harness: record.harness,
             workPolicy: record.workPolicy,
             revision: input.revision + 1,
             hidePortrait: record.hidePortrait,
           })
-          if (input.action === 'workPolicy') next.workPolicy = input.workPolicy
+          if (input.action === 'harness') next.harness = input.harness
+          else if (input.action === 'workPolicy') next.workPolicy = input.workPolicy
           else if (input.action === 'resources') {
             const actual = current && actualResources(current)
             if (current && !actual)
@@ -635,6 +652,7 @@ export function createAgentsHost(
             }
           }
           await writeJson(settingsFile(roots), next, 2)
+          if (input.action === 'harness') hostRef?.inference?.harnessChanged(key)
           return next
         }
         const next =
@@ -693,13 +711,27 @@ export function createAgentsHost(
         }),
       )
       const agents = rows.filter((a): a is AgentSummary => a !== null)
-      return { agents, problems, available: !!binary, timezone: await timezone(), codingModels: await codingModels() }
+      return {
+        agents,
+        problems,
+        available: !!binary,
+        timezone: await timezone(),
+        codingModels: await codingModels(),
+        codexModels: await codingModels(true),
+      }
     },
     async create(input: AgentBrief, setup?: AgentSetup, photo?: Buffer) {
       requireOwner()
       const brief = agentBrief.parse(input)
       if (photo && !validPortrait(photo))
         throw new AgentError('Couldn’t read the profile photo. Upload it again or remove it before creating the agent.')
+      if (
+        setup?.harness === 'codex' &&
+        (setup.codingModel ||
+          setup.useForReasoning ||
+          (setup.codexModel && !(await codingModels(true)).some(({ value }) => value === setup.codexModel)))
+      )
+        throw new AgentError('Choose a standard OpenAI preset for Codex. Reasoning uses its own model.')
       if (setup?.codingModel && !(await codingModels()).some((model) => model.value === setup.codingModel))
         throw new AgentError('Choose an available coding model before creating this agent.')
       const plan = setup?.plan && planSchema.parse(setup.plan)
@@ -730,6 +762,10 @@ export function createAgentsHost(
             ...brief,
             workPolicy: WorkPolicy.parse(setup?.workPolicy ?? defaultWorkPolicy),
             ...(plan && { plan }),
+            ...(setup?.harness === 'codex' && {
+              harness: 'codex' as const,
+              ...(setup.codexModel && { codexModel: setup.codexModel }),
+            }),
             ...(setup?.codingModel && { codingModel: setup.codingModel }),
             ...(setup?.codingModel && setup.useForReasoning && { useForReasoning: true }),
             key,
@@ -745,9 +781,17 @@ export function createAgentsHost(
           if (setup?.models) {
             // Seed the same host-only ledger Profile uses, before the new VM can connect.
             const { ledger } = await import('./inference/manager.ts')
-            await ledger(roots.DIR_SKY_LOCAL).save({ ...setup.models, enabled: true })
+            await ledger(roots.DIR_SKY_LOCAL).save({ ...setup.models, enabled: setup.models.enabled ?? true })
           }
-          await writeJson(file(roots), record, 2)
+          // Keep the grant only in mutable, host-owned preferences. Losing preferences must revoke access.
+          const { harness: initialHarness, ...registration } = record
+          if (initialHarness)
+            await writeJson(
+              settingsFile(roots),
+              { name: brief.name, role: brief.role, harness: initialHarness, revision: 0 },
+              2,
+            )
+          await writeJson(file(roots), registration, 2)
           if (folders.length) {
             const saved = await read(key)
             if (!saved) throw new AgentError('Could not verify the agent before linking folders.')

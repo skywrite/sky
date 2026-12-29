@@ -7,7 +7,11 @@ import process from 'node:process'
 import { createInterface } from 'node:readline'
 import type { ModelFailure } from './rejection.ts'
 
-const unix = join(homedir(), '.sky/inference.sock')
+declare const codexChannel: boolean
+const unix = join(
+  homedir(),
+  typeof codexChannel !== 'undefined' && codexChannel ? '.sky/codex.sock' : '.sky/inference.sock',
+)
 const pending = new Map<
   number,
   {

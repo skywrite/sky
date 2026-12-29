@@ -38,7 +38,7 @@ export function ledger(dir: string, today = () => PlainDate.today().ymd) {
   const reserve: Reserve = (provider, model, image, tokenCheck = false) =>
     withProcessLock(file + '.lock', async () => {
       const settings = await access()
-      if (!settings.enabled) return { denied: 'off' }
+      if (provider !== 'codex' && !settings.enabled) return { denied: 'off' }
       if (tokenCheck !== true) {
         const entry = await counts()
         if (settings.dailyRequests !== undefined && entry.requests >= settings.dailyRequests) {
@@ -66,38 +66,57 @@ export function ledger(dir: string, today = () => PlainDate.today().ymd) {
 type Config = { DIR_SKY_LOCAL: string; agentRoots: (key: string) => Roots }
 export function createAgentInference(host: AgentsHost, config: Config, hold: () => () => void) {
   const directory = join(config.DIR_SKY_LOCAL, AGENTS_FOLDER)
-  const channels = new Map<string, Awaited<ReturnType<typeof connect>>>()
+  type Channel = Awaited<ReturnType<typeof connect>>
+  const channels = new Map<string, Channel>()
+  const codex = new Map<string, Channel>()
   const connecting = new Map<string, Promise<void>>()
   let stopped = false
+  function disconnect(key: string) {
+    channels.get(key)?.stop()
+    codex.get(key)?.stop()
+  }
   async function open(key: string) {
     try {
-      const { registration, usage } = await host.withAgent(key, async ({ registration }) => ({
+      const usage = ledger(config.agentRoots(key).DIR_SKY_LOCAL)
+      const { registration, harness } = await host.withAgent(key, async ({ registration, harness }) => ({
         registration,
-        usage: ledger(config.agentRoots(key).DIR_SKY_LOCAL),
+        harness,
       }))
-      if (!(await usage.access()).enabled) {
-        channels.get(key)?.stop()
-        return
-      }
-      if (channels.has(key)) return
+      const shared = (await usage.access()).enabled
+      if (!shared) channels.get(key)?.stop()
+      if (harness !== 'codex') codex.get(key)?.stop()
+      if ((!shared || channels.has(key)) && (harness !== 'codex' || codex.has(key))) return
       // Recheck the registered SmolVM, including the two permitted folders, on every connection.
       await host.assignmentPort(key)
       const binary = await findSmolvm()
       if (!binary || stopped) return
       const { connect } = await import('./channel.ts')
       await host.withAgent(key, async (record) => {
-        if (record.registration !== registration || stopped || !(await usage.access()).enabled) return
-        const reserve: Reserve = (...args) =>
-          host.withAgent(key, async (current) =>
-            current.registration === registration ? usage.reserve(...args) : false,
+        if (record.registration !== registration || stopped) return
+        for (const map of [channels, codex]) {
+          const subscription = map === codex
+          if (map.has(key) || (subscription ? record.harness !== 'codex' : !(await usage.access()).enabled)) continue
+          const reserve: Reserve = (...args) =>
+            host.withAgent(key, async (current) => {
+              if (current.registration !== registration || subscription !== (args[0] === 'codex')) return false
+              if (subscription && current.harness !== 'codex') return false
+              return usage.reserve(...args)
+            })
+          const channel = await connect(
+            binary,
+            config.agentRoots(key),
+            reserve,
+            () => map.delete(key),
+            hold,
+            subscription,
           )
-        const channel = await connect(binary, config.agentRoots(key), reserve, () => channels.delete(key), hold)
-        channels.set(key, channel)
-        if (stopped) channel.stop()
+          map.set(key, channel)
+          if (stopped) channel.stop()
+        }
       })
     } catch {
       // The VM may be stopped, starting or mid-upgrade. Retry when it is ready.
-      channels.get(key)?.stop()
+      disconnect(key)
     }
   }
   function reconcile(key: string) {
@@ -111,18 +130,21 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
   async function scan() {
     if (stopped) return
     if (host.identity()) {
-      for (const channel of channels.values()) channel.stop()
+      for (const channel of [...channels.values(), ...codex.values()]) channel.stop()
       return
     }
     const registered = (await readdir(directory, { withFileTypes: true }).catch(() => [])).filter(
       (entry) => entry.isDirectory() && !entry.name.startsWith('.'),
     )
-    for (const [key, channel] of channels) if (!registered.some((e) => e.name === key)) channel.stop()
+    for (const [key, channel] of [...channels, ...codex]) if (!registered.some((e) => e.name === key)) channel.stop()
     for (const entry of registered) void reconcile(entry.name)
   }
   return {
-    disconnect(key: string) {
-      channels.get(key)?.stop()
+    disconnect,
+    harnessChanged(key: string) {
+      codex.get(key)?.stop()
+      // Called under the profile lock. Reconcile after any prior in-flight connection has settled.
+      void Promise.resolve(connecting.get(key)).then(() => reconcile(key))
     },
     // The first chat may open before the next scan. Start connecting on read and
     // wait briefly for the guest socket on send, only for an authorized channel.
@@ -141,7 +163,12 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
         return usage
       })
       if (update?.enabled) await reconcile(key)
-      return { ...(await usage.access()), usage: await usage.counts(), connected: channels.get(key)?.ready() ?? false }
+      return {
+        ...(await usage.access()),
+        usage: await usage.counts(),
+        connected: channels.get(key)?.ready() ?? false,
+        ...(codex.has(key) && { codexConnected: codex.get(key)?.ready() ?? false }),
+      }
     },
     start() {
       void scan()
@@ -150,7 +177,7 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
       return () => {
         stopped = true
         clearInterval(interval)
-        for (const channel of channels.values()) channel.stop()
+        for (const channel of [...channels.values(), ...codex.values()]) channel.stop()
       }
     },
   }

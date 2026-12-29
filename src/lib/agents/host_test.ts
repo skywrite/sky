@@ -1789,3 +1789,82 @@ if (action === 'ls') {
     await close()
   }
 })
+
+test('The owner can grant and revoke Codex without granting general shared inference', async () => {
+  const { host, operations, config, runtime, close } = await fixture()
+  const binary = spyOn(machines, 'findSmolvm').mockResolvedValue('/mock/smolvm')
+  const connect = spyOn(channel, 'connect').mockImplementation(async (_binary, _roots, _usage, stop) => ({
+    ready: () => true,
+    stop,
+  }))
+  try {
+    const credentials = {
+      harness: 'codex' as const,
+      codexModel: 'default-gpt-6.2-sol',
+      models: { enabled: false, dailyRequests: 1 },
+    }
+    const invalid = await failure(() =>
+      host.create(pressRelations, { ...credentials, codexModel: 'default-gemini-4-neon' }),
+    )
+    const { key } = await host.create(pressRelations, credentials)
+    const file = path.join(config.agentRoots(key).DIR_BASE, 'test.jsonc')
+    await installIdentity(operations[0]!.agent, file)
+    const seeded = readSkyConfigFile(file)!.parsed
+    const registration = (await host.list()).agents[0]!.registration
+    const reopened = createAgentsHost(config, runtime)
+    const manager = createAgentInference({ ...reopened, assignmentPort: async () => 12345 }, config, () => () => {})
+    Object.assign(reopened, { inference: manager })
+    await manager.prepareChat(key, true)
+    const reserve = connect.mock.calls[0]![2]
+    const granted = await reserve('codex', 'gpt-6.2-sol', false)
+    const exhausted = await reserve('codex', 'gpt-6.2-sol', false)
+    const api = await reserve('openai', 'gpt-6.2-sol', false)
+    const change = { action: 'harness' as const, harness: 'pi' as const, registration, revision: 0 }
+    const trash = async () => {
+      throw new Error('Unexpected photo update')
+    }
+    await reopened.workspace.edit(key, change, trash)
+    const revoked = await reserve('codex', 'gpt-6.2-sol', false)
+    const stale = await failure(() => reopened.workspace.edit(key, { ...change, harness: 'codex' }, trash))
+    setConfigValues([{ path: ['ai', 'taskAssignments', 'agent-codex'], value: undefined }], file)
+    await reopened.control(key, 'start')
+    await installIdentity(operations[1]!.agent, file)
+    const updated = readSkyConfigFile(file)!.parsed
+    assert({
+      given: 'creation with a Codex preset, restart, guest reset, owner revocation and stale re-enable',
+      should: 'isolate connections, keep the supervisor independent and honor revocation on the old channel',
+      actual: [
+        !!invalid,
+        seeded.agent?.harness,
+        seeded.ai?.taskAssignments?.['agent-codex'],
+        seeded.ai?.roles?.reasoning,
+        connect.mock.calls.map((args) => args[5]),
+        granted,
+        exhausted,
+        api,
+        revoked,
+        !!stale,
+        updated.agent?.harness,
+        updated.ai?.taskAssignments?.['agent-codex'],
+      ],
+      expected: [
+        true,
+        'codex',
+        { kind: 'preset', value: credentials.codexModel },
+        undefined,
+        [true],
+        true,
+        { denied: 'daily-requests', limit: 1 },
+        false,
+        false,
+        true,
+        'pi',
+        undefined,
+      ],
+    })
+  } finally {
+    binary.mockRestore()
+    connect.mockRestore()
+    await close()
+  }
+})

@@ -153,11 +153,13 @@ const creation = agentBrief.extend({
       workPolicy: WorkPolicy.optional(),
       folders: selections.optional(),
       plan: planSchema.optional(),
+      harness: z.enum(['pi', 'codex']).optional(),
+      codexModel: z.string().min(1).max(160).optional(),
       codingModel: z.string().min(1).max(160).optional(),
       useForReasoning: z.boolean().optional(),
       portrait: z.boolean().optional(),
       appearance: z.string().trim().min(1).max(160).optional(),
-      models: Access.omit({ enabled: true }).optional(),
+      models: Access.partial({ enabled: true }).optional(),
     })
     .optional(),
 })
@@ -181,6 +183,11 @@ export function createAgentRoutes(
     host.requireOwner()
     await next()
   }
+  app.post('/codex/login-status', ownerOnly, async (c) => {
+    const { codexSignedIn } = await import('#lib/agents/inference/codex.ts')
+    c.header('Cache-Control', 'no-store')
+    return c.json({ signedIn: await codexSignedIn(c.req.raw.signal) })
+  })
   app.post(
     '/document',
     ownerOnly,
@@ -729,7 +736,7 @@ export function createAgentRoutes(
       )
     }
     const { setup, session, ...brief } = parsed.data
-    if (setup?.models && !host.inference)
+    if ((setup?.models || setup?.harness === 'codex') && !host.inference)
       return c.json(
         {
           message: 'Shared models are unavailable on this host. Choose separate connections or restart Sky and retry.',

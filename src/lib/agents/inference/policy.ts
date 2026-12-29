@@ -131,7 +131,7 @@ function localData(data: Record<string, unknown>, provider: Provider) {
   return slots
 }
 
-function checkIsolation(value: unknown, slots: WeakSet<object>, path = '', depth = 0, inline = false): void {
+export function checkIsolation(value: unknown, slots: WeakSet<object>, path = '', depth = 0, inline = false): void {
   if (depth > 64) deny('depth', 'request')
   if (!value || typeof value !== 'object') return
   if (Array.isArray(value)) {
@@ -271,13 +271,13 @@ export type ReserveResult =
   | { maxPrice: number }
   | { denied: 'off' | 'daily-requests' | 'daily-images'; limit?: number }
 export type Reserve = (
-  provider: Provider,
+  provider: Provider | 'codex',
   model: string,
   image: boolean,
   tokenCheck?: boolean | 'probe',
 ) => Promise<ReserveResult>
 
-function deniedResponse(permission: ReserveResult): Response | null {
+export function deniedResponse(permission: ReserveResult): Response | null {
   if (permission === true || (typeof permission === 'object' && 'maxPrice' in permission)) return null
   if (permission === false || permission.denied === 'off') {
     return rejected(failure('disabled'))

@@ -84,6 +84,8 @@ export interface AgentIdentity {
     checksPerDay?: number
     startsPerDay?: number
   }
+  harness?: 'pi' | 'codex'
+  codexModel?: string
   codingModel?: string
   useForReasoning?: boolean
   hidePortrait?: boolean

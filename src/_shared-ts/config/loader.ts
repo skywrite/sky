@@ -239,6 +239,7 @@ export function agentIdentity(value: unknown): AgentIdentity | undefined {
     name,
     role,
     ...(folder && { folder }),
+    ...('harness' in value && value.harness === 'codex' && { harness: 'codex' as const }),
     ...('hidePortrait' in value && value.hidePortrait === true && { hidePortrait: true }),
   }
 }

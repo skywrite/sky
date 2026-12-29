@@ -29,7 +29,7 @@ const windowState = z.object({
 })
 const launched = z.object({ terminal: z.string().min(1) })
 
-async function installed(command: string) {
+export async function installed(command: string) {
   const paths = command.startsWith('/')
     ? [command]
     : [

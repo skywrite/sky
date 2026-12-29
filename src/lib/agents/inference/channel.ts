@@ -6,24 +6,26 @@ import type { Roots } from '../runtime.ts'
 import { callSchema, forward, type Call, type Reserve } from './policy.ts'
 import { failure, rejected } from './rejection.ts'
 
-/** One bounded channel per VM. A guest cannot choose the principal charged for a request. */
+/** One bounded channel per VM and grant. A guest cannot choose the principal charged for a request. */
 export async function connect(
   binary: string,
   roots: Roots,
   reserve: Reserve,
   closed: () => void,
   hold: () => () => void,
+  subscription = false,
 ) {
   const script = await readFile(new URL('./guestRelay.ts', import.meta.url), 'utf8')
-  const child = guestRelay(binary, roots, script)
-  return serveChannel(child, reserve, closed, forward, hold)
+  const request = subscription ? (await import('./codex.ts')).forwardCodex : forward
+  const child = guestRelay(binary, roots, subscription ? 'const codexChannel=true;\n' + script : script)
+  return serveChannel(child, reserve, closed, request, hold)
 }
 
 export function serveChannel(
   child: ChildProcessWithoutNullStreams,
   reserve: Reserve,
   closed: () => void,
-  request = forward,
+  request: (call: Call, signal: AbortSignal, reserve: Reserve) => Promise<Response> = forward,
   hold: () => () => void = () => () => {},
 ) {
   const active = new Map<number, AbortController>()

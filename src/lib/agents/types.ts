@@ -13,14 +13,16 @@ export interface AgentBrief extends Pick<AgentIdentity, 'name' | 'role'> {
 
 /** Explicit host actions. Never infer a grant from a written answer. */
 export interface AgentSetup {
+  harness?: AgentIdentity['harness']
   workPolicy?: WorkPolicy
   folders?: FolderSelection[]
   plan?: AgentPlan
+  codexModel?: string
   codingModel?: string
   useForReasoning?: boolean
   portrait?: boolean
   appearance?: string
-  models?: { dailyRequests?: number; dailyImages?: number; openRouterMaxPrice?: number }
+  models?: { enabled?: boolean; dailyRequests?: number; dailyImages?: number; openRouterMaxPrice?: number }
 }
 
 /** Reserved outside the namespace of registered agent keys. */
@@ -64,6 +66,7 @@ export interface MaintenanceItem {
   open?: 'automations' | 'settings/about'
 }
 export interface AgentSummary extends AgentBrief {
+  harness?: AgentIdentity['harness']
   workPolicy?: WorkPolicy
   maintenance?: MaintenanceItem[]
   /** A confirmation for one registration must never apply to a replacement with the same key. */
@@ -94,6 +97,7 @@ export interface AgentSummary extends AgentBrief {
 }
 
 export interface AgentsReport {
+  codexModels?: { value: string; label: string }[]
   codingModels?: { value: string; label: string }[]
   agents: AgentSummary[]
   problems?: string[]
