@@ -763,3 +763,231 @@ test(
     }
   },
 )
+
+const MEDIA_DECK_CODE = `
+import { Slide, SlideDeck, SlideMedia, SlideMetrics, Text } from '@sky/view'
+
+export default function View({ data }: { data: { subtitle: string } }) {
+  return (
+    <SlideDeck title="Atlas Visual Deck" defaultTheme="keynote">
+      <Slide
+        layout="cover"
+        backgroundImageId="hero"
+        kicker="Visual Deck"
+        badge="Embedded Media"
+        title="Atlas Studio"
+        subtitle={data.subtitle}
+        notes={['Original cover note.']}
+      >
+        <SlideMetrics
+          items={[
+            { label: 'Launch Window', value: 'May 2027' },
+            { label: 'Target Margin', value: '+34%', tone: 'positive' },
+          ]}
+        />
+      </Slide>
+
+      <Slide
+        layout="split"
+        kicker="01 · Hardware Shot"
+        title="Milled aluminum frame"
+        subtitle="Built with zero external image requests — 100% inline data URIs."
+        notes={['Original hardware note.']}
+      >
+        <SlideMedia id="hero" caption="Studio concept preview rendered inside strict zero-egress CSP." />
+      </Slide>
+
+      <Slide
+        layout="content"
+        kicker="02 · Appendix"
+        title="Internal appendix details"
+        subtitle="Hidden before presenting to external guests."
+        notes={['Appendix note.']}
+      >
+        <Text>Detailed cost breakdown reserved for internal Q&A.</Text>
+      </Slide>
+    </SlideDeck>
+  )
+}
+`
+
+const SAMPLE_HERO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="55%" stop-color="#0f766e"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#g)"/>
+  <circle cx="620" cy="140" r="140" fill="#38bdf8" fill-opacity="0.35"/>
+  <circle cx="220" cy="340" r="120" fill="#a78bfa" fill-opacity="0.30"/>
+</svg>`
+
+test(
+  {
+    name: 'Sky Slides inline editing (reorder, hide, speaker notes, media upload, tweak + undo) propagates to Stage, Presenter, and PDF',
+    timeout: 90_000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-slides-editor-e2e-'))
+    const notesDir = path.join(root, 'notes')
+    const userDataDir = path.join(root, '.user-data')
+    const trashDir = path.join(root, '.trash')
+    await mkdir(notesDir, { recursive: true })
+
+    const app = createTestHttpApp([notesDir], {
+      userDataDir,
+      trashDir,
+      now: () => new ZonedDateTime('2026-12-28T16:30:00Z'),
+      tweakViewModel: async (prompt) => {
+        const parsed = JSON.parse(prompt) as { code: string }
+        return JSON.stringify({
+          code: parsed.code.replace('Milled aluminum frame', 'Anodized titanium chassis'),
+          summary: 'Updated Slide 02 headline to Anodized titanium chassis.',
+        })
+      },
+    })
+    const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' })
+    const port = (server.address() as { port: number }).port
+    const origin = `http://127.0.0.1:${port}`
+
+    let browser: Awaited<ReturnType<typeof launchSharedBrowser>> | undefined
+    try {
+      // Seed deck via /apps/_api/kept
+      const createRes = await fetch(`${origin}/apps/_api/kept`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slug: 'atlas-visual-deck',
+          kind: 'slides',
+          title: 'Atlas Visual Deck',
+          summary: 'Synthetic visual presentation for slide editing and media E2E.',
+          ownerName: 'Sky',
+          source: 'chat',
+          code: MEDIA_DECK_CODE,
+          data: JSON.stringify({ subtitle: 'Zero-egress media & inline slide editing' }),
+        }),
+      })
+
+      // Attach initial hero SVG via /apps/_api/kept/:slug/media
+      const heroForm = new FormData()
+      heroForm.append('id', 'hero')
+      heroForm.append('alt', 'Atlas gradient studio artwork')
+      heroForm.append('file', new File([SAMPLE_HERO_SVG], 'hero.svg', { type: 'image/svg+xml' }))
+      const heroRes = await fetch(`${origin}/apps/_api/kept/atlas-visual-deck/media`, {
+        method: 'POST',
+        body: heroForm,
+      })
+
+      browser = await launchSharedBrowser()
+      const context = await browser.newContext({ viewport: { width: 1360, height: 980 } })
+      const page = await context.newPage()
+      page.setDefaultTimeout(12_000)
+      const errors: string[] = []
+      page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`))
+
+      // 1. Open /slides/atlas-visual-deck -> verify full-bleed cover background photo + SlideEditorPanel
+      await page.goto(`${origin}/slides/atlas-visual-deck`)
+      const frame = page.locator('.sky-app-detail').frameLocator('iframe.sky-view-iframe')
+      await frame.getByText('Atlas Studio').waitFor()
+      await frame.locator('.sky-slide-bg-photo').waitFor()
+      const editor = page.getByRole('region', { name: 'Edit Slide' })
+      await editor.waitFor()
+      await maybeScreenshot(page, 'slides-editor-cover-bg.png', { animations: 'disabled' })
+
+      // 2. Navigate to Slide 02 -> verify <SlideMedia> rendered, edit speaker notes, and Tweak slide + Undo tweak!
+      await frame.getByRole('tab', { name: /Hardware Shot/ }).click()
+      await frame.locator('.sky-slide-media img').waitFor()
+      await frame.getByText('Milled aluminum frame').waitFor()
+      await maybeScreenshot(page, 'slides-editor-media-split.png', { animations: 'disabled' })
+
+      // Edit speaker notes inline
+      const notesBox = editor.getByLabel('Speaker notes for slide 2')
+      await notesBox.fill('Call out the milled enclosure.\nConfirm Q2 tooling date.')
+      await editor.getByRole('button', { name: 'Save notes' }).click()
+      await editor.getByText('Saved speaker notes.').waitFor()
+
+      // Tweak Slide 02 with Sky -> verifies live TSX update & Undo tweak restoration
+      await editor.getByLabel('Tweak this slide with Sky').fill('Change headline to Anodized titanium chassis')
+      await editor.getByRole('button', { name: 'Tweak slide' }).click()
+      await editor.getByText('Updated Slide 02 headline to Anodized titanium chassis.').waitFor()
+      await frame.getByText('Anodized titanium chassis').waitFor()
+
+      await editor.getByRole('button', { name: 'Undo tweak' }).click()
+      await editor.getByText('Restored previous version.').waitFor()
+      await frame.getByText('Milled aluminum frame').waitFor()
+
+      // 3. Reorder Slide 02 to Slide 01 (Move left) and hide Slide 03 (Appendix)
+      await editor.getByRole('button', { name: '← Move left' }).click()
+      await editor.getByText('Moved slide to position 01.').waitFor()
+      await frame.getByRole('tab', { name: /Appendix/ }).click()
+      await editor.getByRole('button', { name: 'Hide slide' }).click()
+      await editor.getByText('Slide hidden from Stage & PDF.').waitFor()
+      await frame.getByText('Hidden from Stage & PDF').waitFor()
+      await maybeScreenshot(page, 'slides-editor-hidden.png', { animations: 'disabled' })
+
+      // 4. Verify Presenter Console starts on visible reordered slides and displays our edited speaker notes!
+      await frame.getByRole('tab', { name: /Hardware Shot/ }).click()
+      await page.getByRole('button', { name: 'Present' }).click()
+      const presenter = page.locator('.sky-presenter')
+      await presenter.waitFor()
+      await presenter.getByText('Call out the milled enclosure.').waitFor()
+      const presenterSlideCountText = await presenter.locator('.sky-presenter-col-label').first().innerText()
+      await presenter.getByRole('button', { name: 'End presentation' }).click()
+
+      // 5. Verify Export PDF excludes hidden Appendix slide (2 pages) and respects new order (Hardware Shot on page 1)
+      const pdfRes = await fetch(`${origin}/apps/_api/kept/atlas-visual-deck/pdf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme: 'keynote', colorScheme: 'dark' }),
+      })
+      const pdfBytes = new Uint8Array(await pdfRes.arrayBuffer())
+      const pdfDoc = await getDocumentProxy(pdfBytes)
+      const { totalPages, text: pdfPages } = await extractText(pdfDoc, { mergePages: false })
+      const page1Text = Array.isArray(pdfPages) ? (pdfPages[0] ?? '') : String(pdfPages)
+      const allPdfText = Array.isArray(pdfPages) ? pdfPages.join('\n') : String(pdfPages)
+
+      // 6. Verify Audience Stage shows only the 2 visible slides (excludes Appendix)
+      const stagePage = await context.newPage()
+      await stagePage.goto(`${origin}/slides/atlas-visual-deck/stage`)
+      const stageFrame = stagePage.frameLocator('iframe.sky-view-iframe')
+      await stageFrame.getByText('Milled aluminum frame').waitFor()
+      const stageCounter = await stageFrame.locator('.sky-slide-counter').innerText()
+      await stagePage.close()
+
+      assert({
+        given: 'a slide deck with embedded media, inline speaker notes, reorder, hidden slide, and tweak/undo',
+        should:
+          'render media cleanly, apply tweak/undo, reflect edited notes in Presenter, and honor order/hiding in Stage and PDF',
+        actual: {
+          createStatus: createRes.status,
+          heroStatus: heroRes.status,
+          presenterShowsTwoSlides: presenterSlideCountText.includes('01 / 02'),
+          pdfStatus: pdfRes.status,
+          pdfPages: totalPages,
+          pdfPage1HasMovedSlide: page1Text.includes('Milled aluminum frame'),
+          pdfExcludesHiddenSlide: !allPdfText.includes('Internal appendix details'),
+          stageCounter,
+          errors,
+        },
+        expected: {
+          createStatus: 201,
+          heroStatus: 201,
+          presenterShowsTwoSlides: true,
+          pdfStatus: 200,
+          pdfPages: 2,
+          pdfPage1HasMovedSlide: true,
+          pdfExcludesHiddenSlide: true,
+          stageCounter: '01 / 02',
+          errors: [],
+        },
+      })
+    } finally {
+      await browser?.close()
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)

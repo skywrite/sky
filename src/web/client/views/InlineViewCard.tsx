@@ -1,7 +1,7 @@
 import { Button, useComputedColorScheme } from '@mantine/core'
 import { useCallback, useEffect, useState } from 'react'
 import type { ViewBindings } from '#lib/views/dataset.ts'
-import type { ViewDraftAnswer, ViewPhotoRef } from '#lib/views/schema.ts'
+import type { InlineMediaRef, ViewDraftAnswer, ViewPhotoRef } from '#lib/views/schema.ts'
 import { inPlace } from '../shell/inPlace.ts'
 import { exportCompiledDeckPdf, popOutDeck } from './deckSync.ts'
 import type { DeckReport } from './kit/context.ts'
@@ -17,6 +17,8 @@ export interface KeepAppPayload extends ViewBindings {
   code: string
   data?: string
   photos?: ViewPhotoRef[]
+  inlineMedia?: InlineMediaRef[]
+  mediaSlug?: string
 }
 
 export interface SavedAppLink {
@@ -29,7 +31,13 @@ export interface SavedAppLink {
 export interface InlineViewCardProps {
   title: string
   endpoint?: string
-  compileInput?: { title?: string; code: string; data?: string }
+  compileInput?: {
+    title?: string
+    code: string
+    data?: string
+    inlineMedia?: InlineMediaRef[]
+    mediaSlug?: string
+  }
   savePayload?: KeepAppPayload
   initialApp?: SavedAppLink
   manageHref?: string
@@ -56,6 +64,7 @@ export async function keepViewAsApp(payload: KeepAppPayload): Promise<SavedAppLi
       datasets: payload.datasets,
       ...(payload.data !== undefined && { data: payload.data }),
       ...(payload.photos?.length && { photos: payload.photos }),
+      ...(payload.inlineMedia?.length && { inlineMedia: payload.inlineMedia }),
     }),
   })
   const json = (await response.json().catch(() => null)) as {
@@ -161,11 +170,15 @@ export function InlineViewCard({
         title: savePayload?.title,
         code: savePayload!.code,
         data: savePayload?.data,
+        inlineMedia: savePayload?.inlineMedia,
+        mediaSlug: savePayload?.mediaSlug ?? keptApp?.slug,
       }
       await exportCompiledDeckPdf({
         title: source.title ?? title,
         code: source.code,
         data: source.data,
+        inlineMedia: source.inlineMedia,
+        mediaSlug: source.mediaSlug ?? keptApp?.slug,
         theme: deckInfo.theme,
         sharedState,
         colorScheme,

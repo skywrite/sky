@@ -17,12 +17,17 @@
 }
 
 .sky-app-detail-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  margin-bottom: 18px;
+  padding: 10px 0 14px;
+  margin-bottom: 12px;
+  background: var(--sky-bg);
 }
 
 .sky-app-detail-heading {
@@ -88,6 +93,12 @@
 }
 
 @media (max-width: 620px) {
+  .sky-app-detail-head {
+    position: static;
+    padding: 0;
+    margin-bottom: 16px;
+  }
+
   .sky-app-detail-heading h1 {
     font-size: 24px;
   }

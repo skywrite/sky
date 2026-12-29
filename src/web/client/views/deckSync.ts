@@ -1,3 +1,4 @@
+import type { InlineMediaRef } from '#lib/views/schema.ts'
 import { presentationSessionKey } from '../apps/routes.ts'
 import type { DeckTheme } from './kit/context.ts'
 
@@ -203,6 +204,8 @@ export async function exportCompiledDeckPdf(options: {
   title: string
   code: string
   data?: string
+  inlineMedia?: InlineMediaRef[]
+  mediaSlug?: string
   theme?: DeckTheme
   sharedState?: Record<string, unknown>
   colorScheme?: 'light' | 'dark'
@@ -214,6 +217,8 @@ export async function exportCompiledDeckPdf(options: {
       title: options.title,
       code: options.code,
       ...(options.data !== undefined && { data: options.data }),
+      ...(options.inlineMedia?.length && { inlineMedia: options.inlineMedia }),
+      ...(options.mediaSlug && { mediaSlug: options.mediaSlug }),
       ...(options.theme && { theme: options.theme }),
       ...(options.sharedState && { sharedState: options.sharedState }),
       ...(options.colorScheme && { colorScheme: options.colorScheme }),

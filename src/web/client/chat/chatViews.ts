@@ -1,5 +1,6 @@
 import type { RenderViewOutput } from '#lib/views/chatTool.ts'
 import { viewBindings } from '#lib/views/dataset.ts'
+import { InlineMediaRef } from '#lib/views/schema.ts'
 import type { SavedAppLink } from '../views/InlineViewCard.tsx'
 
 function extractRenderViewOutput(
@@ -31,12 +32,20 @@ function extractRenderViewOutput(
           ...(record.kind === 'slides' && { kind: 'slides' as const }),
         }
       : undefined
+  const parsedInlineMedia = Array.isArray(view.inlineMedia)
+    ? view.inlineMedia
+        .map((item) => InlineMediaRef.safeParse(item))
+        .filter((r) => r.success)
+        .map((r) => r.data)
+    : []
   return {
     view: {
       ...(bindings.success && bindings.data),
       title: view.title,
       code: view.code,
       ...(typeof view.data === 'string' && { data: view.data }),
+      ...(parsedInlineMedia.length > 0 && { inlineMedia: parsedInlineMedia }),
+      ...(typeof view.mediaSlug === 'string' && { mediaSlug: view.mediaSlug }),
     },
     ...(savedApp && { savedApp }),
   }

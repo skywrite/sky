@@ -1,12 +1,16 @@
 import { Badge, Button, useComputedColorScheme } from '@mantine/core'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { SkyAppSummary } from '#lib/views/apps.ts'
+import type { DeckEdits } from '#lib/views/deckEdits.ts'
+import type { AppMediaAsset } from '#lib/views/schema.ts'
 import { inPlace } from '../shell/inPlace.ts'
 import { openChromelessStage, popOutDeck, triggerBlobDownload } from '../views/deckSync.ts'
 import type { DeckReport, DeckTheme } from '../views/kit/context.ts'
 import { AppStage } from './AppStage.tsx'
 import { PresenterConsole } from './PresenterConsole.tsx'
 import { formatAppUpdated, presentationSessionKey } from './routes.ts'
+import { SlideEditorPanel } from './SlideEditorPanel.tsx'
+import { ViewTweakBar } from './ViewTweakBar.tsx'
 import './AppDetail.css'
 
 export interface AppDetailProps {
@@ -25,14 +29,40 @@ interface LoadedApp {
   summary: SkyAppSummary
   viewEndpoint: string
   pdfEndpoint: string
+  deckEdits: DeckEdits | null
+  media: AppMediaAsset[]
+  canUndoTweak: boolean
 }
 
-async function fetchAppSummary(url: string, signal: AbortSignal): Promise<SkyAppSummary | null> {
+interface AppSummaryPayload {
+  app?: SkyAppSummary
+  deckEdits?: DeckEdits | null
+  media?: AppMediaAsset[]
+  canUndoTweak?: boolean
+  message?: string
+}
+
+async function fetchAppSummary(url: string, signal: AbortSignal): Promise<AppSummaryPayload | null> {
   const response = await fetch(url, { signal })
   if (response.status === 404) return null
-  const json = (await response.json().catch(() => null)) as { app?: SkyAppSummary; message?: string } | null
+  const json = (await response.json().catch(() => null)) as AppSummaryPayload | null
   if (!response.ok) throw new Error(json?.message || 'Could not load this App.')
-  return json?.app ?? null
+  return json?.app ? json : null
+}
+
+/** Map interactive index (which includes hidden slides) to visible Stage/Presenter index. */
+function visibleSlideIndex(deckInfo: DeckReport): number {
+  let visible = 0
+  let target = 0
+  for (let i = 0; i < deckInfo.slides.length; i++) {
+    const s = deckInfo.slides[i]!
+    if (i === deckInfo.index) {
+      target = visible
+      if (!s.hidden) return visible
+    }
+    if (!s.hidden) visible++
+  }
+  return Math.max(0, Math.min(Math.max(0, visible - 1), target))
 }
 
 export function AppDetail({
@@ -52,9 +82,14 @@ export function AppDetail({
   const [error, setError] = useState('')
   const [actionError, setActionError] = useState('')
   const [refreshTick, setRefreshTick] = useState(0)
+  const [stageTick, setStageTick] = useState(0)
   const [confirmTrash, setConfirmTrash] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [deckInfo, setDeckInfo] = useState<DeckReport | null>(null)
+  const [deckEdits, setDeckEdits] = useState<DeckEdits | null>(null)
+  const [media, setMedia] = useState<AppMediaAsset[]>([])
+  const [canUndoTweak, setCanUndoTweak] = useState(false)
+  const [pinnedIndex, setPinnedIndex] = useState<number | undefined>(undefined)
   const [sharedState, setSharedState] = useState<Record<string, unknown>>({})
   const [presenting, setPresenting] = useState(false)
   const [poppingOut, setPoppingOut] = useState(false)
@@ -69,6 +104,10 @@ export function AppDetail({
     setLoaded(null)
     setConfirmTrash(false)
     setDeckInfo(null)
+    setDeckEdits(null)
+    setMedia([])
+    setCanUndoTweak(false)
+    setPinnedIndex(undefined)
     setSharedState({})
     setPresenting(false)
 
@@ -78,9 +117,16 @@ export function AppDetail({
           const agentUrl = `/apps/_api/agent/${encodeURIComponent(ownerKey)}/${encodeURIComponent(slug)}`
           const live = await fetchAppSummary(agentUrl, controller.signal).catch(() => null)
           if (controller.signal.aborted) return
-          if (live) {
-            setLoaded({ summary: live, viewEndpoint: `${agentUrl}/view`, pdfEndpoint: `${agentUrl}/pdf` })
-            onTitleChange?.(live.title)
+          if (live?.app) {
+            setLoaded({
+              summary: live.app,
+              viewEndpoint: `${agentUrl}/view`,
+              pdfEndpoint: `${agentUrl}/pdf`,
+              deckEdits: null,
+              media: [],
+              canUndoTweak: false,
+            })
+            onTitleChange?.(live.app.title)
             setLoading(false)
             return
           }
@@ -88,9 +134,21 @@ export function AppDetail({
         const keptUrl = `/apps/_api/kept/${encodeURIComponent(slug)}`
         const kept = await fetchAppSummary(keptUrl, controller.signal)
         if (controller.signal.aborted) return
-        if (kept) {
-          setLoaded({ summary: kept, viewEndpoint: `${keptUrl}/view`, pdfEndpoint: `${keptUrl}/pdf` })
-          onTitleChange?.(kept.title)
+        if (kept?.app) {
+          const edits = kept.deckEdits ?? null
+          const assets = kept.media ?? []
+          setLoaded({
+            summary: kept.app,
+            viewEndpoint: `${keptUrl}/view`,
+            pdfEndpoint: `${keptUrl}/pdf`,
+            deckEdits: edits,
+            media: assets,
+            canUndoTweak: Boolean(kept.canUndoTweak),
+          })
+          setDeckEdits(edits)
+          setMedia(assets)
+          setCanUndoTweak(Boolean(kept.canUndoTweak))
+          onTitleChange?.(kept.app.title)
           setLoading(false)
           return
         }
@@ -177,12 +235,13 @@ export function AppDetail({
 
   const startPresentation = async () => {
     if (!deckInfo) return
+    const startIdx = visibleSlideIndex(deckInfo)
     await fetch(`/apps/_api/present/${encodeURIComponent(sessionKey)}/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         type: 'state',
-        state: { index: deckInfo.index, theme: deckInfo.theme, sharedState },
+        state: { index: startIdx, theme: deckInfo.theme, sharedState },
       }),
     }).catch(() => {})
     setPresenting(true)
@@ -194,11 +253,12 @@ export function AppDetail({
     setPoppingOut(true)
     setActionError('')
     try {
+      const startIdx = visibleSlideIndex(deckInfo)
       const result = await popOutDeck({
         slug,
         ownerKey: sessionOwner,
         ...(isSlides && !sessionOwner ? { kind: 'slides' as const } : {}),
-        state: { index: deckInfo.index, theme: deckInfo.theme, sharedState },
+        state: { index: startIdx, theme: deckInfo.theme, sharedState },
       })
       if (!result.ok && result.error) setActionError(result.error)
     } catch (err) {
@@ -242,7 +302,106 @@ export function AppDetail({
     setSharedState((prev) => ({ ...prev, [key]: value }))
   }, [])
 
+  const handleDeckChange = useCallback((report: DeckReport) => {
+    setDeckInfo(report)
+    if (report.userAction) setPinnedIndex(undefined)
+  }, [])
+
+  const handleDeckEditsChange = useCallback(
+    async (next: DeckEdits | null, nextActiveIndex?: number) => {
+      const res = await fetch(`/apps/_api/kept/${encodeURIComponent(slug)}/deck-edits`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deckEdits: next }),
+      })
+      const json = (await res.json().catch(() => null)) as {
+        deckEdits?: DeckEdits | null
+        updatedAt?: string
+        message?: string
+      } | null
+      if (!res.ok) throw new Error(json?.message || 'Could not save slide edits.')
+      setDeckEdits(json?.deckEdits ?? null)
+      if (nextActiveIndex !== undefined) setPinnedIndex(nextActiveIndex)
+      if (json?.updatedAt) {
+        setLoaded((prev) => (prev ? { ...prev, summary: { ...prev.summary, updatedAt: json.updatedAt! } } : prev))
+      }
+    },
+    [slug],
+  )
+
+  const handleTweak = useCallback(
+    async (payload: {
+      instruction: string
+      slideIndex?: number
+      sourceIndex?: number
+      slideTitle?: string
+      slideKicker?: string
+    }): Promise<string> => {
+      const res = await fetch(`/apps/_api/kept/${encodeURIComponent(slug)}/tweak`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const json = (await res.json().catch(() => null)) as {
+        app?: SkyAppSummary
+        summary?: string
+        canUndoTweak?: boolean
+        message?: string
+      } | null
+      if (!res.ok || !json?.app) throw new Error(json?.message || 'Could not apply tweak.')
+      setLoaded((prev) => (prev ? { ...prev, summary: json.app!, canUndoTweak: Boolean(json.canUndoTweak) } : prev))
+      setCanUndoTweak(Boolean(json.canUndoTweak))
+      if (payload.slideIndex !== undefined) setPinnedIndex(payload.slideIndex)
+      setStageTick((n) => n + 1)
+      return json.summary ?? 'Updated.'
+    },
+    [slug],
+  )
+
+  const handleUndoTweak = useCallback(async () => {
+    const res = await fetch(`/apps/_api/kept/${encodeURIComponent(slug)}/undo-tweak`, {
+      method: 'POST',
+    })
+    const json = (await res.json().catch(() => null)) as {
+      app?: SkyAppSummary
+      canUndoTweak?: boolean
+      message?: string
+    } | null
+    if (!res.ok || !json?.app) throw new Error(json?.message || 'Could not undo tweak.')
+    setLoaded((prev) => (prev ? { ...prev, summary: json.app!, canUndoTweak: false } : prev))
+    setCanUndoTweak(false)
+    if (deckInfo) setPinnedIndex(deckInfo.index)
+    setStageTick((n) => n + 1)
+  }, [slug, deckInfo])
+
+  const handleMediaChange = useCallback(
+    (nextMedia: AppMediaAsset[], reloadFrame = false) => {
+      setMedia(nextMedia)
+      if (reloadFrame) {
+        if (deckInfo) setPinnedIndex(deckInfo.index)
+        setStageTick((n) => n + 1)
+      }
+    },
+    [deckInfo],
+  )
+
+  const interactiveSync = useMemo(() => (pinnedIndex !== undefined ? { index: pinnedIndex } : undefined), [pinnedIndex])
+
+  const presenterInitialDeck = useMemo(() => {
+    if (!deckInfo) return null
+    const visibleSlides = deckInfo.slides.filter((s) => !s.hidden)
+    const slides = visibleSlides.length ? visibleSlides : deckInfo.slides
+    return {
+      ...deckInfo,
+      index: visibleSlideIndex(deckInfo),
+      slideCount: slides.length,
+      slides,
+    }
+  }, [deckInfo])
+
   const isLive = loaded?.summary.origin === 'agent'
+  const isKept = loaded?.summary.origin === 'kept'
+  const hiddenCount = deckInfo ? deckInfo.slides.filter((s) => s.hidden).length : 0
 
   return (
     <section className="sky-app-detail" aria-label={loaded?.summary.title ?? (isSlides ? 'Slides' : 'App')}>
@@ -268,9 +427,15 @@ export function AppDetail({
                 <Badge variant="light" color={isLive ? 'teal' : isSlides ? 'yellow' : 'gray'} size="sm">
                   {isLive ? 'Living App' : isSlides ? 'Sky Slides' : 'Kept from Chat'}
                 </Badge>
+                {loaded.summary.liveData && (
+                  <Badge variant="light" color="green" size="sm">
+                    Live data
+                  </Badge>
+                )}
                 {deckInfo && (
                   <Badge variant="light" color="blue" size="sm">
                     {deckInfo.slideCount} {deckInfo.slideCount === 1 ? 'slide' : 'slides'}
+                    {hiddenCount > 0 ? ` · ${hiddenCount} hidden` : ''}
                   </Badge>
                 )}
                 {(ownerName || loaded.summary.ownerName) && <span>{ownerName ?? loaded.summary.ownerName}</span>}
@@ -310,7 +475,7 @@ export function AppDetail({
                 <Button variant="subtle" size="xs" onClick={() => setRefreshTick((n) => n + 1)}>
                   Refresh
                 </Button>
-                {loaded.summary.origin === 'kept' &&
+                {isKept &&
                   (confirmTrash ? (
                     <>
                       <Button variant="subtle" size="xs" disabled={removing} onClick={() => setConfirmTrash(false)}>
@@ -335,12 +500,12 @@ export function AppDetail({
             </p>
           )}
 
-          {presenting && deckInfo ? (
+          {presenting && presenterInitialDeck ? (
             <PresenterConsole
               title={loaded.summary.title}
               sessionKey={sessionKey}
               viewEndpoint={loaded.viewEndpoint}
-              initialDeck={deckInfo}
+              initialDeck={presenterInitialDeck}
               initialSharedState={sharedState}
               stageStatus={stageStatus}
               exportingPdf={exportingPdf}
@@ -349,14 +514,42 @@ export function AppDetail({
               onEnd={() => setPresenting(false)}
             />
           ) : (
-            <AppStage
-              key={`${loaded.viewEndpoint}:${refreshTick}`}
-              endpoint={loaded.viewEndpoint}
-              title={loaded.summary.title}
-              ownerName={isLive ? (ownerName ?? loaded.summary.ownerName ?? ownerKey) : undefined}
-              onDeckChange={setDeckInfo}
-              onSharedStateChange={handleSharedStateChange}
-            />
+            <>
+              <AppStage
+                key={`${loaded.viewEndpoint}:${refreshTick}`}
+                endpoint={loaded.viewEndpoint}
+                reloadKey={stageTick}
+                title={loaded.summary.title}
+                ownerName={isLive ? (ownerName ?? loaded.summary.ownerName ?? ownerKey) : undefined}
+                deckEdits={isKept ? deckEdits : undefined}
+                deckSync={interactiveSync}
+                onDeckChange={handleDeckChange}
+                onSharedStateChange={handleSharedStateChange}
+              />
+
+              {isKept && deckInfo && (
+                <SlideEditorPanel
+                  slug={slug}
+                  deckInfo={deckInfo}
+                  deckEdits={deckEdits}
+                  media={media}
+                  canUndoTweak={canUndoTweak}
+                  onDeckEditsChange={handleDeckEditsChange}
+                  onTweak={handleTweak}
+                  onUndoTweak={handleUndoTweak}
+                  onMediaChange={handleMediaChange}
+                />
+              )}
+
+              {isKept && !deckInfo && !isSlides && (
+                <ViewTweakBar
+                  title={loaded.summary.title}
+                  canUndoTweak={canUndoTweak}
+                  onTweak={(instruction) => handleTweak({ instruction })}
+                  onUndoTweak={handleUndoTweak}
+                />
+              )}
+            </>
           )}
         </>
       )}

@@ -1,6 +1,6 @@
 import { Badge, Button, useComputedColorScheme } from '@mantine/core'
 import { useCallback, useEffect, useState } from 'react'
-import type { ViewDraftAnswer } from '#lib/views/schema.ts'
+import type { InlineMediaRef, ViewDraftAnswer } from '#lib/views/schema.ts'
 import { inPlace } from '../shell/inPlace.ts'
 import { exportCompiledDeckPdf, popOutDeck } from './deckSync.ts'
 import { type KeepAppPayload, keepViewAsApp, type SavedAppLink } from './InlineViewCard.tsx'
@@ -11,7 +11,13 @@ import './SplitViewCanvas.css'
 export interface SplitViewCanvasProps {
   title: string
   endpoint?: string
-  compileInput?: { title?: string; code: string; data?: string }
+  compileInput?: {
+    title?: string
+    code: string
+    data?: string
+    inlineMedia?: InlineMediaRef[]
+    mediaSlug?: string
+  }
   savePayload?: KeepAppPayload
   initialApp?: SavedAppLink
   manageHref?: string
@@ -100,11 +106,15 @@ export function SplitViewCanvas({
         title: savePayload?.title,
         code: savePayload!.code,
         data: savePayload?.data,
+        inlineMedia: savePayload?.inlineMedia,
+        mediaSlug: savePayload?.mediaSlug ?? keptApp?.slug,
       }
       await exportCompiledDeckPdf({
         title: source.title ?? title,
         code: source.code,
         data: source.data,
+        inlineMedia: source.inlineMedia,
+        mediaSlug: source.mediaSlug ?? keptApp?.slug,
         theme: deckInfo?.theme,
         sharedState,
         colorScheme,

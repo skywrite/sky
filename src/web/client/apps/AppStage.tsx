@@ -4,7 +4,10 @@ import type { ViewDraftAnswer } from '#lib/views/schema.ts'
 import { ViewFrame, type CompiledViewPayload } from '../views/ViewFrame.tsx'
 import './AppStage.css'
 
-type Props = Pick<ComponentProps<typeof ViewFrame>, 'onDeckChange' | 'onSharedStateChange' | 'title'> & {
+type Props = Pick<
+  ComponentProps<typeof ViewFrame>,
+  'deckEdits' | 'deckSync' | 'onDeckChange' | 'onSharedStateChange' | 'reloadKey' | 'title'
+> & {
   endpoint: string
   ownerName?: string
 }
