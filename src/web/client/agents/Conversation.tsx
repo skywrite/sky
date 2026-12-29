@@ -15,7 +15,7 @@ import { InlineViewCard } from '../views/InlineViewCard.tsx'
 import { SplitViewCanvas } from '../views/SplitViewCanvas.tsx'
 import { AgentMarkdown } from './AgentMarkdown.tsx'
 import { chatPicture } from './pictures.ts'
-import { agentAppHref } from './routes.ts'
+import { PublishedApps } from './PublishedApps.tsx'
 import { useDocument } from './useDocument.ts'
 import './Conversation.css'
 
@@ -330,18 +330,17 @@ export function Conversation({
                       onSubmitAnswer={(answer) => void sendDirect(answer.text)}
                     />
                   )}
-                  {turn.savedApp && (
-                    <a
-                      className="sky-agent-app-link"
-                      href={agentAppHref(chat.agent, turn.savedApp.slug)}
-                      onClick={(event) => {
-                        if (onNavigate) inPlace(event, () => onNavigate(agentAppHref(chat.agent, turn.savedApp!.slug)))
-                      }}
-                    >
-                      <span>Open App · {turn.savedApp.title}</span>
-                      <span aria-hidden="true">→</span>
-                    </a>
-                  )}
+                  <PublishedApps
+                    agent={chat.agent}
+                    apps={
+                      turn.savedApp
+                        ? [turn.savedApp]
+                        : work && lastForProject.get(work.id) === turn
+                          ? work.apps
+                          : undefined
+                    }
+                    navigate={onNavigate}
+                  />
                   {turns.length === 1 &&
                     contract &&
                     !selected &&

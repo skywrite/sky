@@ -1,11 +1,16 @@
+import { spyOn } from 'bun:test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { AssignmentReport } from '#lib/agents/assignments.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import type { Entry as SoftwareEntry, SoftwareReport } from '#lib/agents/software/policy.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import * as bridge from '../agents/bridge.ts'
 import { agentRows as waitingAgentRows } from '../waitingOn/agents.ts'
-import { agentRows, createAgentWork } from './agents.ts'
+import { agentRows, createAgentWork, createAgentAsk } from './agents.ts'
 import { NOW } from './testHelpers.ts'
 
 const rev = 'a'.repeat(64)
@@ -533,5 +538,101 @@ test('waitingOn agentRows() includes assignment summary in note and resumeAt in 
       ],
       ['assignment:atlas:chair', 'Comparing dimensions.', []],
     ],
+  })
+})
+
+test('Questions survive VM and service restarts but never cross registrations', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sky-requests-'))
+  const host = {} as AgentsHost
+  const agent = sampleAgent()
+  const paused = sampleAgent({ status: 'stopped' })
+  const report: AssignmentReport = {
+    protocol: 1,
+    agent: agent.key,
+    items: [
+      {
+        id: 'atlas',
+        title: 'Atlas',
+        revision: rev,
+        status: 'working',
+        summary: 'Preparing a draft.',
+        hasOpenInvitation: true,
+        invitationRevision: 'b'.repeat(64),
+        openQuestion: 'Include a glossary?',
+      },
+    ],
+  }
+  const fetch = spyOn(bridge, 'agentRequest').mockResolvedValue(report)
+  try {
+    await createAgentAsk(host, dir)(agent)
+    const read = createAgentAsk(host, dir)
+    const restored = await read(paused)
+    const unrelated = await read({ ...paused, registration: 'reg-2' })
+    fetch.mockResolvedValue({ ...report, items: [] })
+    await read(agent)
+    const cleared = await createAgentAsk(host, dir)(paused)
+    assert({
+      given: 'a previously verified request, an offline guest and a later verified empty report',
+      should: 'preserve the exact question until resolved and isolate a replacement VM',
+      actual: [
+        restored?.incomplete,
+        restored?.assignments?.items[0]?.openQuestion,
+        unrelated,
+        cleared?.assignments?.items,
+      ],
+      expected: [true, 'Include a glossary?', null, []],
+    })
+  } finally {
+    fetch.mockRestore()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Incidental progress and failed diagnostics do not replace a human question', () => {
+  const report: AssignmentReport = {
+    protocol: 1,
+    agent: 'atlas',
+    items: [
+      {
+        id: 'atlas',
+        title: 'Atlas',
+        revision: rev,
+        status: 'working',
+        summary: 'Preparing a draft.',
+        hasOpenInvitation: true,
+        invitationRevision: 'b'.repeat(64),
+        openQuestion: 'Include a glossary?',
+      },
+      {
+        id: 'repair',
+        title: 'Review',
+        revision: rev,
+        status: 'failed',
+        summary: 'Still investigating.',
+        investigation: true,
+      },
+      {
+        id: 'decision',
+        title: 'Repair',
+        revision: rev,
+        status: 'waiting',
+        summary: 'Which setting?',
+        investigation: true,
+      },
+    ],
+  }
+  const rows = () =>
+    agentRows(sampleAgent(), { assignments: report, pending: [] }, NOW).map((it) => [it.id, it.version])
+  const initial = rows()
+  report.items[0]!.status = 'failed'
+  report.items[0]!.revision = 'c'.repeat(64)
+  assert({
+    given: 'one open invitation, a failed diagnostic and a real question from a repair',
+    should: 'keep the invitation stable when the work fails and retain explicit repair decisions',
+    actual: [initial, rows()],
+    expected: Array(2).fill([
+      ['invitation:atlas:atlas', 'b'.repeat(64)],
+      ['assignment:atlas:decision', rev],
+    ]),
   })
 })

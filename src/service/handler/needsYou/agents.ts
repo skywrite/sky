@@ -1,4 +1,5 @@
-import type { AssignmentReport, AssignmentSummary } from '#lib/agents/assignments.ts'
+import { join } from 'node:path'
+import { AssignmentReport, type AssignmentSummary } from '#lib/agents/assignments.ts'
 import type { Report } from '#lib/agents/broker/protocol.ts'
 import { describeChange } from '#lib/agents/folders/protocol.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
@@ -8,6 +9,7 @@ import { changeDetails as datasetDetails, mutationLabel } from '#lib/datasets/pr
 import { applicationLabel, recommendationLabel } from '#lib/involvement/application.ts'
 import type { ReviewStage } from '#lib/involvement/discussion.ts'
 import type { PendingRequest } from '#lib/involvement/protocol.ts'
+import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { agentRequest } from '../agents/bridge.ts'
 import { dueFields, pressing, sentence } from './rows.ts'
@@ -58,6 +60,7 @@ async function readQuestions(
   key: string,
   report: AssignmentReport,
   previous?: AssignmentReport | null,
+  registration?: string,
 ) {
   const pending: AssignmentSummary[] = []
   const items = report.items.map((item) => {
@@ -72,7 +75,7 @@ async function readQuestions(
   })
   await Promise.all(
     pending.map(async (item) => {
-      const detail = await agentRequest(host, key, undefined, item.id).catch(() => null)
+      const detail = await agentRequest(host, key, undefined, item.id, undefined, registration).catch(() => null)
       const selected = detail?.selected
       if (selected?.id === item.id && selected.revision === item.revision)
         item.openQuestion = selected.preview?.question
@@ -82,17 +85,37 @@ async function readQuestions(
 }
 
 /** What a running agent is working on and stopped on. One that does not answer in time keeps what it said last. */
-export function createAgentAsk(host: AgentsHost) {
+export function createAgentAsk(
+  host: AgentsHost,
+  dir?: string,
+  sync?: (agent: AgentSummary, refs: NonNullable<AssignmentSummary['apps']>) => void,
+) {
+  const file = (identity: string) => join(dir!, hash(identity) + '.json')
+  // Store summaries only. Never reconstruct a draft or a capability from a stale read.
+  async function restore(agent: AgentSummary, identity: string) {
+    if (!dir || last.has(identity)) return
+    const raw = await readOptional(file(identity)).catch(() => undefined)
+    if (!raw) return
+    try {
+      const saved = AssignmentReport.parse(JSON.parse(raw))
+      if (saved.agent === agent.key && !last.has(identity))
+        last.set(identity, { assignments: saved, pending: [], incomplete: true })
+    } catch {
+      /* A successful poll replaces damaged or incompatible snapshots. */
+    }
+  }
+
   const last = new Map<string, AgentWork>()
   const asking = new Map<string, Promise<AgentWork>>()
 
-  function ask(key: string, identity: string): Promise<AgentWork> {
+  function ask(owner: AgentSummary, identity: string): Promise<AgentWork> {
+    const { key, registration } = owner
     const active = asking.get(identity)
     if (active) return active
     const job = (async () => {
       const previous = last.get(identity)
       const [assignments, broker] = await Promise.all([
-        agentRequest(host, key).catch(() => null),
+        agentRequest(host, key, undefined, undefined, undefined, registration).catch(() => null),
         host.broker?.profile(key).catch(() => null),
       ])
       const work = {
@@ -103,8 +126,25 @@ export function createAgentAsk(host: AgentsHost) {
       // Even a slow detail request must leave the list and broker approvals available.
       last.set(identity, work)
       if (!assignments) return work
-      const result = { ...work, assignments: await readQuestions(host, key, assignments, previous?.assignments) }
+      sync?.(
+        owner,
+        assignments.items.flatMap((item) => item.apps ?? []),
+      )
+      const result = {
+        ...work,
+        assignments: await readQuestions(host, key, assignments, previous?.assignments, registration),
+      }
       last.set(identity, result)
+      if (
+        dir &&
+        (previous?.incomplete ||
+          JSON.stringify(result.assignments.items) !== JSON.stringify(previous?.assignments?.items))
+      ) {
+        const { protocol, agent, items } = result.assignments
+        await atomicWrite(file(identity), JSON.stringify({ protocol, agent, items }), { sync: true }).catch(() => {
+          result.incomplete = true
+        })
+      }
       return result
     })().finally(() => asking.delete(identity))
     asking.set(identity, job)
@@ -112,10 +152,22 @@ export function createAgentAsk(host: AgentsHost) {
   }
 
   return async (agent: AgentSummary): Promise<AgentWork | null> => {
-    if (agent.status !== 'running' && agent.status !== 'degraded') return null
     const identity = agent.key + ':' + agent.registration
+    await restore(agent, identity)
+    if (agent.status !== 'running' && agent.status !== 'degraded') {
+      // The broker is local to the owner. Its permissions do not depend on a running VM.
+      const cached = last.get(identity)
+      const broker =
+        host.broker &&
+        (await Promise.race([
+          host.broker.profile(agent.key).catch(() => null),
+          new Promise<null>((resolve) => setTimeout(resolve, PATIENCE_MS, null)),
+        ]))
+      if (!cached && !broker) return null
+      return { assignments: cached?.assignments ?? null, pending: broker?.pending ?? [], incomplete: true }
+    }
     const work = await Promise.race([
-      ask(agent.key, identity),
+      ask(agent, identity),
       new Promise<null>((resolve) => setTimeout(resolve, PATIENCE_MS, null)),
     ])
     if (work) return work
@@ -333,7 +385,9 @@ export function agentRows(
       item.scheduleNote || item.dailyLimit
         ? { id, scheduleNote: item.scheduleNote, dailyLimit: item.dailyLimit, feedbackStatus: item.feedbackStatus }
         : undefined
-    if (status === 'review' || status === 'waiting' || status === 'failed') {
+    // A failed diagnostic has no decision for the owner. Keep explicit repair questions and approvals.
+    if (item.investigation && status === 'failed') continue
+    if (status === 'review' || status === 'waiting' || (status === 'failed' && !hasOpenInvitation)) {
       const waitingApproach = status === 'waiting' && Boolean(awaitingGoAhead)
       const failure = status === 'failed' && excerpt(item.summary)
       rows.push({
@@ -360,27 +414,33 @@ export function agentRows(
         ...dueFields(due, now),
         urgent: pressing(due, now),
         type: 'assignment',
+        ...(item.apps && { apps: item.apps }),
         work: id,
         status,
         ...(hasView && !waitingApproach && { hasView: true }),
         href,
       })
-    } else if (hasOpenInvitation && (status === 'working' || status === 'queued' || status === 'completed')) {
+    } else if (
+      hasOpenInvitation &&
+      (status === 'working' || status === 'queued' || status === 'completed' || status === 'failed')
+    ) {
       rows.push(
         hasView
           ? {
               ...own,
               time,
               id: `invitation:${key}:${id}`,
-              version: revision,
+              version: item.invitationRevision ?? revision,
               kind: 'direction',
               ...ask(title, item.openQuestion),
               requestCategory: item.requestCategory ?? 'question',
-              requestState: limit ? 'blocked' : status === 'completed' ? 'finished' : 'continuing',
+              requestState:
+                limit || status === 'failed' ? 'blocked' : status === 'completed' ? 'finished' : 'continuing',
               ...(limit && { limit }),
               ...dueFields(due, now),
               urgent: pressing(due, now),
               type: 'assignment',
+              ...(item.apps && { apps: item.apps }),
               work: id,
               status: 'invitation',
               hasView: true,
@@ -390,11 +450,12 @@ export function agentRows(
               ...own,
               time,
               id: `invitation:${key}:${id}`,
-              version: revision,
+              version: item.invitationRevision ?? revision,
               kind: 'direction',
               ...ask(title, item.openQuestion),
               requestCategory: item.requestCategory ?? 'question',
-              requestState: limit ? 'blocked' : status === 'completed' ? 'finished' : 'continuing',
+              requestState:
+                limit || status === 'failed' ? 'blocked' : status === 'completed' ? 'finished' : 'continuing',
               ...(limit && { limit }),
               action: 'Answer',
               ...dueFields(due, now),
@@ -451,7 +512,8 @@ export function agentRows(
     const linked = update.workId && assignments.find((item) => item.id === update.workId)
     if (
       linked &&
-      (['waiting', 'failed', 'review'].includes(linked.status) ||
+      (['waiting', 'review'].includes(linked.status) ||
+        (linked.status === 'failed' && !linked.investigation) ||
         (update.state === 'decision' && linked.status !== 'paused'))
     )
       continue

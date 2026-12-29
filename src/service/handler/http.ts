@@ -685,7 +685,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   const moneyStore = options.money ?? createMoneyStore({ dataDir: path.join(userDataDir, 'money') })
   app.route('/money/_api', createMoneyRoutes({ store: moneyStore, agents: options.agents }))
   // Needs You and Waiting On list different sides of the same agents' work.
-  const askAgent = options.agents && createAgentAsk(options.agents)
+  const askAgent = options.agents && createAgentAsk(options.agents, path.join(userDataDir, 'state/agent-requests'))
   const nameLinks = profiles ? async () => profileLinks(await profiles.index()) : undefined
   const hasOwner = () => !options.agents?.identity()
   app.route(

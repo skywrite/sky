@@ -50,7 +50,9 @@ export function AgentRequests({
         </p>
       )}
       {!report && !unread && <p role="status">Checking requests…</p>}
-      {!online && <p role="status">{agent.name} is offline. Start the agent to see requests and history from Work.</p>}
+      {!online && (
+        <p role="status">{agent.name} is offline. Showing the last known requests. Reconnect to check for updates.</p>
+      )}
       {report && !problem && open && !shown && (
         <p role="status">
           This request isn’t on the current list.{' '}

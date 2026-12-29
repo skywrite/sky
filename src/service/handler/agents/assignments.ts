@@ -222,7 +222,7 @@ export function guestAssignments(host: AssignmentHost) {
     const openInvitations =
       !isHealthInvestigation(work) &&
       !work.assignment?.awaitingGoAhead &&
-      ['working', 'queued', 'waiting', 'review', 'completed'].includes(status)
+      ['working', 'queued', 'waiting', 'review', 'completed', 'failed'].includes(status)
         ? openPreviews(work, runs).filter(({ preview }) => preview.question || preview.report || preview.view)
         : []
     const invitations = detailed ? openInvitations : []
@@ -341,6 +341,8 @@ export function guestAssignments(host: AssignmentHost) {
       awaitingGoAhead: work.assignment?.awaitingGoAhead ? true : undefined,
       // Reports stay in Work. Only an unanswered question belongs in Needs You.
       hasOpenInvitation: question ? true : undefined,
+      invitationRevision: question?.revision,
+      investigation: isHealthInvestigation(work) || undefined,
       hasView: question?.preview.view || view ? true : undefined,
       requestCategory:
         status === 'failed' || (isHealthInvestigation(work) && (status === 'review' || status === 'waiting'))
@@ -385,10 +387,16 @@ export function guestAssignments(host: AssignmentHost) {
     // Chat follows the work attached to its own turns. Independent requests belong in Needs You.
     const running = records.length > 0 && (await assignmentsActive())
     const items: AssignmentSummary[] = []
+    const publications = records.length ? await createAppsStore(path.join(store.stateDir, 'apps')).list(agent) : []
     let selected: AssignmentDetails | undefined
     for (const work of records) {
       if (items.length >= 100 && work.id !== selectedId) continue
       const details = await describe(work, running, sample, work.id === selectedId)
+      const apps = publications
+        .filter((app) => app.workId === work.id)
+        .slice(0, 60)
+        .map(({ slug, title, revision, updatedAt }) => ({ slug, title, revision, updatedAt }))
+      if (apps.length) details.apps = apps
       if (work.id === selectedId) selected = details
       const {
         brief: _brief,

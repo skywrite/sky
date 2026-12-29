@@ -134,6 +134,7 @@ export const SkyAppSummary = appRecord
   .extend({
     origin: z.enum(['kept', 'agent']).optional(),
     liveData: z.boolean().optional(),
+    workId: Id.optional(),
   })
 export type SkyAppSummary = z.infer<typeof SkyAppSummary>
 
@@ -141,7 +142,12 @@ const summaryFields = z.object(SkyAppSummary.shape)
 export function appSummary(record: SkyAppRecord): SkyAppSummary {
   const kind = record.kind ?? (inspectSlideDeckCode(record.code).isDeck ? 'slides' : 'app')
   const liveData = Boolean(record.dataset || record.datasets)
-  return summaryFields.parse({ ...record, kind, ...(liveData && { liveData }) })
+  return summaryFields.parse({
+    ...record,
+    kind,
+    ...(record.work && { workId: record.work.id }),
+    ...(liveData && { liveData }),
+  })
 }
 
 export const AgentAppsReport = z.strictObject({

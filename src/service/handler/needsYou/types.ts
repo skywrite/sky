@@ -93,6 +93,7 @@ export type NeedWork =
     }
   | {
       type: 'assignment'
+      apps?: AssignmentSummary['apps']
       agent: string
       name: string
       registration: string

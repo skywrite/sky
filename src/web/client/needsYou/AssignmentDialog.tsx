@@ -4,6 +4,7 @@ import type { AssignmentCommand, AssignmentDetails, AssignmentReport } from '#li
 import { asksForProductChoices, asksForWebAccess, productReview } from '#lib/agents/productReview.ts'
 import type { ViewDraftAnswer } from '#lib/views/schema.ts'
 import { DraftText } from '../agents/Assignments.tsx'
+import { PublishedApps } from '../agents/PublishedApps.tsx'
 import { request } from '../agents/request.ts'
 import { ViewFrame } from '../views/ViewFrame.tsx'
 import { type Act, Actions } from './Actions.tsx'
@@ -52,6 +53,7 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
   )
     return (
       <Sheet need={need} close={close} navigate={navigate}>
+        <PublishedApps agent={agent} apps={details.apps} navigate={navigate} />
         <p className="sky-ny-notes">
           Review {products.length === 1 ? 'the product photo' : 'the ' + products.length + ' product photos'} one at a
           time.{' '}
@@ -222,6 +224,7 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
 
   return (
     <Sheet need={need} wide={Boolean(need.hasView || hasActiveView)} close={close} navigate={navigate}>
+      <PublishedApps agent={agent} apps={details ? details.apps : need.apps} navigate={navigate} />
       {!details && !problem && <p role="status">Opening {name}’s work…</p>}
       {problem && (
         <p className="sky-ny-effect" data-blocked role="alert">

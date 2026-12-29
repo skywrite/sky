@@ -25,6 +25,7 @@ import { Conversation } from './Conversation.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { chatPicture } from './pictures.ts'
 import { ProductReview } from './ProductReview.tsx'
+import { PublishedApps } from './PublishedApps.tsx'
 import { request, requestChat } from './request.ts'
 import { agentHref, agentSettingsHref, agentTabs, agentWorkHref, type AgentTab, type AgentView } from './routes.ts'
 import './Assignments.css'
@@ -672,6 +673,7 @@ export function Assignments({
             >
               ‹ All work
             </a>
+            {!guest && <PublishedApps agent={agent.key} apps={active?.apps} navigate={navigate} />}
             {active && limitNotice(active)}
             {!guest && active?.invitations && (
               <div className="sky-agent-buttons">

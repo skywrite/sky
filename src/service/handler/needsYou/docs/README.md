@@ -1,6 +1,6 @@
 ---
 created: 2026-12-24
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # Needs You
@@ -32,7 +32,12 @@ A finished draft still needs review. None of these states grants approval or des
 The guest sends bounded summaries of recorded changes and answers without including the full conversation or draft.
 A missing row or unavailable guest cannot settle a request. **Set Aside** keeps deferred requests separate and reversible.
 
-## Nothing is kept twice
+The parent keeps the last verified assignment summaries in `state/agent-requests/` for each registration.
+A timeout or restart can reuse those summaries. A successful response replaces them, including an empty result.
+An invitation keeps its own revision across progress updates. Actions still require current details from the source.
+See [Reviews in Apps](../../../../lib/agents/docs/README.md#reviews-in-apps) for persistent app feedback.
+
+## Where Requests Are Settled
 
 Each source keeps its own records and its own way to settle them.
 A reply goes through [Needs Response](../../../../lib/needsResponse/docs/README.md), a decision through Future,

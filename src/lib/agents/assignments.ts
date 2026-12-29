@@ -99,6 +99,19 @@ const Summary = z.strictObject({
     .optional(),
   awaitingGoAhead: z.boolean().optional(),
   hasOpenInvitation: z.boolean().optional(),
+  invitationRevision: review.revision.optional(),
+  apps: z
+    .array(
+      z.strictObject({
+        slug: AppSlug,
+        title: z.string().min(1).max(120),
+        revision: review.revision,
+        updatedAt: z.string().max(40),
+      }),
+    )
+    .max(60)
+    .optional(),
+  investigation: z.boolean().optional(),
   hasView: z.boolean().optional(),
   requestCategory: z.enum([...questionCategories, 'approval', 'improvement']).optional(),
   openQuestion: z.string().max(1000).optional(),

@@ -60,6 +60,13 @@ export function compatibleProgress(report: AssignmentReport, query: Record<strin
     if (report.selected?.view) delete report.selected.view.workspacePhotos
     if (report.selected?.preview?.view) delete report.selected.preview.view.workspacePhotos
   }
+  if (query.requestIdentity !== '1') {
+    for (const item of [...report.items, ...(report.selected ? [report.selected] : [])]) {
+      delete item.invitationRevision
+      delete item.investigation
+      delete item.apps
+    }
+  }
   if (query.requestTimes !== '1') {
     for (const item of report.items) delete item.requestAtUTC
     if (report.selected) delete report.selected.requestAtUTC
