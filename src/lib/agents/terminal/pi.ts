@@ -16,6 +16,7 @@ import type { MigrationHarness } from '#lib/coding/harness.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 import { keychainAuthFetch } from '#shared/ai/keychainAuthFetch.ts'
+import { withGeminiStreaming } from '#shared/ai/llm/geminiStreamFetch.ts'
 import { OPENROUTER_CHAT } from '#shared/ai/llm/openrouterProvider.ts'
 import { PROVIDER_KEYS } from '#shared/ai/llm/providerKeys.ts'
 import { getProfile, taskProfile, type ModelProfile } from '#shared/ai/models.ts'
@@ -71,6 +72,8 @@ type Connection = {
   provider: 'anthropic' | 'openai' | 'gemini' | 'openrouter'
   model: string
   thinkingLevel?: Effort
+  contextWindow?: number
+  maxOutputTokens?: number
   network: (endpoint: string, options: RequestInit & { timeout: false }) => Promise<Response>
 }
 
@@ -91,7 +94,14 @@ function codingConnection(profile: ModelProfile, taskLabel = 'Agent coding'): Co
       )
   // Pi otherwise restores the old session's effort or uses its own default.
   const thinkingLevel = provider === 'gemini' ? presetEffort(profile) : null
-  return { provider, model, network, ...(thinkingLevel && { thinkingLevel }) }
+  return {
+    provider,
+    model,
+    network,
+    contextWindow: profile.contextWindow,
+    maxOutputTokens: profile.options?.maxOutputTokens,
+    ...(thinkingLevel && { thinkingLevel }),
+  }
 }
 
 export const runPi: TerminalHarness = async (mission, signal, progress, job) => {
@@ -360,6 +370,16 @@ async function runSession<T>(
         provider === 'anthropic'
           ? { ...selected, compat: { ...selected.compat, supportsMessageThreads: false } }
           : selected
+      if (provider === 'gemini') {
+        // Pi fills an omitted maxTokens with the model maximum, and can shrink it to fit the prompt.
+        // Only the unmodified default may continue. Each request still goes through the checked transport.
+        const maxTokens = options?.maxTokens ?? connection.maxOutputTokens
+        const fetch = withGeminiStreaming(transport, {
+          contextWindow: Math.min(selected.contextWindow, connection.contextWindow ?? Infinity),
+          implicitMaxTokens: maxTokens === undefined ? selected.maxTokens : undefined,
+        })
+        return stream(inline, context, { ...options, maxTokens, fetch, transport: 'sse' })
+      }
       return stream(inline, context, { ...options, fetch: transport, transport: 'sse' })
     }
     // Pi waits 2, 4, 8, 16 and 32 seconds. That outlasts a restart of the owner's Sky or a Mac waking up.

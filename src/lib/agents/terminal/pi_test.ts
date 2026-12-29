@@ -146,6 +146,98 @@ test('Pi uses the current Neon effort even when continuing a saved job', async (
   }
 })
 
+test('Pi continues a default Gemini response through the same host policy before executing its tool', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'sky-pi-continue-'))
+  const seen: Array<{ continuationToken?: string; generationConfig: { maxOutputTokens?: number } }> = []
+  let reservations = 0
+  const network = async (url: string, init: RequestInit) => {
+    const request = new Request(url, init)
+    const data = Buffer.from(await request.arrayBuffer()).toString('base64')
+    return forward(
+      { id: 1, url, data, type: request.headers.get('content-type') ?? '', beta: '' },
+      request.signal,
+      async () => {
+        reservations++
+        return true
+      },
+      (async (_input, options) => {
+        seen.push(JSON.parse(String(options?.body)))
+        const first = seen.length === 1
+        const candidate = first
+          ? { finishReason: 'MAX_TOKENS', continuationToken: 'resume-sample' }
+          : {
+              finishReason: 'STOP',
+              content: {
+                role: 'model',
+                parts: [{ functionCall: { name: 'finish_mission', args: result }, thoughtSignature: 'sample' }],
+              },
+            }
+        const chunk = {
+          candidates: [candidate],
+          usageMetadata: {
+            promptTokenCount: 500,
+            candidatesTokenCount: first ? 0 : 24,
+            thoughtsTokenCount: first ? 65_536 : 0,
+          },
+        }
+        return new Response('data: ' + JSON.stringify(chunk) + '\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      }) as typeof fetch,
+      async () => 'test-only',
+    )
+  }
+  try {
+    const run = (maxOutputTokens?: number) =>
+      piSession(
+        {
+          provider: 'gemini',
+          model: 'gemini-4-neon',
+          thinkingLevel: 'high',
+          network,
+          contextWindow: 90_000,
+          maxOutputTokens,
+        },
+        cwd,
+        { objective: 'Report the sample count.' },
+        AbortSignal.timeout(10000),
+      )
+    const report = await run()
+    assert({
+      given: 'a coding request that spends its default output on reasoning',
+      should:
+        'charge and check both requests, limit the continuation to the preset window and receive the completion once',
+      actual: [
+        reservations,
+        seen.map((entry) => [entry.continuationToken, entry.generationConfig.maxOutputTokens]),
+        report.report,
+      ],
+      expected: [
+        2,
+        [
+          [undefined, 65_536],
+          ['resume-sample', 89_500],
+        ],
+        result.report,
+      ],
+    })
+    seen.length = 0
+    reservations = 0
+    const message = await run(65_536).then(
+      () => '',
+      (error: Error) => error.message,
+    )
+    assert({
+      given: 'an explicit ceiling equal to the default that Pi supplies',
+      should: 'stop at the configured limit without sending a continuation',
+      actual: [reservations, seen.map((entry) => entry.generationConfig.maxOutputTokens), message.includes('cut off')],
+      expected: [1, [65_536], true],
+    })
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
+
 test('Pi streams OpenRouter function calls through the host policy', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'sky-router-test-'))
   try {
