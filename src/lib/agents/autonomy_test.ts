@@ -27,7 +27,7 @@ import { commandOutcome } from '#lib/automations/commandOutcome.ts'
 import { invokeAutomation } from '#lib/automations/invoke.ts'
 import runDueAutomations from '#lib/automations/runDue.ts'
 import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash, readOptional } from '#lib/outbox/files.ts'
 import { installation } from '#lib/upgrade/state.ts'
 import { guestChat } from '#service/handler/agents/chat.ts'
 import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
@@ -3356,6 +3356,43 @@ async function directFixture(...steps: Parameters<typeof chatStep>[0][]) {
   }
 }
 
+test('An independent turn can commission a live app without creating tracked work', async () => {
+  const f = await directFixture(
+    { name: 'build_app', input: { slug: 'proofs', brief: 'Review proofs.', checks: 'Skip and reload.' } },
+    finishTurn('The preview needs a correction.'),
+  )
+  const run = spyOn(terminal, 'delegateToTerminalAgent').mockResolvedValue({
+    outcome: 'partial',
+    report: 'A correction is needed.',
+    checks: [],
+    evidence: [],
+    changes: [],
+    outstanding: ['Correct layout.'],
+  })
+  const cleanup = spyOn(jobs, 'closeJob').mockResolvedValue()
+  try {
+    await f.tick('09:00')
+    const mission = run.mock.calls[0]?.[0]
+    assert({
+      given: 'a Heartbeat with no assignments and an incomplete server preview',
+      should: 'delegate through the normal harness with the workspace and checks, leaving the candidate unpublished',
+      actual: [
+        mission?.context?.includes('previewServer.ts'),
+        mission?.constraints?.includes('SKY_APP_WORKSPACE'),
+        mission?.expectedOutcome,
+        f.model.doStreamCalls[0]?.tools?.some((tool) => tool.name === 'save_app'),
+        !!(await readOptional(path.join(f.local.DIR_SKY_LOCAL, 'app-servers/proofs.json'))),
+        (await f.store.list()).length,
+      ],
+      expected: [true, true, 'Skip and reload.', true, false, 0],
+    })
+  } finally {
+    run.mockRestore()
+    cleanup.mockRestore()
+    await f.close()
+  }
+})
+
 test('A guest acts from its brief and resumes its own files and receipts with no assignment support', async () => {
   const f = await directFixture(
     { name: 'save_note', input: { note: 'Proofs checked against the list.' } },
@@ -3531,7 +3568,9 @@ test('A pause during direct work stops later tools and an owner review setting r
         f.model.doStreamCalls.at(-1)?.tools?.some((t) => t.name === 'track_work'),
         f.model.doStreamCalls
           .at(-1)
-          ?.tools?.some((t) => t.name === 'linked_folders' || t.name === 'delegate_to_terminal_agent'),
+          ?.tools?.some((t) =>
+            ['linked_folders', 'delegate_to_terminal_agent', 'build_app', 'save_app'].includes(t.name),
+          ),
         !!saved && saved.assignment?.awaitingGoAhead,
       ],
       expected: [true, false, true, false, true],

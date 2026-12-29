@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, spyOn } from 'bun:test'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider'
 import { APICallError, simulateReadableStream } from 'ai'
@@ -28,6 +28,7 @@ import { assignmentChecks } from './assignmentChecks.ts'
 import { updateAssignmentTodos } from './assignmentProgress.ts'
 import { assignmentWorkspace } from './assignmentWorkspace.ts'
 import { runAssignment } from './runner.ts'
+import { readServerBuild } from './serverBuild.ts'
 import type { AssignmentStore } from './store.ts'
 import { assignmentTerminal, unfinishedMission } from './terminalAssignment.ts'
 import type { AssignmentRun } from './types.ts'
@@ -2112,7 +2113,12 @@ test('The app builder preserves the last publication when evidence is missing or
     )
     const workspace = assignmentWorkspace(store.stateDir, work.id, work.assignment!.requestHash)
     const builder = appBuilder(apps, owner, work.id, workspace)
-    const request = { slug, brief: 'Show the latest entry.', checks: 'Check the heading.' }
+    const request = {
+      slug,
+      runtime: 'snapshot' as const,
+      brief: 'Show the latest entry.',
+      checks: 'Check the heading.',
+    }
     const unchecked = await builder.build(request, async () => ({ ...done, checks: [] }))
     const premature = await builder.publish(slug)
     const altered = await builder.build(request, async (mission) => {
@@ -2134,6 +2140,91 @@ test('The app builder preserves the last publication when evidence is missing or
         (await apps.get(slug))?.revision,
       ],
       expected: [false, true, true, true, original.revision],
+    })
+  })
+})
+
+test('A reviewed server takes over its own snapshot once and keeps prior decisions available', async () => {
+  await fixture(async (store, work) => {
+    const apps = createAppsStore(join(store.stateDir, 'apps'))
+    const owner = { key: 'atlas', name: 'Atlas' }
+    const slug = 'proofs'
+    const original = await apps.save(
+      {
+        slug,
+        source: 'agent',
+        title: 'Proofs',
+        ownerKey: owner.key,
+        code: 'export default function View(){return <div>Original</div>}',
+        data: '{"label":"First proof"}',
+      },
+      { id: work.id },
+    )
+    const workspace = assignmentWorkspace(store.stateDir, work.id, work.assignment!.requestHash)
+    const choices = [{ id: 'first', title: 'First proof', value: 'Keep' }]
+    const builder = appBuilder(apps, owner, work.id, workspace, () => choices)
+    const request = { slug, brief: 'Make the queue live.', checks: 'Skip a proof and reload.' }
+    let migration: { data: string; choices: typeof choices } | undefined
+    let previous: { directory: string; command: string[] } | undefined
+    const build = (id: string, changeAfterPreview = false) =>
+      builder.build({ ...request, brief: request.brief + ' ' + id }, async (mission) => {
+        const { output, prior } = JSON.parse(mission.context!)
+        if (typeof prior === 'string') migration = JSON.parse(await workspace.appFile(prior))
+        else previous = prior
+        const dir = join(workspace.directory, output)
+        await mkdir(dir)
+        await writeFile(join(dir, 'app.json'), JSON.stringify({ title: 'Review ' + id, files: ['server.ts'] }))
+        await writeFile(join(dir, 'server.ts'), 'export const name = "' + id + '"')
+        await writeFile(join(dir, 'test.ts'), 'export default async function check() {}')
+        const stamp = await readServerBuild((name) => readFile(join(dir, name), 'utf8'))
+        await writeFile(dir + '.preview', stamp.version)
+        if (changeAfterPreview) await writeFile(join(dir, 'server.ts'), 'Changed after preview')
+        return done
+      })
+    const failed = await build('changed', true)
+    const refused = await builder.publish(slug)
+    await build('one')
+    const first = await builder.publish(slug)
+    const index = await builder.list()
+    const other = appBuilder(apps, owner, 'different', workspace)
+    const foreign = await other.build(request, async () => {
+      throw new Error('Ran outside the owning work.')
+    })
+    await build('two')
+    const registration = join(store.stateDir, 'app-servers', slug + '.json')
+    const spec = JSON.parse(await readFile(registration, 'utf8'))
+    const running = join(previous!.directory, previous!.command[1])
+    await writeFile(registration, JSON.stringify({ ...spec, title: 'Newer build' }))
+    const stale = await builder.publish(slug)
+    assert({
+      given: 'a changed candidate, then a verified upgrade and two conflicting updates',
+      should: 'keep one app, preserve the original evidence and refuse cross-assignment or stale writes',
+      actual: [
+        'error' in failed,
+        'error' in refused,
+        'ok' in first,
+        migration?.data,
+        migration?.choices,
+        index.map(({ slug, runtime, workId }) => [slug, runtime, workId]),
+        'error' in foreign,
+        'error' in stale,
+        (await builder.list())[0]?.title,
+        await readFile(running, 'utf8'),
+        (await apps.get(slug))?.revision,
+      ],
+      expected: [
+        true,
+        true,
+        true,
+        original.data,
+        choices,
+        [[slug, 'server', work.id]],
+        true,
+        true,
+        'Newer build',
+        'export const name = "one"',
+        original.revision,
+      ],
     })
   })
 })
@@ -2168,12 +2259,17 @@ test('A new attempt can read and republish the same assignment app', async () =>
       return done
     })
     const next = [
-      step('build', 'build_app', { slug, brief: briefs[0], checks: 'Open the preview.' }),
+      step('build', 'build_app', { slug, runtime: 'snapshot', brief: briefs[0], checks: 'Open the preview.' }),
       step('first', 'save_app', { slug }),
       step('handoff', 'save_progress', { summary: 'Shared the first result.', notes: 'Refresh the gallery.' }),
       step('find', 'read_app', {}),
       step('inspect', 'read_app', { slug, section: 'data' }),
-      step('build-next', 'build_app', { slug, brief: briefs[1], checks: 'Check the updated entry.' }),
+      step('build-next', 'build_app', {
+        slug,
+        runtime: 'snapshot',
+        brief: briefs[1],
+        checks: 'Check the updated entry.',
+      }),
       step('next', 'save_app', { slug }),
       step('handoff2', 'save_progress', { summary: 'Updated the gallery.', notes: 'Check the remaining references.' }),
     ]

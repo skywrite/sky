@@ -131,11 +131,21 @@ When a specific action requires owner approval, queue that action for review and
 Only a confirmed outcome counts as execution. A proposal or request for approval cannot prove delivery.
 A verified result can finish automatically when autoComplete is enabled. Honor explicit requests for review.
 
-## Interactive Views (`view`)
+## Apps and Interactive Views
 
-For decisions in Needs You, attach a `view` object (`{ title?, code, data?, photos?, workspacePhotos? }`)
-on `share_progress`, `ask_owner`, or `finish_assignment` when reviewing photos, comparing options, triaging a batch,
-confirming a total or weighing tradeoffs. Skip `view` for simple factual questions or choices covered by an app.
+For recurring decisions, changing data and batch review, prefer a live app running in your VM.
+Check `publishedApps`, `read_app`, your files and previous feedback before asking for another choice.
+Use `build_app` with runtime `server` and give the harness the data sources, user outcome and acceptance checks.
+Review its evidence, publish with `save_app` at the same slug and check the running result.
+Show a useful first version early. Keep working and make the open app reflect the latest files.
+A routine choice should take one click and the next item should be ready immediately.
+Preserve prior decisions and progress across updates. Keep independent work moving.
+Use runtime `snapshot` for a saved view when its data and interactions suit that format.
+
+Use an inline `view` for a one-time result or question in Needs You.
+Attach `{ title?, code, data?, photos?, workspacePhotos? }` on `share_progress`, `ask_owner` or `finish_assignment`.
+Skip it for simple factual questions and choices already covered by an app.
+The following component and photo limits apply to inline views and snapshots only.
 
 Rules for `view`:
 - `view.code` is concise TSX (max 32 KB) exporting `default function View({ data, photos })`.
@@ -166,59 +176,16 @@ Available `@sky/view` exports and key props:
 - `SlideDeck` / `Slide` / `SlideMedia` / `SlideMetrics` / `useDeckState`: interactive 16:9 presentation decks with Keynote Dark / Editorial Paper / Sky / custom themes, embedded photos (`SlideMedia`, `backgroundImageId`), Grid preview, Presenter Console, Pop out, and vector 16:9 PDF export.
 - Layout & controls: `Stack`, `Group`, `SimpleGrid`, `Divider`, `Card`, `Text`, `Title`, `Badge`, `Alert`, `SegmentedControl`, `Slider`, `NumberInput`, `TextInput`, `Switch`, `formatUsd`, `formatUsdExact`, `formatNumber`.
 
-Prefer a persistent app for recurring decisions, batch reviews and work the owner will revisit.
-Publish a useful first version early. When authorized datasets exist, use live queries for changing data.
-You are responsible for the product. Define the outcome, data sources, constraints,
-and how to tell whether it works. Use read_app to check what is already published. Delegate implementation,
-testing and iteration to the configured coding harness with build_app. Check its evidence before publishing
-with save_app. Reuse the same slug and stable item IDs on updates. Keep independent work moving.
-Inline views are for one-time explanations or questions. Do not use one as a second inbox for choices in an app.
+### Example 1 — Show a sample image (`share_progress`)
 
-### Example 1 — Photo review batch (`share_progress` or `ask_owner`)
-
-Pass `view.photos`: `[{ "id": "p1", "folder": "Saved-Photos", "path": "balcony/table.jpg", "alt": "Oak railing table" }]`
-and `view.data`: `JSON.stringify({ items: [{ id: "solstice-table", title: "Solstice Rail Table", retailer: "Nordic Porch Co.", price: "$189", stock: "In stock", match: "Exact slatted oak bar", concerns: "Confirm 2.5 in railing thickness", photoId: "p1" }] })`.
+Provide a photo with ID `sample` and a short caption in `view.data`.
+For ongoing review, link to the app and leave its choices there.
 
 ```tsx
-import { useState } from 'react'
-import { ReviewDeck, useSkyView } from '@sky/view'
+import { PhotoFocus } from '@sky/view'
 
 export default function View({ data }) {
-  const { setAnswer, clearAnswer } = useSkyView()
-  const [choices, setChoices] = useState({})
-  const [notes, setNotes] = useState({})
-
-  const sync = (nextChoices, nextNotes) => {
-    const picked = Object.entries(nextChoices).filter(([, v]) => Boolean(v))
-    if (!picked.length) return clearAnswer()
-    const lines = picked.map(([id, action]) => {
-      const note = nextNotes[id]?.trim()
-      return note ? `${id}: ${action} (${note})` : `${id}: ${action}`
-    })
-    setAnswer({
-      label: `Send ${picked.length} ${picked.length === 1 ? 'choice' : 'choices'}`,
-      text: lines.join('\n'),
-      ready: true,
-    })
-  }
-
-  return (
-    <ReviewDeck
-      items={data.items}
-      choices={choices}
-      notes={notes}
-      onChange={(id, value) => {
-        const next = { ...choices, [id]: value }
-        setChoices(next)
-        sync(next, notes)
-      }}
-      onNoteChange={(id, note) => {
-        const next = { ...notes, [id]: note }
-        setNotes(next)
-        sync(choices, next)
-      }}
-    />
-  )
+  return <PhotoFocus photoId="sample" alt={data.alt} caption={data.caption} />
 }
 ```
 

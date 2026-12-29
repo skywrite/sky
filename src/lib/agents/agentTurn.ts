@@ -31,6 +31,7 @@ import {
 } from './terminal/mod.ts'
 import { agentKey } from './types.ts'
 import { Initiative, type AgentWorkContext } from './work/ai.ts'
+import { appBuilder } from './work/appBuilder.ts'
 import { actionJournal } from './work/assignmentActions.ts'
 import { agentWorkspace, noteInput, workspaceInput } from './work/assignmentWorkspace.ts'
 import { agentProfile, type AssignmentHost } from './work/handoff.ts'
@@ -383,8 +384,22 @@ export async function runAgentTurn({
   // In a live conversation prepare_action binds tracking to the owner's verbatim words.
   if (chat) delete tools.track_work
   const reviewOnly = workPolicy(store.agentConfigFile).checkFirst
+  const builder =
+    !reviewOnly && runtime.apps && runtime.owner
+      ? appBuilder(runtime.apps, runtime.owner, undefined, workspace)
+      : undefined
+  if (builder) {
+    Object.assign(
+      tools,
+      builder.tools(
+        (action, readOnly) => once(action, !readOnly),
+        (mission) => terminal.delegate(mission, active),
+      ),
+    )
+  }
   const reference = {
     ...context,
+    publishedApps: builder ? (await builder.list()).filter((app) => !app.workId) : undefined,
     workspace: { directory: workspace.directory, ...(await workspace.recall()) },
     receipts: actions.receipts().slice(-24),
     missions: terminal.coverage().slice(-12),

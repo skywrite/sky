@@ -252,11 +252,14 @@ function workspace(local: string, key: string) {
   }
 
   return {
+    local,
     directory: join(local, 'workspaces', key),
     // App bundles can exceed the paged tool limit. Take a single checked snapshot before validation.
-    async appFile(name: string, seed?: string) {
-      if (!validName(name)) throw new WorkspaceError('Invalid app filename.')
-      return inDirectory(local, key, [], async (dir) => {
+    async appFile(relativePath: string, seed?: string) {
+      const parts = relativePath.split('/')
+      if (!parts.every(validName)) throw new WorkspaceError('Invalid app filename.')
+      const name = parts.pop()!
+      return inDirectory(local, key, parts, async (dir) => {
         const path = join(dir.path, name)
         if (seed !== undefined) {
           const existing = await readText(path).catch((error: unknown) => {

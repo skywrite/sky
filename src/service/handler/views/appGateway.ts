@@ -3,7 +3,6 @@ import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { GuestAppServers } from '#lib/agents/appServers.ts'
-import type { AgentsHost } from '#lib/agents/host.ts'
 import type { Tailnet } from '#lib/tailscale/identity.ts'
 import type { HostedApp } from '#lib/views/apps.ts'
 import { throughTailnet } from '../localRequest.ts'
@@ -14,6 +13,11 @@ const allowed = ['accept', 'content-type', 'if-match', 'if-none-match', 'range',
 const methods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']
 const responseHeaders = ['content-type', 'content-range', 'accept-ranges', 'etag', 'last-modified']
 type Session = { key: string; registration: string; port: number; origin: string; app: HostedApp; touched: number }
+type GatewayHost = {
+  identity(): unknown
+  requireOwner(): void
+  withAgent(key: string, check: (record: Pick<Session, 'registration' | 'port'>) => Promise<boolean>): Promise<boolean>
+}
 type Route = { url: string; base?: string; health?: boolean }
 
 function privateHeaders(base?: string) {
@@ -138,7 +142,7 @@ function link(socket: WebSocket, route: Route) {
   })
 }
 
-export function createAppGateway(host: AgentsHost, guest?: GuestAppServers, tailnet?: () => Promise<Tailnet | null>) {
+export function createAppGateway(host: GatewayHost, guest?: GuestAppServers, tailnet?: () => Promise<Tailnet | null>) {
   const sessions = new Map<string, Session>()
   const sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false })
   const lifetime = 30 * 60_000

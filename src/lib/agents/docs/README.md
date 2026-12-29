@@ -991,6 +991,34 @@ It can respond to an interaction without scheduling an agent turn.
 The server runs with the guest user's access, under the same VM and broker policies as the agent.
 Apps in the same VM share that user.
 
+For interactive work, `build_app` defaults to a live server.
+The agent defines the outcome, agrees on files for sharing state and evaluates the evidence.
+Its coding harness designs and tests the candidate.
+An agent can do this directly from Chat or Heartbeat.
+When work already owns the app, Chat routes a change request back to that work under its existing permissions.
+The guest [index](../appRegistry.ts) reads registrations without starting a process.
+It uses a stable registration revision for edits, while each process gets a fresh frame identity.
+
+The [builder](../work/appBuilder.ts) supplies a candidate directory in the agent or assignment workspace.
+Write `app.json` with a title, optional summary and a `files` list of flat UTF-8 runtime files including `server.ts`.
+Use `import.meta.dir` for shipped assets and the working directory for app data that should survive a code update.
+`SKY_APP_WORKSPACE` points to the workspace the app and agent share.
+Use explicit data paths and serve only the intended resources.
+The app handles routine interactions and updates the open page when that data changes.
+For decisions that need judgment, leave the evidence where the agent can reconcile it on a later turn.
+A request to the app has no implicit model call or approval authority.
+
+Provide a sibling `test.ts` outside the runtime file list.
+Its optional `seed({ workspace, directory })` prepares synthetic files before the server starts.
+Its default export is an async function receiving `{ frame, page, viewport, workspace, directory }`.
+Use the Playwright frame locator to exercise the main interaction and check persistence and live updates.
+The [preview command](../work/previewServer.ts) runs both desktop and phone against one disposable copy through
+the same sandbox and gateways used by the owner. The harness and server still run as the guest user.
+After checking the results, the agent calls `save_app` to register the tested code at the original slug.
+Only the manifest switches releases. Preview data stays behind.
+Check `read_app` for the matching release's server status and examine the actual data before reporting success.
+
+Agents can also manage a server directly.
 Inside a managed guest, put the program in `~/.sky/app-servers/<slug>/`.
 Register it by writing a sibling manifest such as `~/.sky/app-servers/counter.json` atomically.
 
@@ -1019,11 +1047,11 @@ It caches the listing for offline display. A new process gets a new frame when t
 
 ### Reviews in Apps
 
-The agent owns the outcome and acceptance checks. Chat can commission new work or route a requested change
-to an app listed in that turn. The owning assignment uses `build_app` to delegate implementation and preview
-to its configured coding harness. A successful desktop and phone preview records the candidate and image digests.
-After checking the evidence the agent calls `save_app` with the slug. Sky publishes the validated snapshot
-only if the original app is still current. Updating the same slug preserves its URL.
+For a saved view, tracked work can request `runtime: "snapshot"` with `build_app`.
+The desktop and phone preview records the candidate and image digests.
+When moving a snapshot to a server, the harness receives the previous view, data and recorded choices.
+Preserve item identities and reconcile those choices with the agent's files.
+The original snapshot remains in the guest. Pending decisions can finish delivery to the same work after the switch.
 
 The parent keeps the last validated static publication per agent registration and slug.
 A VM outage or partial listing cannot remove it. Live data and private photos still require current access.

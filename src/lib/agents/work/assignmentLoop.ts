@@ -17,13 +17,13 @@ import {
 import { calendarTools } from '#lib/calendar/tools.ts'
 import { datasetTools, modelResult } from '#lib/datasets/tools.ts'
 import { compileView } from '#lib/views/compile.ts'
-import { AppSlug, AssignmentView } from '#lib/views/schema.ts'
+import { AssignmentView } from '#lib/views/schema.ts'
 import { pinWorkspacePhotos } from '#lib/views/workspacePhotos.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
 import { LINKED_FOLDER_IMAGE_LIMIT } from '#shared/models/Chat/ChatEngine/attachmentContext.ts'
 import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
 import { agentTaskModel, type AgentWorkContext } from './ai.ts'
-import { appBrief, appBuilder, appGuidance } from './appBuilder.ts'
+import { appBuilder, appGuidance } from './appBuilder.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
 import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
 import { noteInput, workspaceInput } from './assignmentWorkspace.ts'
@@ -292,46 +292,11 @@ export async function superviseAssignment(
           return { continuing: true }
         }),
     })
-    if (checks.apps && checks.agentOwner) {
-      const { apps, agentOwner } = checks
-      if (workspace)
-        tools.read_app = tool({
-          description:
-            'Inspect a saved app before updating it. Omit slug to list your apps. Read source, data, photo references or owner choices separately.',
-          inputSchema: z.strictObject({
-            slug: AppSlug.optional(),
-            section: z.enum(['code', 'data', 'photos', 'choices']).optional(),
-          }),
-          execute: (input) =>
-            once(async () => {
-              const { slug, section } = input
-              if (!slug)
-                return (await apps.list(agentOwner.key)).map(({ slug, title, summary, updatedAt }) => ({
-                  slug,
-                  title,
-                  summary,
-                  updatedAt,
-                }))
-              const app = await apps.get(slug)
-              if (
-                !app ||
-                app.ownerKey !== agentOwner.key ||
-                app.source !== 'agent' ||
-                (app.work && app.work.id !== checks.workId)
-              )
-                return { error: 'No app with this slug is available to this assignment.' }
-              if (section === 'choices') return { choices: checks.appChoices(slug) }
-              if (section === 'photos')
-                return {
-                  photos: app.photos,
-                  workspacePhotos: app.work?.workspacePhotos?.map(({ version: _version, ...ref }) => ref),
-                }
-              if (section === 'data') return { data: app.data, dataset: app.dataset, datasets: app.datasets }
-              return { title: app.title, summary: app.summary, code: app.code }
-            }, true),
-        })
-    }
   }
+  const builder =
+    workspace && checks.apps && checks.agentOwner && terminal && memory
+      ? appBuilder(checks.apps, checks.agentOwner, checks.workId, workspace, checks.appChoices)
+      : undefined
   if (workspace) {
     tools.save_note = tool({
       description:
@@ -445,21 +410,7 @@ export async function superviseAssignment(
         }
       }
     }
-    if (workspace && checks.apps && checks.agentOwner) {
-      const builder = appBuilder(checks.apps, checks.agentOwner, checks.workId, workspace)
-      tools.build_app = tool({
-        description:
-          'Build or update a persistent app through the configured coding harness. Return a tested candidate for your review.',
-        inputSchema: appBrief,
-        execute: (input) => once(() => builder.build(input, delegate)),
-      })
-      tools.save_app = tool({
-        description:
-          'Publish the checked candidate from build_app after reviewing its evidence. Keep the same app URL.',
-        inputSchema: z.strictObject({ slug: AppSlug }),
-        execute: ({ slug }) => once(() => builder.publish(slug)),
-      })
-    }
+    if (builder) Object.assign(tools, builder.tools(once, delegate))
     if (terminal.pending()) {
       tools.resume_terminal_mission = tool({
         description:
@@ -487,12 +438,16 @@ export async function superviseAssignment(
   engine.appendUserMessage(
     JSON.stringify({
       ...context,
-      publishedApps:
-        tools.build_app && checks.apps && checks.agentOwner
-          ? (await checks.apps.list(checks.agentOwner.key))
-              .filter((app) => app.workId === checks.workId)
-              .map(({ slug, title }) => ({ slug, title, decisions: checks.appChoices(slug).length }))
-          : undefined,
+      publishedApps: builder
+        ? (await builder.list())
+            .filter((app) => app.workId === checks.workId)
+            .map(({ slug, title, runtime }) => ({
+              slug,
+              title,
+              runtime,
+              snapshotChoices: checks.appChoices(slug).length,
+            }))
+        : undefined,
       lastSharedResult: checks.preview,
       successCriteria: checks.criteria,
       artifactIds: checks.artifacts,

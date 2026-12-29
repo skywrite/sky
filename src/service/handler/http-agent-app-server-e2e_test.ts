@@ -7,7 +7,11 @@ import { serve } from '@hono/node-server'
 import { guestAppServers } from '#lib/agents/appServers.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
+import { appBuilder } from '#lib/agents/work/appBuilder.ts'
+import { agentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
 import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
+import { previewServer } from '#lib/agents/work/previewServer.ts'
+import { createAppsStore } from '#lib/views/apps.ts'
 import { assert, test } from '#test'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
@@ -57,6 +61,104 @@ const ws = new WebSocket(new URL('./socket',location.href).href.replace(/^http/,
 ws.onopen = () => ws.send('connected')
 ws.onmessage = event => { document.querySelector('strong').textContent = event.data }
 `
+
+test({ name: 'A harness can preview and publish a live app without a Work record', timeout: 45_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'sky-server-build-'))
+  const workspace = agentWorkspace(root)
+  const apps = createAppsStore(join(root, 'apps'))
+  const builder = appBuilder(apps, { key: 'atlas', name: 'Atlas' }, undefined, workspace)
+  const request = { slug: 'queue', brief: 'Review one entry at a time.', checks: 'Skip an entry and reload.' }
+  await workspace.request({ op: 'write', path: 'cursor', content: '7' })
+  const servers = guestAppServers(root)
+  try {
+    await servers.start()
+    const reviewed = await builder.build(request, async (mission) => {
+      const { output, preview } = JSON.parse(mission.context!)
+      if (!preview.includes('previewServer.ts')) throw new Error('Missing server preview.')
+      const folder = join(workspace.directory, output)
+      await mkdir(folder)
+      await writeFile(join(folder, 'app.json'), JSON.stringify({ title: 'Queue', files: ['server.ts', 'client.js'] }))
+      await writeFile(
+        join(folder, 'server.ts'),
+        `
+        import { readFileSync, writeFileSync } from 'node:fs'
+        const file = process.env.SKY_APP_WORKSPACE + '/cursor'
+        Bun.serve({hostname: process.env.HOST, port: Number(process.env.PORT), fetch(req) {
+          if (new URL(req.url).pathname === '/client.js') return new Response(Bun.file(import.meta.dir + '/client.js'))
+          const index = Number(readFileSync(file, 'utf8'))
+          if (new URL(req.url).pathname === '/cursor') return Response.json(index)
+          if (req.method === 'POST') {
+            writeFileSync(file, String(index + 1))
+            return Response.json(index + 1)
+          }
+          return new Response('<button>Skip</button><output>Item ' + index + '</output><script src="./client.js"></script>',
+            { headers: { 'Content-Type': 'text/html' } })
+        } })
+      `,
+      )
+      await writeFile(
+        join(folder, 'client.js'),
+        `
+        document.querySelector('button').onclick = async () => {
+          document.querySelector('output').textContent = 'Item ' + await (await fetch('./skip', {method:'POST'})).json()
+        }
+        setInterval(async () => {
+          document.querySelector('output').textContent = 'Item ' + await (await fetch('./cursor')).json()
+        }, 150)
+      `,
+      )
+      await writeFile(
+        join(folder, 'test.ts'),
+        `
+        export const seed = ({workspace}) => Bun.write(workspace + '/cursor', '1')
+        export default async function check({frame, page, viewport, workspace}) {
+          const next = viewport === 'desktop' ? 2 : 4
+          await frame.getByRole('button', {name: 'Skip'}).click()
+          await frame.getByText('Item ' + next).waitFor()
+          await page.reload()
+          await frame.getByText('Item ' + next).waitFor()
+          await Bun.write(workspace + '/cursor', String(next + 1))
+          await frame.getByText('Item ' + (next + 1)).waitFor()
+        }
+      `,
+      )
+      await previewServer(folder)
+      return {
+        outcome: 'completed',
+        report: 'Ready.',
+        checks: ['Skip, reload and show changes to the workspace while open.'],
+        evidence: ['Both viewports advanced.'],
+        changes: ['Built queue.'],
+        outstanding: [],
+      }
+    })
+    const before = await servers.list()
+    const saved = await builder.publish(request.slug)
+    let app = await servers.get(request.slug)
+    for (let i = 0; i < 100 && app?.server === 'starting'; i++) {
+      await delay(50)
+      app = await servers.get(request.slug)
+    }
+    const port = app && servers.port(request.slug, app.revision)
+    if (!port) throw new Error('App did not start. ' + JSON.stringify({ reviewed, saved, app }))
+    const html = await (await fetch('http://127.0.0.1:' + port)).text()
+    assert({
+      given: 'two test interactions in the preview and a workspace with its own progress',
+      should: 'register only after review and start on the original workspace with no snapshot',
+      actual: [
+        'readyForReview' in reviewed,
+        before.length,
+        'ok' in saved && saved.revision === app?.serverRevision,
+        html.includes('Item 7'),
+        await apps.list(),
+      ],
+      expected: [true, 0, true, true, []],
+    })
+  } finally {
+    servers.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test(
   { name: 'A VM app serves its own UI, data, events and sockets through the owner’s sandbox', timeout: 60_000 },
