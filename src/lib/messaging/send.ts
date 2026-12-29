@@ -7,15 +7,21 @@ import {
 } from '#commands/all/slack/lib/send.ts'
 import { BeeperDestination } from '#lib/beeper/destinations.ts'
 import { reviewBeeperMessage, sendBeeperMessage, type BeeperReview } from '#lib/beeper/send.ts'
+import { attachmentDescription } from '#lib/google/attachments.ts'
+import type { MimeAttachment } from '#lib/google/mime.ts'
 import { EmailDestination, reviewEmail, sendEmail, type EmailReview } from '#lib/google/send.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import type { SendPermissions } from './permissions.ts'
 
 export type MessageHost = { permissions: SendPermissions; secrets: SecretsProvider }
-export const Destination = z.union([
-  BeeperDestination,
-  SlackDestination.strict(),
-  EmailDestination.extend({ kind: z.literal('gmail') }).strict(),
+export type MessageFiles = { beeper?: File; gmail?: readonly MimeAttachment[] }
+const GmailDestination = EmailDestination.extend({ kind: z.literal('gmail') }).strict()
+const chats = [BeeperDestination, SlackDestination.strict()] as const
+export const Destination = z.union([...chats, GmailDestination])
+// A browser request may only upload files or select this chat's downloads. Explicit paths are for tool approvals.
+export const ToolDestination = z.union([
+  ...chats,
+  GmailDestination.extend({ attachments: z.array(z.string().min(1)).optional().describe(attachmentDescription) }),
 ])
 export type Destination = z.infer<typeof Destination>
 export type Review = SlackReview | EmailReview | BeeperReview
@@ -29,15 +35,17 @@ export async function reviewMessage(
   destination: Destination,
   text: string,
   signal?: AbortSignal,
-  file?: File,
+  files: MessageFiles = {},
 ): Promise<ReviewedSend> {
   if (destination.kind === 'beeper') {
+    const file = files.beeper
     const review = await reviewBeeperMessage(host, destination, text, false, file)
     return { review, send: (signal) => sendBeeperMessage(host, review, file, signal) }
   }
   if (destination.kind === 'gmail') {
-    const review = await reviewEmail(host, destination, text)
-    return { review, send: (signal) => sendEmail(host, review, signal) }
+    const attachments = files.gmail
+    const review = await reviewEmail(host, destination, text, 'send', attachments)
+    return { review, send: (signal) => sendEmail(host, review, signal, attachments) }
   }
   const review = await reviewSlackMessage(host.permissions, destination, text, signal)
   return { review, send: (signal) => sendSlackMessage(host.permissions, review, signal) }

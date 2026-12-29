@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import * as p from '@clack/prompts'
 import { generateText } from 'ai'
 import colors from 'picocolors'
+import { GmailDraftFiles } from '#commands/all/google/email/draft/lib/attachments.ts'
 import { ApprovalBlocked } from '#commands/lib/AIChatTool.ts'
 import { aiEffortFlag } from '#commands/lib/aiParams.ts'
 import { FileGrants } from '#commands/lib/chat/fileGrants.ts'
@@ -561,6 +562,7 @@ export default class AiChatTask extends Command {
 
     const webTools = createWebTools({ search: { apiKey: env.PERPLEXITY_API_KEY } })
     let messageTool: ReturnType<typeof createSendMessageTool>
+    let gmailDraftFiles: GmailDraftFiles
     let trashBatch: ReturnType<typeof createGmailTrashBatchTool>
     const pdfReader = new PdfReader(pdfModel(() => session.resolvedModel))
     const imageReader = new ImageReader({
@@ -620,11 +622,16 @@ export default class AiChatTask extends Command {
           imageReader,
         )
         trashBatch = createGmailTrashBatchTool(context)
-        messageTool = createSendMessageTool({
-          permissions: new SendPermissions(context.config.DIR_STATE),
-          secrets: context.secrets,
-        })
+        messageTool = createSendMessageTool(
+          {
+            permissions: new SendPermissions(context.config.DIR_STATE),
+            secrets: context.secrets,
+          },
+          env.SKY_USER_CWD || process.cwd(),
+        )
+        gmailDraftFiles = new GmailDraftFiles()
         const notebookTools = await createNotebookTools(tasks, {
+          gmailDraftFiles,
           notebookDir: DIR_BASE,
           onCreatedDocuments: (_toolName, paths) => hooks.onCreatedDocuments(paths),
           researchContext: hooks.researchContext,
@@ -785,7 +792,7 @@ export default class AiChatTask extends Command {
         const sessionKey = getApprovalSessionKey(toolName)?.(input as Record<string, unknown>)
 
         // Use task-specific formatter if available, generic fallback otherwise
-        const formatter = getApprovalFormatter(toolName)
+        const formatter = gmailDraftFiles.formatter(toolName, getApprovalFormatter(toolName))
         if (formatter) {
           try {
             await formatter(input as Record<string, unknown>, output, context)

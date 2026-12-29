@@ -1,15 +1,18 @@
 import open from 'open'
 import colors from 'picocolors'
-import { AIChatTool } from '#commands/lib/AIChatTool.ts'
+import { AIChatTool, ApprovalBlocked } from '#commands/lib/AIChatTool.ts'
 import type CommandContext from '#commands/lib/core/CommandContext.ts'
 import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
 import { ArgOrFlag, Command, CommandPlatform, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
+import { attachmentInfo } from '#lib/google/attachments.ts'
 import { AccountResolutionError, createDraft, draftUrl, parseRecipients, renderEmailHtml } from '#lib/google/mod.ts'
 import type { GmailAddress, GmailDraft } from '#lib/google/mod.ts'
 import { resolveGmailClientForNew } from '../lib/resolveGmailClient.ts'
+import { attachmentsFlag, draftAttachments, showAttachments } from './lib/attachments.ts'
 
 const params = {
+  attachments: attachmentsFlag,
   body: ArgOrFlag.string(
     'The message as you would type it in Gmail: short paragraphs separated by blank lines, lines never hard-wrapped; markdown links, lists and emphasis render',
     { short: 'b', required: true },
@@ -29,6 +32,7 @@ type Result = {
   report: string
   url: string
   draftId: string
+  attachments?: ReturnType<typeof attachmentInfo>[]
   /** The mailbox the draft waits in */
   account: string
 }
@@ -58,7 +62,10 @@ export default class GoogleEmailDraftNewTask extends Command {
   static override description: CommandDescription = {
     name: 'google:email:draft:new',
     description:
-      'Create a NEW Gmail draft — a fresh message, not a reply. It is never sent: the draft waits in Gmail Drafts for the user to review and send by hand. Body is markdown rendered to HTML (paragraphs flow — never hard-wrap lines); give recipients and a subject when known. Written from the work account unless `account` names another; `account` in the result says which. Returns draftId for google:email:draft:update.',
+      'Create a NEW Gmail draft with optional file attachments. The draft waits in Gmail Drafts for the user to ' +
+      'review and send by hand. Body is markdown rendered to HTML (paragraphs flow — never hard-wrap lines). ' +
+      'Give recipients and a subject when known. Written from the work account unless `account` names another. ' +
+      'Returns the account and draftId for google:email:draft:update. Use google:email:draft:reply for an existing thread.',
     descriptionLong: [
       'Files a message under Drafts via the Gmail API, using the OAuth grant',
       'from google:auth (requires the Gmail scope), then opens the draft in the',
@@ -73,7 +80,7 @@ export default class GoogleEmailDraftNewTask extends Command {
     usage: [
       'sky google:email:draft:new "Hi Jane, can we move the Atlas kickoff to Thursday?" -t jane@example.com -s "Atlas kickoff"',
       'sky google:email:draft:new -b "..." -t "Jane Doe <jane@example.com>, bob@example.com" --cc lead@example.com -s "Weekly update"',
-      'sky google:email:draft:new "..." -t jane@example.com -a work',
+      'sky google:email:draft:new "See the report." -t jane@example.com -a work --attachments Atlas.pdf',
     ],
     params,
   }
@@ -100,7 +107,11 @@ export default class GoogleEmailDraftNewTask extends Command {
     context?: CommandContext,
   ): Promise<void> {
     const text = (key: string) => (typeof input[key] === 'string' ? (input[key] as string) : '')
-    const from = (context ? await fromAccount(input, context).catch(() => undefined) : undefined) ?? text('account')
+    const from = context
+      ? await fromAccount(input, context).catch((err) => {
+          throw new ApprovalBlocked((err as Error).message)
+        })
+      : text('account')
     output.log('')
     output.log(colors.bold('Create this Gmail draft? (saved to Drafts, never sent — you send it from Gmail)'))
     output.log('')
@@ -109,6 +120,7 @@ export default class GoogleEmailDraftNewTask extends Command {
     if (text('cc')) output.log(`  Cc:      ${text('cc')}`)
     if (text('bcc')) output.log(`  Bcc:     ${text('bcc')}`)
     output.log(`  Subject: ${text('subject') || '(no subject)'}`)
+    await showAttachments(input, output, context, from)
     output.log('')
     output.log(colors.dim('---'))
     output.log(text('body').replace(/^/gm, '  '))
@@ -151,8 +163,15 @@ export default class GoogleEmailDraftNewTask extends Command {
     }
 
     let draft: GmailDraft
+    let attachments
     try {
-      draft = await createDraft(client, { to, cc, bcc, subject, html: renderEmailHtml(text) })
+      attachments = await draftAttachments(args.attachments, context, client.email)
+      context.signal?.throwIfAborted()
+      draft = await createDraft(
+        client,
+        { to, cc, bcc, subject, html: renderEmailHtml(text), attachments },
+        { retryTransient: false },
+      )
     } catch (err) {
       return CommandResult.error(err as Error, 'Gmail draft creation failed')
     }
@@ -166,6 +185,12 @@ export default class GoogleEmailDraftNewTask extends Command {
     } — ${url}`
     output.log('')
     output.log(report)
-    return CommandResult.success({ report, url, draftId: draft.id, account: client.email })
+    return CommandResult.success({
+      report,
+      url,
+      draftId: draft.id,
+      account: client.email,
+      ...(attachments.length && { attachments: attachments.map(attachmentInfo) }),
+    })
   }
 }

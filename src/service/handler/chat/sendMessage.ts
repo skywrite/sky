@@ -8,9 +8,11 @@ import { formatSlackReadError } from '#commands/all/slack/read/lib/common.ts'
 import { createSlackMemberSearch } from '#commands/all/slack/read/lib/memberSearch.ts'
 import { slackSuggestions } from '#commands/all/slack/read/lib/targets.ts'
 import { BeeperDestination, beeperDestinations } from '#lib/beeper/destinations.ts'
+import { readEmailFiles } from '#lib/google/attachments.ts'
 import { GmailDraftDestination } from '#lib/google/send.ts'
+import { emailDownloads } from '#lib/messaging/emailFiles.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
-import { Destination } from '#lib/messaging/send.ts'
+import { Destination, type MessageFiles } from '#lib/messaging/send.ts'
 import { reviewDraftSend, reviewProviderDraft, type DraftSendHost } from '#lib/writingVoice/delivery.ts'
 import { WritingDraftId } from '#lib/writingVoice/draftId.ts'
 import { WritingVoiceError } from '#lib/writingVoice/types.ts'
@@ -60,6 +62,51 @@ const BeeperSearch = z.strictObject({
   query: z.string().trim().max(300).default(''),
   chatID: z.string().min(1).max(1024).optional(),
 })
+
+async function reviewFiles(form: FormData, input: z.infer<typeof Request>, thread: Thread): Promise<MessageFiles> {
+  const parts = form.getAll('file')
+  if (
+    !('destination' in input) ||
+    !parts.length ||
+    form.getAll('input').length !== 1 ||
+    [...form.keys()].some((key) => key !== 'input' && key !== 'file')
+  )
+    throw new SendError('Choose files when reviewing a message. Nothing was saved or sent.')
+  if (input.destination.kind === 'gmail') {
+    // Resolve selections against the server's receipts. The browser never chooses a server path.
+    const downloads = new Map(emailDownloads(thread.runs).map((file) => [file.key, file]))
+    const sources = parts.map((item) => {
+      if (item instanceof File) {
+        if (!item.name.includes('%')) return item
+        try {
+          return new File([item], decodeURIComponent(item.name), { type: item.type })
+        } catch {
+          throw new SendError('Could not read the uploaded filename. Rename the file and try again.')
+        }
+      }
+      const file = downloads.get(item)
+      if (!file)
+        throw new SendError(
+          'A selected download is no longer in this chat. Choose the files again. Nothing was saved or sent.',
+        )
+      downloads.delete(item)
+      return file
+    })
+    return { gmail: await readEmailFiles(sources) }
+  }
+  const [file] = parts
+  if (
+    input.destination.kind !== 'beeper' ||
+    parts.length !== 1 ||
+    !(file instanceof File) ||
+    !file.name ||
+    /[\r\n]/.test(file.name)
+  )
+    throw new SendError('Choose one file when reviewing a Beeper message.')
+  const problem = chatFileError([file])
+  if (problem) throw new SendError(problem)
+  return { beeper: file }
+}
 
 /** Only this thread's most recent preview for a draft can be consumed, once, with no replacement fields. */
 export function registerMessageSend(
@@ -153,28 +200,13 @@ export function registerMessageSend(
       const draft = WritingDraftId.parse(c.req.param('draft'))
       const form = multipart ? await c.req.formData() : undefined
       const input = Request.parse(form ? JSON.parse(String(form.get('input'))) : await c.req.json())
-      let file: File | undefined
-      if (form) {
-        const attachment = form.get('file')
-        if (
-          !('destination' in input) ||
-          input.destination.kind !== 'beeper' ||
-          !(attachment instanceof File) ||
-          form.getAll('file').length !== 1 ||
-          !attachment.name ||
-          /[\r\n]/.test(attachment.name)
-        )
-          return c.json({ message: 'Choose one file when reviewing a Beeper message.' }, 400)
-        const problem = chatFileError([attachment])
-        if (problem) return c.json({ message: problem }, 400)
-        file = attachment
-      }
       const thread = await read(id)
       if (thread.busy || host.accepting.has(id))
         throw new WritingVoiceError(
           'Sky is still working on this conversation. Wait for it to finish, then review the draft.',
           409,
         )
+      const files = form ? await reviewFiles(form, input, thread) : undefined
       const reviews = pending.get(thread) ?? new Map<string, Pending>()
       pending.set(thread, reviews)
       const signal = c.req.raw.signal
@@ -191,16 +223,16 @@ export function registerMessageSend(
                       ? 'save-beeper-draft'
                       : 'save-gmail-draft',
                 approvalId,
-                prepared: await reviewProviderDraft(context, draft, input.revision, input.destination, signal, file),
+                prepared: await reviewProviderDraft(context, draft, input.revision, input.destination, signal, files),
               }
             : {
                 action: 'send',
                 approvalId,
-                prepared: await reviewDraftSend(context, draft, input.revision, input.destination, signal, file),
+                prepared: await reviewDraftSend(context, draft, input.revision, input.destination, signal, files),
               }
         reviews.set(draft, pendingReview)
         // A dismissed file review must not retain its attachment for the life of the conversation.
-        if (file)
+        if (files)
           setTimeout(() => {
             if (reviews.get(draft)?.approvalId === approvalId) reviews.delete(draft)
           }, 10 * 60_000).unref()

@@ -59,6 +59,10 @@ uses a separate single request in `lib/google/send.ts`. A lost response must nev
 - `google:email:draft:new` / `google:email:draft:reply` — drafts that
   wait in Gmail for the user to send by hand. Approval-gated tools.
   Creation returns `draftId` for `google:email:draft:update`.
+  Pass local paths in `attachments` or repeat `--attachments` on the CLI.
+  Chat checks the file contents again after approval and stops if a file changed.
+  Gmail replaces the entire message on update, so Sky reads back the existing files and appends only the additions.
+  If a file cannot be recovered, Sky leaves the draft unchanged.
 - `google:email:trash` — “delete this email” moves the chosen message to Gmail Trash.
   Supply the thread ID, exact `--account` and either `--message` or an explicit `--whole-thread`.
   Gmail can discard drafts irreversibly, so Sky refuses any selection that includes one.
@@ -133,7 +137,16 @@ Professional or Personal choice on the Google settings page, kept in
 `config.jsonc` as `google.accountCategories`. An account with no choice
 files as Professional.
 
-Dated narratives:
+## Outgoing attachments
+
+Gmail drafts and reviewed sends share the chat limit of 10 files and 20 MB total.
+The `send_message` tool takes local paths in `destination.attachments`, including paths returned by
+`google_email_attachments_download`.
+The browser can upload files or select a download from the current chat by its receipt.
+The server resolves that receipt against the chat and checks the file digest before preparing the review.
+The picker shows the file names and sizes. Confirmation uses the bytes held for that review.
+
+## Notes
 
 - [2026-09-26 — a follow reads its last activity in its day's zone](2026-09-26-follow-reads-its-days-zone.md)
 - [2026-09-23 — mail files under its account's side of the day](2026-09-23-mail-files-under-its-accounts-side.md)

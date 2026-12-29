@@ -7,11 +7,12 @@
 
 import open from 'open'
 import colors from 'picocolors'
-import { AIChatTool } from '#commands/lib/AIChatTool.ts'
+import { AIChatTool, ApprovalBlocked } from '#commands/lib/AIChatTool.ts'
 import type CommandContext from '#commands/lib/core/CommandContext.ts'
 import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
 import { Arg, ArgOrFlag, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
+import { attachmentInfo } from '#lib/google/attachments.ts'
 import {
   AccountResolutionError,
   createDraft,
@@ -24,9 +25,11 @@ import type { GmailAddress, GmailDraft } from '#lib/google/mod.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { accountSwitchNote } from '../../lib/resolveClient.ts'
 import { findOwningGmailClient } from '../lib/resolveGmailClient.ts'
+import { attachmentsFlag, draftAttachments, showAttachments } from './lib/attachments.ts'
 import { pickReplyTarget } from './lib/replyTarget.ts'
 
 const params = {
+  attachments: attachmentsFlag,
   thread: Arg.string('Gmail API thread id (from google:email:inbox:view)'),
   body: ArgOrFlag.string(
     'The reply as you would type it in Gmail: short paragraphs separated by blank lines, lines never hard-wrapped; markdown links, lists and emphasis render',
@@ -49,6 +52,7 @@ type Result = {
   url: string
   threadId: string
   draftId: string
+  attachments?: ReturnType<typeof attachmentInfo>[]
   /** The mailbox the reply waits in */
   account: string
   /** Set when another account was tried first and could not open the thread */
@@ -80,14 +84,14 @@ export default class GoogleEmailDraftReplyTask extends Command {
   static override description: CommandDescription = {
     name: 'google:email:draft:reply',
     description:
-      'Create a Gmail draft REPLY inside an existing thread. It is never sent: the draft waits in the thread ' +
+      'Create a Gmail draft REPLY with optional file attachments inside an existing thread. The draft waits there ' +
       'for the user to review and send by hand. Takes the threadId from google:email:inbox:view; recipient and ' +
       'subject come from the thread (the newest message from the other side). Body is markdown rendered to ' +
       'HTML — never hard-wrap lines. Read the thread with google:email:read first. The reply is written from ' +
       'the mailbox the thread lives in; `account` in the result says which.',
     usage: [
       'sky google:email:draft:reply <threadId> "Thanks — Thursday works. I will bring the numbers."',
-      'sky google:email:draft:reply <threadId> -b "..." -a work --no-open',
+      'sky google:email:draft:reply <threadId> -b "See both files." -a work --attachments Atlas.pdf --attachments Chart.png --no-open',
     ],
     params,
   }
@@ -98,19 +102,23 @@ export default class GoogleEmailDraftReplyTask extends Command {
     context?: CommandContext,
   ): Promise<void> {
     const text = (key: string) => (typeof input[key] === 'string' ? (input[key] as string) : '')
-    // The card names the mailbox the reply will wait in; a lookup that fails here fails the run too, and says why there.
-    const from = context
-      ? await findThread(context.secrets, text('thread'), text('account') || undefined).then(
-          (found) => found.client.email,
-          () => undefined,
-        )
+    const found = context
+      ? await findThread(context.secrets, text('thread'), text('account') || undefined).catch(() => {
+          throw new ApprovalBlocked(
+            'Could not verify the Gmail conversation. Check the thread and account. No draft was created.',
+          )
+        })
       : undefined
+    const target = found && pickReplyTarget(found.value, found.client.email)
     output.log('')
     output.log(colors.bold('Save this Gmail reply draft? (saved into the thread, never sent — you send it from Gmail)'))
     output.log('')
-    if (from) output.log(`  From:    ${from}`)
+    if (found) output.log(`  From:    ${found.client.email}`)
     output.log(`  Thread:  ${text('thread') || '(no thread)'}`)
-    if (text('to')) output.log(`  To:      ${text('to')}`)
+    output.log(`  To:      ${text('to') || target?.to.map((entry) => entry.address).join(', ') || '(no recipient)'}`)
+    if (text('cc')) output.log(`  Cc:      ${text('cc')}`)
+    if (target) output.log(`  Subject: ${target.subject}`)
+    await showAttachments(input, output, context, JSON.stringify([found?.client.email, target]))
     output.log('')
     output.log(colors.dim('---'))
     output.log(text('body').replace(/^/gm, '  '))
@@ -149,7 +157,10 @@ export default class GoogleEmailDraftReplyTask extends Command {
     }
 
     let draft: GmailDraft
+    let attachments
     try {
+      attachments = await draftAttachments(args.attachments, context, JSON.stringify([client.email, target]))
+      context.signal?.throwIfAborted()
       draft = await createDraft(
         client,
         {
@@ -159,8 +170,9 @@ export default class GoogleEmailDraftReplyTask extends Command {
           inReplyTo: target.inReplyTo,
           references: target.references,
           html: renderEmailHtml(text),
+          attachments,
         },
-        { threadId: args.thread },
+        { threadId: args.thread, retryTransient: false },
       )
     } catch (err) {
       return CommandResult.error(err as Error, 'Gmail draft creation failed')
@@ -180,6 +192,7 @@ export default class GoogleEmailDraftReplyTask extends Command {
       url,
       threadId: args.thread,
       draftId: draft.id,
+      ...(attachments.length && { attachments: attachments.map(attachmentInfo) }),
       account: client.email,
       ...(accountNote ? { accountNote } : {}),
     })

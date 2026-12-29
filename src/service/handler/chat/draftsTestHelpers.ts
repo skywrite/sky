@@ -41,6 +41,7 @@ export function writingDraftTestHost(
     recipient?: string
     slackReplyTo?: string
     gmailReplyTo?: VoiceDraftInput['gmailReplyTo']
+    downloads?: { path: string; bytes: number; sha256: string }[]
     /** The drafts list each turn was given, empty while the conversation has no draft. */
     briefs?: string[]
     /** What each model request held: the system prompt's parts and the conversation. */
@@ -131,6 +132,11 @@ export function writingDraftTestHost(
             }),
       }
       const progress = new ToolProgress(report)
+      if (calls.downloads && !currentId) {
+        const tool = 'google_email_attachments_download'
+        progress.start('mock-download', tool, 'running', {})
+        progress.end('mock-download', tool, { output: { success: true, files: calls.downloads } })
+      }
       const call = async (input: Record<string, unknown>, toolCallId: string) => {
         progress.start(toolCallId, 'me_voice', 'running', input)
         const result = await execute(input, { toolCallId })

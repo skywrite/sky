@@ -11,6 +11,7 @@ import * as path from 'node:path'
 import { jsonSchema, tool } from 'ai'
 import colors from 'picocolors'
 import { getManifest } from '#commands/all/cli/_commandsManifest.ts'
+import type { GmailDraftFiles } from '#commands/all/google/email/draft/lib/attachments.ts'
 import { getAIChatToolOptions, isAIChatTool } from '#commands/lib/AIChatTool.ts'
 import type { ApprovalSessionKeyFn, FormatApprovalFn, NeedsApprovalForFn } from '#commands/lib/AIChatTool.ts'
 import type CommandContext from '#commands/lib/core/CommandContext.ts'
@@ -86,6 +87,7 @@ export interface ExternalFileRef {
 }
 
 export interface CreateNotebookToolsOptions {
+  gmailDraftFiles?: GmailDraftFiles
   /** Supplied by the host, so task provenance never depends on a model inventing a URL. */
   sourceChat?: string
   /** Retained scheduling results keep rejected workarounds blocked across turns and recovery. */
@@ -453,6 +455,8 @@ export async function createNotebookTools(
       // The SDK hands each call the turn's abort signal; the command gets it as its own.
       execute: (input: Record<string, unknown>, call?: { abortSignal?: AbortSignal }) => {
         const run = () => runToolCommand(tasks, entry, input, { ...options, signal: call?.abortSignal })
+        if (entry.commandName.startsWith('google:email:draft:') && options.gmailDraftFiles)
+          return options.gmailDraftFiles.run(entry.toolName, input, run)
         return entry.commandName === 'calendar:schedule' ? calendarTurn.run(input, run) : run()
       },
       ...(entry.commandName === 'markdown:pdf' ? { toModelOutput: pdfDraftModelOutput } : {}),

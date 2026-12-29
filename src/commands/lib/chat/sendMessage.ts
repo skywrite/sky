@@ -1,30 +1,32 @@
+import process from 'node:process'
 import { tool } from 'ai'
 import { z } from 'zod'
 import { requireSlackMentions } from '#commands/all/slack/lib/mentions.ts'
+import { emailFilePaths, readEmailFiles } from '#lib/google/attachments.ts'
 import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { addressLabel } from '#lib/messaging/email.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
-import { Destination, reviewMessage, type MessageHost, type ReviewedSend } from '#lib/messaging/send.ts'
+import { ToolDestination, reviewMessage, type MessageHost, type ReviewedSend } from '#lib/messaging/send.ts'
 import { reviewDraftSend, type DraftSendHost } from '#lib/writingVoice/delivery.ts'
 import { WritingDraftId } from '#lib/writingVoice/draftId.ts'
 import { WritingVoiceError } from '#lib/writingVoice/types.ts'
 
 const Frame = z.strictObject({
-  destination: Destination,
+  destination: ToolDestination,
   draftId: WritingDraftId,
   draftRevision: z.number().int().positive(),
 })
-const Terminal = z.strictObject({ destination: Destination, text: z.string().min(1).max(40_000) })
+const Terminal = z.strictObject({ destination: ToolDestination, text: z.string().min(1).max(40_000) })
 
 /** Scoped to one turn. Only a host approval can install an execution, consumed before any await. */
-export function createSendMessageTool(host: MessageHost | DraftSendHost) {
+export function createSendMessageTool(host: MessageHost | DraftSendHost, cwd = process.cwd()) {
   const drafts = 'store' in host ? host : undefined
   const inputSchema: z.ZodType<z.infer<typeof Frame> | z.infer<typeof Terminal>> = drafts ? Frame : Terminal
   const approved = new Map<string, ReviewedSend>()
   return {
     tool: tool({
       description:
-        'Send one Slack, Beeper or Gmail message after the owner approves the exact sender, destination and message. Use replyTo for a Slack thread in a DM, group DM or channel, a specific Beeper message or an existing Gmail thread. For Gmail replies, copy the account, threadId and messageId from gmailReplyTo or google_email_read. Only for explicit requests to send. Never retry an uncertain send. ' +
+        'Send one Slack, Beeper or Gmail message after the owner approves the exact sender, destination and message. Use replyTo for a Slack thread in a DM, group DM or channel, a specific Beeper message or an existing Gmail thread. For Gmail replies, copy the account, threadId and messageId from gmailReplyTo or google_email_read. For Gmail files pass exact local paths in destination.attachments. Only for explicit requests to send. Never retry an uncertain send. ' +
         (drafts
           ? 'Use the current me_voice draftId and draftRevision, including for a new message.'
           : 'Pass the exact Markdown as text, without a surrounding review quote.'),
@@ -41,6 +43,7 @@ export function createSendMessageTool(host: MessageHost | DraftSendHost) {
             success: true,
             sent: true,
             destination: review.provider === 'gmail' ? review.to : review.label,
+            ...(review.provider === 'gmail' && review.attachments && { attachments: review.attachments }),
             ...receipt,
           }
         } catch (error) {
@@ -50,10 +53,13 @@ export function createSendMessageTool(host: MessageHost | DraftSendHost) {
     }),
     async prepare(raw: unknown, signal?: AbortSignal) {
       const input = inputSchema.parse(raw)
+      const paths = input.destination.kind === 'gmail' ? input.destination.attachments : undefined
+      const sources = emailFilePaths(paths ?? [], cwd)
+      const files = sources.length ? { gmail: await readEmailFiles(sources) } : undefined
       const prepared =
         'draftId' in input
-          ? await reviewDraftSend(drafts!, input.draftId, input.draftRevision, input.destination, signal)
-          : await reviewMessage(host, input.destination, input.text, signal)
+          ? await reviewDraftSend(drafts!, input.draftId, input.draftRevision, input.destination, signal, files)
+          : await reviewMessage(host, input.destination, input.text, signal, files)
       const { review } = prepared
       if (review.provider === 'slack') requireSlackMentions(review.mentions)
       const lines =
@@ -74,6 +80,7 @@ export function createSendMessageTool(host: MessageHost | DraftSendHost) {
                 ...(review.bcc?.length ? [`Bcc: ${addressLabel(review.bcc)}`] : []),
                 `From ${review.account}`,
                 `Subject: ${review.subject}`,
+                ...(review.attachments ?? []).map((file, i) => `Attach ${sources[i]!.path} (${file.size} bytes)`),
                 '',
                 review.text,
               ]

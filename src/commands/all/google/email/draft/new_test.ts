@@ -16,6 +16,7 @@ test('google:email:draft:new returns the draft id for subsequent edits', async (
           body: 'Hello Jane',
           to: 'jane@example.com',
           subject: 'Atlas kickoff',
+          attachments: undefined,
           noOpen: true,
           cc: undefined,
           bcc: undefined,
@@ -38,6 +39,7 @@ test('google:email:draft:new fails on ambiguous accounts outside a top-level con
       commandArgs(context, {
         body: 'Hello Jane',
         noOpen: true,
+        attachments: undefined,
         to: undefined,
         cc: undefined,
         bcc: undefined,

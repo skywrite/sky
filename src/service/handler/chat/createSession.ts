@@ -13,6 +13,7 @@ import { generateText, tool } from 'ai'
 import { z } from 'zod'
 import { gatherContext } from '#commands/all/ai/_lib/gatherContext.ts'
 import { harvestFileRefs, SessionBlessings } from '#commands/all/ai/chat/lib/approvals.ts'
+import { GmailDraftFiles } from '#commands/all/google/email/draft/lib/attachments.ts'
 import { ApprovalBlocked } from '#commands/lib/AIChatTool.ts'
 import { calendarDraftRefusal } from '#commands/lib/chat/calendarScheduling.ts'
 import { FileGrants } from '#commands/lib/chat/fileGrants.ts'
@@ -488,12 +489,13 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
     }
 
     type ReviewTools = {
+      gmailDraftFiles: GmailDraftFiles
       messageTool: ReturnType<typeof createSendMessageTool>
       trashBatch: ReturnType<typeof createGmailTrashBatchTool>
     }
     let textReview: ReviewTools
     const prepareApproval = async (
-      { messageTool, trashBatch }: ReviewTools,
+      { messageTool, trashBatch, gmailDraftFiles }: ReviewTools,
       toolName: string,
       raw: Record<string, unknown>,
       signal?: AbortSignal,
@@ -526,7 +528,8 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
           calendar.calendar.map((draft) => draft.id),
         )
       if (refused) throw new Error(refused)
-      const lines = calendar?.lines ?? (await approvalCard(toolName, input, getApprovalFormatter(toolName), context))
+      const formatter = gmailDraftFiles.formatter(toolName, getApprovalFormatter(toolName))
+      const lines = calendar?.lines ?? (await approvalCard(toolName, input, formatter, context))
       signal?.throwIfAborted()
       const card: Parameters<AskApproval>[0] = {
         toolName,
@@ -606,20 +609,23 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
         const unsaved = () => unsavedDrafts(hooks.writingDrafts?.list() ?? [], hooks.context.conversation)
         const links = hooks.writingDrafts!
         const trashBatch = createGmailTrashBatchTool(context)
-        const messageTool = createSendMessageTool({
-          ...sending,
-          store: writingDrafts,
-          link: links.link,
-          find: async (draftId) => {
-            const ref = links.list().find((entry) => entry.id === draftId)
-            if (!ref) return (await unsaved()).find((draft) => draft.id === draftId)
-            const saved = await writingDrafts.get(draftId)
-            return saved ? { ...saved, turn: ref.turn } : undefined
+        const messageTool = createSendMessageTool(
+          {
+            ...sending,
+            store: writingDrafts,
+            link: links.link,
+            find: async (draftId) => {
+              const ref = links.list().find((entry) => entry.id === draftId)
+              if (!ref) return (await unsaved()).find((draft) => draft.id === draftId)
+              const saved = await writingDrafts.get(draftId)
+              return saved ? { ...saved, turn: ref.turn } : undefined
+            },
           },
-        })
+          context.env.SKY_USER_CWD ?? config.DIR_BASE,
+        )
         // A second voice delegation can build its tools while the first is still preparing a review.
         // Each approval belongs to the same one-use grant store as the executor that requested it.
-        const review = { messageTool, trashBatch }
+        const review = { messageTool, trashBatch, gmailDraftFiles: new GmailDraftFiles() }
         textReview = review
         const decision = await decisions.context(id, filedAt)
         const [savedThemes, defaultTheme, savedApps] = await Promise.all([
@@ -726,6 +732,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
                 context.notebookNow.plainDateTime.toString(),
             }),
             ...(await createNotebookTools(toolTasks, {
+              gmailDraftFiles: review.gmailDraftFiles,
               sourceChat: sourceChatHref(id),
               notebookDir: config.DIR_BASE,
               keepIn: madeFolder(config.DIR_DAY_ATTACHMENTS, today),

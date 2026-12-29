@@ -9,6 +9,7 @@ import {
   type Review,
   type ReviewedSend,
   type MessageHost,
+  type MessageFiles,
 } from '#lib/messaging/send.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { WritingDraftStore } from './drafts.ts'
@@ -131,14 +132,15 @@ export async function reviewProviderDraft(
   revision: number,
   target: Destination,
   signal?: AbortSignal,
-  file?: File,
+  files: MessageFiles = {},
 ) {
   const { text, draftId, commit } = await prepareDraft(host, id, revision, target)
+  const { beeper: file, gmail: attachments } = files
   const review =
     target.kind === 'beeper'
       ? await reviewBeeperMessage(host, target, text, true, file)
       : target.kind === 'gmail'
-        ? await reviewEmail(host, target, emailDraftParts(text).body, 'draft')
+        ? await reviewEmail(host, target, emailDraftParts(text).body, 'draft', attachments)
         : await reviewSlackMessage('draft', target, text, signal)
   return {
     review,
@@ -166,7 +168,7 @@ export async function reviewProviderDraft(
         }
         const receipt =
           review.provider === 'gmail'
-            ? await saveGmailDraft(host, review, signal)
+            ? await saveGmailDraft(host, review, signal, attachments)
             : await saveSlackDraft(review, signal)
         if (review.provider === 'gmail') {
           const copies = (version.gmailDrafts ??= [])
@@ -199,11 +201,11 @@ export async function reviewDraftSend(
   revision: number,
   target: Destination,
   signal?: AbortSignal,
-  file?: File,
+  files: MessageFiles = {},
 ): Promise<ReviewedSend & { draftId: () => string }> {
   const { shown, text, draftId, commit } = await prepareDraft(host, id, revision, target)
   const body = target.kind === 'gmail' ? emailDraftParts(text).body : text
-  const { review, send: dispatch } = await reviewMessage(host, target, body, signal, file)
+  const { review, send: dispatch } = await reviewMessage(host, target, body, signal, files)
   checkUnsent(shown, review)
   return {
     review,

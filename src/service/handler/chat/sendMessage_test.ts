@@ -1,14 +1,16 @@
 import { spyOn } from 'bun:test'
 import { Buffer } from 'node:buffer'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { addGmailAccount, withGmail } from '#commands/all/google/email/lib/testGmail.ts'
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import { createSendMessageTool } from '#commands/lib/chat/sendMessage.ts'
 import { saveBeeperGrant } from '#lib/beeper/secrets.ts'
+import { digest } from '#lib/computerUse/files.ts'
 import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { saveAccountTokens } from '#lib/google/tokens.ts'
+import { emailDownloads } from '#lib/messaging/emailFiles.ts'
 import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { reviewMessage, type MessageHost } from '#lib/messaging/send.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
@@ -21,8 +23,16 @@ const gmail = { provider: 'gmail', email: 'jane@example.com' } as const
 const email = { kind: 'gmail', account: gmail.email, to: 'alex@example.com', subject: 'Atlas' }
 const slack = { provider: 'slack', workspace: 'https://atlas.slack.com', userId: 'U0SELF0001' } as const
 
-async function withDraft(root: string, sending: MessageHost, slackReplyTo?: string, request?: string, text?: string) {
+async function withDraft(
+  root: string,
+  sending: MessageHost,
+  slackReplyTo?: string,
+  request?: string,
+  text?: string,
+  downloads?: { path: string; bytes: number; sha256: string }[],
+) {
   const host = writingDraftTestHost(root, {
+    downloads,
     ...(slackReplyTo && { medium: 'Slack DM', slackReplyTo }),
     ...(text && { draft: () => text }),
   })
@@ -235,6 +245,173 @@ test('Ghostwriter resolves the original Gmail envelope and threads both drafts a
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('Gmail reviews bind uploaded files and verified thread downloads to one private draft or send', async () => {
+  const writes: boolean[][] = []
+  await withGmail(
+    (url, init) => {
+      if (url.pathname.endsWith('/profile')) return { emailAddress: gmail.email }
+      const draft = url.pathname.endsWith('/drafts')
+      if (!draft && !url.pathname.endsWith('/messages/send')) throw new Error('Unexpected request')
+      const body = JSON.parse(String(init?.body))
+      const mime = Buffer.from(draft ? body.message.raw : body.raw, 'base64url').toString()
+      writes.push([
+        draft,
+        mime.includes('filename="Chart.png"'),
+        mime.includes('filename="Notes \\"A\\" 100%.txt"'),
+        mime.includes(Buffer.from('reviewed').toString('base64')),
+        mime.includes(Buffer.from('uploaded').toString('base64')),
+      ])
+      return draft ? { id: 'draft', message: { id: 'm1' } } : { id: 'sent', threadId: 'main' }
+    },
+    async (context) => {
+      const root = context.config.DIR_STATE
+      const permissions = new SendPermissions(root)
+      const local = path.join(root, 'Chart.png')
+      const download = { path: local, bytes: 8, sha256: digest('reviewed') }
+      await writeFile(local, 'reviewed')
+      const host = { permissions, secrets: context.secrets }
+      const { app, current, route, post, review } = await withDraft(root, host, undefined, undefined, undefined, [
+        download,
+      ])
+      const runs = ((await (await app.request('/main')).json()) as { runs: { tool: string; output?: unknown }[] }).runs
+      const [file] = emailDownloads(runs)
+      if (!file) throw new Error('Missing download receipt')
+      const draft = await current()
+      const upload = async (draft: WritingDraftView, action: string, key = file.key) => {
+        const form = new FormData()
+        form.set('input', JSON.stringify({ action, revision: draft.revision, destination: email }))
+        form.append('file', key)
+        form.append('file', new File(['uploaded'], encodeURIComponent('Notes "A" 100%.txt'), { type: 'text/plain' }))
+        return app.request(route(draft), { method: 'POST', body: form })
+      }
+      const preview = await upload(draft, 'review-gmail-draft')
+      if (!preview.ok) throw new Error(await preview.text())
+      const data = (await preview.json()) as { approvalId: string; review: { attachments: unknown } }
+      const save = { action: 'save-gmail-draft', approvalId: data.approvalId }
+      assert({
+        given: 'a new email with a selected download and a file from this device, while sending is off',
+        should: 'review only metadata and reject arbitrary server paths, replacements, and premature sends',
+        actual: [
+          data.review.attachments,
+          JSON.stringify(data).includes(root),
+          writes.length,
+          (await upload(draft, 'review-gmail-draft', local)).status,
+          (await review(draft, { ...email, attachments: [local] })).status,
+          (await post(route(draft), { ...save, attachments: [local] })).status,
+          (await post(route(draft), { ...save, action: 'send' })).status,
+        ],
+        expected: [
+          [
+            { name: 'Chart.png', size: 8 },
+            { name: 'Notes "A" 100%.txt', size: 8 },
+          ],
+          false,
+          0,
+          400,
+          400,
+          400,
+          409,
+        ],
+      })
+      await writeFile(local, 'modified')
+      const saved = await post(route(draft), save)
+      const latest = await current()
+      await permissions.set(gmail, true)
+      const changed = await upload(latest, 'review')
+      await writeFile(local, 'reviewed')
+      const ready = await upload(latest, 'review')
+      if (!ready.ok) throw new Error(await ready.text())
+      const send = { action: 'send', approvalId: ((await ready.json()) as { approvalId: string }).approvalId }
+      await writeFile(local, 'modified')
+      const sent = await post(route(latest), send)
+      assert({
+        given: 'a file changed on disk before and after review and a duplicate confirmation',
+        should: 'refuse stale downloads and use only the snapshotted bytes once per approved action',
+        actual: [saved.status, changed.status, sent.status, (await post(route(latest), send)).status, writes],
+        expected: [
+          200,
+          400,
+          200,
+          409,
+          [
+            [true, true, true, true, true],
+            [false, true, true, true, true],
+          ],
+        ],
+      })
+    },
+  )
+})
+
+test('send_message binds the exact Gmail paths and bytes to the one reviewed send', async () => {
+  const writes: string[] = []
+  await withGmail(
+    (url, init) => {
+      if (url.pathname.endsWith('/profile')) return { emailAddress: gmail.email }
+      if (!url.pathname.endsWith('/messages/send')) throw new Error('Unexpected request')
+      writes.push(Buffer.from(JSON.parse(String(init?.body)).raw, 'base64url').toString())
+      return { id: 'sent', threadId: 'thread' }
+    },
+    async (context) => {
+      const root = context.config.DIR_STATE
+      const permissions = new SendPermissions(root)
+      await permissions.set(gmail, true)
+      const tool = createSendMessageTool({ secrets: context.secrets, permissions })
+      const a = path.join(root, 'Chart.png')
+      const b = path.join(root, 'Analysis.pdf')
+      await writeFile(a, 'chart')
+      await writeFile(b, 'report')
+      const input = { destination: { ...email, kind: 'gmail' as const, attachments: [a, b] }, text: 'See both files.' }
+      const execute = async (attachments = input.destination.attachments) => {
+        const result = await tool.tool.execute!(
+          { ...input, destination: { ...input.destination, attachments } },
+          { toolCallId: 'test', messages: [], context: {} },
+        )
+        if (!('success' in result)) throw new Error('Unexpected streaming result')
+        return result.success
+      }
+      const review = await tool.prepare(input)
+      const unapproved = await execute()
+      await writeFile(b, 'replacement')
+      await review.approve()
+      const changed = await execute([b])
+      const sent = await execute()
+      const replay = await execute()
+      const mime = writes[0]!
+      assert({
+        given: 'two files, an attempt to omit one and a replacement of the other on disk',
+        should: 'review both paths and send the original bytes once without disclosing their location',
+        actual: [
+          review.lines.filter((line) => line.startsWith('Attach ')),
+          unapproved,
+          changed,
+          sent,
+          replay,
+          writes.length,
+          mime.includes(root),
+          mime.includes('filename="Chart.png"'),
+          mime.includes('filename="Analysis.pdf"'),
+          mime.includes(Buffer.from('report').toString('base64')),
+          mime.includes(Buffer.from('replacement').toString('base64')),
+        ],
+        expected: [
+          ['Attach ' + a + ' (5 bytes)', 'Attach ' + b + ' (6 bytes)'],
+          false,
+          false,
+          true,
+          false,
+          1,
+          false,
+          true,
+          true,
+          true,
+          false,
+        ],
+      })
+    },
+  )
 })
 
 test('Gmail drafts require an account and recipient but no sending permission', async () => {

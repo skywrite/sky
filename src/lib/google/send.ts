@@ -9,14 +9,16 @@ import {
   type EmailRecipients,
   type GmailReplySource,
 } from '#lib/messaging/email.ts'
+import type { EmailFileInfo } from '#lib/messaging/emailFiles.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
 import type { MessageHost } from '#lib/messaging/send.ts'
 import { AccountResolutionError } from './accounts.ts'
+import { attachmentInfo } from './attachments.ts'
 import type { GoogleClient } from './client.ts'
 import { renderEmailHtml } from './emailHtml.ts'
 import { createDraft, draftUrl, GMAIL_API_URL, matchesGmailAccount } from './gmail.ts'
 import { gmailThreadUrl } from './gmailLinks.ts'
-import { buildMimeMessage } from './mime.ts'
+import { buildMimeMessage, type MimeAttachment } from './mime.ts'
 import { gmailReply } from './reply.ts'
 
 export const EmailDestination = z.object({
@@ -46,6 +48,7 @@ export type EmailReview = EmailRecipients & {
   account: string
   subject: string
   text: string
+  attachments?: EmailFileInfo[]
   replyTo?: z.infer<typeof GmailReplyId>
 }
 
@@ -72,6 +75,7 @@ export async function reviewEmail(
   destination: EmailDestination,
   text: string,
   purpose: 'send' | 'draft' = 'send',
+  attachments: readonly MimeAttachment[] = [],
 ): Promise<EmailReview> {
   const { account, to, cc, bcc, subject, replyTo } = (
     purpose === 'send' ? EmailDestination : GmailDraftDestination
@@ -94,6 +98,7 @@ export async function reviewEmail(
     to,
     ...(cc?.length && { cc }),
     ...(bcc?.length && { bcc }),
+    ...(attachments.length && { attachments: attachments.map(attachmentInfo) }),
     subject,
     text,
   }
@@ -132,7 +137,7 @@ async function replyHeaders(
   return { inReplyTo, references }
 }
 
-function messageInput(review: EmailReview, purpose: 'send' | 'draft') {
+function messageInput(review: EmailReview, purpose: 'send' | 'draft', attachments: readonly MimeAttachment[]) {
   const { account, subject, text } = review
   const { to, cc, bcc } = emailLists(review)
   const recipient = (address: string) => ({ address: mailbox.parse(address) })
@@ -142,13 +147,19 @@ function messageInput(review: EmailReview, purpose: 'send' | 'draft') {
     cc: cc.map(recipient),
     bcc: bcc.map(recipient),
     subject,
+    attachments,
     html: renderEmailHtml(text, { sending: purpose === 'send' }),
   }
 }
 
-export async function saveGmailDraft(host: MessageHost, review: EmailReview, signal?: AbortSignal) {
+export async function saveGmailDraft(
+  host: MessageHost,
+  review: EmailReview,
+  signal?: AbortSignal,
+  attachments: readonly MimeAttachment[] = [],
+) {
   const client = await verifiedMailbox(host, 'draft', review.account)
-  const input = { ...messageInput(review, 'draft'), ...(await replyHeaders(client, review)) }
+  const input = { ...messageInput(review, 'draft', attachments), ...(await replyHeaders(client, review)) }
   signal?.throwIfAborted()
   try {
     // A lost response can already have created a draft in Gmail. Don't create a second copy.
@@ -163,14 +174,22 @@ export async function saveGmailDraft(host: MessageHost, review: EmailReview, sig
 }
 
 /** One new message with reviewed fields. Generic Google requests still reject all send URLs and retry transient errors. */
-export async function sendEmail(host: MessageHost, review: EmailReview, signal?: AbortSignal) {
+export async function sendEmail(
+  host: MessageHost,
+  review: EmailReview,
+  signal?: AbortSignal,
+  attachments: readonly MimeAttachment[] = [],
+) {
   const { account } = review
   const to = addressLabel(review.to)
   const client = await verifiedMailbox(host, 'send', account)
   const token = await client.accessToken().catch(() => {
     throw new SendError(`Reconnect ${account} in Settings → Connections → Google. Nothing was sent.`)
   })
-  const mime = buildMimeMessage({ ...messageInput(review, 'send'), ...(await replyHeaders(client, review)) })
+  const mime = buildMimeMessage({
+    ...messageInput(review, 'send', attachments),
+    ...(await replyHeaders(client, review)),
+  })
   const raw = Buffer.from(mime, 'utf8').toString('base64url')
   await host.permissions.require({ provider: 'gmail', email: account })
   const uncertain = new SendError(
