@@ -64,6 +64,12 @@ test(
             ],
             builtinProfiles: () => [
               ...presets,
+              {
+                name: 'default-gpt-6.3-astra',
+                provider: 'openai',
+                model: 'gpt-6.3-astra',
+                options: { reasoningEffort: 'high' },
+              },
               { name: 'astra', provider: 'openai', model: 'gpt-6.3-astra', options: { reasoningEffort: 'xhigh' } },
             ],
             providers: () => presets.map((preset) => preset.provider),
@@ -233,6 +239,7 @@ test(
         await checkDecisionAssignments(page, origin)
         await checkBuilderAssignment(page, origin)
         await checkMigrationAssignment(page, origin)
+        await checkCodexAssignment(page, origin)
         await checkToolAssignments(page, origin)
         assert({
           given: 'separate task and tool overrides in Models',
@@ -279,10 +286,36 @@ async function checkDecisionAssignments(page: Page, origin: string) {
   })
 }
 
+async function checkCodexAssignment(page: Page, origin: string) {
+  const path = '/settings/ai/models/tasks/agent-codex'
+  const coding = page.getByRole('link', { name: 'Change model for Agent coding with Codex', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Agent coding with Codex' })
+  const save = dialog.getByRole('button', { name: 'Save assignment' })
+  await page.goto(origin + path)
+  await dialog.getByText('High effort', { exact: true }).waitFor()
+  const title = await page.title()
+  await dialog.getByPlaceholder('Choose a preset').click()
+  const neon = await page.getByRole('option', { name: /Gemini 4 Neon/ }).count()
+  await page.getByRole('option', { name: /GPT 6.1 Sol/i }).click()
+  await save.click()
+  await coding.getByText('GPT 6.1 Sol').waitFor()
+  await page.reload()
+  await coding.click()
+  await dialog.getByRole('button', { name: 'Reset to default' }).click()
+  await save.click()
+  await coding.getByText('High effort', { exact: true }).waitFor()
+  assert({
+    given: 'a direct Codex task link, preset change and reset',
+    should: 'show only compatible presets and restore Astra High',
+    actual: [title, neon, await coding.getByText('GPT 6.3 Astra').isVisible()],
+    expected: ['sky · Agent coding with Codex model', 0, true],
+  })
+}
+
 async function checkMigrationAssignment(page: Page, origin: string) {
   const path = '/settings/ai/models/tasks/migration-review'
   const review = page.getByRole('link', { name: 'Change model for Migration review' })
-  const coding = page.getByRole('link', { name: 'Change model for Agent coding' })
+  const coding = page.getByRole('link', { name: 'Change model for Agent coding', exact: true })
   const dialog = page.getByRole('dialog', { name: 'Migration review' })
   const save = dialog.getByRole('button', { name: 'Save assignment' })
   await page.goto(origin + path)
@@ -353,7 +386,7 @@ async function checkBuilderAssignment(page: Page, origin: string) {
   await save.click()
   await builder.getByText('Follows Reasoning').waitFor()
   await builder.getByText('Claude Opus 5.6').waitFor()
-  const coding = page.getByRole('link', { name: 'Change model for Agent coding' })
+  const coding = page.getByRole('link', { name: 'Change model for Agent coding', exact: true })
   await coding.getByText('Follows Reasoning').waitFor()
   await page.goto(`${tasks}/agent-coding`)
   const editor = page.getByRole('dialog', { name: 'Agent coding' })

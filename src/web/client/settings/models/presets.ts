@@ -26,6 +26,7 @@ export const taskIcon: Record<TaskId, ModelIconName> = {
   'automation-run': 'thinking',
   'agent-identity': 'notes',
   'agent-coding': 'laptop',
+  'agent-codex': 'laptop',
   'agent-code-review': 'laptop',
   'migration-review': 'search',
   'agent-updates': 'laptop',

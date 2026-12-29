@@ -1,5 +1,7 @@
 import { effortLevels, type Effort, type EffortProfile } from './effort.ts'
 
+export const ASTRA_PROFILE = 'default-gpt-6.3-astra'
+
 /** Settings and runtime model selection share the same task definitions. */
 export const SUMMARY_TASKS = [
   {
@@ -227,10 +229,19 @@ export const TASK_GROUPS = [
       {
         id: 'agent-coding',
         label: 'Agent coding',
-        description: 'Terminal work in an agent’s Linux VM',
+        description: 'Terminal work with Pi in an agent’s Linux VM',
         instructions:
           'Use Pi to edit files, run builds and verify changes. Choose a supported Anthropic, OpenAI, Gemini or OpenRouter preset.',
         role: 'reasoning',
+      },
+      {
+        id: 'agent-codex',
+        label: 'Agent coding with Codex',
+        description: 'Native Codex in an agent’s Linux VM',
+        instructions:
+          'Choose a standard OpenAI preset available on your Codex plan. The default is GPT-6.3 Astra at High effort. Enable Codex in the agent’s AI & Shared Models settings on the Mac.',
+        role: 'reasoning',
+        preset: ASTRA_PROFILE,
       },
       {
         id: 'agent-chat-verification',
@@ -357,7 +368,8 @@ export function isTaskAssignment(candidate: unknown): candidate is TaskAssignmen
 
 export function assignmentFor(task: ModelTask, saved?: TaskAssignments): TaskAssignment {
   const choice = saved?.[task.id]
-  return isTaskAssignment(choice) ? choice : { kind: 'role', value: task.role }
+  if (isTaskAssignment(choice)) return choice
+  return 'preset' in task ? { kind: 'preset', value: task.preset } : { kind: 'role', value: task.role }
 }
 
 export function assignedPreset(choice: TaskAssignment, roles: Partial<Record<TaskRole, string>>): string | undefined {

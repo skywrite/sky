@@ -12,7 +12,7 @@ test('Agent language roles and tasks inherit Neon High on creation and upgrade',
   const settings = spyOn(config, 'readSkyConfigFile').mockReturnValue({ text: '{}', parsed: { agent } })
   try {
     const tasks = TASK_GROUPS.find((group) => group.label === 'Agents')!.tasks
-    const assigned = tasks.map(({ id }) => taskProfile(id))
+    const assigned = tasks.filter(({ id }) => id !== 'agent-codex').map(({ id }) => taskProfile(id))
     const models = [
       agentTaskModel('agent-chat'),
       agentTaskModel('agent-supervise'),
@@ -24,14 +24,21 @@ test('Agent language roles and tasks inherit Neon High on creation and upgrade',
     ]
     assert({
       given: 'an agent notebook with no saved AI settings',
-      should: 'use the same High preset across roles, tasks and resolved provider calls',
+      should: 'use Neon High for Sky and Pi, and Astra for native Codex',
       actual: [
         [...new Set(Object.values(getRoles()))],
         [...new Set(assigned)],
+        taskProfile('agent-codex'),
         aiModelId('vision'),
         models.map(({ providerOptions }) => providerOptions?.google?.thinkingConfig),
       ],
-      expected: [[neon], [neon], 'gemini-4-neon', models.map(() => ({ thinkingLevel: 'high' }))],
+      expected: [
+        [neon],
+        [neon],
+        'default-gpt-6.3-astra',
+        'gemini-4-neon',
+        models.map(() => ({ thinkingLevel: 'high' })),
+      ],
     })
 
     const modelsConfig = { strong: 'default-opus-5.6', fast: 'default-haiku-5.5', transcription: 'default-whisper' }

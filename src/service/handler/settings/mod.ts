@@ -34,6 +34,8 @@ import {
   currentProfileName,
   currentProfiles,
   getTaskAssignments,
+  defaultRoles,
+  taskProfile,
   getToolAssignments,
   type ModelProfile,
 } from '#shared/ai/models.ts'
@@ -57,6 +59,7 @@ import type {
   SkyConfig,
 } from '#shared/config/types.ts'
 import type { PromptCatalog } from '#shared/prompts/catalog.ts'
+import { codexPreset } from '#universal/ai/codex.ts'
 import {
   effortLevels,
   isEffort,
@@ -829,12 +832,25 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
     )
       return c.json({ message: 'This language preset is unavailable. Choose one from the preset library.' }, 409)
     try {
-      const assignment: TaskAssignment | null =
-        choice.kind === 'preset'
-          ? { kind: 'preset', value: choice.value }
-          : choice.value === task.role
-            ? null
-            : { kind: 'role', value: choice.value }
+      if (task.id === 'agent-codex') {
+        const { config } = options.load()
+        const { ai, agent } = config
+        const name = taskProfile(task.id, {
+          ...ai,
+          roles: { ...defaultRoles(agent), ...ai.roles },
+          taskAssignments: { [task.id]: choice },
+        })
+        const preset = settingsProfiles(options, config)[name]
+        if (!preset || !codexPreset(preset))
+          return c.json({ message: 'Choose a standard OpenAI reasoning preset available on your Codex plan.' }, 400)
+      }
+      const fallback = assignmentFor(task)
+      const assignment =
+        choice.kind === fallback.kind && choice.value === fallback.value
+          ? null
+          : choice.kind === 'preset'
+            ? { kind: 'preset' as const, value: choice.value }
+            : { kind: 'role' as const, value: choice.value }
       await options.writeTaskAssignment(task.id, assignment)
       return c.json({ ok: true })
     } catch (error) {

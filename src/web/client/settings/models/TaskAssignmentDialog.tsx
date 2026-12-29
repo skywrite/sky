@@ -1,7 +1,9 @@
 import { Button, Modal, SegmentedControl, Select } from '@mantine/core'
 import { useEffect, useState } from 'react'
+import { codexPreset } from '#universal/ai/codex.ts'
 import {
   assignedPreset,
+  assignmentFor,
   taskEffort,
   TASK_ROLES,
   type ModelTask,
@@ -43,12 +45,15 @@ export function TaskAssignmentDialog({
   }, [task.id])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const available =
+    task.id === 'agent-codex' ? new Map([...profiles].filter(([, profile]) => codexPreset(profile))) : profiles
   const name = assignedPreset(choice, roles)
-  const preset = name ? profiles.get(name) : undefined
+  const preset = name ? available.get(name) : undefined
   const effort = taskEffort(task, choice, preset)
   const prompt = 'prompt' in task ? task.prompt : undefined
   const follows = choice.kind === 'role'
-  const canReset = !follows || choice.value !== task.role
+  const fallback = assignmentFor(task)
+  const canReset = choice.kind !== fallback.kind || choice.value !== fallback.value
   const close = () => {
     if (busy) return
     visitingPrompt.delete(task.id)
@@ -117,7 +122,7 @@ export function TaskAssignmentDialog({
             value={choice.value}
             data={Object.entries(TASK_ROLES).map(([value, label]) => ({
               value,
-              label: value === task.role ? `${label} · Sky default` : label,
+              label: fallback.kind === 'role' && value === fallback.value ? `${label} · Sky default` : label,
             }))}
             onChange={(value) => {
               if (value && Object.hasOwn(TASK_ROLES, value)) setChoice({ kind: 'role', value: value as TaskRole })
@@ -127,7 +132,7 @@ export function TaskAssignmentDialog({
           <ModelPresetSelect
             label="Model preset"
             disabled={busy}
-            profiles={profiles}
+            profiles={available}
             value={preset?.name ?? null}
             onChange={(value) => setChoice({ kind: 'preset', value })}
           />
@@ -139,7 +144,15 @@ export function TaskAssignmentDialog({
               ? 'This task follows future changes to the role.'
               : 'This task keeps this preset when a role changes.'}
         </p>
-        <EffectiveModel preset={preset} effort={effort} unavailable="Choose an available role or preset to save." />
+        <EffectiveModel
+          preset={preset}
+          effort={effort}
+          unavailable={
+            task.id === 'agent-codex'
+              ? 'Choose a standard OpenAI preset or a role that uses one.'
+              : 'Choose an available role or preset to save.'
+          }
+        />
         {(prompt || canReset) && (
           <div className="sky-task-links">
             {prompt && (
@@ -156,12 +169,7 @@ export function TaskAssignmentDialog({
               </Button>
             )}
             {canReset && (
-              <Button
-                variant="subtle"
-                size="compact-sm"
-                disabled={busy}
-                onClick={() => setChoice({ kind: 'role', value: task.role })}
-              >
+              <Button variant="subtle" size="compact-sm" disabled={busy} onClick={() => setChoice(fallback)}>
                 Reset to default
               </Button>
             )}

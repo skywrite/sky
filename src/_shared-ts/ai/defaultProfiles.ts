@@ -1,10 +1,11 @@
 import type { AiProfileConfig } from '#shared/config/types.ts'
 import { effectiveEffort } from '#universal/ai/effort.ts'
+import { ASTRA_PROFILE } from '#universal/ai/tasks.ts'
 import { INKLING_2_SMALL_MODEL } from './llm/cerebrasProvider.ts'
 import { SUBQ_SAVANT_MODEL } from './llm/subqProvider.ts'
 import { defineProfile, type ModelProfile } from './models.ts'
 
-export const ASTRA_PROFILE = 'default-gpt-6.3-astra'
+export { ASTRA_PROFILE }
 const FLASH_PROFILE = 'default-openrouter-deepseek-v4.1-flash-1214'
 
 /**

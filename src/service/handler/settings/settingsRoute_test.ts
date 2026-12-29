@@ -1047,3 +1047,61 @@ test('choiceLabel distinguishes twin presets by label or effort and leaves lone 
     ],
   })
 })
+
+test('Agent Codex uses its own OpenAI model and effort on the next run and resets independently', async () => {
+  const config = structuredClone(CONFIG)
+  config.ai.roles = { reasoning: 'default-gemini-4-neon' }
+  const { host } = hostWith(config)
+  host.providers = () => ['openai', 'gemini']
+  const names = [
+    'default-gpt-6.3-astra',
+    'default-gpt-6.3-astra-xhigh',
+    'default-gpt-6.2-sol',
+    'default-gemini-4-neon',
+  ] as const
+  host.builtinProfiles = () =>
+    names.map((name) => ({ name, ...PROFILES[name], options: { ...PROFILES[name].options } }))
+  const app = await appWith(host)
+  const assign = async (value: string) =>
+    (
+      await app.request('/settings/_api/tasks/agent-codex', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'preset', value }),
+      })
+    ).status
+  const select = () => [
+    taskProfile('agent-codex', config.ai),
+    aiModelForTask('agent-codex', config.ai).providerOptions?.openai?.reasoningEffort,
+    taskProfile('agent-supervise', config.ai),
+    taskProfile('agent-coding', config.ai),
+  ]
+  const neon = 'default-gemini-4-neon'
+  const standard = [names[0], 'high', neon, neon]
+  assert({
+    given: 'a Neon supervisor, an incompatible pin, a change of effort, a different OpenAI preset and a reset',
+    should: 'leave Pi and Reasoning alone throughout',
+    actual: [
+      select(),
+      await assign(neon),
+      await assign(names[1]),
+      select(),
+      await assign(names[2]),
+      select(),
+      await assign(names[0]),
+      select(),
+      config.ai.taskAssignments,
+    ],
+    expected: [
+      standard,
+      400,
+      200,
+      [names[1], 'xhigh', neon, neon],
+      200,
+      [names[2], 'high', neon, neon],
+      200,
+      standard,
+      {},
+    ],
+  })
+})
