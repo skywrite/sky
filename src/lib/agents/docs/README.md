@@ -165,6 +165,7 @@ The owner can adjust the daily limits or opt out before creation.
 The creation screen discloses provider charges beside the action.
 Saved drafts and existing agents keep their settings.
 Change access later in the agent's **Settings → AI & Shared Models**.
+The [Codex subscription](#codex-in-the-vm) is an independent, per-agent grant.
 
 Both Sky installations need this feature.
 The agent chooses its own presets and constructs its own requests.
@@ -701,8 +702,17 @@ The assignment and its report appear in **Work**.
 The agent's own web chat and `sky ai:chat` can also delegate directly and show tool progress.
 
 Sky owns the brief and evaluates the result.
-`delegate_to_terminal_agent` gives Pi the objective, context, constraints and expected outcome.
-Pi runs its own model and tool loop from the guest home in a fresh session.
+`delegate_to_terminal_agent` gives the selected harness the objective, context, constraints and expected outcome.
+Each harness runs its own model and tool loop from the guest home.
+Only a managed guest exposes this tool.
+Both harnesses have the guest user's shell access, including the guest’s own persistent notebook and data.
+The VM mounts and network configuration enforce the host boundary.
+Scope and read-only instructions guide the model inside the guest. Shell actions can change files immediately.
+Reviewing a report does not roll back changes. Migration investigations leave approval and installation to the updater.
+
+### Pi in the VM
+
+Pi is the default for new and existing agents.
 **AI → Models → By Task → Agent coding** in the guest follows **Reasoning** by default.
 Pick an Anthropic, OpenAI, Gemini or OpenRouter preset Pi recognizes.
 Setup can seed this task and optionally the guest’s Reasoning role once.
@@ -712,11 +722,33 @@ The adapter sends the full conversation inline on each Anthropic request.
 This keeps the relay independent of provider-stored message threads in the owner's account.
 The package is pinned in the app install and loads on first delegation.
 
-Only a managed guest exposes this tool.
-Pi has the guest user's shell access, including the guest’s own persistent notebook and data.
-The VM mounts and network configuration enforce the host boundary.
-Scope and read-only instructions guide the model inside the guest. Shell actions can change files immediately.
-Reviewing a report does not roll back changes. Migration investigations leave approval and installation to the updater.
+### Codex in the VM
+
+Update Sky on both the Mac and the VM.
+Install the Codex CLI on the Mac and run `codex login` with **Sign in with ChatGPT**.
+In the owner’s Sky, open the agent’s **Settings → AI & Shared Models → Coding Harness**.
+Choose **Codex**, check the Mac’s sign-in and select **Enable Codex subscription**.
+New agents have the same choice in **Settings & Access**.
+The guest downloads its pinned Linux CLI on first use from the npm registry and verifies the archive before unpacking it.
+The adapter was tested with Codex CLI 0.180.0 on the Mac and Linux.
+
+**AI → Models → By Task → Agent coding with Codex** in the guest defaults to GPT-6.3 Astra at High effort.
+Choose a standard OpenAI preset available on the signed-in plan.
+Each mission reads its model and effort again, including when it resumes an interrupted thread.
+Pi retains its own preset. Chat, Heartbeat and supervision keep their own connections and can continue using Neon.
+
+The Mac opens a separate SmolVM channel to `~/.sky/codex.sock` only for an explicitly enabled agent.
+The native guest app server streams Responses requests to a temporary loopback listener inside Linux.
+The host checks the registration, grant, local tool definitions, inline references and daily request budget.
+The Mac’s Codex app server supplies the active ChatGPT login over private pipes and handles token refresh.
+Only the guest app server starts threads or executes tools.
+Sky signs requests for the fixed Codex Responses endpoint on the Mac.
+The guest receives the response stream. It never receives the login, account headers or a reusable API key.
+
+The grant covers the VM. Any process running as the guest user can consume its quota with valid requests.
+The model API sharing switch is independent. The daily request limit covers both channels, including retries.
+Switch back to Pi to revoke the subscription channel immediately.
+Keep the Mac's Sky service running. A missing login or unavailable model fails the mission without billing an API key.
 
 ### Local Sky fixes
 
@@ -760,7 +792,7 @@ background preference for new reviews. **Ask each time** leaves the Space open f
 Sky keeps these defaults in `~/.sky/coding/review-defaults.json` so a one-off choice in Needs You leaves them intact.
 Before setup or after **Reset defaults**, Sky uses the last successful harness and Space from
 `~/.sky/coding/destination.json` and opens reviews in the foreground.
-Terminal assignments inside an agent’s VM continue to use Pi.
+Each agent’s [VM harness](#terminal-delegation) is configured independently.
 The [launcher](../../coding/herdr.ts) names the proposing agent and identifies the person in the tab as the owner.
 The coding harness uses its own desktop sign-in and may send that evidence to its model provider.
 **Continue in Herdr** selects the recorded terminal.
@@ -849,7 +881,7 @@ The agent must still check the original source or receipt.
 Research outside the private directory is scoped to this assignment.
 Reference search covers project sources and shared documents.
 For assigned public research the supervisor can delegate several related lookups in a single terminal mission.
-Pi's `read_public_page` opens Chromium on the VM's virtual display and returns rendered text, links and the final URL.
+The guest’s `read_public_page` tool opens Chromium on the VM's virtual display and returns rendered text, links and the final URL.
 Follow a retailer link to its listing in the same mission and cite the evidence in the report.
 The guest keeps a separate, persistent public research profile.
 Reads use public HTTPS within the VM's network policy, without the owner's browser, credentials or checkout session.
@@ -864,10 +896,11 @@ It must preserve existing permissions, test changes and verify the result after 
 
 A terminal mission includes its objective, relevant context, limits and expected evidence.
 Pi calls `finish_mission` with findings, changes, checks and outstanding issues.
+Codex returns the same fields in its structured final message.
 Only a completed result backed by tool activity, evidence and checks qualifies as a successful tool result.
 Plain prose is partial. A restriction stops the affected action.
 Each additional mission should settle a specific gap that could change the answer.
-The agent saves a pending mission before starting Pi and its result before asking Sky to continue.
+The agent saves a pending mission before starting its harness and the result before asking Sky to continue.
 Restarts recover that evidence and rejected draft feedback. A repeated objective reuses the earlier result.
 A crash, restart, time limit or unavailable model can cut an attempt short.
 Heartbeat can requeue a supervisor that failed on a conflicting objective with an unfinished terminal job.
@@ -880,12 +913,13 @@ After an hour the owner gets a notice, since an account that has run out looks l
 Other failures stay held until a relevant resource check, a tested repair, new evidence or **Retry**.
 Canceling the assignment or changing its grant interrupts an active terminal mission.
 
-Pi saves an assignment's session as it works, in `~/.sky/terminal/` on the VM's own disk.
+Both harnesses save assignment sessions in `~/.sky/terminal/` on the VM's own disk.
+Codex uses a separate `CODEX_HOME` per job and records its thread ID before starting a turn.
 Transcripts hold command output, so they stay out of the folders shared with the host.
 The next attempt reopens the session with a warning that the disk may differ from the record.
 A power cut can lose a file that the record shows as written, so earlier steps are never proof of completion.
-Each command is synced to disk before it runs. Without that, a power cut loses the whole session.
-A session that gets no answer three times in a row is left behind and the mission starts over.
+Pi syncs each command to disk before it runs. Without that, a power cut loses the whole session.
+A Pi session that gets no answer three times in a row is left behind and the mission starts over.
 Sky deletes the session once the result is recorded, and clears any left for 30 days.
 Missions started from chat are not continued, so their sessions stay in memory.
 

@@ -670,6 +670,34 @@ test(
         ],
       })
       await page.getByRole('link', { name: /All Settings/ }).click()
+      await page.getByRole('link', { name: /AI & Shared Models/ }).click()
+      const harness = page.getByRole('combobox', { name: 'Terminal agent in the VM', exact: true })
+      await harness.click()
+      await page.getByRole('option', { name: /Codex/ }).click()
+      await page.route('**/agents/_api/codex/login-status', (route) => route.fulfill({ json: { signedIn: true } }))
+      await button('Check Codex sign-in').click()
+      await page.getByText('Codex is signed in with ChatGPT on this Mac.').waitFor()
+      await button('Enable Codex subscription').click()
+      const link = page.getByRole('link', { name: /Choose coding model/ })
+      await link.waitFor()
+      assert({
+        given: 'the owner enables Codex',
+        should: 'link to the independent guest task',
+        actual: [row.harness, (await link.getAttribute('href'))?.endsWith('/settings/ai/models/tasks/agent-codex')],
+        expected: ['codex', true],
+      })
+      await page.reload()
+      await harness.click()
+      await page.getByRole('option', { name: 'Pi', exact: true }).click()
+      await button('Switch to Pi').click()
+      await link.waitFor()
+      assert({
+        given: 'the owner switches back after a reload',
+        should: 'restore the original coding task',
+        actual: [row.harness, (await link.getAttribute('href'))?.endsWith('/settings/ai/models/tasks/agent-coding')],
+        expected: ['pi', true],
+      })
+      await page.getByRole('link', { name: /All Settings/ }).click()
       await page.getByRole('link', { name: /Machine & Work Limits/ }).click()
       await page.getByRole('button', { name: /Heavy Coding/ }).click()
       const restart = button('Restart agent')
@@ -708,7 +736,7 @@ test(
         should: 'send one restart, show progress and resume live usage on the same screen',
         actual: [controls, locked, machineFits, await nextStart.count(), await page.title()],
         expected: [
-          [['atlas', 'restart', { registration: 'atlas', revision: 3 }]],
+          [['atlas', 'restart', { registration: 'atlas', revision: 5 }]],
           true,
           true,
           0,
@@ -1860,6 +1888,24 @@ test(
       await main.getByText('Products', { exact: true }).waitFor()
       await main.getByLabel('Machine preset').click()
       await page.getByRole('option', { name: 'Heavy Coding' }).click()
+      const harness = main.getByRole('combobox', { name: 'Coding harness', exact: true })
+      await harness.click()
+      await page.getByRole('option', { name: /Codex/ }).click()
+      const codex = main.getByRole('combobox', { name: 'Codex model', exact: true })
+      await codex.waitFor()
+      assert({
+        given: 'the Codex harness on a small screen',
+        should: 'show its preset and disclose subscription use without offering it for Reasoning',
+        actual: [
+          await codex.inputValue(),
+          await check('Also use this model for Reasoning').count(),
+          await main.getByText(/Uses your Codex subscription/).isVisible(),
+          await main.evaluate((e) => e.scrollWidth <= e.clientWidth),
+        ],
+        expected: ['Default · GPT-6.3 Astra (High)', 0, true, true],
+      })
+      await harness.click()
+      await page.getByRole('option', { name: 'Pi', exact: true }).click()
       await main.getByLabel('Coding model', { exact: true }).click()
       await page.getByRole('option', { name: 'DeepSeek V4.1 Flash 1214', exact: true }).click()
       await check('Also use this model for Reasoning').check()

@@ -42,6 +42,8 @@ const draft = z.strictObject({
     })
     .partial(),
   plan: planSchema.optional(),
+  harness: z.enum(['pi', 'codex']).optional(),
+  codexModel: z.string().min(1).max(160).optional(),
   codingModel: z.string().max(160).optional(),
   useForReasoning: z.boolean().optional(),
   portrait: z.boolean(),

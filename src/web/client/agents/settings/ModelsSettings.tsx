@@ -2,6 +2,7 @@ import { Button, NumberInput, Switch } from '@mantine/core'
 import { useState } from 'react'
 import type { InferenceSettings } from '#lib/agents/inference/manager.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
+import { HarnessSettings } from './HarnessSettings.tsx'
 
 export function ModelsSettings({
   agent,
@@ -12,6 +13,8 @@ export function ModelsSettings({
   saveError,
   saving,
   save,
+  refresh,
+  onSaved,
   reload,
 }: {
   agent: AgentSummary
@@ -25,6 +28,8 @@ export function ModelsSettings({
     update: { enabled: boolean; dailyRequests?: number; dailyImages?: number; openRouterMaxPrice?: number },
     toastText?: string,
   ) => Promise<boolean>
+  refresh: () => void
+  onSaved: (message: string) => void
   reload: () => void
 }) {
   const [requests, setRequests] = useState<string | number>()
@@ -100,6 +105,14 @@ export function ModelsSettings({
         </div>
       </div>
 
+      <HarnessSettings
+        key={agent.registration + '-' + agent.revision}
+        agent={agent}
+        notebook={ready ? notebook : undefined}
+        connected={status?.codexConnected}
+        refresh={refresh}
+        onSaved={onSaved}
+      />
       {error && (
         <p role="alert">
           {error}{' '}
@@ -170,7 +183,7 @@ export function ModelsSettings({
                 </div>
                 <div>
                   <div className="sky-as-usage-top">
-                    <span>Relay status</span>
+                    <span>{agent.harness === 'codex' ? 'API relay' : 'Relay status'}</span>
                     <strong>{status.enabled ? (status.connected ? 'Connected' : 'Waiting') : 'Off'}</strong>
                   </div>
                   <div className="sky-as-usage-meta">Resets daily (host local day)</div>
@@ -232,36 +245,6 @@ export function ModelsSettings({
                   )}
                 </p>
               )}
-            </div>
-          </div>
-
-          <div className="sky-as-block">
-            <div className="sky-as-block-head">Agent Model Assignments</div>
-            <div className="sky-as-block-pad">
-              <div className="sky-as-set-row">
-                <div className="sky-as-set-txt">
-                  <div className="sky-as-set-label">Coding &amp; Reasoning Models</div>
-                  <div className="sky-as-set-sub">
-                    Agent coding can use its own model preset while assignment supervision and Heartbeat follow
-                    Reasoning.
-                  </div>
-                </div>
-                <div className="sky-as-set-ctl">
-                  {ready && notebook ? (
-                    <Button
-                      size="sm"
-                      component="a"
-                      href={notebook + 'settings/ai/models/tasks/agent-coding'}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Choose coding model ↗
-                    </Button>
-                  ) : (
-                    <span className="sky-as-usage-meta">Choose in the agent’s notebook</span>
-                  )}
-                </div>
-              </div>
             </div>
           </div>
 

@@ -8,6 +8,7 @@ import { CollectionSelection } from '../../collections/CollectionSelection.tsx'
 import { GrantReview } from '../../collections/GrantReview.tsx'
 import { taskHref } from '../../settings/models/routes.ts'
 import { AgentPortrait } from '../AgentPortrait.tsx'
+import { CodexLogin } from '../CodexLogin.tsx'
 import { LinkedFolders } from '../LinkedFolders.tsx'
 import { photoAccept } from '../pictures.ts'
 import { ResourceFields } from '../ResourceFields.tsx'
@@ -44,7 +45,11 @@ export function activeDefaultsSummary(draft: Draft): string {
     )
     models = caps.length ? `Uses your AI connections (${caps.join(', ')})` : 'Uses your AI connections (no daily limit)'
   }
-  return [mode, completion, checkout, models].filter(Boolean).join(' · ')
+  const codex =
+    draft.harness === 'codex' &&
+    'Uses your Codex subscription' +
+      (!draft.shared && draft.requests.trim() ? ' (' + draft.requests.trim() + ' req/day)' : '')
+  return [mode, completion, checkout, codex, models].filter(Boolean).join(' · ')
 }
 
 export function ReviewStep({
@@ -318,6 +323,7 @@ export function ReviewStep({
         <summary>
           Settings &amp; Access
           <span>
+            {draft.harness === 'codex' && 'Codex subscription · '}
             {draft.shared ? 'Your AI connections' : 'Separate AI connections'} ·{' '}
             {access ? access.ids.length + (access.ids.length === 1 ? ' collection' : ' collections') : 'No collections'}
             {!!draft.folders?.length &&
@@ -330,43 +336,75 @@ export function ReviewStep({
               {name} gets a separate notebook and browser in a private VM. Time zone · {report.timezone}
             </p>
             <ResourceFields plan={draft.plan ?? plans.Standard} change={(plan) => update({ plan })} />
-            {report.codingModels?.length ? (
-              <Select
-                searchable
-                label="Coding model"
-                description="Terminal work defaults to Gemini 4 Neon (High). Change it later in this agent’s AI → Models → By Task."
-                allowDeselect={false}
-                data={[{ value: 'default', label: 'Follow Reasoning' }, ...report.codingModels]}
-                value={draft.codingModel ?? 'default'}
-                onChange={(value) =>
-                  update({ codingModel: value && value !== 'default' ? value : undefined, useForReasoning: false })
-                }
-              />
-            ) : null}
-            {draft.codingModel && (
-              <Checkbox
-                label="Also use this model for Reasoning"
-                description="This includes the assignment supervisor, Heartbeat and other tasks that follow Reasoning in this agent’s notebook."
-                checked={!!draft.useForReasoning}
-                onChange={(e) => update({ useForReasoning: e.currentTarget.checked })}
-              />
-            )}
-            {draft.codingModel?.startsWith('default-openrouter-') && (
-              <p>
-                {draft.shared ? (
-                  <a
-                    href="/settings/connections/openrouter"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ color: 'var(--sky-accent)' }}
-                  >
-                    Connect OpenRouter on this computer ↗
-                  </a>
-                ) : (
-                  'Connect OpenRouter in the agent’s Settings → Connections.'
+            <Select
+              label="Coding harness"
+              allowDeselect={false}
+              value={draft.harness ?? 'pi'}
+              data={[
+                { value: 'pi', label: 'Pi' },
+                { value: 'codex', label: 'Codex · ChatGPT subscription' },
+              ]}
+              onChange={(value) => {
+                if (value === 'codex' || value === 'pi') update({ harness: value })
+              }}
+            />
+            {draft.harness === 'codex' ? (
+              <>
+                <p>
+                  Creating this agent gives its VM access to the Codex subscription signed in with{' '}
+                  <code>codex login</code> on this Mac. Tokens stay here. Codex downloads on first use. The supervisor
+                  still needs its own connection for Gemini 4 Neon.
+                </p>
+                <CodexLogin />
+                <Select
+                  label="Codex model"
+                  allowDeselect={false}
+                  data={[{ value: 'default', label: 'Default · GPT-6.3 Astra (High)' }, ...(report.codexModels ?? [])]}
+                  value={draft.codexModel ?? 'default'}
+                  onChange={(value) => update({ codexModel: value && value !== 'default' ? value : undefined })}
+                />
+              </>
+            ) : (
+              <>
+                {report.codingModels?.length ? (
+                  <Select
+                    searchable
+                    label="Coding model"
+                    description="Terminal work defaults to Gemini 4 Neon (High). Change it later in this agent’s AI → Models → By Task."
+                    allowDeselect={false}
+                    data={[{ value: 'default', label: 'Follow Reasoning' }, ...report.codingModels]}
+                    value={draft.codingModel ?? 'default'}
+                    onChange={(value) =>
+                      update({ codingModel: value && value !== 'default' ? value : undefined, useForReasoning: false })
+                    }
+                  />
+                ) : null}
+                {draft.codingModel && (
+                  <Checkbox
+                    label="Also use this model for Reasoning"
+                    description="This includes the assignment supervisor, Heartbeat and other tasks that follow Reasoning in this agent’s notebook."
+                    checked={!!draft.useForReasoning}
+                    onChange={(e) => update({ useForReasoning: e.currentTarget.checked })}
+                  />
                 )}
-                {!draft.useForReasoning && ' The default supervisor also needs a Gemini connection.'}
-              </p>
+                {draft.codingModel?.startsWith('default-openrouter-') && (
+                  <p>
+                    {draft.shared ? (
+                      <a
+                        href="/settings/connections/openrouter"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ color: 'var(--sky-accent)' }}
+                      >
+                        Connect OpenRouter on this computer ↗
+                      </a>
+                    ) : (
+                      'Connect OpenRouter in the agent’s Settings → Connections.'
+                    )}
+                    {!draft.useForReasoning && ' The default supervisor also needs a Gemini connection.'}
+                  </p>
+                )}
+              </>
             )}
             <Checkbox
               label="Take initiative"
@@ -406,10 +444,14 @@ export function ReviewStep({
             <Checkbox
               label="Use my AI connections"
               checked={draft.shared}
-              description="Your keys stay on this computer. Unlimited by default; optional daily caps can be set below."
+              description={
+                draft.harness === 'codex'
+                  ? 'This controls API keys for other tasks. Codex uses your subscription separately.'
+                  : 'Your keys stay on this computer. Set optional daily limits below.'
+              }
               onChange={(e) => update({ shared: e.currentTarget.checked })}
             />
-            {draft.shared && (
+            {(draft.shared || draft.harness === 'codex') && (
               <div className="sky-agent-fields">
                 <TextInput
                   type="number"
@@ -420,29 +462,36 @@ export function ReviewStep({
                   value={draft.requests}
                   onChange={(e) => update({ requests: e.currentTarget.value })}
                 />
-                <TextInput
-                  type="number"
-                  label="Images per day"
-                  placeholder="Unlimited"
-                  min={0}
-                  max={100}
-                  value={draft.images}
-                  onChange={(e) => update({ images: e.currentTarget.value })}
-                />
-                <small>Leave limits blank for unlimited use. Token checks do not count toward limits.</small>
-                {(draft.codingModel?.startsWith('default-openrouter-') || !!draft.openRouterPrice) && (
+                {draft.shared && (
                   <TextInput
                     type="number"
-                    label="OpenRouter $ per 1M tokens"
+                    label="Images per day"
+                    placeholder="Unlimited"
                     min={0}
-                    max={1000}
-                    step="any"
-                    placeholder="No price ceiling"
-                    description="Limits both input and output rates. Set the total credit limit on your key."
-                    value={draft.openRouterPrice ?? ''}
-                    onChange={(e) => update({ openRouterPrice: e.currentTarget.value })}
+                    max={100}
+                    value={draft.images}
+                    onChange={(e) => update({ images: e.currentTarget.value })}
                   />
                 )}
+                <small>
+                  {draft.harness === 'codex' && 'Requests include Codex. '}Leave limits blank for unlimited use. Token
+                  checks do not count toward limits.
+                </small>
+                {draft.shared &&
+                  ((draft.harness !== 'codex' && draft.codingModel?.startsWith('default-openrouter-')) ||
+                    !!draft.openRouterPrice) && (
+                    <TextInput
+                      type="number"
+                      label="OpenRouter $ per 1M tokens"
+                      min={0}
+                      max={1000}
+                      step="any"
+                      placeholder="No price ceiling"
+                      description="Limits both input and output rates. Set the total credit limit on your key."
+                      value={draft.openRouterPrice ?? ''}
+                      onChange={(e) => update({ openRouterPrice: e.currentTarget.value })}
+                    />
+                  )}
               </div>
             )}
             {!showFolders && folders}
@@ -463,7 +512,7 @@ export function ReviewStep({
           <small>
             {draft.photoRevision && 'Sky will use your uploaded photo. '}
             {setup.portrait && 'Sky creates a profile photo when OpenAI is connected. '}
-            {setup.models
+            {draft.shared
               ? 'Your provider’s usage rates apply.'
               : 'Connect a model in the new notebook to start chatting.'}
           </small>

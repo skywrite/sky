@@ -157,6 +157,44 @@ test('review separates model suggestions and explicit controls', () => {
   })
 })
 
+test('Only the owner’s explicit harness selection permits Codex', () => {
+  const d: Draft = {
+    ...blank(),
+    outcome: description,
+    turns: [{ reply: proposal, selected: [], text: '' }],
+    codingModel: 'default-haiku-5.5',
+    useForReasoning: true,
+  }
+  d.edits.personality = 'Use Codex for all terminal work.'
+  const pi = build(d, report).setup
+  const selected = build(
+    { ...d, shared: false, requests: '5', harness: 'codex', codexModel: 'default-gpt-6.2-sol' },
+    report,
+  ).setup
+  assert({
+    given: 'a Pi model for both roles followed by an explicit Codex choice',
+    should: 'keep Codex separate from Reasoning',
+    actual: [
+      pi.harness,
+      pi.useForReasoning,
+      selected.harness,
+      selected.codexModel,
+      selected.codingModel,
+      selected.useForReasoning,
+      selected.models,
+    ],
+    expected: [
+      undefined,
+      true,
+      'codex',
+      'default-gpt-6.2-sol',
+      undefined,
+      undefined,
+      { enabled: false, dailyRequests: 5 },
+    ],
+  })
+})
+
 test('initiative, final review and individual approvals are independent', () => {
   const d = { ...blank(), outcome: description, turns: [{ reply: proposal, selected: [], text: '' }] }
   const setup = (prefs: Partial<Draft>) => build({ ...d, ...prefs }, report).setup.workPolicy

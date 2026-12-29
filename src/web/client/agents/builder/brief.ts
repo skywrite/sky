@@ -102,18 +102,20 @@ export function build(d: Draft, report: AgentsReport) {
     },
     ...(d.folders?.length && { folders: d.folders }),
     ...(d.plan && { plan: d.plan }),
-    ...(d.codingModel && { codingModel: d.codingModel }),
-    ...(d.codingModel && d.useForReasoning && { useForReasoning: true }),
+    ...(d.harness === 'codex'
+      ? { harness: 'codex' as const, ...(d.codexModel && { codexModel: d.codexModel }) }
+      : d.codingModel && { codingModel: d.codingModel, ...(d.useForReasoning && { useForReasoning: true }) }),
     ...(d.portrait &&
       !d.photoRevision && {
         portrait: true,
         ...(d.identity?.appearance.trim() && { appearance: d.identity.appearance.trim() }),
       }),
-    ...(d.shared && {
+    ...((d.shared || (d.harness === 'codex' && d.requests.trim())) && {
       models: {
+        ...(!d.shared && { enabled: false }),
         ...(d.requests.trim() && { dailyRequests: Number(d.requests.trim()) }),
-        ...(d.images.trim() && { dailyImages: Number(d.images.trim()) }),
-        ...(d.openRouterPrice?.trim() && { openRouterMaxPrice: Number(d.openRouterPrice) }),
+        ...(d.shared && d.images.trim() && { dailyImages: Number(d.images.trim()) }),
+        ...(d.shared && d.openRouterPrice?.trim() && { openRouterMaxPrice: Number(d.openRouterPrice) }),
       },
     }),
   }
@@ -140,7 +142,7 @@ export function build(d: Draft, report: AgentsReport) {
     if (setup.models) {
       const { dailyRequests: r, dailyImages: i, openRouterMaxPrice: price } = setup.models
       const reqText = d.requests.trim()
-      const imgText = d.images.trim()
+      const imgText = d.shared ? d.images.trim() : ''
       if (price !== undefined && (!Number.isFinite(price) || price < 0 || price > 1000))
         return 'Choose an OpenRouter price from $0 to $1,000 per million tokens or leave the ceiling blank.'
       if (reqText && (!/^\d+$/.test(reqText) || r === undefined || r < 1 || r > 10000))

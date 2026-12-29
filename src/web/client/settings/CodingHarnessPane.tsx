@@ -152,7 +152,7 @@ function ReviewSettings() {
   )
 }
 
-export function CodingHarnessPane({ agent }: { agent: boolean }) {
+export function CodingHarnessPane({ agent }: { agent?: { harness?: 'pi' | 'codex' } }) {
   return (
     <>
       {!agent && <ReviewSettings />}
@@ -161,12 +161,12 @@ export function CodingHarnessPane({ agent }: { agent: boolean }) {
           label="Terminal assignments"
           sub={
             agent
-              ? 'This agent uses Pi in its own virtual machine. Choose review defaults in the owner’s Sky on the Mac running Herdr Desktop.'
-              : 'Your review choices don’t change how agents work in their virtual machines.'
+              ? 'Change this VM’s harness on the owner’s Mac in Agents → Settings → AI & Shared Models.'
+              : 'Choose Pi or Codex for each VM in Agents → Settings → AI & Shared Models. Desktop review defaults are separate.'
           }
           last
         >
-          Pi
+          {agent ? (agent.harness === 'codex' ? 'Codex' : 'Pi') : 'Per agent'}
         </Row>
       </Block>
     </>

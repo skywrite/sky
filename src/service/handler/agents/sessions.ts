@@ -181,6 +181,8 @@ export function builderSessions(root: string) {
     // Only the editable draft follows a replacement. Keep the original choice in historical transcripts.
     if (!session.created && version === undefined && session.data.codingModel)
       session.data.codingModel = currentProfileName(session.data.codingModel, PROFILES)
+    if (!session.created && version === undefined && session.data.codexModel)
+      session.data.codexModel = currentProfileName(session.data.codexModel, PROFILES)
     return c.json(session)
   })
   const invalid = 'Couldn’t save this setup. Check the length of your answers and try again.'

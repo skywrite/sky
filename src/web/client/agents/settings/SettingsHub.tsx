@@ -61,7 +61,7 @@ const ROWS: readonly HubRow[] = [
     id: 'models',
     group: 'AI & Compute',
     title: 'AI & Shared Models',
-    description: 'Shared provider keys, daily usage limits, and coding model',
+    description: 'Coding harness, model, shared provider keys and daily limits',
     icon: 'spark',
     tone: 'blue',
   },
@@ -241,16 +241,20 @@ export function SettingsHub({
       case 'models': {
         if (!inference) return { primary: inferenceError ? 'Unavailable' : 'Loading…' }
         return {
-          primary: inference.enabled
-            ? inference.dailyRequests !== undefined
-              ? `${inference.usage.requests} / ${inference.dailyRequests} today`
-              : `${inference.usage.requests} today`
-            : 'Sharing off',
-          secondary: inference.enabled
-            ? inference.connected
-              ? 'Host keys · Connected'
-              : 'Waiting to connect'
-            : 'Separate keys',
+          primary:
+            inference.enabled || agent.harness === 'codex'
+              ? inference.dailyRequests !== undefined
+                ? `${inference.usage.requests} / ${inference.dailyRequests} today`
+                : `${inference.usage.requests} today`
+              : 'Sharing off',
+          secondary:
+            agent.harness === 'codex'
+              ? 'Codex subscription' + (inference.enabled ? ' · Shared keys' : '')
+              : inference.enabled
+                ? inference.connected
+                  ? 'Host keys · Connected'
+                  : 'Waiting to connect'
+                : 'Separate keys',
         }
       }
       case 'machine':
@@ -463,7 +467,7 @@ export function SettingsHub({
               ? inferenceError
                 ? 'Unavailable'
                 : 'Loading…'
-              : inference.enabled
+              : inference.enabled || agent.harness === 'codex'
                 ? inference.dailyRequests !== undefined
                   ? `${inference.usage.requests} / ${inference.dailyRequests} requests`
                   : `${inference.usage.requests} ${inference.usage.requests === 1 ? 'request' : 'requests'}`
@@ -483,9 +487,11 @@ export function SettingsHub({
                   (inference.openRouterMaxPrice !== undefined
                     ? ` · OpenRouter cap $${inference.openRouterMaxPrice}/1M`
                     : '')
-                : 'Using credentials configured inside the agent’s own Sky.'}
+                : agent.harness === 'codex'
+                  ? 'Codex subscription only. Other models use the agent’s own connections.'
+                  : 'Using credentials configured inside the agent’s own Sky.'}
           </p>
-          {inference?.enabled && reqPct !== undefined && (
+          {(inference?.enabled || agent.harness === 'codex') && reqPct !== undefined && (
             <div className="sky-as-hero-meters" data-cols="1">
               <div>
                 <div className="sky-as-meter-label">

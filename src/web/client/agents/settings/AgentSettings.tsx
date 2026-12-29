@@ -141,6 +141,8 @@ export function AgentSettings({
           )}
           {section === 'models' && (
             <ModelsSettings
+              refresh={refresh}
+              onSaved={showToast}
               agent={agent}
               ready={ready}
               notebook={notebook}

@@ -580,7 +580,7 @@ export function SettingsMain({
           ) : section === 'models' ? (
             <ModelsPane data={data} path={path} navigate={navigate} reload={reload} loadError={Boolean(note)} />
           ) : section === 'coding-harness' ? (
-            <CodingHarnessPane agent={!!agent} />
+            <CodingHarnessPane agent={agent} />
           ) : section === 'about-me' ? (
             <AboutMePane memoryNotes={data?.memoryNotes ?? 0} />
           ) : section === 'about' ? (
