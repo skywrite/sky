@@ -17,6 +17,7 @@ import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import DomainCollection from '../../mod.ts'
 import { createNameResolver } from '../nameResolver.ts'
 import chat from './chat.ts'
+import dailySummary from './dailySummary.ts'
 import day from './day.ts'
 import decision from './decision.ts'
 import document from './document.ts'
@@ -40,6 +41,7 @@ import video from './video.ts'
 // Filter types (match schema.graphql inputs), re-exported so callers keep a
 // single import site for the query layer's contract.
 export type { ChatFilter } from './chat.ts'
+export type { DailySummaryFilter } from './dailySummary.ts'
 export type { DayFilter } from './day.ts'
 export type { DecisionFilter } from './decision.ts'
 export type { DocumentFilter } from './document.ts'
@@ -130,6 +132,7 @@ export function createDomainResolvers(store: MarkdownStore, options: DomainResol
     tracking: listResolver(tracking, ctx),
     places: listResolver(place, ctx),
     days: listResolver(day, ctx),
+    dailySummaries: listResolver(dailySummary, ctx),
     journals: listResolver(journal, ctx),
     chats: listResolver(chat, ctx),
     notes: listResolver(note, ctx),

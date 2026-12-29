@@ -213,6 +213,7 @@ export function createResolvers(
     places: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.places(args, ctx, info) ?? [],
     ideas: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.ideas(args, ctx, info) ?? [],
     days: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.days(args, ctx, info) ?? [],
+    dailySummaries: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.dailySummaries(args, ctx, info) ?? [],
     journals: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.journals(args, ctx, info) ?? [],
     chats: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.chats(args, ctx, info) ?? [],
     notes: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.notes(args, ctx, info) ?? [],

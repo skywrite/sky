@@ -32,6 +32,15 @@ interface FilterDef {
 
 // Shared value types (not documents in their own right)
 const VALUE_TYPES: Record<string, TypeDef> = {
+  CanvasConnection: {
+    description: 'A named link on this canvas. A hierarchy runs from parent to child. Endpoints need not be members.',
+    fields: {
+      from: { type: 'String!' },
+      to: { type: 'String!' },
+      type: { type: 'String!' },
+      label: { type: 'String', nullable: true },
+    },
+  },
   Relationship: {
     description: 'A linked notebook record or external resource and why it is relevant',
     fields: {
@@ -179,6 +188,8 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       org: { type: 'String', nullable: true },
       memberCount: { type: 'Int!' },
       'members(offset: Int, limit: Int)': { type: '[Person!]!' },
+      'connections(offset: Int, limit: Int)': { type: '[CanvasConnection!]!' },
+      'canvasRefs(offset: Int, limit: Int)': { type: '[String!]!' },
       path: { type: 'String', nullable: true },
       markdown: { type: 'String', nullable: true },
       conflict: { type: 'Boolean!' },
@@ -344,6 +355,17 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       tz: { type: 'String', description: 'Timezone', nullable: true },
       streaksCompleted: { type: '[String!]!', description: 'Streak slugs struck done on this day' },
       streaksMissed: { type: '[String!]!', description: 'Streak slugs tracked this day but not struck' },
+      tags: { type: '[String!]!', description: 'Tags' },
+      ...relationshipFields,
+      markdown: { type: 'String!', description: 'Full document content' },
+      path: { type: 'String!', description: 'File path' },
+    },
+  },
+  DailySummary: {
+    description: 'Saved daily summary beside a day file',
+    fields: {
+      date: { type: 'String!', description: 'Date (YYYY-MM-DD)' },
+      day: { type: 'Day', description: 'The corresponding day, if visible', nullable: true },
       tags: { type: '[String!]!', description: 'Tags' },
       ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
@@ -701,6 +723,20 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsStartsWith: 'String',
     },
   },
+  DailySummaryFilter: {
+    fields: {
+      date: 'String',
+      dateGte: 'String',
+      dateLte: 'String',
+      recent: 'String',
+      tagsContains: 'String',
+      tagsContainsAny: '[String!]',
+      tagsContainsAll: '[String!]',
+      tagsStartsWith: 'String',
+      bodyContains: 'String',
+      ...relationshipFilters,
+    },
+  },
   JournalFilter: {
     fields: {
       date: 'String',
@@ -751,6 +787,8 @@ const FILTER_TYPES: Record<string, FilterDef> = {
   DocumentFilter: {
     description: 'Filter for querying across all document types',
     fields: {
+      topic: 'String # Every word must occur in the filename, metadata values, body or supplied attachment text.',
+      excludeTopic: 'String # Exclude documents that match every word of this other topic.',
       date: 'String',
       dateGte: 'String',
       dateLte: 'String',
@@ -904,6 +942,8 @@ function pluralize(typeName: string): string {
       return 'people'
     case 'Day':
       return 'days'
+    case 'DailySummary':
+      return 'dailySummaries'
     case 'Tracking':
       // Mass noun: the root field lists tracking definitions, not "trackings".
       return 'tracking'

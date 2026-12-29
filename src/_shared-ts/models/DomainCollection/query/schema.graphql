@@ -26,6 +26,7 @@ type Query {
   streaks(where: StreakFilter, limit: Int, orderBy: OrderBy): [Streak!]!
   tracking(where: TrackingFilter, limit: Int, orderBy: OrderBy): [Tracking!]!
   days(where: DayFilter, limit: Int, orderBy: OrderBy): [Day!]!
+  dailySummaries(where: DailySummaryFilter, limit: Int, orderBy: OrderBy): [DailySummary!]!
   journals(where: JournalFilter, limit: Int, orderBy: OrderBy): [Journal!]!
   chats(where: ChatFilter, limit: Int, orderBy: OrderBy): [Chat!]!
   notes(where: NoteFilter, limit: Int, orderBy: OrderBy): [Note!]!
@@ -48,6 +49,16 @@ enum OrderBy {
 # =============================================================================
 # Document Types
 # =============================================================================
+
+"""
+A named link on this canvas. A hierarchy runs from parent to child. Endpoints need not be members.
+"""
+type CanvasConnection {
+  from: String!
+  to: String!
+  type: String!
+  label: String
+}
 
 """
 A linked notebook record or external resource and why it is relevant
@@ -181,16 +192,6 @@ type Group {
   path: String
   markdown: String
   conflict: Boolean!
-}
-
-"""
-A named link on this canvas. A hierarchy runs from parent to child. Endpoints need not be members.
-"""
-type CanvasConnection {
-  from: String!
-  to: String!
-  type: String!
-  label: String
 }
 
 """
@@ -350,6 +351,19 @@ type Day {
   tz: String # Timezone
   streaksCompleted: [String!]! # Streak slugs struck done on this day
   streaksMissed: [String!]! # Streak slugs tracked this day but not struck
+  tags: [String!]! # Tags
+  rel: [String!]! # Related entities
+  relationships: [Relationship!]! # The same links with optional reasons
+  markdown: String! # Full document content
+  path: String! # File path
+}
+
+"""
+Saved daily summary beside a day file
+"""
+type DailySummary {
+  date: String! # Date (YYYY-MM-DD)
+  day: Day # The corresponding day, if visible
   tags: [String!]! # Tags
   rel: [String!]! # Related entities
   relationships: [Relationship!]! # The same links with optional reasons
@@ -742,6 +756,20 @@ input DayFilter {
   tagsStartsWith: String
 }
 
+input DailySummaryFilter {
+  date: String
+  dateGte: String
+  dateLte: String
+  recent: String
+  tagsContains: String
+  tagsContainsAny: [String!]
+  tagsContainsAll: [String!]
+  tagsStartsWith: String
+  bodyContains: String
+  relContains: String
+  relReasonContains: String
+}
+
 input JournalFilter {
   date: String
   dateGte: String
@@ -805,10 +833,8 @@ input NoteFilter {
 Filter for querying across all document types
 """
 input DocumentFilter {
-  # Every word must occur in the filename, metadata values, body or supplied attachment text.
-  topic: String
-  # Exclude documents that match every word of this other topic.
-  excludeTopic: String
+  topic: String # Every word must occur in the filename, metadata values, body or supplied attachment text.
+  excludeTopic: String # Exclude documents that match every word of this other topic.
   date: String
   dateGte: String
   dateLte: String

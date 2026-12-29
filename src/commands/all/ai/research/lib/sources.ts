@@ -46,10 +46,10 @@ export const RESEARCH_SOURCES: readonly ResearchSource[] = [
   },
   {
     id: 'journal',
-    label: 'journals, days, tracking and streaks',
-    roots: ['journals', 'days', 'tracking', 'streaks'],
+    label: 'journals, days, daily summaries, tracking and streaks',
+    roots: ['journals', 'days', 'dailySummaries', 'tracking', 'streaks'],
     focus:
-      "The owner's own record: journals and day files (what they did, felt and planned), and what they track and keep streaks on.",
+      "Search the owner's journals, days and daily summaries for what they did, felt and planned, along with what they track and keep streaks on.",
   },
   {
     id: 'records',
