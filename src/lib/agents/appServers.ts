@@ -3,13 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir, open, readdir } from 'node:fs/promises'
 import { connect, createServer } from 'node:net'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import process from 'node:process'
 import type { z } from 'zod'
 import { hash } from '#lib/outbox/files.ts'
 import type { HostedApp } from '#lib/views/apps.ts'
 import { AppSlug } from '#lib/views/schema.ts'
 import { type appManifest, readRegistration } from './appRegistry.ts'
+import { appWakeFile, appWorkspaceKey } from './appWake.ts'
 
 type Entry = {
   spec: z.infer<typeof appManifest>
@@ -49,13 +50,37 @@ function listening(port: number) {
 }
 
 // Only the managed guest's unprivileged service starts these processes. There is no remote registration API.
-export function guestAppServers(local: string) {
+export function guestAppServers(local: string, onWake?: (signal: AbortSignal) => Promise<void>) {
   const root = join(local, 'app-servers')
   const entries = new Map<string, Entry>()
   let watcher: FSWatcher | undefined
   let closed = false
   let scanning = Promise.resolve()
   let debounce: ReturnType<typeof setTimeout> | undefined
+  const shutdown = new AbortController()
+  let wakeTimer: ReturnType<typeof setTimeout> | undefined
+  let delivering = false
+  let changed = false
+
+  function scheduleWake() {
+    if (!onWake || closed) return
+    changed = true
+    if (delivering || wakeTimer) return
+    wakeTimer = setTimeout(async () => {
+      wakeTimer = undefined
+      changed = false
+      delivering = true
+      // A failed handoff leaves the marker for the next Heartbeat or service start.
+      try {
+        await onWake(shutdown.signal)
+      } catch {
+        // Do not restart a failing worker in a tight loop.
+      } finally {
+        delivering = false
+        if (changed) scheduleWake()
+      }
+    }, 100)
+  }
 
   function stop(entry: Entry) {
     clearTimeout(entry.retry)
@@ -86,6 +111,9 @@ export function guestAppServers(local: string) {
     try {
       const port = await allocatePort()
       await mkdir(cwd, { recursive: true, mode: 0o700 })
+      const key = appWorkspaceKey(entry.spec)
+      const workspace = key && join(local, 'workspaces', key)
+      if (workspace) await mkdir(workspace, { recursive: true, mode: 0o700 })
       const log = await open(join(cwd, 'server.log'), 'a', 0o600)
       try {
         if (!current()) return
@@ -105,7 +133,7 @@ export function guestAppServers(local: string) {
             TMPDIR,
             HOST: host,
             PORT: String(port),
-            ...(entry.spec.workspace && { SKY_APP_WORKSPACE: join(local, 'workspaces', entry.spec.workspace) }),
+            ...(workspace && { SKY_APP_WORKSPACE: workspace, SKY_APP_WAKE: appWakeFile(local, slug, entry.spec) }),
           },
           stdio: ['ignore', log.fd, log.fd],
         })
@@ -162,6 +190,8 @@ export function guestAppServers(local: string) {
           entries.set(slug, entry)
           if (old) stop(old)
           await launch(entry)
+          // Recover work after a boot or a registration being restored, even without another click.
+          if (files.has(basename(appWakeFile(local, slug, spec)))) scheduleWake()
         }
       })
     return scanning
@@ -184,6 +214,8 @@ export function guestAppServers(local: string) {
 
   function close() {
     closed = true
+    shutdown.abort()
+    clearTimeout(wakeTimer)
     clearTimeout(debounce)
     watcher?.close()
     process.off('exit', close)
@@ -197,6 +229,7 @@ export function guestAppServers(local: string) {
       if (closed || watcher) return
       process.once('exit', close)
       watcher = watch(root, (_, file) => {
+        if (!file || file.endsWith('.wake')) scheduleWake()
         if (file && !file.endsWith('.json')) return
         clearTimeout(debounce)
         debounce = setTimeout(() => void refresh().catch(() => {}), 100)

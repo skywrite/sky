@@ -172,12 +172,15 @@ async function recentNotes(dir: Directory) {
 export type AssignmentWorkspace = ReturnType<typeof assignmentWorkspace>
 
 /** Reuse the terminal journal identity across attempts and owner feedback, never across distinct briefs. */
+export const assignmentWorkspaceKey = (id: string, requestHash: string) => hash(JSON.stringify([id, requestHash]))
+export const agentWorkspaceKey = hash('agent')
+
 export function assignmentWorkspace(local: string, id: string, requestHash: string) {
-  return workspace(local, hash(JSON.stringify([id, requestHash])))
+  return workspace(local, assignmentWorkspaceKey(id, requestHash))
 }
 
 export function agentWorkspace(local: string) {
-  return workspace(local, hash('agent'))
+  return workspace(local, agentWorkspaceKey)
 }
 
 function workspace(local: string, key: string) {

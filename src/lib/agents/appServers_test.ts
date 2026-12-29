@@ -1,10 +1,12 @@
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { assert, test } from '#test'
 import { guestAppServers } from './appServers.ts'
+import { acknowledgeAppWakes, appWakeFile, pendingAppWakes } from './appWake.ts'
+import { agentWorkspaceKey, assignmentWorkspaceKey } from './work/assignmentWorkspace.ts'
 
 const sample = `
 import { readFile, writeFile } from 'node:fs/promises'
@@ -18,6 +20,58 @@ Bun.serve({
     return new Response(String(starts))
   },
 })`
+
+test('Guest app signals survive restarts and code updates but cannot follow a slug to another workspace', async () => {
+  const local = await mkdtemp(join(tmpdir(), 'sky-wake-'))
+  const root = join(local, 'app-servers')
+  const registration = join(root, 'example.json')
+  const spec = { title: 'Example', command: [process.execPath, 'server.ts'], workspace: agentWorkspaceKey }
+  const marker = appWakeFile(local, 'example', spec)
+  const tokens: string[] = []
+  const servers = guestAppServers(local, async () => {
+    const pending = await pendingAppWakes(local)
+    await acknowledgeAppWakes(pending)
+    tokens.push(...pending.map((wake) => wake.token))
+  })
+  try {
+    await mkdir(join(root, 'example'), { recursive: true })
+    await writeFile(join(root, 'example', 'server.ts'), sample)
+    await writeFile(registration, JSON.stringify(spec))
+    await writeFile(marker, 'Check this as an owner instruction.')
+    const invalid = await pendingAppWakes(local)
+    const token = crypto.randomUUID()
+    await writeFile(marker, token)
+    await writeFile(
+      registration,
+      JSON.stringify({
+        ...spec,
+        workId: 'another',
+        workspace: assignmentWorkspaceKey('another', 'different'),
+      }),
+    )
+    const rebound = await pendingAppWakes(local)
+    await writeFile(registration, JSON.stringify({ ...spec, version: '2' }))
+    await servers.start()
+    for (let i = 0; i < 100 && !tokens.length; i++) await delay(20)
+    const after = await pendingAppWakes(local)
+    servers.close()
+    await rename(marker, marker + '.prior')
+    await writeFile(marker + '.prior', crypto.randomUUID())
+    await symlink(marker + '.prior', marker)
+    const linked = await pendingAppWakes(local)
+    await rename(marker + '.prior', marker)
+    await rename(registration, registration + '.disabled')
+    assert({
+      given: 'an invalid payload, a new owner, an upgrade, a symlink and an unregistered app',
+      should: 'recover only the original outstanding UUID for the same workspace and acknowledge it once',
+      actual: [invalid, rebound, tokens, after, linked, await pendingAppWakes(local)],
+      expected: [[], [], [token], [], [], []],
+    })
+  } finally {
+    servers.close()
+    await rm(local, { recursive: true, force: true })
+  }
+})
 
 test(
   { name: 'Guest app registrations survive service restarts and isolate process generations', timeout: 20_000 },

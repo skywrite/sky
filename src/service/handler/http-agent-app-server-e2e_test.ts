@@ -5,6 +5,7 @@ import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { serve } from '@hono/node-server'
 import { guestAppServers } from '#lib/agents/appServers.ts'
+import { acknowledgeAppWakes, pendingAppWakes } from '#lib/agents/appWake.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
 import { appBuilder } from '#lib/agents/work/appBuilder.ts'
@@ -18,7 +19,7 @@ import { launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
 import { createAppGateway } from './views/appGateway.ts'
 
 const service = String.raw`
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs'
 let count = existsSync('count') ? Number(readFileSync('count')) : 0
 Bun.serve({
   port: Number(process.env.PORT), hostname: process.env.HOST,
@@ -35,13 +36,24 @@ Bun.serve({
       writeFileSync('count', String(count))
       return Response.json({count, param: url.searchParams.get('x')})
     }
+    if (url.pathname === '/review') {
+      const workspace = process.env.SKY_APP_WORKSPACE
+      if (request.method === 'POST') {
+        writeFileSync(workspace + '/counter-pending.md', 'Check total ' + count)
+        const marker = process.env.SKY_APP_WAKE
+        writeFileSync(marker + '.tmp', crypto.randomUUID())
+        renameSync(marker + '.tmp', marker)
+      }
+      const result = workspace + '/result'
+      return new Response(existsSync(result) ? readFileSync(result) : 'Pending')
+    }
     if (url.pathname === '/headers') return Response.json(Object.fromEntries(request.headers), {
       headers: { 'set-cookie': 'test=bad', 'access-control-allow-origin': '*', 'refresh': '0; url=/' }
     })
     if (url.pathname === '/redirect') return Response.redirect('https://example.com')
     if (url.pathname === '/client.js') return new Response(readFileSync('client.js'), {headers:{'content-type':'text/javascript'}})
     if (url.pathname === '/count') return new Response(String(count))
-    return new Response('<button>Add</button><output></output><span></span><strong></strong><script type="module" src="./client.js"></script>',{headers:{'content-type':'text/html'}})
+    return new Response('<button>Add</button><output></output><button id="review">Check total</button><span></span><strong></strong><script type="module" src="./client.js"></script>',{headers:{'content-type':'text/html'}})
   },
   websocket: { message(socket, data) { socket.send(data) } },
 })`
@@ -51,6 +63,13 @@ document.querySelector('button').onclick = async () => {
   const response = await fetch('./add?x=a%2Fb', {method:'POST',headers:{'Content-Type':'application/json'},body: JSON.stringify({increment:1})})
   const data = await response.json()
   output.textContent = data.param + ' ' + data.count
+}
+document.querySelector('#review').onclick = async () => {
+  output.textContent = await (await fetch('./review', {method:'POST'})).text()
+  while (output.textContent === 'Pending') {
+    await new Promise(resolve => setTimeout(resolve, 100))
+    output.textContent = await (await fetch('./review')).text()
+  }
 }
 const events = new EventSource('./events')
 events.onmessage = event => {
@@ -171,7 +190,17 @@ test(
     await mkdir(dir, { recursive: true })
     await writeFile(join(dir, 'server.ts'), service)
     await writeFile(join(dir, 'client.js'), client)
-    const servers = guestAppServers(root)
+    const workspace = agentWorkspace(root).directory
+    const complete = Promise.withResolvers<void>()
+    const deliveries: string[] = []
+    const servers = guestAppServers(root, async () => {
+      const pending = await pendingAppWakes(root)
+      if (!pending.length) return
+      deliveries.push(await readFile(join(workspace, 'counter-pending.md'), 'utf8'))
+      await complete.promise
+      await acknowledgeAppWakes(pending)
+      await writeFile(join(workspace, 'result'), 'Total checked')
+    })
     await servers.start()
     const guestHost = { identity: () => ({ folder: 'atlas', name: 'Atlas' }) } as unknown as AgentsHost
     const bridge = createAppGateway(guestHost, servers)
@@ -251,6 +280,17 @@ test(
       await view.getByText('a/b 1').waitFor()
       await view.getByText('ready').waitFor()
       await view.getByText('connected').waitFor()
+      const ordinary = (await pendingAppWakes(root)).length
+      await view.getByRole('button', { name: 'Check total' }).click()
+      await view.getByText('Pending').waitFor()
+      complete.resolve()
+      await view.getByText('Total checked').waitFor()
+      assert({
+        given: 'a routine edit and a one-click review in the live frame',
+        should: 'signal only for the review, save first and reflect the result without a reload or second send',
+        actual: [ordinary, deliveries, await pendingAppWakes(root)],
+        expected: [0, ['Check total 1'], []],
+      })
       const isolated = await view.locator('output').evaluate(async (_node, origin) => {
         let parentBlocked = false,
           apiBlocked = false
@@ -324,6 +364,7 @@ test(
         expected: [true, undefined, 503],
       })
     } finally {
+      complete.resolve()
       await browser?.close()
       gateway.close()
       bridge.close()
