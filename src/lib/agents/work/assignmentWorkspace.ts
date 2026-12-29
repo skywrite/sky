@@ -173,7 +173,14 @@ export type AssignmentWorkspace = ReturnType<typeof assignmentWorkspace>
 
 /** Reuse the terminal journal identity across attempts and owner feedback, never across distinct briefs. */
 export function assignmentWorkspace(local: string, id: string, requestHash: string) {
-  const key = hash(JSON.stringify([id, requestHash]))
+  return workspace(local, hash(JSON.stringify([id, requestHash])))
+}
+
+export function agentWorkspace(local: string) {
+  return workspace(local, hash('agent'))
+}
+
+function workspace(local: string, key: string) {
   async function request(input: Request, initialize = true) {
     if (!workspaceInput.safeParse({ request: input }).success)
       return { error: 'Check the operation and use relative paths without hidden names or traversal.' }

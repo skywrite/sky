@@ -89,12 +89,6 @@ export function assignmentTerminal(
   const revision = work.history.findLast((entry) => entry.kind === 'revise' && entry.actor === 'human')?.id
   const key = hash(JSON.stringify([work.id, requestHash]))
   const file = join(store.stateDir, work.id + '.terminal.json')
-  const data: Receipt = { key, missions: [] }
-  let start = 0
-  let loaded = false
-  let busy = false
-  const save = () => atomicWrite(file, JSON.stringify(data), { sync: true })
-
   async function check() {
     const [latest, grant] = await Promise.all([store.get(work.id), store.getGrant(work.id)])
     if (
@@ -105,12 +99,105 @@ export function assignmentTerminal(
     )
       throw new WorkstreamError('Terminal work stopped because the assignment or its permissions changed.')
   }
+  return missionJournal({
+    key,
+    file,
+    run,
+    check,
+    missionLimit,
+    onProgress,
+    resume,
+    revision,
+    retries,
+    load: (saved) => storedReceipt(saved, work, key),
+  })
+}
+
+function coverage(missions: Receipt['missions']) {
+  return missions.map(({ mission, result }, i) => ({
+    id: 'terminal-' + (i + 1),
+    objective: mission.objective.slice(0, 240),
+    outcome: result?.outcome ?? 'interrupted',
+    observed: result?.report.slice(0, 200),
+    outstanding: result?.outstanding.join(' ').slice(0, 300),
+  }))
+}
+
+const agentFile = (local: string) => join(local, 'agent.terminal.json')
+const agentReceipt = receipt.extend({ key: z.literal(hash('agent')) })
+
+export async function recentAgentMissions(local: string) {
+  const raw = await readOptional(agentFile(local))
+  if (raw === undefined) return []
+  return coverage(agentReceipt.parse(JSON.parse(raw)).missions).slice(-6)
+}
+
+/** A guest's own terminal work survives new turns and reboots without a Work record. */
+export function agentTerminal(
+  local: string,
+  duty: string,
+  check: () => Promise<void>,
+  missionLimit: number,
+  run: TerminalHarness = delegateToTerminalAgent,
+) {
+  const key = hash('agent')
+  return missionJournal({
+    key,
+    file: agentFile(local),
+    revision: duty,
+    retryHint: 'Check partial effects before resuming the interrupted job.',
+    run,
+    check,
+    missionLimit,
+    resume: true,
+    retries: 0,
+    load: (saved) => {
+      const journal = agentReceipt.parse(saved)
+      const last = journal.missions.at(-1)
+      // Keep evidence after a role change, without offering a job that still contains the old instructions.
+      if (last && !last.result && last.revision !== duty)
+        last.result = incomplete('The brief changed during this mission. Inspect partial effects before proceeding.')
+      return journal
+    },
+  })
+}
+
+function missionJournal({
+  key,
+  file,
+  run,
+  check,
+  missionLimit,
+  onProgress,
+  resume,
+  revision,
+  retries,
+  load,
+  retryHint = retry,
+}: {
+  key: string
+  file: string
+  run: TerminalHarness
+  check: () => Promise<void>
+  missionLimit: number
+  onProgress?: TerminalProgress
+  resume: boolean
+  revision?: string
+  retries: number
+  load: (saved: unknown) => Receipt | undefined
+  retryHint?: string
+}) {
+  const data: Receipt = { key, missions: [] }
+  let start = 0
+  let loaded = false
+  let busy = false
+  const save = () => atomicWrite(file, JSON.stringify(data), { sync: true })
 
   async function recover() {
     if (!loaded) {
       const raw = await readOptional(file)
       if (raw !== undefined) {
-        const journal = storedReceipt(JSON.parse(raw), work, key)
+        const journal = load(JSON.parse(raw))
         if (journal) Object.assign(data, journal)
       }
       const last = data.missions.at(-1)
@@ -135,13 +222,7 @@ export function assignmentTerminal(
     remaining,
     recover,
     coverage() {
-      return data.missions.map(({ mission, result }, i) => ({
-        id: 'terminal-' + (i + 1),
-        objective: mission.objective.slice(0, 240),
-        outcome: result?.outcome ?? 'interrupted',
-        observed: result?.report.slice(0, 200),
-        outstanding: result?.outstanding.join(' ').slice(0, 300),
-      }))
+      return coverage(data.missions)
     },
     history() {
       return {
@@ -258,7 +339,7 @@ export function assignmentTerminal(
             ? error.message
             : 'The terminal agent could not finish.'
         const unanswered = (error as { isRetryable?: boolean } | undefined)?.isRetryable === true
-        throw new WorkstreamError('Terminal work stopped. ' + reason + ' ' + retry, undefined, unanswered)
+        throw new WorkstreamError('Terminal work stopped. ' + reason + ' ' + retryHint, undefined, unanswered)
       } finally {
         clearInterval(watch)
         busy = false

@@ -37,15 +37,23 @@ function target(input: Action) {
   return input.op
 }
 
-// The assignment lock serializes the journal. Never persist message bodies, credentials, form fields or
-// browser responses. A lost reply must leave a reservation, even across Retry, feedback and restarts.
 export function assignmentActions(
   store: Pick<AssignmentStore, 'stateDir' | 'agentConfigFile'>,
   work: WorkstreamRecord,
   call = requestBroker,
 ) {
-  const file = join(store.stateDir, work.id + '.actions.json')
-  const brief = work.assignment!.requestHash
+  return actionJournal(store, work.id, work.assignment!.requestHash, call)
+}
+
+// The caller holds the scope's lock. Never persist message bodies, credentials, form fields or
+// browser responses. A lost reply must leave a reservation, even across retries, feedback and restarts.
+export function actionJournal(
+  store: Pick<AssignmentStore, 'stateDir' | 'agentConfigFile'>,
+  id: string,
+  brief: string,
+  call = requestBroker,
+) {
+  const file = join(store.stateDir, id + '.actions.json')
   const automatic = workPolicy(store.agentConfigFile).automaticCheckout
   let entries: Entry[] = []
   let loaded = false
@@ -109,7 +117,7 @@ export function assignmentActions(
       'listing' in op
         ? ['order', op.listing.url, op.listing.variant, op.listing.quantity]
         : { ...op, requireReview: undefined }
-    const key = hash(JSON.stringify([work.id, brief, identity]))
+    const key = hash(JSON.stringify([id, brief, identity]))
     const prior = entries.find((item) => item.key === key)
     if (prior && !['not_started', 'denied'].includes(prior.state)) {
       // A later instruction to buy an already proposed item requires the merchant result.
