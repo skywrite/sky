@@ -1,6 +1,6 @@
 ---
 created: 2026-04-12
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 # AGENTS.md
@@ -202,19 +202,33 @@ When a change meets the threshold above, use its existing topic home and the sma
 
 ### Agent Autonomy
 
-Agents own execution and recovery.
-Heartbeat checks accepted work even when discovery is disabled, out of budget or failing.
-Projects organize context and objectives. Agents execute assignments independently of projects.
-Keep the agent free to choose its approach, save progress, use its coding harness and verify repairs inside the VM.
-Continue independent steps while questions and approvals are pending.
+**Sky provides the environment. The agent owns its work.**
+An agent must be able to act on its brief using the resources the owner grants.
+Keep projects and assignments optional, including those Sky creates automatically.
+Never make the agent follow a platform workflow or wait for a human restart to pursue its brief.
+
+Sky runs the VM, delivers events, provides tools and records activity.
+Enforce owner instructions, pauses, limits, broker grants, required approvals and resource ceilings across all tools.
+The agent chooses its approach, maintains its own durable state, verifies results and decides what to do next.
+Before adding logic to Sky, ask whether the agent can solve the problem with its existing tools.
+If it can, leave the decision to the agent. If a capability is missing, expose it as a reusable tool.
+
+Route Chat, Heartbeat, reminders and app feedback to the same agent.
+The agent reconciles decisions, keeps its apps current and withdraws obsolete requests from Needs You.
+Heartbeat must still wake the agent for existing work when discovery is disabled, out of budget or failing.
+Continue independent work while a question or approval is pending.
 Ask the owner only when their instructions require it or a real boundary leaves no safe way forward.
 
-Bound each attempt and checkpoint unfinished work. Do not impose a default daily count, reserve attempts for feedback
-or require a human to restart ordinary work.
-Respect owner pauses and limits, broker grants, approvals, resource ceilings and uncertain effects across upgrades.
-When changing these rules, test a restart and an upgrade with existing assignments, including feedback, failures,
-pending actions and work that continues beyond the old defaults.
-See [agent execution and recovery](src/lib/agents/docs/README.md#how-an-agent-chooses-its-next-assignment).
+Return tool failures to the agent so it can continue independent work, retry later or use another authorized tool.
+Check for partial effects before retrying or switching coding harnesses.
+Bound individual attempts and checkpoint unfinished work.
+Do not impose a default daily attempt limit or reserve attempts for feedback.
+
+When changing agent execution, test a fresh agent with a brief, granted resources and zero assignments.
+Verify it can make progress even when it cannot create an assignment.
+Interrupt a tool, deliver feedback and restart the VM.
+Verify the agent resumes on its own, applies the feedback and avoids repeating completed actions.
+Also test upgrades with existing work, pending approvals, owner pauses and work that continues beyond old defaults.
 
 ### Names and Capitalization
 
