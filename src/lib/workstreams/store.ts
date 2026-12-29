@@ -56,7 +56,7 @@ export class WorkstreamStore {
   agentConfigFile?: string
   legacyAssignmentsPaused?: () => Promise<boolean>
   interpretFeedback?: import('#lib/agents/feedback.ts').FeedbackInterpreter
-  requestReviewer?: import('#lib/agents/requestReview.ts').RequestReviewer
+  requestReviews?: import('#lib/agents/requestReviewWorker.ts').RequestReviewJobs
   operationStatus?: (id: string) => Promise<import('#lib/agents/maintenance/health.ts').OperationStatus>
   /** Owner's private, pinned project documents. */
   readProjectEvidence?: (id: string) => Promise<

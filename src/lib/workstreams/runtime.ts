@@ -44,10 +44,10 @@ export function createWorkstreamStore(config: typeof Config, storage = createWor
   store.sharedSources = (query, preferred) => collectionSources(config.DIR_BASE, config.DIR_STATE, query, preferred)
   if (config.HEADLESS && terminalGuest()) {
     store.interpretFeedback = async (context, signal) => (await import('./ai.ts')).interpretFeedback(context, signal)
-    store.requestReviewer = {
-      build: async () => (await import('#lib/upgrade/git.ts')).gitText(config.DIR_CODE, 'rev-parse', 'HEAD'),
-      review: async (context, signal) => (await import('./ai.ts')).reviewRequests(context, signal),
-      active: async () => (await readHeartbeat(config))?.status === 'active',
+    const reviews = async () => (await import('#lib/agents/requestReviewWorker.ts')).requestReviewWorker(config, store)
+    store.requestReviews = {
+      start: async (records) => (await reviews()).start(records),
+      warning: async () => (await reviews()).warning(),
     }
   }
   store.operationStatus = async (id) =>

@@ -328,16 +328,15 @@ async function modelIsBack(store: WorkstreamStore, previous: WorkstreamRun, now:
 export async function runAssignment(options: RunAssignmentOptions): Promise<WorkstreamRun> {
   const run = await (terminalGuest() ? betweenUpdates(() => attemptAssignment(options)) : attemptAssignment(options))
   const { store, id } = options
-  const reviewer = store.requestReviewer
-  if (reviewer && run.status === 'completed' && (run.workProgress || run.terminalVerified || run.samples?.length)) {
-    // Review the committed evidence outside the assignment lock. A missed review is
-    // retried by Heartbeat and cannot turn a finished run into a failure.
+  if (
+    store.requestReviews &&
+    run.status === 'completed' &&
+    (run.workProgress || run.terminalVerified || run.samples?.length)
+  ) {
+    // Hand off only after committing the evidence and releasing the assignment lock.
     try {
-      const { reviewAgentRequests } = await import('#lib/agents/requestReview.ts')
-      const { probeGuestResource } = await import('#lib/agents/recovery.ts')
       const work = await store.get(id)
-      if (work && (await reviewer.active()))
-        await reviewAgentRequests(store, [work], run.finished ?? options.now, reviewer.active, probeGuestResource)
+      if (work) await store.requestReviews.start([work])
     } catch {
       // Heartbeat reports persistent failures alongside the assignment.
     }

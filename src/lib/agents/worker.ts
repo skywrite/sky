@@ -78,9 +78,14 @@ export default async function runWake({ now, stateDir }: Wake) {
  * than a Heartbeat interval, so acknowledge the handoff after the worker starts. */
 export function assignmentWorker(local: typeof config) {
   const { stateDir } = workstreamStoragePaths(local)
-  const worker = createProcessJob<Wake, Awaited<ReturnType<typeof runWake>>>({
-    dir: path.join(stateDir, 'jobs', 'agent-work'),
-    module: import.meta.url,
+  const worker = guestJob<Wake, Awaited<ReturnType<typeof runWake>>>(local, 'agent-work', import.meta.url)
+  return { start: (now: string) => worker.start({ now, stateDir }), wait: worker.wait }
+}
+
+export function guestJob<Input, Result>(local: typeof config, name: string, module: string) {
+  return createProcessJob<Input, Result>({
+    dir: path.join(workstreamStoragePaths(local).stateDir, 'jobs', name),
+    module,
     cwd: local.DIR_CODE_SRC,
     env: {
       HOME: local.DIR_HOME,
@@ -89,5 +94,4 @@ export function assignmentWorker(local: typeof config) {
       SKY_CODE_DIR: local.DIR_CODE,
     },
   })
-  return { start: (now: string) => worker.start({ now, stateDir }), wait: worker.wait }
 }

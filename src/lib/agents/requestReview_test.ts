@@ -9,9 +9,11 @@ import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import type { AssignmentPreview, WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { assert, test } from '#test'
 import { now, profile, withAssignment } from '../../test/assignmentTrial.ts'
+import { failure, ModelRejection } from './inference/rejection.ts'
 import { migrateAgentState } from './migrations.ts'
 import { recoverAssignments } from './recovery.ts'
 import type { RequestReview } from './requestPlan.ts'
+import { reviewAgentRequests, type RequestReviewer } from './requestReview.ts'
 import * as activity from './software/activity.ts'
 import * as terminal from './terminal/mod.ts'
 
@@ -45,8 +47,14 @@ function reviewer(
   build = () => 'build-one',
 ) {
   let calls = 0
-  store.requestReviewer = {
+  let wakes = 0
+  const driver: RequestReviewer = {
     active,
+    now: () => now,
+    probe: async () => null,
+    wakeAssignments: async () => {
+      wakes++
+    },
     build: async () => build(),
     review: async ({ requests }) => {
       calls++
@@ -55,7 +63,12 @@ function reviewer(
       }
     },
   }
-  return () => calls
+  return {
+    driver,
+    calls: () => calls,
+    wakes: () => wakes,
+    check: (signal?: AbortSignal) => reviewAgentRequests(store, driver, signal),
+  }
 }
 
 const keep = { action: 'keep', category: 'decision', reason: 'The owner still needs to choose.' } as const
@@ -67,17 +80,17 @@ test('An upgrade reviews historical questions once and keeps the existing invita
     await sample(store, id, 'Which finish?')
     const original = (await open(store, id))[0]
     let version = 'one'
-    const calls = reviewer(
+    const session = reviewer(
       store,
       () => keep,
       () => version,
     )
     await migrateAgentState(store)
-    await heartbeat(store)
-    await heartbeat(store)
-    const first = calls()
+    await session.check()
+    await session.check()
+    const first = session.calls()
     version = 'two'
-    await heartbeat(store)
+    await session.check()
     const [current] = await open(store, id)
     const work = (await store.get(id))!
     assert({
@@ -86,7 +99,7 @@ test('An upgrade reviews historical questions once and keeps the existing invita
       actual: [
         JSON.parse(await readFile(file, 'utf8')).version,
         first,
-        calls(),
+        session.calls(),
         current.preview.category,
         current.revision === original.revision,
         work.history.filter((h) => h.requestChange).length,
@@ -122,7 +135,7 @@ test('Agent consolidates equivalent asks and revises or retires only those suppo
       feedback: { scope: 'item', answered: true, next: 'Use the answer.' },
     })
     await store.put(work, work.revision)
-    const calls = reviewer(store, ({ question }) => {
+    const session = reviewer(store, ({ question }) => {
       const supported = {
         category: 'question',
         reason: 'The owner clarified the inventory.',
@@ -144,8 +157,8 @@ test('Agent consolidates equivalent asks and revises or retires only those suppo
           return keep
       }
     })
-    await heartbeat(store)
-    await heartbeat(store)
+    await session.check()
+    await session.check()
     const pending = await open(store, id)
     const revised = pending.find((a) => a.preview.question === 'Which color?')
     const saved = (await store.get(id))!
@@ -153,7 +166,7 @@ test('Agent consolidates equivalent asks and revises or retires only those suppo
       given: 'related questions in one assignment, a later owner response and one false citation',
       should: 'keep a real survivor, preserve reports and history, and reject the unsupported closure',
       actual: [
-        calls(),
+        session.calls(),
         pending.map((a) => a.preview.question).sort(),
         revised?.revision !== previous.revision,
         revised?.preview.report,
@@ -175,36 +188,64 @@ test('Review uses a fresh assignment and grant and cannot answer a held approval
       change(work)
       await store.put(work, work.revision)
     }
-    const calls = reviewer(store, () => keep)
+    const session = reviewer(store, () => keep)
     await adjust((w) => {
       w.assignment!.awaitingGoAhead = true
     })
-    await heartbeat(store)
+    await session.check()
     await adjust((w) => {
       delete w.assignment!.awaitingGoAhead
     })
-    const review = store.requestReviewer!.review
-    store.requestReviewer!.review = async (input, signal) => {
+    const review = session.driver.review
+    session.driver.review = async (input, signal) => {
       const result = await review(input, signal)
       await adjust((w) => {
         w.state = 'paused'
       })
       return result
     }
-    await heartbeat(store)
+    await session.check()
     const after = (await store.get(id))!
     assert({
       given: 'an explicit approach approval, then a pause while review is running',
       should: 'skip the approval entirely and discard the stale classification',
-      actual: [calls(), after.state, after.history.length, after.assignment?.approvedDigest],
+      actual: [session.calls(), after.state, after.history.length, after.assignment?.approvedDigest],
       expected: [1, 'paused', original.history.length, undefined],
+    })
+  })
+})
+
+test('An owner pause during evidence collection stops the review before inference', async () => {
+  await withAssignment('Check a report.', async (store, id) => {
+    await sample(store, id, 'Which revision?')
+    const session = reviewer(store, () => keep)
+    session.driver.probe = async (resource) => {
+      if (resource === 'linkedFolder') {
+        const work = (await store.get(id))!
+        await store.put({ ...work, state: 'paused' }, work.revision)
+      }
+      return null
+    }
+    await session.check()
+    assert({
+      given: 'a pause after the worker read its queue',
+      should: 'leave the request untouched and keep the stale context away from the model',
+      actual: [session.calls(), (await open(store, id))[0].preview.category],
+      expected: [0, undefined],
     })
   })
 })
 
 test('A committed sample triggers review even before the next Heartbeat', async () => {
   await withAssignment('Check each item.', async (store, id) => {
-    const calls = reviewer(store, () => keep)
+    const session = reviewer(store, () => keep)
+    const scheduled: string[] = []
+    store.requestReviews = {
+      start: async ([work]) => {
+        scheduled.push(work.id)
+      },
+      warning: async () => undefined,
+    }
     const run = await runAssignment({
       store,
       id,
@@ -219,15 +260,56 @@ test('A committed sample triggers review even before the next Heartbeat', async 
       }),
     })
     assert({
+      given: 'a committed checkpoint',
+      should: 'hand off its own assignment without waiting for the model',
+      actual: [scheduled, session.calls()],
+      expected: [[id], 0],
+    })
+    await session.check()
+    assert({
       given: 'a new question alongside a checkpoint',
       should: 'review it and leave the independent work ready',
       actual: [
         run.status,
-        calls(),
+        session.calls(),
         (await store.get(id))?.activities[0].state,
         (await open(store, id))[0]?.preview.category,
       ],
       expected: ['completed', 1, 'ready', 'decision'],
+    })
+  })
+})
+
+test('Recovery reports the last failure and hands questions off without waiting for a model', async () => {
+  await withAssignment('Check the list.', async (store, id) => {
+    await sample(store, id, 'Which format?')
+    const session = reviewer(store, () => keep)
+    const model = session.driver.review
+    const pending = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    session.driver.review = async (input, signal) => {
+      started.resolve()
+      await pending.promise
+      return model(input, signal)
+    }
+    let review: ReturnType<typeof session.check> | undefined
+    const reason = 'The previous question review was interrupted.'
+    store.requestReviews = {
+      warning: async () => reason,
+      start: async () => {
+        review = session.check()
+        await started.promise
+      },
+    }
+    const result = await heartbeat(store)
+    const before = session.calls()
+    pending.resolve()
+    await review
+    assert({
+      given: 'an outstanding request and a slow review',
+      should: 'finish recovery with the prior explanation before the new review can save its result',
+      actual: [result.blocked, before, session.calls(), (await open(store, id))[0].preview.category],
+      expected: [[reason], 0, 1, 'decision'],
     })
   })
 })
@@ -237,26 +319,23 @@ test('A verified completion can retire an obsolete question without completing a
     await sample(store, id, 'Where is the count?', 'question')
     const quote = 'Found four entries.'
     let reviews = 0
-    store.requestReviewer = {
-      active,
-      build: async () => 'next',
-      review: async ({ requests, evidence }) => {
-        reviews++
-        const [{ id }] = requests as { id: string }[]
-        const [source] = evidence as { id: string }[]
-        return {
-          reviews: [
-            {
-              id,
-              category: 'question',
-              action: 'withdraw',
-              quote,
-              source: source.id,
-              reason: 'The final result includes the count.',
-            },
-          ],
-        }
-      },
+    const session = reviewer(store, () => keep)
+    session.driver.review = async ({ requests, evidence }) => {
+      reviews++
+      const [{ id }] = requests as { id: string }[]
+      const [source] = evidence as { id: string }[]
+      return {
+        reviews: [
+          {
+            id,
+            category: 'question',
+            action: 'withdraw',
+            quote,
+            source: source.id,
+            reason: 'The final result includes the count.',
+          },
+        ],
+      }
     }
     const run = await runAssignment({
       store,
@@ -274,6 +353,7 @@ test('A verified completion can retire an obsolete question without completing a
         requiresOwnerReview: false,
       }),
     })
+    await session.check()
     const saved = (await store.get(id))!
     assert({
       given: 'an earlier question followed by a verified deliverable',
@@ -295,52 +375,104 @@ test('A verified completion can retire an obsolete question without completing a
 test('Daily scheduling limits preserve question review without releasing work or ignoring real failures', async () => {
   await withAssignment('Check the samples.', async (store, id) => {
     await sample(store, id, 'Which finish?')
-    const calls = reviewer(store, () => keep)
+    const session = reviewer(store, () => keep)
     const work = (await store.get(id))!
     work.sky!.error = 'The latest attempt failed.'
     await store.put(work, work.revision)
-    await heartbeat(store)
-    const failed = calls()
+    await session.check()
+    const failed = session.calls()
     const limited = (await store.get(id))!
     limited.sky!.error = dailyEffortLimit
     await store.put(limited, limited.revision)
-    const { queued } = await heartbeat(store)
-    await heartbeat(store)
+    const { queued } = await session.check()
+    await session.check()
     const saved = (await store.get(id))!
     assert({
       given: 'an old request on a failed assignment and then a daily hold',
       should: 'review only during the hold, exactly once, without lifting it or scheduling execution',
-      actual: [failed, calls(), queued, saved.sky!.error, (await open(store, id))[0].preview.category],
-      expected: [0, 1, [], dailyEffortLimit, 'decision'],
+      actual: [failed, session.calls(), queued, saved.sky!.error, (await open(store, id))[0].preview.category],
+      expected: [0, 1, 0, dailyEffortLimit, 'decision'],
     })
   })
 })
 
-test('Review of a legacy backlog retries a failed model call and covers subsequent batches', async () => {
+test('A failed question review leaves its batch open and other assignments can finish', async () => {
+  await withAssignment('Review the inventory.', async (store, id) => {
+    const other = await acceptAssignment(
+      { store, now: () => now, planDay: async (key) => (await store.get(key))! },
+      { requestId: 'next', title: 'Second inventory', brief: 'Compare samples.' },
+    )
+    await sample(store, id, 'Select a finish.')
+    await sample(store, other.id, 'Select a color.')
+    const session = reviewer(store, () => keep)
+    const original = session.driver.review
+    const rejected = failure('daily_requests', 'request', 429)
+    session.driver.review = async (context, signal) => {
+      if (context.title === 'Atlas') throw new ModelRejection(rejected)
+      return original(context, signal)
+    }
+    const failed = await session.check()
+    const first = await open(store, id)
+    const second = await open(store, other.id)
+    session.driver.review = async () => {
+      throw new Error('Private request text')
+    }
+    const unavailable = await session.check()
+    session.driver.review = original
+    const recovered = await session.check()
+    assert({
+      given: 'a specific refusal followed by an unknown error and then recovery',
+      should: 'retain safe diagnostics, isolate the failure, and retry just the unfinished assignment',
+      actual: [
+        failed.failures.length,
+        failed.failures[0]?.reason.includes('daily request limit'),
+        first[0].preview.category,
+        second[0].preview.category,
+        unavailable.failures.length,
+        JSON.stringify(unavailable).includes('Private request text'),
+        recovered.failures.length,
+        session.calls(),
+      ],
+      expected: [1, true, undefined, 'decision', 1, false, 0, 2],
+    })
+  })
+})
+
+test('A review interrupted between batches resumes at the first unfinished question', async () => {
   await withAssignment('Review the inventory.', async (store, id) => {
     for (let i = 0; i < 18; i++) await sample(store, id, 'Choose a finish for sample ' + i + '?')
-    const calls = reviewer(store, () => keep)
-    const original = store.requestReviewer!.review
-    store.requestReviewer!.review = async () => {
-      throw new Error('Temporarily offline.')
+    const session = reviewer(store, () => keep)
+    const original = session.driver.review
+    const controller = new AbortController()
+    const batches: string[][] = []
+    session.driver.review = async (context, signal) => {
+      const plan = await original(context, signal)
+      batches.push(plan.reviews.map((r) => r.id))
+      if (batches.length === 2) controller.abort()
+      return plan
     }
-    const failure = await heartbeat(store)
-    const first = (await open(store, id)).length
-    store.requestReviewer!.review = original
-    await heartbeat(store)
-    await heartbeat(store)
-    await heartbeat(store)
+    const interrupted = await session.check(controller.signal).catch((error) => error.name)
+    const saved = (await open(store, id)).filter(({ preview }) => preview.category === 'decision')
+    const resumed: string[] = []
+    const fresh = reviewer(store, (ask) => {
+      resumed.push(ask.id)
+      return keep
+    })
+    await fresh.check()
+    await fresh.check()
     const remaining = await open(store, id)
     assert({
-      given: 'more old requests than fit in one pass and an unavailable reviewer',
-      should: 'leave the queue intact, classify every batch and stop when caught up',
+      given: 'one saved batch and an interruption before the second batch was applied',
+      should: 'drain the backlog in the same job and resume only unfinished questions after restart',
       actual: [
-        failure.blocked.length,
-        first,
-        calls(),
+        interrupted,
+        saved.length,
+        batches.map((b) => b.length),
+        fresh.calls(),
+        resumed,
         remaining.filter(({ preview }) => preview.category === 'decision').length,
       ],
-      expected: [1, 18, 2, 18],
+      expected: ['AbortError', 16, [16, 2], 1, batches[1], 18],
     })
   })
 })
@@ -361,8 +493,8 @@ test('An old steering note cannot supply evidence to close another decision', as
       summary: quote,
     })
     await store.put(work, work.revision)
-    reviewer(store, () => ({ ...keep, action: 'resolve', source: 'note', quote }))
-    await heartbeat(store)
+    const session = reviewer(store, () => ({ ...keep, action: 'resolve', source: 'note', quote }))
+    await session.check()
     assert({
       given: 'a review model that cites a note with no recorded answer',
       should: 'keep the original decision open at the same address',
@@ -401,13 +533,13 @@ test('A question attached to product cards can go away without responding to a s
     await store.put(work, work.revision)
     const quote = 'Skip all archived products.'
     let source = 'first'
-    reviewer(store, () => ({
+    const session = reviewer(store, () => ({
       ...keep,
       action: 'resolve',
       source,
       quote: source === 'first' ? 'Pass on the first lamp.' : quote,
     }))
-    await heartbeat(store)
+    await session.check()
     const [stillOpen] = await open(store, id)
     const changed = (await store.get(id))!
     source = 'scope'
@@ -421,7 +553,7 @@ test('A question attached to product cards can go away without responding to a s
       feedback: { scope: 'item', answered: true, next: 'Use the answer.' },
     })
     await store.put(changed, changed.revision)
-    await heartbeat(store)
+    await session.check()
     const [saved] = await open(store, id)
     assert({
       given: 'one recorded choice, followed separately by an owner clarification',
@@ -467,7 +599,7 @@ test('Only a supported resolution can release a blocking question and an outstan
           entries: [{ key: 'action', op: 'send', target: 'Example', state, requiresExecution: true }],
         }),
       )
-    const calls = reviewer(store, () => ({
+    const session = reviewer(store, () => ({
       action: 'resolve',
       category: 'question',
       source: 'feedback',
@@ -475,27 +607,38 @@ test('Only a supported resolution can release a blocking question and an outstan
       reason: 'The owner specified the quarter.',
     }))
     await journal('pending')
-    const held = await heartbeat(store)
+    const held = await session.check()
     await journal('unconfirmed')
-    const uncertain = await heartbeat(store)
+    const uncertain = await session.check()
     await journal('declined')
-    const result = await heartbeat(store)
+    const review = session.driver.review
+    session.driver.review = async (input, signal) => {
+      const plan = await review(input, signal)
+      await journal('pending')
+      return plan
+    }
+    const changed = await session.check()
+    session.driver.review = review
+    await journal('declined')
+    const result = await session.check()
     const next = (await store.get(id))!
     assert({
-      given: 'a pending action, an uncertain outcome and finally a recorded denial alongside the answer',
-      should: 'only queue a fresh project check after the action is settled, without faking approval or an owner turn',
+      given: 'a pending or uncertain action, including one that appears during generation',
+      should: 'only wake the assignment after the action is settled, without faking approval or an owner turn',
       actual: [
-        calls(),
-        held.queued.length,
-        uncertain.queued.length,
-        result.queued.length,
+        session.calls(),
+        held.queued,
+        uncertain.queued,
+        changed.queued,
+        result.queued,
+        session.wakes(),
         next.activities[0].state,
         next.activities[0].waitingFor,
         next.assignment?.approvedDigest,
         next.history.at(-1)?.actor,
         next.history.at(-1)?.inReplyTo,
       ],
-      expected: [1, 0, 0, 1, 'ready', '', undefined, 'sky', question],
+      expected: [2, 0, 0, 0, 1, 1, 'ready', '', undefined, 'sky', question],
     })
   })
 })

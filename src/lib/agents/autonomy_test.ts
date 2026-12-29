@@ -44,6 +44,7 @@ import { addAgentLesson, readAgentLessonsDocument, saveAgentLessons } from './le
 import { operationalIssues, operationalMonitor, operationStatus } from './maintenance/health.ts'
 import { guestReport } from './maintenance/report.ts'
 import { migrateAgentState } from './migrations.ts'
+import { requestReviewWorker } from './requestReviewWorker.ts'
 import * as activity from './software/activity.ts'
 import * as jobs from './terminal/jobs.ts'
 import * as terminal from './terminal/mod.ts'
@@ -462,6 +463,38 @@ test('Heartbeat hands work off to a bounded worker that rechecks the automation 
       should: 'acknowledge before the process finishes and leave Heartbeat paused',
       actual: [started.status, outcome, active, (await f.store.list()).length],
       expected: ['running', 'inactive', 'nothing', 0],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Question reviews have one detached worker per guest and respect Heartbeat pause', async () => {
+  const f = await fixture()
+  try {
+    const home = path.dirname(f.local.DIR_BASE)
+    await mkdir(path.join(home, '.sky'))
+    await writeFile(path.join(home, '.sky/config.jsonc'), guestConfig)
+    const worker = requestReviewWorker({ ...f.local, DIR_HOME: home }, f.store)
+    const empty = await worker.start([])
+    const item = await waitingProject(f, 'Atlas sample', 'Which edition?')
+    const [first, second] = await Promise.all([worker.start([item]), worker.start([item])])
+    // A real child in this temporary notebook cannot claim managed guest authority.
+    const result = await worker.wait(first!)
+    const charter = await readFile(f.charter, 'utf8')
+    await writeFile(f.charter, charter.replace('status: active', 'status: paused'))
+    assert({
+      given: 'two simultaneous notifications, then a paused schedule',
+      should: 'share a single job, leave the question open and skip idle and paused launches',
+      actual: [
+        empty,
+        !!first,
+        first === second,
+        result,
+        (await f.store.get(item.id))?.revision,
+        await worker.start([item]),
+      ],
+      expected: [undefined, true, true, { queued: 0, failures: [] }, item.revision, undefined],
     })
   } finally {
     await f.close()

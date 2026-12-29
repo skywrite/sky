@@ -23,7 +23,6 @@ import { requestBroker } from './broker/client.ts'
 import { checkAssignments } from './maintenance/assignmentHealth.ts'
 import type { OperationalMonitor } from './maintenance/health.ts'
 import { revisitDiagnosis } from './maintenance/revisit.ts'
-import { reviewAgentRequests } from './requestReview.ts'
 import { terminalGuest } from './terminal/mod.ts'
 
 // A stable version is a reason to look again, never evidence or a grant. Null means
@@ -212,7 +211,7 @@ export async function recoverAssignments(
   const waiting = records.filter(recoverableQuestion)
   const queued: string[] = []
   const blocked: string[] = []
-  if ((!waiting.length && !monitor && !store.requestReviewer && !store.operationStatus) || !(await active()))
+  if ((!waiting.length && !monitor && !store.requestReviews && !store.operationStatus) || !(await active()))
     return { queued, blocked }
   if (monitor) {
     try {
@@ -258,10 +257,15 @@ export async function recoverAssignments(
       blocked.push('Could not recheck ' + title + '. Review this assignment in Work.')
     }
   }
-  if (store.requestReviewer && (await active())) {
-    const review = await reviewAgentRequests(store, queued.length ? await store.list() : records, now, active, once)
-    queued.push(...review.queued)
-    blocked.push(...review.blocked)
+  if (store.requestReviews && (await active())) {
+    // Record the previous outcome before the next attempt replaces it. Never wait for a model here.
+    const warning = await store.requestReviews.warning().catch(() => 'Could not read the last question review.')
+    if (warning) blocked.push(warning)
+    try {
+      await store.requestReviews.start(queued.length ? await store.list() : records)
+    } catch {
+      blocked.push('Could not start question review. Check guest health and storage. Outstanding questions stay open.')
+    }
   }
   return { queued, blocked }
 }

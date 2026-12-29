@@ -126,11 +126,18 @@ The immutable registration is read through a migration adapter. Guest preference
 A disabled checkout setting stays disabled even if an older registration also contained a dormant checkout flag.
 
 Version 4 classifies resource and maintenance waits locally.
-The first active Heartbeat reviews existing questions, including invitations on completed assignments.
-It also rechecks them after a build, capability, permission, feedback or progress change.
-The agent rechecks its own questions after a milestone. Neither boot nor an assignment write lock waits on a model.
-The guest keeps only review fingerprints in local state. Assignment history holds the original question and the reason
-for each change. A classification preserves the invitation revision. Revising the question changes it.
+An active Heartbeat and a saved milestone can both start the guest's [question reviewer](../requestReviewWorker.ts).
+They share one detached job and return once it starts.
+The reviewer reads current assignments, including invitations on completed work.
+Each saved batch records which questions it checked against that evidence.
+After an interruption the next active Heartbeat can resume from those checkpoints.
+A build, capability, permission, feedback or progress change calls for a fresh review.
+
+The reviewer waits for the model outside the assignment lock.
+Before applying a result it rechecks the active Heartbeat, assignment, grant, action receipts and saved work.
+Heartbeat shows a failed review while it still applies to that revision.
+The job records counts and bounded diagnostics. Assignment history holds the original question and reason for each change.
+A classification preserves the invitation revision. Revising the question changes it.
 Retiring a question beside product cards leaves the cards and all prior choices intact.
 
 Version 5 removes generated daily limits from matching handoffs and clears their obsolete waiting messages.

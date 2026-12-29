@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { APICallError, RetryError } from 'ai'
+import { ZodError } from 'zod'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
+import { OutboxError } from '#lib/outbox/types.ts'
 import {
   answersRequest,
   awaitingEvidence,
@@ -12,14 +15,17 @@ import {
 } from '#lib/workstreams/assignment.ts'
 import { assignmentActions } from '#lib/workstreams/assignmentActions.ts'
 import { plannedTodos } from '#lib/workstreams/assignmentProgress.ts'
-import type { WorkstreamStore } from '#lib/workstreams/store.ts'
+import { missingModelKey } from '#lib/workstreams/modelCheck.ts'
+import { workstreamNow, type WorkstreamStore } from '#lib/workstreams/store.ts'
 import {
   WorkstreamError,
   type AssignmentRecord,
   type WorkstreamRecord,
   type WorkstreamRun,
 } from '#lib/workstreams/types.ts'
+import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import type { QuestionCategory } from '#universal/agentRequests.ts'
+import { describeFailure, rejectionFrom } from './inference/rejection.ts'
 import { workPolicy } from './managedGuest.ts'
 import type { ResourceProbe } from './recovery.ts'
 import { requestPlan, type RequestReview } from './requestPlan.ts'
@@ -28,6 +34,35 @@ export interface RequestReviewer {
   build: () => Promise<string>
   active: () => Promise<boolean>
   review: (context: Record<string, unknown>, signal: AbortSignal) => Promise<{ reviews: RequestReview[] }>
+  probe: ResourceProbe
+  wakeAssignments: () => Promise<void>
+  now?: () => string
+}
+
+export interface ReviewResult {
+  queued: number
+  failures: { revision: string; reason: string }[]
+}
+
+// Only fixed explanations and the host's validated refusal fields can reach the job record.
+// An SDK error may contain the entire request, response, or a private file path.
+class ReviewError extends Error {}
+
+function modelProblem(error: unknown) {
+  const refused = rejectionFrom(error)
+  if (refused) return describeFailure(refused)
+  const cause = RetryError.isInstance(error) ? error.lastError : error
+  if (cause instanceof Error && missingModelKey(cause.message))
+    return 'The review model has no connection. Check AI & Shared Models.'
+  if (APICallError.isInstance(cause) && cause.statusCode)
+    return 'The review model returned HTTP ' + cause.statusCode + '. Check its connection and usage limits.'
+  if (cause instanceof Error && ['AbortError', 'TimeoutError'].includes(cause.name))
+    return 'The review model was interrupted before it finished.'
+  if (temporary(error)) return 'The review model is temporarily unavailable.'
+  if (cause instanceof ZodError) return 'The model returned an invalid question review.'
+  if (cause instanceof WorkstreamError && cause.status === 503 && cause.message.includes('cut off'))
+    return 'The review model reached its output limit.'
+  return 'The model did not return a usable review. Check Agent request review in Settings → AI → Models.'
 }
 
 type Ask = {
@@ -103,7 +138,7 @@ function applyPlan(
   const task = work.activities.find((a) => a.id === draftActivity)!
   const byId = new Map(reviews.map((r) => [r.id, r]))
   if (byId.size !== asks.length || reviews.length !== asks.length || asks.some((a) => !byId.has(a.id)))
-    throw new Error('The request review did not cover the outstanding questions.')
+    throw new ReviewError('The model did not review each question exactly once.')
   let queued = false
   for (const ask of asks) {
     const review = byId.get(ask.id)!
@@ -192,15 +227,7 @@ async function reviewedIds(file: string, digest: string) {
   return seen
 }
 
-async function reviewOne(
-  store: WorkstreamStore,
-  work: WorkstreamRecord,
-  reviewer: RequestReviewer,
-  environment: () => Promise<Record<string, unknown>>,
-  signal: AbortSignal,
-  now: string,
-  active: () => Promise<boolean>,
-) {
+function eligible(work: WorkstreamRecord): work is AssignmentRecord {
   const assignment = work.assignment
   if (
     !isAssignment(work) ||
@@ -213,7 +240,7 @@ async function reviewOne(
     assignment.approvedDigest ||
     assignment.progress?.waitForAction
   )
-    return
+    return false
   const task = work.activities.find((a) => a.id === draftActivity)
   if (
     !task ||
@@ -224,7 +251,29 @@ async function reviewOne(
     task.actionVerification?.requiresOwnerReview ||
     (work.state === 'active' && (task.actionVerification || assignment.completedDigest))
   )
-    return
+    return false
+  return true
+}
+
+export async function hasReviewQuestions(store: WorkstreamStore, records: WorkstreamRecord[]) {
+  for (const work of records) {
+    if (!eligible(work)) continue
+    // Leave unreadable records to the worker. It can report them and continue with the others.
+    const runs = await store.runs(work).catch(() => undefined)
+    if (!runs || questions(work, runs).length) return true
+  }
+  return false
+}
+
+async function reviewOne(
+  store: WorkstreamStore,
+  work: AssignmentRecord,
+  reviewer: RequestReviewer,
+  environment: () => Promise<Record<string, unknown>>,
+  signal: AbortSignal,
+) {
+  const assignment = work.assignment
+  const task = work.activities.find((a) => a.id === draftActivity)!
   const grant = await store.getGrant(work.id)
   if (grant.mode !== 'drive' || grant.actionPolicies[draftActivity]?.activityTitle !== task.title) return
   const runs = await store.runs(work)
@@ -242,9 +291,12 @@ async function reviewOne(
     )
   }
   if (!(await intact())) return
-  const actions = assignmentActions(store, work)
-  await actions.recover()
-  if (actions.outstanding().length) return
+  const pendingAction = async () => {
+    const actions = assignmentActions(store, work)
+    await actions.recover()
+    return actions.outstanding().length > 0
+  }
+  if (await pendingAction()) return
   const evidence = evidenceFor(work, runs)
   const context = {
     ...(await environment()),
@@ -262,72 +314,108 @@ async function reviewOne(
   const digest = hash(JSON.stringify([assignment.requestHash, grant.revision, context]))
   const seen = await reviewedIds(file, digest)
   const asks = all.filter((a) => !seen.has(a.id)).slice(0, 16)
-  if (!asks.length || !(await active())) return
-  const plan = requestPlan.parse(await reviewer.review({ ...context, requests: asks }, signal))
+  if (!asks.length || !(await reviewer.active())) return
+  // Other reviews can take long enough for an owner to pause or change this assignment
+  // while it waits in the queue. Check before sending any of its context to the model.
+  if (
+    (await store.get(work.id))?.revision !== work.revision ||
+    (await store.getGrant(work.id)).revision !== grant.revision
+  )
+    return
   signal.throwIfAborted()
+  let plan
+  try {
+    plan = requestPlan.parse(await reviewer.review({ ...context, requests: asks }, signal))
+  } catch (error) {
+    throw new ReviewError(modelProblem(error))
+  }
+  signal.throwIfAborted()
+  const now = (reviewer.now ?? workstreamNow)()
   const next = structuredClone(work)
   const queued = applyPlan(next, asks, evidence, plan.reviews, now)
   return withLock(
     join(store.stateDir, work.id + '.run.lock'),
     async () => {
       if (
-        !(await active()) ||
+        !(await reviewer.active()) ||
         (await store.get(work.id))?.revision !== work.revision ||
         (await store.getGrant(work.id)).revision !== grant.revision ||
-        !(await intact())
+        !(await intact()) ||
+        (await pendingAction())
       )
         return
       const latest = await store.runs(work)
       if (latest.some((r) => r.status === 'running') || hash(JSON.stringify(latest)) !== hash(JSON.stringify(runs)))
         return
+      signal.throwIfAborted()
+      let saved: WorkstreamRecord = work
       if (next.history.length !== work.history.length) {
         next.updated = now
-        if (work.state === 'active') await store.commitRunEffect(next, work.revision, grant.revision)
-        else await store.put(next, work.revision)
+        saved =
+          work.state === 'active'
+            ? await store.commitRunEffect(next, work.revision, grant.revision)
+            : await store.put(next, work.revision)
       }
       const remaining = new Set(all.filter((a) => !seen.has(a.id) && !asks.includes(a)).map((a) => a.id))
       const ids = questions(next, runs)
         .map((a) => a.id)
         .filter((id) => !remaining.has(id))
-      await atomicWrite(file, JSON.stringify({ digest, ids }))
-      return queued
+      await atomicWrite(file, JSON.stringify({ digest, ids }), { sync: true })
+      return { queued, saved, more: remaining.size > 0 }
     },
     false,
   )
 }
 
+// Only the detached worker waits for the model. Rebuild its queue from current assignments after
+// a restart. Each committed batch advances the fingerprint before another batch starts.
 export async function reviewAgentRequests(
   store: WorkstreamStore,
-  records: WorkstreamRecord[],
-  now: string,
-  active: () => Promise<boolean>,
-  probe: ResourceProbe,
-) {
-  const queued: string[] = []
-  const blocked: string[] = []
-  const reviewer = store.requestReviewer
-  if (!reviewer) return { queued, blocked }
+  reviewer: RequestReviewer,
+  signal = new AbortController().signal,
+): Promise<ReviewResult> {
+  const result: ReviewResult = { queued: 0, failures: [] }
   const read = async () => {
     const [build, browser, folders] = await Promise.all([
       reviewer.build(),
-      probe('publicPage').catch(() => undefined),
-      probe('linkedFolder').catch(() => undefined),
+      reviewer.probe('publicPage').catch(() => undefined),
+      reviewer.probe('linkedFolder').catch(() => undefined),
     ])
     return { build, publicBrowser: browser, readableFolders: folders }
   }
   let current: ReturnType<typeof read> | undefined
   const environment = () => (current ??= read())
-  // Bound the whole pass so a large backlog cannot monopolize Heartbeat.
-  const signal = AbortSignal.timeout(30_000)
+  const records = await store.list()
   for (const work of records) {
-    if (signal.aborted) break
+    if (!eligible(work)) continue
+    signal.throwIfAborted()
+    if (!(await reviewer.active())) break
     try {
-      if (await reviewOne(store, work, reviewer, environment, signal, now, active))
-        queued.push('Rechecking “' + work.title + '” after reviewing the outstanding question.')
+      const batch = await reviewOne(store, work, reviewer, environment, signal)
+      // Give other assignments a turn before working through a large backlog.
+      if (batch?.more) records.push(batch.saved)
+      if (!batch?.queued) continue
+      result.queued++
+      if (!(await reviewer.active())) break
+      try {
+        await reviewer.wakeAssignments()
+      } catch {
+        result.failures.push({
+          revision: batch.saved.revision,
+          reason: 'The question was resolved. Work could not restart. The next active Heartbeat will pick it up.',
+        })
+      }
     } catch (error) {
-      if (error instanceof WorkstreamError && error.status === 409) continue
-      blocked.push('Could not review questions for “' + work.title + '”. Heartbeat will retry.')
+      signal.throwIfAborted()
+      if ((error instanceof WorkstreamError || error instanceof OutboxError) && error.status === 409) continue
+      result.failures.push({
+        revision: work.revision,
+        reason:
+          error instanceof ReviewError
+            ? error.message
+            : 'Sky could not read or save the review. Check the assignment in Work.',
+      })
     }
   }
-  return { queued, blocked }
+  return result
 }
