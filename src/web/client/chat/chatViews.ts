@@ -59,14 +59,18 @@ export interface ChatRunView {
   themeHref?: string
 }
 
-/** Extract successfully compiled `render_view` and `save_theme` preview outputs belonging to one assistant turn. */
+/** Extract successfully compiled `render_view`, `save_app`, and `save_theme` preview outputs belonging to one assistant turn. */
 export function viewsOfRuns(
   runs: ReadonlyArray<{ tool: string; status: string | null; callId?: string; output?: unknown }> | undefined,
 ): ChatRunView[] {
   if (!runs?.length) return []
   const result: ChatRunView[] = []
   for (const [index, run] of runs.entries()) {
-    if ((run.tool !== 'render_view' && run.tool !== 'save_theme') || run.status !== 'success') continue
+    if (
+      (run.tool !== 'render_view' && run.tool !== 'save_app' && run.tool !== 'save_theme') ||
+      run.status !== 'success'
+    )
+      continue
     const extracted = extractRenderViewOutput(run.tool, run.output)
     if (!extracted) continue
     result.push({

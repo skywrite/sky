@@ -56,6 +56,7 @@ import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { summarizeTranscript } from '#lib/notebook/enrich/summarize.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
+import { appsPromptSummary, CHAT_APP_INSTRUCTIONS, createChatAppTools } from '#lib/views/chatAppTools.ts'
 import { CHAT_VIEW_INSTRUCTIONS, createRenderViewTool } from '#lib/views/chatTool.ts'
 import { createThemesStore, themesPromptSummary } from '#lib/views/themes.ts'
 import { createThemeTools, SLIDE_THEME_INSTRUCTIONS } from '#lib/views/themeTool.ts'
@@ -145,10 +146,12 @@ export function webChatPromptParts(parts: {
   drafts: string
   decision: { instructions: string; reference: string } | null
   themes?: string
+  apps?: string
 }): { instructions: string; referenceData?: string } {
   const instructions = [
     PLAN_INSTRUCTIONS,
     CHAT_VIEW_INSTRUCTIONS,
+    CHAT_APP_INSTRUCTIONS,
     SLIDE_THEME_INSTRUCTIONS,
     parts.liveChats ? LIVE_CHAT_INSTRUCTIONS : '',
     WRITING_DRAFT_CHAT_INSTRUCTIONS,
@@ -159,6 +162,7 @@ export function webChatPromptParts(parts: {
       ? `Current live plan (reference data; read_plan has the latest revision and tool evidence):\n${JSON.stringify(parts.plan)}`
       : '',
     parts.themes ?? '',
+    parts.apps ?? '',
     parts.legalReview,
     parts.drafts,
     parts.decision?.reference ?? '',
@@ -618,7 +622,11 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
         const review = { messageTool, trashBatch }
         textReview = review
         const decision = await decisions.context(id, filedAt)
-        const [savedThemes, defaultTheme] = await Promise.all([themes.list(), themes.getDefault()])
+        const [savedThemes, defaultTheme, savedApps] = await Promise.all([
+          themes.list(),
+          themes.getDefault(),
+          apps.list(),
+        ])
         return {
           prepareApproval: async (name, input, signal) => {
             const prepared = await prepareApproval(review, name, input, signal)
@@ -631,6 +639,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
             drafts: await writingDraftList(hooks, writingDrafts, await unsaved()),
             decision,
             themes: themesPromptSummary(savedThemes, defaultTheme),
+            apps: appsPromptSummary(savedApps),
           }),
           tools: {
             ...(plan
@@ -660,6 +669,14 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               notebookDir: config.DIR_BASE,
               userDataDir: config.DIR_USER_DATA,
               homeDir: config.DIR_HOME,
+            }),
+            ...createChatAppTools(apps, {
+              lookup: chatDatasetLookup(config),
+              roots: {
+                notebookDir: config.DIR_BASE,
+                userDataDir: config.DIR_USER_DATA,
+                homeDir: config.DIR_HOME,
+              },
             }),
             ...createThemeTools(themes, {
               notebookDir: config.DIR_BASE,
