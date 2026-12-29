@@ -42,6 +42,12 @@ export function agentPublications(root: string, host: AgentsHost) {
     if ('server' in app || !app.work) return
     return choices({ ...owner, slug: app.slug, workId: app.work.id })
   }
+  // A snapshot choice may have been accepted offline just before the agent switched this URL to a server.
+  // Retry the original receipt without granting the server a way to record new choices on the owner's behalf.
+  function deliver(owner: Owner, app: Copy['app']) {
+    const workId = 'server' in app ? app.workId : app.work?.id
+    if (workId) return choices({ ...owner, slug: app.slug, workId }).state(true)
+  }
   async function read(owner: Owner, slug: string, known?: Copy): Promise<Publication | null> {
     const file = path(owner, slug)
     const inflight = updating.get(file)
@@ -85,7 +91,7 @@ export function agentPublications(root: string, host: AgentsHost) {
         const prior = await saved(agent, summary.slug)
         const fresh = prior && prior.app.revision === summary.revision && prior.app.updatedAt === summary.updatedAt
         const publication = fresh ? prior : await read(agent, summary.slug, prior)
-        if (publication) await decisions(agent, publication.app)?.state(true)
+        if (publication) await deliver(agent, publication.app)
       }
     })()
       .catch(() => {})
@@ -125,6 +131,7 @@ export function agentPublications(root: string, host: AgentsHost) {
     if (!owner) return
     const publication = await read(owner, slug)
     if (!publication) return
+    if (!publication.offline && 'server' in publication.app) void deliver(owner, publication.app)?.catch(() => {})
     return { ...publication, owner }
   }
   async function compile(key: string, slug: string) {

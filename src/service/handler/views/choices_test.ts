@@ -3,11 +3,84 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { AppChoice, type AppDecision } from '#lib/views/decisions.ts'
 import { assert, test } from '#test'
 import * as bridge from '../agents/bridge.ts'
 import { appChoices } from './choices.ts'
+import { agentPublications } from './publications.ts'
+
+test('A server upgrade delivers any pending snapshot receipt to the original work', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sky-choice-transfer-'))
+  const target = { key: 'atlas', registration: 'reg', workId: 'one', slug: 'trails' }
+  const host = {
+    withAgent: (_key: string, fn: (item: typeof target) => unknown) => fn(target),
+  } as unknown as AgentsHost
+  const queue = appChoices(join(dir, 'choices'), host)(target)
+  const choice: AppDecision = {
+    id: 'a',
+    title: 'Cedar',
+    value: 'Keep',
+    requestId: randomUUID(),
+    revision: 'a'.repeat(64),
+  }
+  const live = spyOn(bridge, 'agentApp').mockResolvedValue({
+    protocol: 1,
+    agent: target.key,
+    port: 1234,
+    app: {
+      title: 'Trails',
+      slug: target.slug,
+      source: 'agent',
+      kind: 'app',
+      revision: 'b'.repeat(64),
+      server: 'running',
+      workId: target.workId,
+      createdAt: '2030-01-01',
+      updatedAt: '2030-01-01',
+    },
+  })
+  const send = spyOn(bridge, 'chatRequest').mockImplementation(async (_host, agent, input) => {
+    if (!input) throw new Error('Missing input.')
+    return {
+      protocol: 1,
+      agent,
+      items: [],
+      turns: [
+        {
+          text: input.text,
+          requestId: input.requestId,
+          reply: 'Saved.',
+          at: '2030-01-01 12:00',
+          workId: target.workId,
+        },
+      ],
+    }
+  })
+  try {
+    await queue.record(choice)
+    const publications = agentPublications(dir, host)
+    const release = await publications.open(target.key, target.slug)
+    for (let i = 0; i < 100 && (await queue.state()).pending; i++) await delay(10)
+    const input = send.mock.calls[0]?.[2]
+    assert({
+      given: 'an offline click and an app that now runs on the agent',
+      should: 'retry the same event with its old revision and leave the hosted frame without a snapshot writer',
+      actual: [
+        input?.requestId,
+        input?.app?.revision,
+        (await queue.state()).pending,
+        release && publications.decisions(target, release.app),
+      ],
+      expected: [choice.requestId, choice.revision, 0, undefined],
+    })
+  } finally {
+    live.mockRestore()
+    send.mockRestore()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test('A local choice survives a disconnect and delivery resumes in order after restart', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'sky-choices-'))
