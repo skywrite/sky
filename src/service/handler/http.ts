@@ -22,6 +22,7 @@ import { scoredTopicMenu } from '#lib/notebook/enrich/autoTag.ts'
 import { createGrammar } from '#lib/proofread/grammar.ts'
 import { createSpelling } from '#lib/proofread/spelling.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
+import { createThemesStore } from '#lib/views/themes.ts'
 import { Id as workId } from '#lib/workstreams/types.ts'
 import { dayReviewConfig, loadSkyConfig, proofreadConfig, remindersConfig } from '#shared/config/loader.ts'
 import type { DayReviewConfig } from '#shared/config/types.ts'
@@ -603,6 +604,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     createViewsRoutes({
       datasets,
       apps: createAppsStore(path.join(userDataDir, 'state/apps')),
+      themes: createThemesStore(path.join(userDataDir, 'state/themes'), path.join(userDataDir, 'files/themes')),
       trashDir: trashDir ?? defaultTrashDir(userDataDir),
       agents: options.agents,
       onSlideDeckSaved: keptMadeStore
@@ -1268,6 +1270,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   app.get('/made', (c) => c.html(renderAppHtml('sky · Sky Made')))
   app.get('/made/reference-files', (c) => c.html(renderAppHtml('sky · Reference Files')))
   app.get('/made/reference-files/_api/*', (c) => c.json({ message: 'Reference Files is unavailable.' }, 404))
+  app.get('/made/themes', (c) => c.html(renderAppHtml('sky · Slide Themes')))
+  app.get('/made/themes/*', (c) => c.html(renderAppHtml('sky · Slide Themes')))
   app.get('/made/*', (c) =>
     c.req.path === '/made/_api' || c.req.path.startsWith('/made/_api/')
       ? c.json({ message: 'Sky Made is unavailable.' }, 404)

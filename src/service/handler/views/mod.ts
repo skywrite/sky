@@ -22,6 +22,14 @@ import {
   PresentationSyncEventSchema,
 } from '#lib/views/present.ts'
 import { AssignmentView, ViewDraftAnswer } from '#lib/views/schema.ts'
+import {
+  BUILTIN_THEMES,
+  CustomThemeSlug,
+  LogoPosition,
+  SlideThemeInput,
+  ThemeSlug,
+  type ThemesStore,
+} from '#lib/views/themes.ts'
 import { getThemeAsset } from '../../../web/bundle.ts'
 import { agentApp, agentApps, chatRequest } from '../agents/bridge.ts'
 import { workspacePreviews } from '../agents/workspacePhotos.ts'
@@ -29,6 +37,7 @@ import { trashFile } from '../attachments/keep.ts'
 
 export interface ViewsRoutesOptions {
   apps: AppsStore
+  themes?: ThemesStore
   datasets?: DatasetStore
   trashDir: string
   agents?: AgentsHost
@@ -56,10 +65,16 @@ function sameOrigin(reqUrl: string, origin: string | undefined, fetchSite: strin
  * - `GET /apps/_api/agent/:key/:slug/view` — fetch, compile & proxy photos for an agent-owned App
  * - `POST /apps/_api/compile` — compile an inline Sky Chat `render_view` payload for `<ViewFrame>`
  */
-export function createViewsRoutes({ apps, trashDir, agents, datasets, onSlideDeckSaved }: ViewsRoutesOptions) {
+export function createViewsRoutes({ apps, themes, trashDir, agents, datasets, onSlideDeckSaved }: ViewsRoutesOptions) {
   const app = new Hono()
   const presentHub = createPresentationHub()
   const decoder = new TextDecoder()
+
+  async function loadResolvedThemes() {
+    if (!themes) return { themes: [], defaultTheme: null as string | null }
+    const [list, defaultTheme] = await Promise.all([themes.listResolved(), themes.getDefault()])
+    return { themes: list, defaultTheme }
+  }
 
   async function loadViewRuntime() {
     const [jsAsset, cssAsset] = await Promise.all([getThemeAsset('viewRuntime.js'), getThemeAsset('viewRuntime.css')])
@@ -345,9 +360,10 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets, onSlideDec
       )
       if (!compiled.ok) return c.json({ message: compiled.error }, 422)
       try {
-        const runtime = await loadViewRuntime()
+        const [runtime, themePack] = await Promise.all([loadViewRuntime(), loadResolvedThemes()])
         const pdf = await exportViewPdf({
           ...runtime,
+          ...themePack,
           compiled: compiled.payload.compiled,
           data: compiled.payload.data,
           photos: compiled.payload.photos,
@@ -383,9 +399,10 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets, onSlideDec
       if (!compiled) return c.json({ message: 'App not found.' }, 404)
       if (!compiled.ok) return c.json({ message: compiled.error }, 422)
       try {
-        const runtime = await loadViewRuntime()
+        const [runtime, themePack] = await Promise.all([loadViewRuntime(), loadResolvedThemes()])
         const pdf = await exportViewPdf({
           ...runtime,
+          ...themePack,
           compiled: compiled.payload.compiled,
           data: compiled.payload.data,
           photos: compiled.payload.photos,
@@ -429,9 +446,10 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets, onSlideDec
       })
       if (!compiled.ok) return c.json({ message: compiled.error }, 422)
       try {
-        const runtime = await loadViewRuntime()
+        const [runtime, themePack] = await Promise.all([loadViewRuntime(), loadResolvedThemes()])
         const pdf = await exportViewPdf({
           ...runtime,
+          ...themePack,
           compiled: compiled.payload.compiled,
           data: compiled.payload.data,
           photos: compiled.payload.photos,
@@ -543,6 +561,168 @@ export function createViewsRoutes({ apps, trashDir, agents, datasets, onSlideDec
     const uaHint = `${c.req.header('sec-ch-ua') ?? ''} ${c.req.header('user-agent') ?? ''}`
     const result = openChromelessStageWindow(`${origin}${stagePath}`, uaHint)
     return c.json({ ...result, stagePath })
+  })
+
+  // ── Custom Slide Themes (`/apps/_api/themes`) ────────────────────────────
+
+  app.get('/themes', async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    const { themes: list, defaultTheme } = await loadResolvedThemes()
+    return c.json({ defaultTheme, builtin: BUILTIN_THEMES, themes: list })
+  })
+
+  app.post(
+    '/themes',
+    bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ message: 'Theme payload exceeds 64 KB.' }, 413) }),
+    async (c) => {
+      c.header('Cache-Control', 'private, no-store')
+      if (!themes || agents?.identity()) return c.json({ message: 'Themes are unavailable here.' }, 403)
+      if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+        return c.json({ message: 'Save themes from Sky.' }, 403)
+      const parsed = SlideThemeInput.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0]
+        return c.json(
+          { message: issue ? `${issue.path.join('.') || 'Theme'}: ${issue.message}` : 'Invalid theme.' },
+          400,
+        )
+      }
+      try {
+        const saved = await themes.save(parsed.data)
+        const resolved = await themes.getResolved(saved.slug)
+        return c.json({ theme: resolved ?? saved }, 201)
+      } catch (err) {
+        return c.json({ message: err instanceof Error ? err.message : 'Could not save theme.' }, 422)
+      }
+    },
+  )
+
+  app.put('/themes/default', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (!themes || agents?.identity()) return c.json({ message: 'Themes are unavailable here.' }, 403)
+    if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+      return c.json({ message: 'Update default theme from Sky.' }, 403)
+    const parsed = z.strictObject({ slug: ThemeSlug.nullable() }).safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ message: 'Invalid theme slug.' }, 400)
+    try {
+      const defaultTheme = await themes.setDefault(parsed.data.slug)
+      return c.json({ defaultTheme })
+    } catch (err) {
+      return c.json({ message: err instanceof Error ? err.message : 'Could not update default theme.' }, 404)
+    }
+  })
+
+  app.post(
+    '/themes/:slug/logo',
+    bodyLimit({ maxSize: 3 * 1024 * 1024, onError: (c) => c.json({ message: 'Logo upload exceeds 3 MB.' }, 413) }),
+    async (c) => {
+      c.header('Cache-Control', 'private, no-store')
+      if (!themes || agents?.identity()) return c.json({ message: 'Themes are unavailable here.' }, 403)
+      if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+        return c.json({ message: 'Upload theme assets from Sky.' }, 403)
+      const slug = CustomThemeSlug.safeParse(c.req.param('slug'))
+      if (!slug.success) return c.json({ message: 'Theme not found.' }, 404)
+      const form = await c.req.formData().catch(() => null)
+      const file = form?.get('file')
+      if (!(file instanceof File)) return c.json({ message: 'Select a logo image file (SVG, PNG, WebP, or JPG).' }, 400)
+      const posRaw = form?.get('position')
+      const pos = typeof posRaw === 'string' && posRaw ? LogoPosition.safeParse(posRaw) : null
+      const heightRaw = form?.get('height')
+      const height = typeof heightRaw === 'string' && heightRaw ? Number(heightRaw) : undefined
+      const opacityRaw = form?.get('opacity')
+      const opacity = typeof opacityRaw === 'string' && opacityRaw ? Number(opacityRaw) : undefined
+      const coverOnlyRaw = form?.get('onCoverOnly')
+      const onCoverOnly = coverOnlyRaw === 'true' ? true : coverOnlyRaw === 'false' ? false : undefined
+      try {
+        await themes.setLogo(
+          slug.data,
+          { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) },
+          {
+            ...(pos?.success && { position: pos.data }),
+            ...(height !== undefined && Number.isFinite(height) && { height }),
+            ...(opacity !== undefined && Number.isFinite(opacity) && { opacity }),
+            ...(onCoverOnly !== undefined && { onCoverOnly }),
+          },
+        )
+        const resolved = await themes.getResolved(slug.data)
+        return c.json({ theme: resolved })
+      } catch (err) {
+        return c.json({ message: err instanceof Error ? err.message : 'Could not save logo.' }, 422)
+      }
+    },
+  )
+
+  app.delete('/themes/:slug/logo', async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (!themes || agents?.identity()) return c.json({ message: 'Themes are unavailable here.' }, 403)
+    if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+      return c.json({ message: 'Remove theme assets from Sky.' }, 403)
+    const slug = CustomThemeSlug.safeParse(c.req.param('slug'))
+    if (!slug.success) return c.json({ message: 'Theme not found.' }, 404)
+    const updated = await themes.removeLogo(slug.data, (filePath) => trashFile(filePath, trashDir))
+    if (!updated) return c.json({ message: 'Theme not found.' }, 404)
+    return c.json({ theme: (await themes.getResolved(slug.data)) ?? updated })
+  })
+
+  app.post(
+    '/themes/:slug/fonts',
+    bodyLimit({ maxSize: 4 * 1024 * 1024, onError: (c) => c.json({ message: 'Font upload exceeds 4 MB.' }, 413) }),
+    async (c) => {
+      c.header('Cache-Control', 'private, no-store')
+      if (!themes || agents?.identity()) return c.json({ message: 'Themes are unavailable here.' }, 403)
+      if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+        return c.json({ message: 'Upload theme fonts from Sky.' }, 403)
+      const slug = CustomThemeSlug.safeParse(c.req.param('slug'))
+      if (!slug.success) return c.json({ message: 'Theme not found.' }, 404)
+      const form = await c.req.formData().catch(() => null)
+      const file = form?.get('file')
+      const family = form?.get('family')
+      if (!(file instanceof File)) return c.json({ message: 'Select a .woff2, .woff, .ttf, or .otf font file.' }, 400)
+      if (typeof family !== 'string' || !family.trim()) return c.json({ message: 'Enter the font family name.' }, 400)
+      const weight =
+        typeof form?.get('weight') === 'string' && String(form?.get('weight')).trim()
+          ? String(form?.get('weight')).trim()
+          : undefined
+      const styleRaw = form?.get('style')
+      const style = styleRaw === 'italic' ? 'italic' : 'normal'
+      try {
+        await themes.addFont(
+          slug.data,
+          { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) },
+          { family: family.trim(), weight, style },
+        )
+        const resolved = await themes.getResolved(slug.data)
+        return c.json({ theme: resolved })
+      } catch (err) {
+        return c.json({ message: err instanceof Error ? err.message : 'Could not save font.' }, 422)
+      }
+    },
+  )
+
+  app.delete('/themes/:slug/fonts/:filename', async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (!themes || agents?.identity()) return c.json({ message: 'Themes are unavailable here.' }, 403)
+    if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+      return c.json({ message: 'Remove theme fonts from Sky.' }, 403)
+    const slug = CustomThemeSlug.safeParse(c.req.param('slug'))
+    if (!slug.success) return c.json({ message: 'Theme not found.' }, 404)
+    const updated = await themes.removeFont(slug.data, c.req.param('filename'), (filePath) =>
+      trashFile(filePath, trashDir),
+    )
+    if (!updated) return c.json({ message: 'Theme not found.' }, 404)
+    return c.json({ theme: (await themes.getResolved(slug.data)) ?? updated })
+  })
+
+  app.delete('/themes/:slug', async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (!themes || agents?.identity()) return c.json({ message: 'Themes are unavailable here.' }, 403)
+    if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
+      return c.json({ message: 'Remove themes from Sky.' }, 403)
+    const slug = CustomThemeSlug.safeParse(c.req.param('slug'))
+    if (!slug.success) return c.json({ message: 'Theme not found.' }, 404)
+    const removed = await themes.remove(slug.data, (filePath) => trashFile(filePath, trashDir))
+    if (!removed) return c.json({ message: 'Theme not found.' }, 404)
+    return c.json({ removed: true, slug: slug.data })
   })
 
   return app

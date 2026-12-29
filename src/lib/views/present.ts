@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { z } from 'zod'
+import { ThemeSlug } from './themes.ts'
 
 export const PresentationSessionKey = z
   .string()
@@ -8,7 +9,7 @@ export const PresentationSessionKey = z
     'Invalid presentation session key.',
   )
 
-export const DeckThemeSchema = z.enum(['keynote', 'editorial', 'sky'])
+export const DeckThemeSchema = ThemeSlug
 
 export const PresentationStateSchema = z.strictObject({
   index: z.number().int().min(0).max(200).optional(),

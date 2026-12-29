@@ -57,6 +57,8 @@ import { summarizeTranscript } from '#lib/notebook/enrich/summarize.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
 import { CHAT_VIEW_INSTRUCTIONS, createRenderViewTool } from '#lib/views/chatTool.ts'
+import { createThemesStore, themesPromptSummary } from '#lib/views/themes.ts'
+import { createThemeTools, SLIDE_THEME_INSTRUCTIONS } from '#lib/views/themeTool.ts'
 import { WRITING_DRAFT_CHAT_INSTRUCTIONS, writingDraftList, writingDraftTools } from '#lib/writingVoice/draftChat.ts'
 import { createWritingDrafts } from '#lib/writingVoice/runtime.ts'
 import { createWritingVoiceTools } from '#lib/writingVoice/tools.ts'
@@ -142,10 +144,12 @@ export function webChatPromptParts(parts: {
   legalReview: string
   drafts: string
   decision: { instructions: string; reference: string } | null
+  themes?: string
 }): { instructions: string; referenceData?: string } {
   const instructions = [
     PLAN_INSTRUCTIONS,
     CHAT_VIEW_INSTRUCTIONS,
+    SLIDE_THEME_INSTRUCTIONS,
     parts.liveChats ? LIVE_CHAT_INSTRUCTIONS : '',
     WRITING_DRAFT_CHAT_INSTRUCTIONS,
     parts.decision?.instructions ?? '',
@@ -154,6 +158,7 @@ export function webChatPromptParts(parts: {
     parts.plan
       ? `Current live plan (reference data; read_plan has the latest revision and tool evidence):\n${JSON.stringify(parts.plan)}`
       : '',
+    parts.themes ?? '',
     parts.legalReview,
     parts.drafts,
     parts.decision?.reference ?? '',
@@ -419,6 +424,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
   }
   const sourceLinks = chatSourceLinks(path.join(config.DIR_STATE_AI_CHATS, 'source-links'))
   const apps = createAppsStore(path.join(config.DIR_STATE, 'apps'))
+  const themes = createThemesStore(path.join(config.DIR_STATE, 'themes'), path.join(config.DIR_FILES, 'themes'))
   // A chat opened from the decision wizard is told the decision each turn, and its saved file points to it.
   const decisions = createDecisionChat(path.join(config.DIR_USER_DATA, 'future', 'decisions'))
   /** A thread's crash copy: the service's own snapshot, named by the thread id. */
@@ -612,6 +618,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
         const review = { messageTool, trashBatch }
         textReview = review
         const decision = await decisions.context(id, filedAt)
+        const [savedThemes, defaultTheme] = await Promise.all([themes.list(), themes.getDefault()])
         return {
           prepareApproval: async (name, input, signal) => {
             const prepared = await prepareApproval(review, name, input, signal)
@@ -623,6 +630,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
             legalReview: await legalReviewBrief(hooks, config),
             drafts: await writingDraftList(hooks, writingDrafts, await unsaved()),
             decision,
+            themes: themesPromptSummary(savedThemes, defaultTheme),
           }),
           tools: {
             ...(plan
@@ -649,6 +657,11 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
             send_message: messageTool.tool,
             google_email_trash_batch: trashBatch.tool,
             render_view: createRenderViewTool(undefined, chatDatasetLookup(config), true, apps),
+            ...createThemeTools(themes, {
+              notebookDir: config.DIR_BASE,
+              userDataDir: config.DIR_USER_DATA,
+              homeDir: config.DIR_HOME,
+            }),
             ...createWritingVoiceTools(writingDrafts, {
               parentModel: session.resolvedModel,
               onModel: (callId, model) => onEvent({ type: 'tool-model', tool: 'me_voice', callId, model }),
