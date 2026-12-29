@@ -8,7 +8,7 @@ import { openChromelessStage, popOutDeck, triggerBlobDownload } from '../views/d
 import type { DeckReport, DeckTheme } from '../views/kit/context.ts'
 import { AppStage } from './AppStage.tsx'
 import { PresenterConsole } from './PresenterConsole.tsx'
-import { formatAppUpdated, presentationSessionKey } from './routes.ts'
+import { appStatus, formatAppUpdated, presentationSessionKey } from './routes.ts'
 import { SlideEditorPanel } from './SlideEditorPanel.tsx'
 import { ViewTweakBar } from './ViewTweakBar.tsx'
 import './AppDetail.css'
@@ -26,6 +26,7 @@ export interface AppDetailProps {
 }
 
 interface LoadedApp {
+  frame?: string
   summary: SkyAppSummary
   viewEndpoint: string
   pdfEndpoint: string
@@ -35,6 +36,7 @@ interface LoadedApp {
 }
 
 interface AppSummaryPayload {
+  frame?: string
   app?: SkyAppSummary
   deckEdits?: DeckEdits | null
   media?: AppMediaAsset[]
@@ -98,6 +100,7 @@ export function AppDetail({
 
   useEffect(() => {
     const controller = new AbortController()
+    onTitleChange?.(null)
     setLoading(true)
     setError('')
     setActionError('')
@@ -120,6 +123,7 @@ export function AppDetail({
           if (live?.app) {
             setLoaded({
               summary: live.app,
+              frame: live.frame,
               viewEndpoint: `${agentUrl}/view`,
               pdfEndpoint: `${agentUrl}/pdf`,
               deckEdits: null,
@@ -176,6 +180,45 @@ export function AppDetail({
     void load()
     return () => controller.abort()
   }, [slug, mode, ownerKey, refreshTick, onTitleChange])
+
+  // Never reload a healthy frame for a background check. The app owns its live data and UI state.
+  useEffect(() => {
+    if (!loaded?.summary.server) return
+    const controller = new AbortController()
+    const current = loaded
+    let timer: ReturnType<typeof setTimeout>
+    async function check() {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)])
+      try {
+        if (current.frame) {
+          const status = await fetch(current.frame.slice(0, -1), { method: 'HEAD', signal })
+          if (!status.ok) throw new Error()
+        } else {
+          const live = await fetchAppSummary(current.viewEndpoint.replace(/\/view$/, ''), signal)
+          if (
+            live?.app?.server &&
+            (live.frame || live.app.server !== current.summary.server) &&
+            !controller.signal.aborted
+          ) {
+            setLoaded({ ...current, summary: live.app, frame: live.frame })
+            onTitleChange?.(live.app.title)
+            return
+          }
+        }
+      } catch {
+        if (current.frame && !controller.signal.aborted) {
+          setLoaded({ ...current, frame: undefined, summary: { ...current.summary, server: 'offline', offline: true } })
+          return
+        }
+      }
+      if (!controller.signal.aborted) timer = setTimeout(check, 5000)
+    }
+    timer = setTimeout(check, current.frame ? 5000 : 2000)
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [loaded, onTitleChange])
 
   const isSlides = mode === 'slides' || loaded?.summary.kind === 'slides'
 
@@ -424,14 +467,12 @@ export function AppDetail({
           <header className="sky-app-detail-head">
             <div className="sky-app-detail-heading">
               <div className="sky-app-detail-meta">
-                <Badge variant="light" color={isLive ? 'teal' : isSlides ? 'yellow' : 'gray'} size="sm">
-                  {loaded.summary.offline
-                    ? 'Saved copy'
-                    : isLive
-                      ? 'Living App'
-                      : isSlides
-                        ? 'Sky Slides'
-                        : 'Kept from Chat'}
+                <Badge
+                  variant="light"
+                  color={isLive && !loaded.summary.offline ? 'teal' : isSlides ? 'yellow' : 'gray'}
+                  size="sm"
+                >
+                  {appStatus(loaded.summary)}
                 </Badge>
                 {loaded.summary.liveData && !loaded.summary.offline && (
                   <Badge variant="light" color="green" size="sm">
@@ -500,7 +541,7 @@ export function AppDetail({
             )}
           </header>
 
-          {loaded.summary.offline && (
+          {loaded.summary.offline && !loaded.summary.server && (
             <p role="status">
               Showing the saved app. Choices will sync when the agent reconnects. Refresh then to load workspace photos.
             </p>
@@ -511,7 +552,28 @@ export function AppDetail({
             </p>
           )}
 
-          {presenting && presenterInitialDeck ? (
+          {loaded.summary.server ? (
+            loaded.frame ? (
+              <iframe
+                className="sky-hosted-app"
+                title={loaded.summary.title}
+                sandbox="allow-scripts"
+                referrerPolicy="no-referrer"
+                src={loaded.frame}
+              />
+            ) : (
+              <div className="sky-app-detail-error" role="status">
+                <p>
+                  {loaded.summary.server === 'starting'
+                    ? 'The app is starting. It will open here when ready.'
+                    : `This app runs on ${ownerName ?? ownerKey}. It will reconnect here when the agent and app are online.`}
+                </p>
+                <Button variant="secondary" size="xs" onClick={() => setRefreshTick((n) => n + 1)}>
+                  Retry
+                </Button>
+              </div>
+            )
+          ) : presenting && presenterInitialDeck ? (
             <PresenterConsole
               title={loaded.summary.title}
               sessionKey={sessionKey}

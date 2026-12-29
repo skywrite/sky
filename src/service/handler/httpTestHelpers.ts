@@ -63,6 +63,7 @@ export function createTestHttpApp(
     journal?: import('./journal/mod.ts').JournalOptions
     collectionsService?: import('./http.ts').HttpHandlerOptions['collectionsService']
     agents?: import('#lib/agents/host.ts').AgentsHost
+    appGateway?: import('./http.ts').HttpHandlerOptions['appGateway']
     automations?: AutomationsRoutesOptions
     assignments?: AssignmentHost
     workstreams?: WorkstreamsRoutesOptions
@@ -125,6 +126,7 @@ export function createTestHttpApp(
     categorizeItem: options.categorizeItem ?? (async () => 'Professional'),
     journal: options.journal,
     agents: options.agents,
+    appGateway: options.appGateway,
     collectionsService: options.collectionsService,
     automations: options.automations,
     assignments: options.assignments,

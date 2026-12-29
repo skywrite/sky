@@ -3,6 +3,14 @@
   min-width: 0;
 }
 
+.sky-hosted-app {
+  display: block;
+  width: 100%;
+  height: max(420px, calc(100dvh - 240px));
+  border: 0;
+  border-radius: var(--sky-card-radius);
+}
+
 .sky-app-back {
   display: inline-block;
   font-size: 16px;

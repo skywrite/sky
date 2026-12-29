@@ -73,6 +73,14 @@ export function appTargetHref(app: Pick<SkyAppSummary, 'slug' | 'ownerKey'>): st
   return app.ownerKey ? agentAppHref(app.ownerKey, app.slug) : appHref(app.slug)
 }
 
+export function appStatus(app: SkyAppSummary) {
+  if (app.server === 'starting') return 'Starting'
+  if (app.server) return app.server === 'running' && !app.offline ? 'Live' : 'Offline'
+  if (app.offline) return 'Saved copy'
+  if (app.origin === 'agent' || app.source === 'agent') return 'Living App'
+  return app.kind === 'slides' ? 'Sky Slides' : 'Kept from Chat'
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 function parseAppTimestamp(stamp: string): { epochMs: number; date: string } | null {

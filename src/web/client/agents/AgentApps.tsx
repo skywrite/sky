@@ -73,7 +73,7 @@ export function AgentApps({ agent, selectedSlug, ready, navigate }: AgentAppsPro
     <section className="sky-agent-apps" aria-label={`Apps by ${agent.name}`}>
       {!ready && (
         <p className="sky-agent-apps-offline" role="status">
-          Sky can’t reach {agent.name}. Saved apps remain available. Live updates will resume when connected.
+          Sky can’t reach {agent.name}. Live apps need the agent online. You can still open saved copies.
         </p>
       )}
 
