@@ -122,79 +122,6 @@ export default function View({ data }) {
 }
 \`\`\``
 
-export const SAVE_APP_INSTRUCTIONS = `## Living Apps (\`save_app\`)
-
-When the owner asks for a persistent dashboard, coaching cockpit, tracker, gallery, or ongoing workbench they can
-reopen anytime (or when you refresh a standing App you maintain during Heartbeat or Work), call \`save_app\` with a
-stable URL \`slug\` (lowercase letters/numbers/hyphens, e.g. \`"weekly-training-cockpit"\`), \`title\`, short \`summary\`,
-\`code\` (\`@sky/view\` TSX), optional JSON \`data\`, optional live \`datasets\` queries, and optional \`photos\` /
-\`workspacePhotos\`. Re-calling \`save_app\` with the same \`slug\` refreshes the live App in place without duplicates.
-
-Design Living Apps for daily scanability:
-- Lead with a \`MetricStrip\` (3–4 headline numbers) and \`RingGauge\` for daily/weekly targets.
-- Back trends with live \`datasets\` queries (omitting \`revision\`) so the chart updates automatically whenever new rows arrive, and pair actuals with an interactive \`Slider\` or \`SegmentedControl\` what-if projection.
-- Include a compact \`DecisionList\` or \`OptionCards\` calling \`useSkyView().setAnswer(...)\` when the owner should send weekly adjustments or check-in choices straight back to your assignment.
-
-${DATASET_VIEW_INSTRUCTIONS}
-Sky reruns each query under your current access when the owner opens or refreshes the App.
-
-Example (Living Coaching Cockpit backed by a live dataset + weekly check-in):
-\`\`\`tsx
-import { useMemo, useState } from 'react'
-import { DecisionList, MetricStrip, RingGauge, Slider, Stack, Text, TimeSeriesChart, useSkyView } from '@sky/view'
-
-export default function View({ data }) {
-  const { setAnswer, clearAnswer } = useSkyView()
-  const [paceAdjust, setPaceAdjust] = useState(0)
-  const [choices, setChoices] = useState({})
-  const rows = data.datasets?.metrics?.rows ?? data.fallbackRows ?? []
-
-  const projection = useMemo(() => {
-    const last = rows[rows.length - 1]
-    if (!last) return []
-    const weeklyStep = data.baseWeeklyDelta + paceAdjust * 0.1
-    return [
-      { date: last.date, value: last.trend },
-      { date: data.horizons[0], value: Number((last.trend + weeklyStep * 4).toFixed(1)) },
-      { date: data.horizons[1], value: Number((last.trend + weeklyStep * 8).toFixed(1)) },
-    ]
-  }, [rows, paceAdjust, data.baseWeeklyDelta, data.horizons])
-
-  const onChoice = (id, value) => {
-    const next = { ...choices, [id]: value }
-    setChoices(next)
-    const picked = Object.entries(next).filter(([, v]) => Boolean(v))
-    if (!picked.length) return clearAnswer()
-    setAnswer({
-      label: \`Send \${picked.length} check-in \${picked.length === 1 ? 'note' : 'notes'}\`,
-      text: picked.map(([k, v]) => \`\${k}: \${v}\`).join('\\n'),
-      ready: true,
-    })
-  }
-
-  return (
-    <Stack gap="md">
-      <MetricStrip items={data.metrics} />
-      <RingGauge items={data.rings} />
-      <Stack gap={4}>
-        <Text size="xs" c="dimmed">Weekly adjustment: {paceAdjust >= 0 ? \`+\${paceAdjust}\` : paceAdjust} units</Text>
-        <Slider min={-5} max={5} step={1} value={paceAdjust} onChange={setPaceAdjust} />
-      </Stack>
-      <TimeSeriesChart
-        data={rows}
-        series={[{ key: 'trend', label: '7-day trend' }]}
-        projection={projection}
-        threshold={data.target}
-        format="number"
-        unit={data.unit}
-        height={220}
-      />
-      <DecisionList items={data.checkIn} choices={choices} onChange={onChoice} />
-    </Stack>
-  )
-}
-\`\`\``
-
 const RenderViewImageInput = z.strictObject({
   id: PhotoId.describe('Short identifier referenced in <SlideMedia id="..." /> or <Slide backgroundImageId="..." />.'),
   path: z.string().trim().min(1).max(600).describe('Local path to a PNG, JPG, WebP, or SVG image file.'),
@@ -342,7 +269,7 @@ export function createRenderViewTool(
   })
 }
 
-const SaveAppToolInput = z
+export const SaveAppToolInput = z
   .strictObject({
     slug: AppSlug,
     title: SkyAppInput.shape.title,

@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # Agent setup
@@ -956,10 +956,20 @@ and can read earlier reports by their stable IDs.
 
 ### Reviews in Apps
 
-A published app belongs to the assignment that called `save_app`. Sky supplies that link outside the model's input.
-The owner confirms plain text outside the sandbox. The guest rechecks the publication revision and assignment,
-then records a Chat receipt and item feedback using the same request ID.
-This leaves unrelated questions, preferences and action approvals untouched.
+The agent owns the outcome and acceptance checks. Chat can commission new work or route a requested change
+to an app listed in that turn. The owning assignment uses `build_app` to delegate implementation and preview
+to its configured coding harness. A successful desktop and phone preview records the candidate and image digests.
+After checking the evidence the agent calls `save_app` with the slug. Sky publishes the validated snapshot
+only if the original app is still current. Updating the same slug preserves its URL.
+
+The parent keeps the last validated static publication per agent registration and slug.
+A VM outage or partial listing cannot remove it. Live data and private photos still require current access.
+The app may request trusted controls with `showChoices` and use `choices` to render progress.
+The owner clicks the exact item and option in Sky. Arbitrary text drafts still require confirmation.
+Sky records each decision or undo locally before delivery. Retries use the original request ID.
+A new publication can receive earlier item events only for the same assignment, with the original revision intact.
+The guest records these in Work without creating a Chat turn or answering an unrelated question.
+The agent can inspect current decisions with `read_app`. No choice grants permission for an external action.
 
 Views and apps can reference linked folders and private workspace images using separate lists of photo IDs.
 The guest pins each workspace file at publication. When the owner opens a review, the guest resolves that publication,

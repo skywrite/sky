@@ -1158,6 +1158,45 @@ const appInput = {
   source: 'agent' as const,
 }
 
+test('Chat can route a requested app update to the original assignment without an open invitation', async () => {
+  await withGuest(async ({ store, assign }) => {
+    const id = await assign()
+    const other = await assign('Another brief')
+    const apps = createAppsStore(path.join(store.stateDir, 'apps'))
+    const app = await apps.save(appInput, { id })
+    const target = { slug: app.slug, revision: app.revision, workId: id }
+    const input = { requestId: randomUUID(), text: 'Show the map first in Atlas Gallery.' }
+    const reply = spyOn(ai, 'replyToOwner').mockResolvedValue({
+      intent: 'steer',
+      updateApp: target,
+      reply: 'I will update the gallery.',
+      title: '',
+      due: '',
+      sources: [],
+    })
+    try {
+      const chat = guestChat({ store, now: () => now, planDay: async (key) => (await store.get(key))! })
+      const receipt = await chat.send('atlas', input)
+      const changed = (await store.get(id))!.history.find((entry) => entry.id === input.requestId)
+      const untouched = (await store.get(other))!.history.some((entry) => entry.id === input.requestId)
+      assert({
+        given: 'an owner request to revise a listed app while another assignment is active',
+        should: 'forward the original words to the app owner and leave publication to Work',
+        actual: [
+          receipt.turns.at(-1)?.workId,
+          changed?.summary,
+          changed?.feedback?.answered,
+          untouched,
+          (await apps.get(app.slug))?.revision,
+        ],
+        expected: [id, input.text, false, false, app.revision],
+      })
+    } finally {
+      reply.mockRestore()
+    }
+  })
+})
+
 test('One-click feedback is a receipt scoped to the original assignment across app updates', async () => {
   await withGuest(async ({ store, guest, assign }) => {
     const id = await assign()

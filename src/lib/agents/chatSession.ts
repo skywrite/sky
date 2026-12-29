@@ -10,13 +10,8 @@ import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { brokerCalendarLookup, calendarTools } from '#lib/calendar/tools.ts'
 import { brokerDatasetLookup, datasetTools } from '#lib/datasets/tools.ts'
 import type { AppsStore } from '#lib/views/apps.ts'
-import {
-  CHAT_VIEW_INSTRUCTIONS,
-  createRenderViewTool,
-  createSaveAppTool,
-  SAVE_APP_INSTRUCTIONS,
-} from '#lib/views/chatTool.ts'
-import type { AssignmentView } from '#lib/views/schema.ts'
+import { CHAT_VIEW_INSTRUCTIONS, createRenderViewTool } from '#lib/views/chatTool.ts'
+import { AppSlug, type AssignmentView } from '#lib/views/schema.ts'
 import ChatSession from '#shared/models/Chat/ChatSession/mod.ts'
 import { stateOfLog } from '#shared/models/Chat/document/resume.ts'
 import { env } from '#shared/sys/mod.ts'
@@ -41,6 +36,7 @@ interface Runtime {
 
 const action = z.strictObject({
   intent: z.enum(['assign', 'steer', 'revise', 'image', 'edit-image', 'broker']),
+  appSlug: AppSlug.optional().describe('For a requested update to a listed app only. Use with steer.'),
   imagePrompt: z.string().trim().min(1).max(6000).optional(),
   title: z.string().trim().max(160).optional(),
   due: z.string().max(10).optional(),
@@ -71,7 +67,7 @@ export type OwnerReply = {
   sources: number[]
   imagePrompt?: string
   view?: AssignmentView
-  savedApp?: { slug: string; title: string }
+  updateApp?: { slug: string; workId: string; revision: string }
 }
 
 export async function replyToOwner(
@@ -89,8 +85,8 @@ export async function replyToOwner(
     observe?.({ type: 'activity', activity })
   const tools: ToolSet = {}
   let prepared: z.infer<typeof action> | undefined
+  const listed = new Map<string, NonNullable<OwnerReply['updateApp']>>()
   let renderedView: AssignmentView | undefined
-  let savedApp: { slug: string; title: string } | undefined
   let invalid = false
   const disputed = !!runtime && challenge(text)
   let checkFailed = false
@@ -128,7 +124,6 @@ export async function replyToOwner(
     due: '',
     sources: [] as number[],
     view: undefined as AssignmentView | undefined,
-    savedApp: undefined as { slug: string; title: string } | undefined,
   }
   if (checkFailed) return unconfirmed
   if (runtime) {
@@ -166,6 +161,8 @@ export async function replyToOwner(
           invalid = true
           return { error: 'Invalid or multiple actions. No action will be taken.' }
         }
+        if (command.appSlug && (command.intent !== 'steer' || !listed.has(command.appSlug)))
+          return { error: 'Use list_apps first. Only steer a published app with an owning assignment.' }
         activity('preparing')
         prepared = command
         return { prepared: command.intent }
@@ -196,9 +193,19 @@ export async function replyToOwner(
     },
     guest ? brokerDatasetLookup : undefined,
   )
-  if (runtime?.apps && runtime?.owner) {
-    tools.save_app = createSaveAppTool(runtime.apps, runtime.owner, (slug, title) => {
-      savedApp = { slug, title }
+  if (runtime?.apps && runtime.owner) {
+    const { apps, owner } = runtime
+    tools.list_apps = tool({
+      description:
+        'Find published apps and their owning assignments. Use the original assignment when revising an app.',
+      inputSchema: z.strictObject({}),
+      execute: async () => {
+        const publications = await apps.list(owner.key)
+        return publications.map(({ slug, title, summary, workId, revision, source }) => {
+          if (workId && source === 'agent') listed.set(slug, { slug, workId, revision })
+          return { slug, title, summary, workId }
+        })
+      },
     })
   }
   if (guest) {
@@ -257,7 +264,9 @@ export async function replyToOwner(
         await chatInstructions(),
         guest ? capability : '',
         CHAT_VIEW_INSTRUCTIONS,
-        runtime?.apps && runtime?.owner ? SAVE_APP_INSTRUCTIONS : '',
+        runtime?.apps && runtime.owner
+          ? 'Keep small, one-time visuals inline. For persistent apps use list_apps to find the existing work. Hand off requested app changes through prepare_action with intent steer and the listed appSlug. This routes the update to its owning assignment even without an open question. For a new app use assign. You own the outcome, the configured coding harness implements and tests it. Never claim an app is published from a handoff alone.'
+          : '',
       ]
         .filter(Boolean)
         .join('\n\n'),
@@ -291,7 +300,7 @@ export async function replyToOwner(
     due: prepared?.due ?? '',
     sources: prepared?.sources ?? [],
     imagePrompt: prepared?.imagePrompt,
+    updateApp: prepared?.appSlug ? listed.get(prepared.appSlug) : undefined,
     view: renderedView,
-    savedApp,
   }
 }

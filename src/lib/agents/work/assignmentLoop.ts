@@ -16,7 +16,6 @@ import {
 } from '#lib/agents/terminal/mod.ts'
 import { calendarTools } from '#lib/calendar/tools.ts'
 import { datasetTools, modelResult } from '#lib/datasets/tools.ts'
-import { createSaveAppTool, SAVE_APP_INSTRUCTIONS } from '#lib/views/chatTool.ts'
 import { compileView } from '#lib/views/compile.ts'
 import { AppSlug, AssignmentView } from '#lib/views/schema.ts'
 import { pinWorkspacePhotos } from '#lib/views/workspacePhotos.ts'
@@ -24,6 +23,7 @@ import { WorkstreamError } from '#lib/workstreams/types.ts'
 import { LINKED_FOLDER_IMAGE_LIMIT } from '#shared/models/Chat/ChatEngine/attachmentContext.ts'
 import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
 import { agentTaskModel, type AgentWorkContext } from './ai.ts'
+import { appBrief, appBuilder, appGuidance } from './appBuilder.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
 import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
 import { noteInput, workspaceInput } from './assignmentWorkspace.ts'
@@ -294,7 +294,6 @@ export async function superviseAssignment(
     })
     if (checks.apps && checks.agentOwner) {
       const { apps, agentOwner } = checks
-      const saveApp = createSaveAppTool(apps, agentOwner, undefined, workspace && { id: checks.workId, workspace })
       if (workspace)
         tools.read_app = tool({
           description:
@@ -331,11 +330,6 @@ export async function superviseAssignment(
               return { title: app.title, summary: app.summary, code: app.code }
             }, true),
         })
-      tools.save_app = tool({
-        description: saveApp.description,
-        inputSchema: saveApp.inputSchema,
-        execute: (input, opts) => once(() => Promise.resolve(saveApp.execute!(input, opts))),
-      })
     }
   }
   if (workspace) {
@@ -451,6 +445,21 @@ export async function superviseAssignment(
         }
       }
     }
+    if (workspace && checks.apps && checks.agentOwner) {
+      const builder = appBuilder(checks.apps, checks.agentOwner, checks.workId, workspace)
+      tools.build_app = tool({
+        description:
+          'Build or update a persistent app through the configured coding harness. Return a tested candidate for your review.',
+        inputSchema: appBrief,
+        execute: (input) => once(() => builder.build(input, delegate)),
+      })
+      tools.save_app = tool({
+        description:
+          'Publish the checked candidate from build_app after reviewing its evidence. Keep the same app URL.',
+        inputSchema: z.strictObject({ slug: AppSlug }),
+        execute: ({ slug }) => once(() => builder.publish(slug)),
+      })
+    }
     if (terminal.pending()) {
       tools.resume_terminal_mission = tool({
         description:
@@ -478,6 +487,12 @@ export async function superviseAssignment(
   engine.appendUserMessage(
     JSON.stringify({
       ...context,
+      publishedApps:
+        tools.build_app && checks.apps && checks.agentOwner
+          ? (await checks.apps.list(checks.agentOwner.key))
+              .filter((app) => app.workId === checks.workId)
+              .map(({ slug, title }) => ({ slug, title, decisions: checks.appChoices(slug).length }))
+          : undefined,
       lastSharedResult: checks.preview,
       successCriteria: checks.criteria,
       artifactIds: checks.artifacts,
@@ -490,11 +505,7 @@ export async function superviseAssignment(
   try {
     const instructions = [prompt, guidance]
     if (workspace) instructions.push(workspaceGuidance)
-    if (tools.save_app) instructions.push(SAVE_APP_INSTRUCTIONS)
-    if (tools.read_app)
-      instructions.push(
-        'This version supports workspacePhotos and direct feedback in assignment apps. Recheck earlier limitations against the current tools. Refresh an older app once with save_app from this assignment to connect its answers. Preserve existing decisions.',
-      )
+    if (tools.build_app) instructions.push(appGuidance)
     const turn = await engine.runTurn({
       abortSignal: active,
       instructions,

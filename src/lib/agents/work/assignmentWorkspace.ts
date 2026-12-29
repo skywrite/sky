@@ -246,6 +246,22 @@ export function assignmentWorkspace(local: string, id: string, requestHash: stri
 
   return {
     directory: join(local, 'workspaces', key),
+    // App bundles can exceed the paged tool limit. Take a single checked snapshot before validation.
+    async appFile(name: string, seed?: string) {
+      if (!validName(name)) throw new WorkspaceError('Invalid app filename.')
+      return inDirectory(local, key, [], async (dir) => {
+        const path = join(dir.path, name)
+        if (seed !== undefined) {
+          const existing = await readText(path).catch((error: unknown) => {
+            if (!missing(error)) throw error
+          })
+          if (existing && existing.text !== seed) throw new WorkspaceError(changed)
+          if (!existing) await save(dir, name, seed)
+          return seed
+        }
+        return (await readText(path)).text
+      })
+    },
     async photo(path: string) {
       if (!photoPath(path)) return
       const parts = path.split('/')

@@ -236,7 +236,6 @@ export function guestChat(host: AssignmentHost) {
       at: now(),
       reply: result.reply,
       ...(result.view && { view: result.view }),
-      ...(result.savedApp && { savedApp: result.savedApp }),
     }
     if (result.intent === 'broker') {
       if (!terminalGuest() || input.document || input.replyTo)
@@ -272,6 +271,17 @@ export function guestChat(host: AssignmentHost) {
           reference: result.intent === 'edit-image' ? reference?.id : undefined,
         },
       }
+    }
+    if (result.intent === 'steer' && result.updateApp) {
+      const { slug, workId, revision } = result.updateApp
+      if (replyTo && replyTo.id !== workId)
+        throw new AgentError(
+          'This app belongs to different work. Send the requested change in Chat without another work item selected.',
+        )
+      if (input.document || text.length > 4000)
+        throw new AgentError('Send app changes as text up to 4,000 characters. The app was left unchanged.')
+      // Bind the verbatim request to the publication seen in this turn. The guest revalidates the target at handoff.
+      return { digest, turn, pending: { action: 'steer', app: slug, id: workId, revision, feedback: text } }
     }
     if (result.intent === 'steer' || (result.intent === 'revise' && canSteer)) return steer(result.reply)
     if (result.intent === 'revise') {

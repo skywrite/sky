@@ -22,9 +22,11 @@ import * as shared from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { now, withAssignment } from '../../../test/assignmentTrial.ts'
+import { appBuilder, previewStamp } from './appBuilder.ts'
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
 import { updateAssignmentTodos } from './assignmentProgress.ts'
+import { assignmentWorkspace } from './assignmentWorkspace.ts'
 import { runAssignment } from './runner.ts'
 import type { AssignmentStore } from './store.ts'
 import { assignmentTerminal, unfinishedMission } from './terminalAssignment.ts'
@@ -2092,6 +2094,50 @@ test('A refused model input stops that mission and leaves unrelated items action
   }
 })
 
+test('The app builder preserves the last publication when evidence is missing or the candidate changes', async () => {
+  await fixture(async (store, work) => {
+    const apps = createAppsStore(join(store.stateDir, 'apps'))
+    const owner = { key: 'atlas', name: 'Atlas' }
+    const slug = 'field-notes'
+    const original = await apps.save(
+      {
+        slug,
+        source: 'agent',
+        title: 'Field Notes',
+        ownerKey: owner.key,
+        ownerName: owner.name,
+        code: 'export default function View(){return <div>Original</div>}',
+      },
+      { id: work.id },
+    )
+    const workspace = assignmentWorkspace(store.stateDir, work.id, work.assignment!.requestHash)
+    const builder = appBuilder(apps, owner, work.id, workspace)
+    const request = { slug, brief: 'Show the latest entry.', checks: 'Check the heading.' }
+    const unchecked = await builder.build(request, async () => ({ ...done, checks: [] }))
+    const premature = await builder.publish(slug)
+    const altered = await builder.build(request, async (mission) => {
+      const { output } = JSON.parse(mission.context!)
+      const raw = JSON.stringify({ slug, title: original.title, code: original.code })
+      await writeFile(join(workspace.directory, output), raw + ' ')
+      await writeFile(join(workspace.directory, output + '.preview'), previewStamp(raw, undefined))
+      return done
+    })
+    const denied = await builder.publish(slug)
+    assert({
+      given: 'a harness with incomplete checks and a modified file after preview',
+      should: 'keep both candidates out of the published app',
+      actual: [
+        'readyForReview' in unchecked,
+        'error' in premature,
+        'error' in altered,
+        'error' in denied,
+        (await apps.get(slug))?.revision,
+      ],
+      expected: [false, true, true, true, original.revision],
+    })
+  })
+})
+
 test('A new attempt can read and republish the same assignment app', async () => {
   await fixture(async (store, work) => {
     const apps = createAppsStore(join(store.stateDir, 'apps'))
@@ -2107,12 +2153,28 @@ test('A new attempt can read and republish the same assignment app', async () =>
         count: { op: 'aggregate', id: 'atlas-ratings', fn: 'count' },
       },
     }
+    const briefs = ['Start the directory.', 'Update the directory.']
+    const calls: string[] = []
+    const delegate = spyOn(terminal, 'delegateToTerminalAgent').mockImplementation(async (mission) => {
+      const { workspace, prior, output } = JSON.parse(mission.context!)
+      if (prior) {
+        const existing = JSON.parse(await readFile(join(workspace, prior), 'utf8'))
+        if (existing.data !== app.data) throw new Error('Missing original app.')
+      }
+      calls.push(mission.objective)
+      const raw = JSON.stringify({ ...app, data: prior ? '{"name":"Birch"}' : app.data })
+      await writeFile(join(workspace, output), raw)
+      await writeFile(join(workspace, output + '.preview'), previewStamp(raw, undefined))
+      return done
+    })
     const next = [
-      step('first', 'save_app', app),
+      step('build', 'build_app', { slug, brief: briefs[0], checks: 'Open the preview.' }),
+      step('first', 'save_app', { slug }),
       step('handoff', 'save_progress', { summary: 'Shared the first result.', notes: 'Refresh the gallery.' }),
       step('find', 'read_app', {}),
       step('inspect', 'read_app', { slug, section: 'data' }),
-      step('next', 'save_app', { ...app, data: '{"name":"Birch"}' }),
+      step('build-next', 'build_app', { slug, brief: briefs[1], checks: 'Check the updated entry.' }),
+      step('next', 'save_app', { slug }),
       step('handoff2', 'save_progress', { summary: 'Updated the gallery.', notes: 'Check the remaining references.' }),
     ]
     const model = new MockLanguageModelV4({ doStream: next })
@@ -2128,18 +2190,20 @@ test('A new attempt can read and republish the same assignment app', async () =>
         given: 'an app published before a handoff',
         should: 'recover prior data in a fresh turn and refresh one app linked to the same assignment',
         actual: [
+          calls.length,
           first?.work?.id,
           first?.data,
-          JSON.stringify(model.doStreamCalls[4]?.prompt).includes('Alder'),
-          JSON.stringify(model.doStreamCalls[4]?.prompt).includes('atlas-ratings'),
+          JSON.stringify(model.doStreamCalls[5]?.prompt).includes('Alder'),
+          JSON.stringify(model.doStreamCalls[5]?.prompt).includes('atlas-ratings'),
           latest?.data,
           latest?.datasets,
           latest?.work?.id,
           (await apps.list()).length,
         ],
-        expected: [work.id, app.data, true, true, '{"name":"Birch"}', app.datasets, work.id, 1],
+        expected: [2, work.id, app.data, true, true, '{"name":"Birch"}', app.datasets, work.id, 1],
       })
     } finally {
+      delegate.mockRestore()
       managed.mockRestore()
       select.mockRestore()
     }
