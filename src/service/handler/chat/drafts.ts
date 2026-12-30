@@ -10,6 +10,7 @@ import { changeDraft, DraftMutationSchema, mutateWritingDraft } from '#lib/writi
 import { reviseUnsaved } from '#lib/writingVoice/draftChanges.ts'
 import { writingDraftTools } from '#lib/writingVoice/draftChat.ts'
 import { WritingDraftId } from '#lib/writingVoice/draftId.ts'
+import { formatRewriteInstruction } from '#lib/writingVoice/draftRewrite.ts'
 import type { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
 import { currentDraftVersion, unquotedDraft, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import { runGhostwriter } from '#lib/writingVoice/model.ts'
@@ -31,6 +32,12 @@ const Mutation = z.union([
   DraftMutationSchema,
   z.object({ action: z.literal('adopt') }),
   z.object({ action: z.literal('focus') }),
+  z.object({
+    action: z.literal('rewrite'),
+    revision: z.number().int().positive(),
+    instruction: z.string().trim().min(1).max(4000),
+    selection: z.string().trim().min(1).max(4000).optional(),
+  }),
   z.object({ action: z.literal('retry-edit'), callId: z.string().min(1), revision: z.number().int().positive() }),
 ])
 
@@ -328,6 +335,62 @@ export function registerWritingDraftRoutes(
       const input = Mutation.parse(await c.req.json())
       if (thread.busy || host.accepting.has(id))
         throw new WritingVoiceError('Wait for Sky to finish the current action before changing the draft.', 409)
+      if (input.action === 'rewrite') {
+        host.accepting.add(id)
+        thread.busy = true
+        const stop = new AbortController()
+        host.activeTurns.set(id, stop)
+        const release = hold('writing draft rewrite')
+        try {
+          const session = thread.session
+          const shown = (await list(thread, id)).find((draft) => draft.id === shownId)
+          if (!shown) throw new WritingVoiceError('That draft is not part of this conversation.', 404)
+          if (shown.revision !== input.revision)
+            throw new WritingVoiceError('This draft changed. Review the latest version before revising.', 409)
+          const { modelInstruction, ownerDirection } = formatRewriteInstruction(input.instruction, input.selection)
+          const tools = writingDraftTools(
+            {
+              context: { instructions: '', conversation: [{ role: 'user', content: ownerDirection }] },
+              writingDrafts: {
+                list: () => session.writingDraftLinks,
+                focus: () => session.focusedWritingDraft,
+                link: (draftId, turn) => session.linkWritingDraft(draftId, turn),
+              },
+            },
+            store,
+            () =>
+              unsavedDraftsOf(
+                id,
+                store,
+                () => thread.runs,
+                session.startTime.toString(),
+              )(session.writingDraftLinks, session.turns),
+          )
+          const result = await runGhostwriter({ parent: session.resolvedModel }, () =>
+            tools.draft(
+              {
+                draftId: shown.id,
+                draftRevision: shown.revision,
+                instruction: modelInstruction,
+              },
+              AbortSignal.any([stop.signal, c.req.raw.signal]),
+            ),
+          )
+          await session.snapshot()
+          const draft = await store.require(result.draftId)
+          return c.json({
+            draft: withSource(thread, { ...draft, turn: shown.turn }),
+            text: currentDraftVersion(draft).text,
+          })
+        } finally {
+          thread.busy = false
+          host.activeTurns.delete(id)
+          host.accepting.delete(id)
+          host.changed(thread)
+          release()
+          host.drain(id)
+        }
+      }
       if (input.action === 'retry-edit') {
         host.accepting.add(id)
         thread.busy = true

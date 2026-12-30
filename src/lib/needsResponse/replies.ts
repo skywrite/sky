@@ -8,6 +8,7 @@ import { SendError } from '#lib/messaging/permissions.ts'
 import type { MessageHost, Review } from '#lib/messaging/send.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { DraftMutationSchema, mutateWritingDraft } from '#lib/writingVoice/draftActions.ts'
+import { formatRewriteInstruction } from '#lib/writingVoice/draftRewrite.ts'
 import type { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
 import {
   currentDraftVersion,
@@ -60,7 +61,12 @@ export const ReplyCommand = z.discriminatedUnion('action', [
     ...draftRef,
     change: z.union([DraftMutationSchema, z.strictObject({ action: z.literal('adopt') })]),
   }),
-  z.strictObject({ action: z.literal('rewrite'), ...draftRef, instruction: z.string().trim().min(1).max(4000) }),
+  z.strictObject({
+    action: z.literal('rewrite'),
+    ...draftRef,
+    instruction: z.string().trim().min(1).max(4000),
+    selection: z.string().trim().min(1).max(4000).optional(),
+  }),
   z.strictObject({ action: z.literal('review'), ...draftRef }),
   z.strictObject({
     action: z.literal('mention'),
@@ -308,16 +314,22 @@ export function createReplyService(queue: ReplyQueue, options: ReplyOptions) {
       return { context, sent: true }
     }
 
-    const rewrite = async (draft: WritingDraftView, instruction: string) => {
+    const rewrite = async (draft: WritingDraftView, instruction: string, selection?: string) => {
       const savedId = await adopt()
-      const next = await write(store, { ...draft.input, instruction }, signal, currentDraftVersion(draft).text)
+      const { modelInstruction, ownerDirection } = formatRewriteInstruction(instruction, selection)
+      const next = await write(
+        store,
+        { ...draft.input, instruction: modelInstruction },
+        signal,
+        currentDraftVersion(draft).text,
+      )
       if (hasReplyPlaceholder(next.draft))
         throw new WritingVoiceError(
           'Ghostwriter left a placeholder in the revision. Your draft is unchanged. Edit it or try a different instruction.',
           503,
         )
       await check()
-      await store.revise(savedId, draft.revision, { ...next, draft: unquotedDraft(next.draft) }, 'sky', instruction)
+      await store.revise(savedId, draft.revision, { ...next, draft: unquotedDraft(next.draft) }, 'sky', ownerDirection)
     }
 
     if (command.action === 'open') {
@@ -457,7 +469,7 @@ export function createReplyService(queue: ReplyQueue, options: ReplyOptions) {
       const change = command.change
       if ('revision' in change && change.revision !== draft.revision) throw changed()
       if (change.action !== 'adopt') await mutateWritingDraft(store, savedId, change)
-    } else await rewrite(draft, command.instruction)
+    } else await rewrite(draft, command.instruction, command.selection)
     return show()
   }
   const run = async (id: string, version: string, command: ReplyCommand, signal?: AbortSignal, automatic = false) => {

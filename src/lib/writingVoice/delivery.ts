@@ -12,6 +12,7 @@ import {
   type MessageFiles,
 } from '#lib/messaging/send.ts'
 import { hash } from '#lib/outbox/files.ts'
+import { acceptDraft } from './draftChanges.ts'
 import type { WritingDraftStore } from './drafts.ts'
 import { currentDraftVersion, supportsReviewedSend, type WritingDraft, type WritingDraftView } from './draftTypes.ts'
 import { WritingVoiceError } from './types.ts'
@@ -145,17 +146,22 @@ export async function reviewProviderDraft(
   return {
     review,
     draftId,
-    saveDraft: (signal?: AbortSignal) =>
-      commit(signal, async (draft, save) => {
+    saveDraft: async (signal?: AbortSignal) => {
+      let accepted = false
+      const receipt = await commit(signal, async (draft, save) => {
         const version = currentDraftVersion(draft)
         if (review.provider === 'beeper') {
-          const receipt = await saveBeeperDraft(host, review, file, signal)
+          const saved = await saveBeeperDraft(host, review, file, signal)
           version.beeperDrafts = [
             ...(version.beeperDrafts ?? []).filter(
-              (copy) => copy.id !== receipt.id || copy.accountID !== review.accountID,
+              (copy) => copy.id !== saved.id || copy.accountID !== review.accountID,
             ),
-            { ...receipt, accountID: review.accountID, label: `${review.label} · ${review.network}` },
+            { ...saved, accountID: review.accountID, label: `${review.label} · ${review.network}` },
           ]
+          if (draft.revision > 1 && !version.accepted) {
+            acceptDraft(draft, host.store.clock())
+            accepted = true
+          }
           try {
             await save()
           } catch {
@@ -164,33 +170,40 @@ export async function reviewProviderDraft(
               true,
             )
           }
-          return receipt
+          return saved
         }
-        const receipt =
+        const saved =
           review.provider === 'gmail'
             ? await saveGmailDraft(host, review, signal, attachments)
             : await saveSlackDraft(review, signal)
         if (review.provider === 'gmail') {
           const copies = (version.gmailDrafts ??= [])
-          copies.push({ ...receipt, account: review.account, to: review.to })
+          copies.push({ ...saved, account: review.account, to: review.to })
         } else {
           const copies = version.slackDrafts ?? []
           // A composer has only one active draft. Keep its latest link if the previous copy has been cleared.
           version.slackDrafts = [
-            ...copies.filter((copy) => copy.url !== receipt.url),
-            { ...receipt, label: review.thread ? `${review.label} · Thread reply` : review.label },
+            ...copies.filter((copy) => copy.url !== saved.url),
+            { ...saved, label: review.thread ? `${review.label} · Thread reply` : review.label },
           ]
+        }
+        if (draft.revision > 1 && !version.accepted) {
+          acceptDraft(draft, host.store.clock())
+          accepted = true
         }
         try {
           await save()
         } catch {
           throw new SendError(
-            `The draft for ${review.provider === 'gmail' ? addressLabel(review.to) : review.label} was saved, but Sky could not store its link. Nothing was sent. ${receipt.url}`,
+            `The draft for ${review.provider === 'gmail' ? addressLabel(review.to) : review.label} was saved, but Sky could not store its link. Nothing was sent. ${saved.url}`,
             true,
           )
         }
-        return receipt
-      }),
+        return saved
+      })
+      if (accepted) host.store.learn(draftId())
+      return receipt
+    },
   }
 }
 
@@ -210,8 +223,9 @@ export async function reviewDraftSend(
   return {
     review,
     draftId,
-    send: (signal) =>
-      commit(signal, async (draft, save) => {
+    send: async (signal) => {
+      let accepted = false
+      const result = await commit(signal, async (draft, save) => {
         checkUnsent(draft, review)
         const version = currentDraftVersion(draft)
         const sends = (version.deliveries ??= [])
@@ -231,6 +245,10 @@ export async function reviewDraftSend(
         }
         if ('beeperMessageID' in receipt) attempt.beeperMessageID = receipt.beeperMessageID
         else attempt.url = receipt.url
+        if (draft.revision > 1 && !version.accepted) {
+          acceptDraft(draft, host.store.clock())
+          accepted = true
+        }
         try {
           await save()
         } catch {
@@ -240,6 +258,9 @@ export async function reviewDraftSend(
           )
         }
         return receipt
-      }),
+      })
+      if (accepted) host.store.learn(draftId())
+      return result
+    },
   }
 }
