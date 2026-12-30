@@ -7,6 +7,7 @@ import { serve } from '@hono/node-server'
 import { guestAppServers } from '#lib/agents/appServers.ts'
 import { acknowledgeAppWakes, pendingAppWakes } from '#lib/agents/appWake.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
+import { fillPayment } from '#lib/agents/payments.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
 import { appBuilder } from '#lib/agents/work/appBuilder.ts'
 import { agentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
@@ -14,6 +15,7 @@ import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
 import { previewServer } from '#lib/agents/work/previewServer.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
 import { assert, test } from '#test'
+import { appCardFixture, cardScope, exampleCard } from '#test/appCardFixture.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
 import { createAppGateway } from './views/appGateway.ts'
@@ -46,6 +48,10 @@ Bun.serve({
       }
       const result = workspace + '/result'
       return new Response(existsSync(result) ? readFileSync(result) : 'Pending')
+    }
+    if (url.pathname === '/payments') {
+      const { payments } = await import(process.env.SKY_APP_PAYMENTS)
+      return Response.json([process.env.SKY_APP_SLUG, typeof payments.requestCard, typeof payments.status])
     }
     if (url.pathname === '/headers') return Response.json(Object.fromEntries(request.headers), {
       headers: { 'set-cookie': 'test=bad', 'access-control-allow-origin': '*', 'refresh': '0; url=/' }
@@ -206,7 +212,7 @@ test(
         await acknowledgeAppWakes(pending)
         await writeFile(join(workspace, 'result'), 'Total checked')
       },
-      { graceMs: 6500 },
+      { graceMs: 6500, payments: true },
     )
     await servers.start()
     const guestHost = { identity: () => ({ folder: 'atlas', name: 'Atlas' }) } as unknown as AgentsHost
@@ -276,7 +282,8 @@ test(
       },
     } as unknown as AgentsHost
     const gateway = createAppGateway(host)
-    const app = createTestHttpApp([notes], { agents: host, appGateway: gateway })
+    const { money, issuer } = await appCardFixture(root)
+    const app = createTestHttpApp([notes], { agents: host, appGateway: gateway, money })
     const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' })
     server.on('upgrade', gateway.upgrade)
     const origin = 'http://127.0.0.1:' + (server.address() as { port: number }).port
@@ -375,6 +382,145 @@ test(
         actual: [ordinary, deliveries, await pendingAppWakes(root)],
         expected: [0, ['Check total 1'], []],
       })
+      const framePath = (await page.locator('.sky-hosted-app').getAttribute('src'))!.split('#')[0]!
+      const first = await money.cards.request(cardScope, exampleCard)
+      const denied = await fetch(origin + '/money/_api/app-cards', {
+        method: 'POST',
+        headers: {
+          'X-Sky-App-Frame': framePath,
+          'Content-Type': 'application/json',
+          Origin: 'null',
+          'Sec-Fetch-Site': 'cross-site',
+        },
+        body: JSON.stringify({ ...first, slug: 'counter', action: 'authorize' }),
+      })
+      assert({
+        given: 'the live guest server and an opaque origin with the frame path',
+        should: 'load the server helper and deny direct authorization',
+        actual: [await (await fetch(frame + 'payments')).json(), denied.status, issuer.requests.length],
+        expected: [['counter', 'function', 'function'], 403, 0],
+      })
+      const second = await money.cards.request(cardScope, {
+        ...exampleCard,
+        focus: 'row:2',
+        reference: 'attempt-2',
+        amountMinor: 1200,
+      })
+      const focusRequest = (item: { id: string; focus: string }) =>
+        view.locator('output').evaluate((_node, { id, focus }) => {
+          window.parent.postMessage({ type: 'sky.payment.focus', id, focus }, '*')
+        }, item)
+      const region = page.getByRole('region', { name: 'Sky Payment Authorization' })
+      await page.evaluate(({ id, focus }) => window.postMessage({ type: 'sky.payment.focus', id, focus }, '*'), first)
+      await view.locator('output').evaluate((_node, { id, focus }) => {
+        window.parent.postMessage({ type: 'sky.payment.focus', id, focus, amountMinor: 1 }, '*')
+        window.addEventListener('message', (e) => {
+          if (e.data.type === 'sky.payment.show') document.body.dataset.show = e.data.focus
+          if (e.data.type === 'sky.payment.status') document.body.dataset.status = e.data.status
+        })
+      }, first)
+      await focusRequest({ ...first, focus: 'row:2' })
+      await delay(150)
+      assert({
+        given: 'a different source, guest-supplied terms or a mismatched focus',
+        should: 'keep payment controls hidden',
+        actual: await region.count(),
+        expected: 0,
+      })
+      await focusRequest(first)
+      await region.getByText('Atlas is requesting $24.56').waitFor()
+      await region.getByText('Single-use card · $25 maximum').waitFor()
+      await region.getByRole('button', { name: 'Next payment request' }).click()
+      await view.locator('body[data-show="row:2"]').waitFor()
+      await focusRequest(first)
+      assert({
+        given: 'a queue advance with no matching acknowledgment yet',
+        should: 'remove the previous authorization',
+        actual: await region.count(),
+        expected: 0,
+      })
+      await focusRequest(second)
+      await region.getByText('Atlas is requesting $12.00').waitFor()
+      await page.setViewportSize({ width: 390, height: 844 })
+      assert({
+        given: 'a narrow viewport',
+        should: 'leave both choices visible without horizontal scrolling',
+        actual: await region.evaluate(
+          (node) => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().bottom <= innerHeight,
+        ),
+        expected: true,
+      })
+      await region.getByRole('button', { name: 'Decline' }).click()
+      await view.locator('body[data-status="declined"]').waitFor()
+      await region.getByRole('button', { name: 'Done' }).click()
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await focusRequest(first)
+      await region.getByRole('button', { name: 'Authorize $24.56' }).click()
+      await view.locator('body[data-status="authorized"]').waitFor()
+      await region.getByRole('button', { name: 'Done' }).click()
+      assert({
+        given: 'an opaque app with two requests, a phone decline and one desktop authorization',
+        should: 'issue once, keep the same live app and avoid starting a host order',
+        actual: [
+          issuer.requests.length,
+          issuer.requests[0]?.spend_limit,
+          await view.locator('output').textContent(),
+          await money.read((s) => s.orders.length),
+          await page.title(),
+        ],
+        expected: [1, 2500, 'Total checked', 0, 'sky · Counter · Atlas · Agents'],
+      })
+      const checkout = await page.context().newPage()
+      const provider = 'https://payments.example.org'
+      await checkout.route('**/*', (route) =>
+        route.fulfill({
+          contentType: 'text/html',
+          body:
+            route.request().isNavigationRequest() && route.request().frame() === checkout.mainFrame()
+              ? '<p id="order-total">$24.56</p><p class="total">Total $19.00 $24.56</p><iframe src="https://other.example.org"></iframe><iframe src="' +
+                provider +
+                '"></iframe>'
+              : '<input autocomplete="cc-number"><input autocomplete="cc-exp"><input autocomplete="cc-csc">',
+        }),
+      )
+      await checkout.goto(exampleCard.checkoutOrigin)
+      let attempted = false
+      const ambiguous = await fillPayment(
+        checkout,
+        first.id,
+        { totalSelector: '.total', fieldOrigin: provider },
+        async () => {
+          attempted = true
+          return { ok: false, message: 'Unexpected release' }
+        },
+      ).catch(() => null)
+      assert({
+        given: 'two different prices in the selected total',
+        should: 'stop before requesting fields',
+        actual: [ambiguous, attempted],
+        expected: [null, false],
+      })
+      const filled = await fillPayment(checkout, first.id, { fieldOrigin: provider }, async (action) => {
+        if (action.op !== 'payments.fill') throw new Error('Unexpected checkout action')
+        return {
+          ok: true,
+          message: 'Ready',
+          fields: await money.cards.claim(cardScope, action.id, action.origin, action.amountMinor),
+        }
+      })
+      assert({
+        given: 'the registered guest checkout at a simulated merchant',
+        should: 'fill privately without returning any payment fields or submitting',
+        actual: [
+          filled,
+          await checkout.frameLocator('iframe').first().locator('input[autocomplete="cc-number"]').inputValue(),
+          await checkout.frameLocator('iframe').last().locator('input[autocomplete="cc-number"]').inputValue(),
+          checkout.url(),
+        ],
+        expected: [{ filled: true, amountMinor: 2456 }, '', 'synthetic-number', exampleCard.checkoutOrigin + '/'],
+      })
+      await checkout.close()
+
       const isolated = await view.locator('output').evaluate(async (_node, origin) => {
         let parentBlocked = false,
           apiBlocked = false

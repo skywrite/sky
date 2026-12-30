@@ -1,10 +1,12 @@
 import { Button } from '@mantine/core'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import type { HostedApp } from '#lib/views/apps.ts'
 import { RequestApp } from '#lib/views/schema.ts'
 import { inPlace } from '../shell/inPlace.ts'
+import { portrait } from './pictures.ts'
 import { agentAppHref, agentHref } from './routes.ts'
+import { useAppPayments } from './useAppPayments.ts'
 import './AgentApp.css'
 
 type Connection = { app: HostedApp; frame?: string }
@@ -106,6 +108,8 @@ export function AgentApp({ agent, slug, search, navigate }: Props) {
   }, [url, attempt])
 
   const frame = connection?.frame
+  const iframe = useRef<HTMLIFrameElement>(null)
+  useAppPayments(iframe, frame, slug, agent.registration, fragment, portrait(agent)?.src)
   return (
     <main className="sky-main sky-agent-app">
       <header>
@@ -122,6 +126,7 @@ export function AgentApp({ agent, slug, search, navigate }: Props) {
       </header>
       {frame ? (
         <iframe
+          ref={iframe}
           className="sky-hosted-app"
           title={title}
           sandbox="allow-scripts"

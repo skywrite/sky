@@ -703,7 +703,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   if (options.future) app.route('/future/_api', createFutureRoutes(options.future))
   // Money: owner-only private financial workspace under userDataDir/money.
   const moneyStore = options.money ?? createMoneyStore({ dataDir: path.join(userDataDir, 'money') })
-  app.route('/money/_api', createMoneyRoutes({ store: moneyStore, agents: options.agents }))
+  app.route('/money/_api', createMoneyRoutes({ store: moneyStore, agents: options.agents, gateway }))
   // Needs You and Waiting On list different sides of the same agents' work.
   const askAgent = options.agents && createAgentAsk(options.agents, path.join(userDataDir, 'state/agent-requests'))
   const nameLinks = profiles ? async () => profileLinks(await profiles.index()) : undefined

@@ -99,6 +99,7 @@ import { inPlace } from './shell/inPlace.ts'
 import { moreDestinations } from './shell/moreDestinations.ts'
 import { MorePanel } from './shell/MorePanel.tsx'
 import { OutOfReachStrip } from './shell/OutOfReachStrip.tsx'
+import { PaymentHost } from './shell/PaymentHost.tsx'
 import { RestartPending, useServiceStatus } from './shell/serviceStatus.tsx'
 import { SidebarIcon } from './shell/sidebarIcon.tsx'
 import { SidebarUtilities } from './shell/sidebarUtilities.tsx'
@@ -135,7 +136,9 @@ function App() {
     <MantineProvider theme={skyTheme} defaultColorScheme="light">
       {/* What is playing outlives the page it was started on. */}
       <PlayerProvider>
-        <Canvas />
+        <PaymentHost>
+          <Canvas />
+        </PaymentHost>
       </PlayerProvider>
     </MantineProvider>
   )

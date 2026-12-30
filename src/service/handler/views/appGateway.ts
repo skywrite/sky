@@ -271,6 +271,20 @@ export function createAppGateway(host: GatewayHost, guest?: GuestAppServers, tai
   }
   return {
     guest,
+    // Scoped to the active owner page. A guest frame cannot send owner requests or decide payments.
+    paymentSession(path: string, origin: string) {
+      const token = /^\/_sky-app\/([a-f0-9]{64})\/$/.exec(path)?.[1]
+      const session = token && sessions.get(token)
+      if (
+        !session ||
+        session.origin !== origin ||
+        performance.now() - session.touched >= lifetime ||
+        !activity.active(sessionKey(session))
+      )
+        return
+      const { key, registration, app, port } = session
+      return { key, registration, slug: app.slug, revision: app.revision, port }
+    },
     using(key: string, registration: string) {
       for (const session of sessions.values()) {
         if (session.key === key && session.registration === registration && activity.active(sessionKey(session)))

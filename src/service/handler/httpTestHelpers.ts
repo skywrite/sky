@@ -63,6 +63,7 @@ export function createTestHttpApp(
     journal?: import('./journal/mod.ts').JournalOptions
     collectionsService?: import('./http.ts').HttpHandlerOptions['collectionsService']
     agents?: import('#lib/agents/host.ts').AgentsHost
+    money?: import('./http.ts').HttpHandlerOptions['money']
     appGateway?: import('./http.ts').HttpHandlerOptions['appGateway']
     automations?: AutomationsRoutesOptions
     assignments?: AssignmentHost
@@ -127,6 +128,7 @@ export function createTestHttpApp(
     journal: options.journal,
     agents: options.agents,
     appGateway: options.appGateway,
+    money: options.money,
     collectionsService: options.collectionsService,
     automations: options.automations,
     assignments: options.assignments,

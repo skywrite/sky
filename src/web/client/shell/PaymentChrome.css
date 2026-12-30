@@ -1,0 +1,677 @@
+/* Host-owned payment authorization chrome: 6px Sky Mint full-window frame + Hero Amount bar.
+   Desktop mounts at the top aligned with the 276px sidebar; narrow screens flip to the bottom. */
+
+:root {
+  --sky-payment-frame: var(--sky-workstream-mint-accent);
+  --sky-payment-frame-inner: color-mix(in srgb, var(--sky-workstream-mint-accent) 22%, transparent);
+  --sky-payment-bg: color-mix(in srgb, var(--sky-workstream-mint-fill) 62%, var(--sky-bg));
+  --sky-payment-rail: color-mix(in srgb, var(--sky-workstream-mint-fill) 92%, var(--sky-bg));
+  --sky-payment-surface: var(--sky-card);
+  --sky-payment-border: var(--sky-workstream-mint-border);
+  --sky-payment-ink: var(--sky-workstream-mint-ink);
+  --sky-payment-pill-bg: var(--sky-workstream-mint-fill);
+  --sky-payment-pill-border: color-mix(
+    in srgb,
+    var(--sky-workstream-mint-border) 90%,
+    var(--sky-workstream-mint-accent)
+  );
+  --sky-payment-auth-bg: #177867;
+  --sky-payment-auth-hover: #126254;
+  --sky-payment-auth-text: #ffffff;
+  --sky-payment-decline-bg: rgba(25, 42, 39, 0.075);
+  --sky-payment-decline-hover: rgba(25, 42, 39, 0.13);
+  --sky-payment-decline-text: var(--sky-text-2);
+  --sky-payment-shadow-down: 0 10px 28px rgba(20, 62, 54, 0.1);
+  --sky-payment-shadow-up: 0 -10px 30px rgba(20, 62, 54, 0.12);
+}
+
+[data-mantine-color-scheme='dark'] {
+  --sky-payment-frame: var(--sky-workstream-mint-accent);
+  --sky-payment-frame-inner: color-mix(in srgb, var(--sky-workstream-mint-accent) 24%, transparent);
+  --sky-payment-bg: color-mix(in srgb, var(--sky-workstream-mint-fill) 86%, var(--sky-bg));
+  --sky-payment-rail: color-mix(in srgb, var(--sky-workstream-mint-fill) 78%, #0e1715);
+  --sky-payment-surface: color-mix(in srgb, var(--sky-workstream-mint-fill) 55%, var(--sky-card));
+  --sky-payment-border: var(--sky-workstream-mint-border);
+  --sky-payment-ink: var(--sky-workstream-mint-ink);
+  --sky-payment-pill-bg: color-mix(in srgb, var(--sky-workstream-mint-fill) 92%, var(--sky-workstream-mint-accent));
+  --sky-payment-pill-border: var(--sky-workstream-mint-border);
+  --sky-payment-auth-bg: #54c6ac;
+  --sky-payment-auth-hover: #6cd4bc;
+  --sky-payment-auth-text: #08201b;
+  --sky-payment-decline-bg: rgba(255, 255, 255, 0.09);
+  --sky-payment-decline-hover: rgba(255, 255, 255, 0.15);
+  --sky-payment-decline-text: var(--sky-text-2);
+  --sky-payment-shadow-down: 0 12px 32px rgba(0, 0, 0, 0.4);
+  --sky-payment-shadow-up: 0 -12px 34px rgba(0, 0, 0, 0.45);
+}
+
+.sky-payment-idle,
+.sky-payment-idle > .sky-payment-content {
+  display: contents;
+}
+.sky-payment-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Full-window outer frame wrapping both sidebar and workspace so agents cannot imitate it. */
+.sky-payment-frame {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  border: 6px solid var(--sky-payment-frame);
+  border-top-width: 5px;
+  box-shadow: inset 0 0 0 1px var(--sky-payment-frame-inner);
+  background: var(--sky-bg);
+}
+
+:root[data-keyboard] .sky-payment-frame {
+  height: var(--sky-visible-height);
+}
+
+.sky-payment-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Keep the wrapped app shell inside the remaining viewport height beneath the bar. */
+.sky-payment-frame > .sky-payment-content > .sky-app {
+  height: 100%;
+}
+
+/* The payment bar itself (also works standalone without .sky-payment-frame). */
+.sky-payment-bar {
+  position: relative;
+  z-index: 45;
+  max-height: 76dvh;
+  overflow-y: auto;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--sky-payment-bg);
+  color: var(--sky-text);
+  border-bottom: 1.5px solid var(--sky-payment-border);
+  box-shadow: var(--sky-payment-shadow-down);
+}
+
+.sky-payment-row {
+  display: flex;
+  align-items: stretch;
+  min-height: 94px;
+}
+
+/* Matches .sky-side width (276px in layout.css) so the Sky host lockup sits directly over the sidebar. */
+.sky-payment-anchor {
+  box-sizing: border-box;
+  width: 276px;
+  flex: none;
+  padding: 16px 22px;
+  background: var(--sky-payment-rail);
+  border-inline-end: 1.5px solid var(--sky-payment-border);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.sky-payment-anchor-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sky-payment-wordmark {
+  font-weight: 770;
+  font-size: 26px;
+  letter-spacing: -0.055em;
+  line-height: 1;
+  color: var(--sky-text);
+  user-select: none;
+}
+
+.sky-payment-seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--sky-payment-pill-bg);
+  border: 1px solid var(--sky-payment-pill-border);
+  color: var(--sky-payment-ink);
+  font-size: 12.5px;
+  font-weight: 670;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.sky-payment-seal svg {
+  width: 13.5px;
+  height: 13.5px;
+  flex: none;
+}
+
+.sky-payment-provenance {
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--sky-payment-ink);
+  font-weight: 560;
+}
+
+.sky-payment-queue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 10px;
+  border-radius: 999px;
+  background: var(--sky-payment-surface);
+  border: 1px solid var(--sky-payment-border);
+  font-size: 12px;
+  font-weight: 620;
+  color: var(--sky-payment-ink);
+  margin-top: 2px;
+  align-self: flex-start;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-payment-queue-btn {
+  border: 0;
+  background: var(--sky-payment-pill-bg);
+  color: var(--sky-payment-ink);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0;
+}
+
+.sky-payment-queue-btn:hover {
+  background: var(--sky-payment-border);
+}
+
+.sky-payment-queue-btn:focus-visible {
+  outline: 2px solid var(--sky-payment-frame);
+  outline-offset: 2px;
+}
+
+.sky-payment-main {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.sky-payment-request {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  min-width: 0;
+}
+
+.sky-payment-avatar {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  flex: none;
+  background: linear-gradient(145deg, #3e5c7c, #243952);
+  color: #edf5ff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 650;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+.sky-payment-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sky-payment-avatar-initials {
+  padding-bottom: 6px;
+}
+
+.sky-payment-avatar-badge {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  transform: translateX(-50%);
+  padding: 1px 4.5px;
+  border-radius: 999px;
+  background: rgba(242, 248, 255, 0.92);
+  color: #254c74;
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.1;
+  pointer-events: none;
+}
+
+.sky-payment-copy {
+  min-width: 0;
+}
+
+.sky-payment-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 680;
+  letter-spacing: -0.022em;
+  line-height: 1.22;
+  color: var(--sky-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-payment-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--sky-text-2);
+  flex-wrap: wrap;
+}
+
+.sky-payment-provider {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2.5px 9px 2.5px 7px;
+  border-radius: 8px;
+  background: var(--sky-payment-surface);
+  border: 1px solid var(--sky-payment-border);
+  color: var(--sky-text);
+  font-size: 13px;
+  font-weight: 630;
+  white-space: nowrap;
+}
+
+.sky-payment-provider svg {
+  width: 14px;
+  height: 14px;
+  color: var(--sky-payment-ink);
+  flex: none;
+}
+
+.sky-payment-details-toggle {
+  border: 0;
+  background: none;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 580;
+  color: var(--sky-payment-ink);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.sky-payment-details-toggle:hover {
+  background: var(--sky-payment-pill-bg);
+}
+
+.sky-payment-details-toggle:focus-visible {
+  outline: 2px solid var(--sky-payment-frame);
+  outline-offset: 2px;
+}
+
+.sky-payment-details-toggle svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  transition: transform 140ms ease;
+}
+
+.sky-payment-details-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.sky-payment-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* Hero Amount readout beside Authorize */
+.sky-payment-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding-right: 12px;
+  border-right: 1px solid var(--sky-payment-border);
+  margin-right: 2px;
+}
+
+.sky-payment-amount {
+  font-size: 26px;
+  font-weight: 740;
+  letter-spacing: -0.032em;
+  line-height: 1.02;
+  color: var(--sky-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-payment-ceiling {
+  font-size: 12.5px;
+  line-height: 1.2;
+  color: var(--sky-payment-ink);
+  font-weight: 600;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-payment-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: 0;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 630;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    transform 80ms ease,
+    color 120ms ease;
+}
+
+.sky-payment-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.sky-payment-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.sky-payment-btn:focus-visible {
+  outline: 2.5px solid var(--sky-payment-frame);
+  outline-offset: 3px;
+}
+
+.sky-payment-btn-authorize {
+  background: var(--sky-payment-auth-bg);
+  color: var(--sky-payment-auth-text);
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--sky-payment-auth-bg) 35%, transparent);
+}
+
+.sky-payment-btn-authorize:hover:not(:disabled) {
+  background: var(--sky-payment-auth-hover);
+}
+
+.sky-payment-btn-authorize svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.sky-payment-btn-decline {
+  background: var(--sky-payment-decline-bg);
+  color: var(--sky-payment-decline-text);
+  padding: 0 18px;
+}
+
+.sky-payment-btn-decline:hover:not(:disabled) {
+  background: var(--sky-payment-decline-hover);
+  color: var(--sky-text);
+}
+
+/* Expandable details tray */
+.sky-payment-details-tray {
+  padding: 0 20px 16px 296px;
+}
+
+.sky-payment-details-grid {
+  margin: 0;
+  padding: 13px 18px;
+  border-radius: 13px;
+  background: var(--sky-payment-surface);
+  border: 1px solid var(--sky-payment-border);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 10px 22px;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.sky-payment-detail dt {
+  color: var(--sky-dim);
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+}
+
+.sky-payment-detail dd {
+  margin: 0;
+  color: var(--sky-text);
+  font-weight: 530;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-payment-error {
+  margin: 0 20px 14px 296px;
+  padding: 10px 14px;
+  border-radius: 11px;
+  background: var(--sky-action-danger-soft);
+  color: var(--sky-action-danger);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+/* Lifecycle states (authorizing / authorized / declined) */
+.sky-payment-outcome {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.sky-payment-outcome-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.sky-payment-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2.5px solid var(--sky-payment-frame);
+  border-right-color: transparent;
+  animation: sky-payment-spin 0.7s linear infinite;
+  display: inline-block;
+  flex: none;
+}
+
+@keyframes sky-payment-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sky-payment-outcome-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: var(--sky-payment-pill-bg);
+  color: var(--sky-payment-ink);
+  border: 1px solid var(--sky-payment-pill-border);
+}
+
+.sky-payment-outcome-icon[data-tone='declined'] {
+  background: var(--sky-payment-decline-bg);
+  color: var(--sky-dim);
+  border-color: transparent;
+}
+
+.sky-payment-outcome-icon svg {
+  width: 19px;
+  height: 19px;
+}
+
+.sky-payment-outcome-title {
+  font-size: 18px;
+  font-weight: 660;
+  line-height: 1.25;
+  color: var(--sky-text);
+}
+
+.sky-payment-outcome-sub {
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--sky-text-2);
+  margin-top: 2px;
+}
+
+.sky-payment-dismiss {
+  border: 1px solid var(--sky-payment-border);
+  background: var(--sky-payment-surface);
+  color: var(--sky-text-2);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 580;
+  padding: 8px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.sky-payment-dismiss:hover {
+  color: var(--sky-text);
+}
+
+.sky-payment-dismiss:focus-visible {
+  outline: 2px solid var(--sky-payment-frame);
+  outline-offset: 2px;
+}
+
+/* Below 900px: bar flips cleanly to the bottom thumb zone and yields BottomBar. */
+@media (max-width: 900px) {
+  .sky-payment-frame {
+    flex-direction: column-reverse;
+    border-width: 5px;
+  }
+
+  .sky-payment-frame .sky-bar {
+    display: none;
+  }
+
+  .sky-payment-frame .sky-app {
+    padding-bottom: 0;
+  }
+
+  .sky-payment-bar {
+    flex-direction: column-reverse;
+    border-bottom: 0;
+    border-top: 2px solid var(--sky-payment-frame);
+    box-shadow: var(--sky-payment-shadow-up);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .sky-payment-row {
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .sky-payment-anchor {
+    width: 100%;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--sky-payment-border);
+    padding: 10px 16px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .sky-payment-wordmark {
+    font-size: 20px;
+  }
+
+  .sky-payment-provenance {
+    font-size: 12px;
+  }
+
+  .sky-payment-queue {
+    margin-top: 0;
+  }
+
+  .sky-payment-main {
+    padding: 16px;
+    gap: 16px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sky-payment-title {
+    font-size: 19px;
+  }
+
+  .sky-payment-hero {
+    display: none;
+  }
+
+  .sky-payment-actions {
+    display: grid;
+    grid-template-columns: 1fr auto;
+  }
+
+  .sky-payment-details-tray {
+    padding: 12px 16px 0;
+  }
+
+  .sky-payment-error {
+    margin: 12px 16px 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-payment-btn,
+  .sky-payment-details-toggle svg {
+    transition: none;
+  }
+
+  .sky-payment-spinner {
+    animation: none;
+  }
+}

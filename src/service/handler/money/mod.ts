@@ -3,6 +3,7 @@ import { Hono, type MiddlewareHandler } from 'hono'
 import { z } from 'zod'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { defaultGrant, orderNeedsOwnerDecision, periodUsage, resolveEffectiveAuthority } from '#lib/money/budget.ts'
+import { cardDecision, cardId, type PaymentList } from '#lib/money/cardProtocol.ts'
 import { periodMonthOf } from '#lib/money/format.ts'
 import { MoneyError, type MoneyStore } from '#lib/money/store.ts'
 import {
@@ -16,10 +17,13 @@ import {
 } from '#lib/money/types.ts'
 import { normalizeAllowedDomain } from '#lib/money/urlGuard.ts'
 import { instantNow } from '#universal/dates/nbdt/mod.ts'
+import { agentApp } from '../agents/bridge.ts'
+import type { AppGateway } from '../views/appGateway.ts'
 
 export interface MoneyRoutesOptions {
   store: MoneyStore
   agents?: AgentsHost
+  gateway?: AppGateway
 }
 
 const line = z.string().trim().min(1).max(240)
@@ -272,7 +276,7 @@ const ownedItemSchema = z.strictObject({
   remindAfter: optionalLine,
 })
 
-export function createMoneyRoutes({ store, agents }: MoneyRoutesOptions): Hono {
+export function createMoneyRoutes({ store, agents, gateway }: MoneyRoutesOptions): Hono {
   const app = new Hono()
 
   const privateHeaders: MiddlewareHandler = async (c, next) => {
@@ -291,6 +295,49 @@ export function createMoneyRoutes({ store, agents }: MoneyRoutesOptions): Hono {
     return c.json({ message: msg }, 500)
   })
 
+  // The owner page supplies its current frame capability. The opaque app origin cannot read or decide here.
+  app.on(['GET', 'POST'], '/app-cards', async (c) => {
+    const origin = new URL(c.req.url).origin
+    const session = gateway?.paymentSession(c.req.header('x-sky-app-frame') ?? '', origin)
+    const post = c.req.method === 'POST'
+    if (
+      !agents ||
+      !session ||
+      c.req.header('sec-fetch-site') !== 'same-origin' ||
+      (post && (c.req.header('origin') !== origin || c.req.header('content-type') !== 'application/json'))
+    )
+      return c.json({ message: 'Open this payment in the active Sky app.' }, 403)
+    const { key, registration, slug, port, revision } = session
+    const verify = () =>
+      agents.withAgent(key, async (current) => {
+        if (current.registration !== registration || current.port !== port)
+          throw new MoneyError('This agent changed. Reopen the app.', 409)
+        return current.name
+      })
+    if (post) {
+      const parsed = cardDecision.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success || parsed.data.slug !== slug)
+        return c.json({ message: 'Review the payment in the requesting app.' }, 400)
+      if (parsed.data.action === 'authorize') {
+        const live = await agentApp(agents, key, slug, registration).catch(() => null)
+        if (!live || live.port !== port || live.app.revision !== revision || live.app.server !== 'running')
+          return c.json({ message: 'The app changed or disconnected. Reopen it before authorizing.' }, 409)
+      }
+      await verify()
+      // The card belongs to this registration even if the agent is replaced during issuance.
+      return c.json(await store.cards.decide(session, parsed.data))
+    }
+    const id = cardId.safeParse(c.req.query('id'))
+    if (!id.success) return c.json({ message: 'Choose a payment request.' }, 400)
+    const agent = await verify()
+    return c.json({
+      agent,
+      registration,
+      slug,
+      cards: await store.cards.list(session, slug, id.data),
+    } satisfies PaymentList)
+  })
+
   // ── Overview, Unified Workspace & Privacy Connection ──────────────────
 
   app.get('/workspace', async (c) => {
@@ -302,6 +349,7 @@ export function createMoneyRoutes({ store, agents }: MoneyRoutesOptions): Hono {
     const profiles = state.purchasingProfiles.map((p) => {
       const month = periodMonthOf(now, p.timezone)
       const usage = periodUsage(state.orders, {
+        cards: state.agentCards,
         profileId: p.id,
         currency: p.currency,
         timezone: p.timezone,
@@ -331,6 +379,7 @@ export function createMoneyRoutes({ store, agents }: MoneyRoutesOptions): Hono {
       const authority = resolveEffectiveAuthority(state, key, now)
       const prof = grant.profileId ? state.purchasingProfiles.find((p) => p.id === grant.profileId) : undefined
       const usage = periodUsage(state.orders, {
+        cards: state.agentCards,
         agentKey: key,
         currency: authority.currency,
         timezone: prof?.timezone ?? 'UTC',
