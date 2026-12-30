@@ -1,11 +1,15 @@
 ---
 created: 2026-04-12
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # AGENTS.md
 
 Project knowledge for AI coding agents. This is the only agent instruction file in the repo.
+
+**Existing code describes the current implementation. The architectural requirements define the intended design.**
+When they conflict, follow the requirements and migrate the implementation.
+Read [Agent Autonomy](#agent-autonomy) before changing how agents work.
 
 ## ⛔ NEVER COMMIT REAL NOTEBOOK DATA
 
@@ -202,33 +206,60 @@ When a change meets the threshold above, use its existing topic home and the sma
 
 ### Agent Autonomy
 
-**Sky provides the environment. The agent owns its work.**
-An agent must be able to act on its brief using the resources the owner grants.
-Keep projects and assignments optional, including those Sky creates automatically.
-Never make the agent follow a platform workflow or wait for a human restart to pursue its brief.
+**One agent, one execution loop, one source of truth for its work.**
+Heartbeat is a scheduled opportunity for the agent to act on its brief.
+Chat, reminders, app feedback, upgrades and Heartbeat enter the same agent turn.
 
-Sky runs the VM, delivers events, provides tools and records activity.
-Enforce owner instructions, pauses, limits, broker grants, required approvals and resource ceilings across all tools.
-The agent chooses its approach, maintains its own durable state, verifies results and decides what to do next.
-Before adding logic to Sky, ask whether the agent can solve the problem with its existing tools.
-If it can, leave the decision to the agent. If a capability is missing, expose it as a reusable tool.
+#### What Sky owns
 
-Route Chat, Heartbeat, reminders and app feedback to the same agent.
-The agent reconciles decisions, keeps its apps current and withdraws obsolete requests from Needs You.
+Sky provisions and isolates the VM, schedules and delivers events, provides tools and records activity.
+It enforces owner instructions, pauses, limits, broker grants, required approvals and resource ceilings across all tools.
+It makes tool results and failures durable and observable.
+
+#### What the agent owns
+
+The agent chooses how to achieve the outcome, maintains its files and durable state, prioritizes work and verifies results.
+It owns its apps, unpublished changes, coding sessions, commitments, follow-through and communication with the owner.
+It reconciles decisions, keeps its apps current and withdraws obsolete requests from Needs You.
+It decides how to recover, retry, improve its approach or use another authorized tool.
 Heartbeat must still wake the agent for existing work when discovery is disabled, out of budget or failing.
 Continue independent work while a question or approval is pending.
 Ask the owner only when their instructions require it or a real boundary leaves no safe way forward.
-
-Return tool failures to the agent so it can continue independent work, retry later or use another authorized tool.
 Check for partial effects before retrying or switching coding harnesses.
 Bound individual attempts and checkpoint unfinished work.
 Do not impose a default daily attempt limit or reserve attempts for feedback.
 
-When changing agent execution, test a fresh agent with a brief, granted resources and zero assignments.
-Verify it can make progress even when it cannot create an assignment.
-Interrupt a tool, deliver feedback and restart the VM.
-Verify the agent resumes on its own, applies the feedback and avoids repeating completed actions.
-Also test upgrades with existing work, pending approvals, owner pauses and work that continues beyond old defaults.
+#### Prohibited architecture
+
+- Projects and assignments are optional records. Never give them an independent execution lifecycle.
+- Work records must never own apps, coding sessions, execution state or recovery.
+  With the same instructions and permissions, adding, editing or removing a record cannot change what the agent can do.
+- Never dispatch an event to a separate runner based on its source or a Work ID.
+- Never implement business logic in Sky that the agent can handle with its tools.
+- Migrate existing agents and retire the obsolete path. Backward compatibility cannot justify a second execution loop.
+
+#### Before changing agent behavior
+
+Trace the same action with and without a Work record, from wake through recovery. Answer these questions in the design.
+
+1. Can the agent solve this with its existing tools? If so, leave the decision to the agent.
+2. If a capability is missing, can Sky expose it as a reusable tool?
+3. Does this change put state or decisions that belong to the agent in Sky?
+4. Can the agent still carry out the work if the assignment subsystem disappears?
+
+If the answer to the last question is no, revise the design before implementing it.
+
+#### Required regression tests
+
+- Exercise a fresh agent using its brief and granted resources with assignment creation disabled.
+- Verify the same work can continue with a Work record, without it and after removing the link.
+- Start in Chat, continue on Heartbeat and deliver app feedback using the same durable state.
+- Interrupt a tool, restart the VM and upgrade. Verify autonomous recovery, preserved feedback and no repeated effects.
+- Upgrade existing assignment-owned work. From an ordinary agent turn, resume its coding session or publish its
+  verified preview without an assignment runner. Preserve prior decisions, permissions, owner pauses and pending approvals.
+  Check that work continues beyond old defaults.
+
+Testing two separate execution paths independently is insufficient. Exercise the transition in CI.
 
 ### Names and Capitalization
 
