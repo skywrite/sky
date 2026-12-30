@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { FileError } from '#lib/jobs/files.ts'
 import { ItemEditError } from '#lib/nbfs/listBlocks.ts'
-import { OutboxError } from '#lib/outbox/types.ts'
 import { hold } from '../../activity.ts'
 import { StreaksError, StreaksStore } from './store.ts'
 
@@ -31,7 +31,7 @@ export function createStreaksRoutes({ store }: StreaksRoutesOptions): Hono {
       {
         message: error instanceof z.ZodError ? error.issues.map((issue) => issue.message).join('; ') : error.message,
       },
-      error instanceof StreaksError || error instanceof OutboxError || error instanceof ItemEditError
+      error instanceof StreaksError || error instanceof FileError || error instanceof ItemEditError
         ? error.status
         : error instanceof z.ZodError || error instanceof SyntaxError
           ? 400

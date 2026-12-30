@@ -18,12 +18,11 @@ import {
   personFileStem,
 } from '#commands/all/person/lib/create.ts'
 import { contactEmails } from '#lib/calendarScheduler/people.ts'
-import { withProcessLock } from '#lib/jobs/files.ts'
+import { atomicWrite, hash, withProcessLock } from '#lib/jobs/files.ts'
 import { linkedInUrl } from '#lib/linkedin/types.ts'
 import { createNumberedFile } from '#lib/nbfs/createNumberedFile.ts'
 import { linkOrRename } from '#lib/nbfs/linkOrRename.ts'
 import { copyFileDedup, safeAttachmentName } from '#lib/notebook/attachments.ts'
-import { atomicWrite, hash } from '#lib/outbox/files.ts'
 import { createCardStaging } from '#lib/people/businessCard.ts'
 import { describePlace } from '#lib/places/describe.ts'
 import { countryPlace, ensurePlaceRef } from '#lib/places/geography.ts'

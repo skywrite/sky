@@ -1,6 +1,6 @@
 import { Lexer } from 'marked'
 import { cleanItemText, normalizeForMatch } from '#commands/all/day/items/lib/items.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { isManualPlanList, orderPlanList } from './order.ts'
 import type { DayPlanInput, NextDayItem, NextFile } from './planningTypes.ts'

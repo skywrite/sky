@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
-import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, readOptional, withLock } from '#lib/jobs/files.ts'
 import { AgentAppsReport, type HostedApp, type SkyAppSummary } from '#lib/views/apps.ts'
 import { agentApp, agentApps } from '../agents/bridge.ts'
 import { drainLegacyChoices } from './choices.ts'

@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { readMarkdownContent, saveMarkdownContent } from '#service/handler/markdown-preview/content.ts'
 import MessageDocument from '#shared/models/Message/mod.ts'
 import { assert, test } from '#test'

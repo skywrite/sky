@@ -1,7 +1,7 @@
 import { lstat, readdir, rmdir, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
-import { atomicWrite, hash, missing, readOptional } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, missing, readOptional } from '#lib/jobs/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { workstreamFile, workstreamPathRoot } from './files.ts'
 import { Id, WorkstreamError, type WorkstreamRecord } from './types.ts'

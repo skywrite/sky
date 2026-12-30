@@ -1,7 +1,7 @@
 import { lstat, mkdir, realpath } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
-import { atomicWrite, hash, missing, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, missing, readOptional, withLock } from '#lib/jobs/files.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
 import { parse as parseYaml } from '#shared/yaml/mod.ts'

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { isCommit } from '#lib/upgrade/git.ts'
 import { nowMs, type Installation } from '#lib/upgrade/state.ts'
 import { history, type UpdateEvent } from '#lib/upgrade/status.ts'

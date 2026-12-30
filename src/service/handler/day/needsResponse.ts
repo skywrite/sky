@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import { requestSlackApi } from '#commands/all/slack/lib/slack-api.ts'
 import type { LiveChatAccess } from '#commands/lib/chat/liveChats.ts'
+import { BeeperClient, BeeperError, grantExpired, loadBeeperGrant } from '#lib/beeper/mod.ts'
 import { type MacSenderLookup, openMacSenderLookup } from '#lib/macMessages/mod.ts'
 import { createGmailInboxClient } from '#lib/needsResponse/gmailClient.ts'
 import {
@@ -23,7 +24,6 @@ import { fetchNowSync, readDaySync } from '#shared/nbfs/mod.ts'
 import { Instant, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { createScoreLookup } from '../../scoring/contacts.ts'
 import type { Store } from '../../store.ts'
-import { beeperOutboxClient, openBeeperChat, outboxErrorFromBeeper } from '../outbox/beeper.ts'
 import { createNeedsResponseMoveRoutes, type NeedsResponseMoveOptions } from './needsResponseMove.ts'
 import { serviceReplies, registerReplies } from './replies.ts'
 
@@ -116,12 +116,7 @@ export function createServiceNeedsResponseHost(options: {
       return createNeedsResponseScreen(model)
     },
     openBeeper: async (chatId) => {
-      try {
-        const client = await beeperOutboxClient(secrets)
-        await openBeeperChat(client, { medium: 'Beeper', account: '', chat: chatId })
-      } catch (error) {
-        throw outboxErrorFromBeeper(error)
-      }
+      await openBeeperChatInApp(secrets, chatId)
     },
   })
   return {
@@ -228,6 +223,36 @@ export function createNeedsResponseRoutes(host: NeedsResponseHost, move?: NeedsR
   })
 
   return app
+}
+
+export class BeeperOpenError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 409 | 503 = 400,
+  ) {
+    super(message)
+    this.name = 'BeeperOpenError'
+  }
+}
+
+export function beeperOpenError(error: unknown): unknown {
+  if (!(error instanceof BeeperError)) return error
+  const status =
+    error.kind === 'unavailable' || error.kind === 'unresponsive' ? 503 : error.kind === 'unauthorized' ? 409 : 400
+  return new BeeperOpenError(error.message, status)
+}
+
+async function openBeeperChatInApp(secrets: SecretsProvider, chatId: string): Promise<void> {
+  try {
+    const grant = await loadBeeperGrant(secrets)
+    if (!grant) throw new BeeperOpenError('Connect Beeper in Settings before Sky can reach this chat.', 409)
+    if (grantExpired(grant))
+      throw new BeeperOpenError('The Beeper connection expired. Reconnect Beeper in Settings.', 409)
+    const result = await new BeeperClient(grant.token).focus({ chatID: chatId })
+    if (!result.success) throw new BeeperOpenError('Beeper could not open this chat.', 503)
+  } catch (error) {
+    throw beeperOpenError(error)
+  }
 }
 
 export type { NeedsResponseHost }

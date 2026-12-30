@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { WritingDraftId } from '#lib/writingVoice/draftId.ts'
 import { ChatDraftInputSchema, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import type { ToolRun } from './mod.ts'

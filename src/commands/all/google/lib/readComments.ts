@@ -2,7 +2,7 @@ import { READ_LIMIT_CHARS } from '#commands/lib/chat/readPage.ts'
 import { GoogleApiError, type GoogleClient } from '#lib/google/client.ts'
 import { compactComments, listCommentsPage } from '#lib/google/comments.ts'
 import type { CommentReply, CompactComment } from '#lib/google/comments.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 
 interface CommentPosition {
   pageToken?: string

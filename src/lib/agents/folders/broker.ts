@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type { ActivityFacts, Result, Review } from '../broker/protocol.ts'
 import { changed, logEvent, now, savePolicy, type Policy } from '../broker/state.ts'
 import { AgentError } from '../host.ts'

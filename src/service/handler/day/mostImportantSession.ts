@@ -1,7 +1,7 @@
 import { unlink } from 'node:fs/promises'
 import * as path from 'node:path'
+import { atomicWrite, missing, readOptional } from '#lib/jobs/files.ts'
 import type { MIAnswer, MIDraft, MIProgress, MISuggestion, MISuggestions } from '#lib/mostImportant/types.ts'
-import { atomicWrite, missing, readOptional } from '#lib/outbox/files.ts'
 import { hold } from '../../activity.ts'
 
 export type MIStep = 'choose' | 'write' | 'interview' | 'review'

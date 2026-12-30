@@ -1,6 +1,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import { z } from 'zod'
-import { atomicWrite, hash } from '#lib/outbox/files.ts'
+import { atomicWrite, hash } from '#lib/jobs/files.ts'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
 import { columnsSchema, type Column } from '../protocol.ts'
 import { DatasetError, stale } from '../query.ts'

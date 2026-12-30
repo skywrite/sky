@@ -1,5 +1,5 @@
 import * as path from 'node:path'
-import { atomicWrite, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, readOptional, withLock } from '#lib/jobs/files.ts'
 import { apiErrorMessage } from '#shared/models/Chat/ChatEngine/turnErrorMessage.ts'
 import { createVoiceIntelligence, type VoiceIntelligence } from './intelligence.ts'
 import { DEFAULT_VOICE_RULES, WritingVoiceStore } from './store.ts'

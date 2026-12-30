@@ -1,7 +1,6 @@
 import { link } from 'node:fs/promises'
 import { HEADLESS } from '#config'
-import { renameIfFree } from '#lib/jobs/files.ts'
-import { withLock } from '#lib/outbox/files.ts'
+import { renameIfFree, withLock } from '#lib/jobs/files.ts'
 
 /**
  * Give a finished file a new name without ever replacing another file. A taken name throws `EEXIST`.

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { atomicWrite } from '#lib/outbox/files.ts'
+import { atomicWrite } from '#lib/jobs/files.ts'
 import MessageDocument from '#shared/models/Message/mod.ts'
 
 /** Recognition can take minutes. Refuse to replace edits made while preparing the capture. */

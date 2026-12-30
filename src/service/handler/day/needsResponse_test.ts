@@ -1,3 +1,4 @@
+import { BeeperError } from '#lib/beeper/mod.ts'
 import type {
   NeedsResponseClear,
   NeedsResponseHost,
@@ -6,7 +7,7 @@ import type {
 } from '#lib/needsResponse/mod.ts'
 import { replyFixture } from '#lib/needsResponse/replyTestHelpers.ts'
 import { assert, test } from '#test'
-import { createNeedsResponseRoutes } from './needsResponse.ts'
+import { BeeperOpenError, beeperOpenError, createNeedsResponseRoutes } from './needsResponse.ts'
 
 const SAMPLE: NeedsResponseItem = {
   id: 'Beeper:imessage:!chat-1',
@@ -133,4 +134,27 @@ test('Today never takes a reply destination, delegation grant or automatic statu
   } finally {
     await f.dispose()
   }
+})
+
+test('beeper open errors map Beeper failures to fitting HTTP statuses', () => {
+  const map = (error: unknown) => {
+    const mapped = beeperOpenError(error)
+    return mapped instanceof BeeperOpenError ? [mapped.status, mapped.message] : 'passed through'
+  }
+  assert({
+    given: 'a closed app, a refused token, a plain failure, and an unrelated error',
+    should: 'read unavailable, conflict, bad request, and untouched',
+    actual: [
+      map(new BeeperError('Beeper Desktop is not running on this Mac.', 'unavailable')),
+      map(new BeeperError('Reconnect Beeper in Settings.', 'unauthorized', 401)),
+      map(new BeeperError('Chat not found', 'request', 404)),
+      map(new Error('disk full')),
+    ],
+    expected: [
+      [503, 'Beeper Desktop is not running on this Mac.'],
+      [409, 'Reconnect Beeper in Settings.'],
+      [400, 'Chat not found'],
+      'passed through',
+    ],
+  })
 })

@@ -1,5 +1,5 @@
 import * as path from 'node:path'
-import { atomicWrite, hash, notebookFile, readOptional } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, notebookFile, readOptional } from '#lib/jobs/files.ts'
 import DecisionDocument from '#shared/models/Decision/document/mod.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { workstreamFile } from './files.ts'

@@ -1,6 +1,6 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { assert, test } from '#test'
 import { filedClips, forgetFiledClips, recordFiledClips } from './filedAudioClips.ts'
 

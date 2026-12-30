@@ -1,6 +1,6 @@
 import { lstat } from 'node:fs/promises'
 import * as path from 'node:path'
-import { missing, notebookFile } from '#lib/outbox/files.ts'
+import { missing, notebookFile } from '#lib/jobs/files.ts'
 import { WorkstreamError } from './types.ts'
 
 /** New files need the same ancestor check as existing sources; a symlinked folder is not local scope. */

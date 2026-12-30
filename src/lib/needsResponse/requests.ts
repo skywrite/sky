@@ -1,4 +1,4 @@
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type {
   CachedGrouping,
   NeedsResponseCandidate,

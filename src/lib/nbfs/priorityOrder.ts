@@ -1,4 +1,4 @@
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { listRow, planSections } from './listBlocks.ts'
 import { setPlanOrder } from './planOrder.ts'

@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { stat } from 'node:fs/promises'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
 import type { Column, Row, Values } from '../protocol.ts'
 import { DatasetError, stale } from '../query.ts'

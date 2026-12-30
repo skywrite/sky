@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { atomicWrite, hash } from '#lib/outbox/files.ts'
+import { atomicWrite, hash } from '#lib/jobs/files.ts'
 import { type AppsStore, SkyAppRecord } from '#lib/views/apps.ts'
 
 // The live builder has no snapshot writer. Seed the former on-disk format for migration tests only.

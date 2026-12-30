@@ -1,4 +1,4 @@
-import { readOptional } from '#lib/outbox/files.ts'
+import { readOptional } from '#lib/jobs/files.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 
 /** Read at session creation so About Me edits apply to the next conversation. */

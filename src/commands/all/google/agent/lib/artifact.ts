@@ -1,7 +1,7 @@
 import * as path from 'node:path'
 import { DIR_STATE } from '#config'
+import { atomicWrite } from '#lib/jobs/files.ts'
 import DayDirFileWriter from '#lib/nbfs/DayDirFileWriter.ts'
-import { atomicWrite } from '#lib/outbox/files.ts'
 import { slugify } from '#lib/string/mod.ts'
 import { actionKindRel } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'

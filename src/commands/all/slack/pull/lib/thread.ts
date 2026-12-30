@@ -1,4 +1,4 @@
-import { missing } from '#lib/outbox/files.ts'
+import { missing } from '#lib/jobs/files.ts'
 import { readDir } from '#shared/fs/mod.ts'
 import { channelDayPath, readChannelDay, type CacheMessage } from './cache.ts'
 import { dayOf, parseMessageId } from './entries.ts'

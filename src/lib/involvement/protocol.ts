@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type { Findings, ReviewStage } from './discussion.ts'
 
 // A request describes the work and the decision. A destination (machine, checkout, harness

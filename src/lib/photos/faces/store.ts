@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { withLock } from '#lib/outbox/files.ts'
+import { withLock } from '#lib/jobs/files.ts'
 import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
 import type { FaceRecognitionModelId } from '#shared/config/types.ts'
 import { instantNow } from '#universal/dates/nbdt/mod.ts'

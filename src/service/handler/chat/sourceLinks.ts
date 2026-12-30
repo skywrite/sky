@@ -1,5 +1,5 @@
 import * as path from 'node:path'
-import { atomicWrite, readOptional } from '#lib/outbox/files.ts'
+import { atomicWrite, readOptional } from '#lib/jobs/files.ts'
 
 export const sourceChatHref = (id: string) => `/chat/source/${encodeURIComponent(id)}`
 

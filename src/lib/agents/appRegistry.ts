@@ -1,7 +1,7 @@
 import { readdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { hash, missing, readOptional } from '#lib/outbox/files.ts'
+import { hash, missing, readOptional } from '#lib/jobs/files.ts'
 import { AppSlug, type AppsStore, type SkyAppSummary } from '#lib/views/apps.ts'
 import { Id } from '#lib/workstreams/types.ts'
 import { Instant } from '#universal/dates/nbdt/mod.ts'

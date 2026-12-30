@@ -16,7 +16,7 @@
 
 import { readFile, rm } from 'node:fs/promises'
 import * as path from 'node:path'
-import { atomicWrite } from '#lib/outbox/files.ts'
+import { atomicWrite } from '#lib/jobs/files.ts'
 
 export interface FiledClipPaths {
   DIR_STATE: string

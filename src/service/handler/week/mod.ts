@@ -15,12 +15,11 @@
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { type Context, Hono } from 'hono'
+import { FileError, hash, readOptional, withLock } from '#lib/jobs/files.ts'
 import { appendTaskBlock } from '#lib/nbfs/fileTaskItems.ts'
 import { writePlanningChanges } from '#lib/nbfs/planningChanges.ts'
 import { emptySchedule } from '#lib/nbfs/scheduledItems.ts'
 import { taskDestination } from '#lib/nbfs/taskDestination.ts'
-import { hash, readOptional, withLock } from '#lib/outbox/files.ts'
-import { OutboxError } from '#lib/outbox/types.ts'
 import { isWrittenPlan } from '#lib/weekPlan/document.ts'
 import type { WeekPlanning } from '#lib/weekPlan/types.ts'
 import { exists, readTextFile } from '#shared/fs/mod.ts'
@@ -340,7 +339,7 @@ export function createWeekRoutes(options: WeekRoutesOptions): Hono {
         ),
       )
     } catch (error) {
-      if (error instanceof WeekCaptureError || error instanceof OutboxError)
+      if (error instanceof WeekCaptureError || error instanceof FileError)
         return c.json({ error: error.message }, error.status)
       throw error
     } finally {

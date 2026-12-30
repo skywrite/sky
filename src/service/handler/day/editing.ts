@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { atomicWrite, readOptional } from '#lib/jobs/files.ts'
 import { setPlanOrder } from '#lib/nbfs/planOrder.ts'
 import {
   deleteReminderMetadata,
@@ -9,7 +10,6 @@ import {
   restoreReminderMetadata,
   type ReminderMetadata,
 } from '#lib/nbfs/reminderState.ts'
-import { atomicWrite, readOptional } from '#lib/outbox/files.ts'
 import { workstreamDayReference } from '#lib/workstreams/day.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { editPlanItem, ItemEditError, replaceEditedBlock } from './editingText.ts'

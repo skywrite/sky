@@ -1,4 +1,4 @@
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { Ask, Reading } from './readings.ts'

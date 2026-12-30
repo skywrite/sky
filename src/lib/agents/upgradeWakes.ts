@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { hash, readOptional } from '#lib/outbox/files.ts'
+import { hash, readOptional } from '#lib/jobs/files.ts'
 import { revision } from '#lib/upgrade/git.ts'
 import { readPlan } from '#lib/upgrade/plan.ts'
 import { checkpoint, policy, type Installation } from '#lib/upgrade/state.ts'

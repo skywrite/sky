@@ -1,7 +1,7 @@
 import { unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { DIR_STATE } from '#config'
-import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, readOptional } from '#lib/jobs/files.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { GoogleClient } from './client.ts'
 import { fetchDoc, summarizeDocument, summarizeDocTabTexts } from './docs.ts'

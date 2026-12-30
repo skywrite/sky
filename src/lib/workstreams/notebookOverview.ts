@@ -1,7 +1,7 @@
 import * as path from 'node:path'
 import { isMap, parseDocument } from 'yaml'
+import { hash, readOptional } from '#lib/jobs/files.ts'
 import type { PlanningChange } from '#lib/nbfs/planningChanges.ts'
-import { hash, readOptional } from '#lib/outbox/files.ts'
 import ProjectDocument, { type ProjectStatus } from '#shared/models/Project/mod.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { workstreamFile } from './files.ts'

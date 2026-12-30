@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { draftActivity, repairIncident } from '#lib/agents/work/assignment.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type { Installation } from '#lib/upgrade/state.ts'
 import { history, remoteCheckFailed, updateProblem } from '#lib/upgrade/status.ts'
 import { Id } from '#lib/workstreams/types.ts'

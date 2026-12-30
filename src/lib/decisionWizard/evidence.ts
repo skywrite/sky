@@ -1,6 +1,6 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
-import { notebookFile } from '#lib/outbox/files.ts'
+import { notebookFile } from '#lib/jobs/files.ts'
 import ChatDocument from '#shared/models/Chat/document/mod.ts'
 import stripHtmlComments from '#shared/models/Markdown/Document/_stripHtmlComments.ts'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'

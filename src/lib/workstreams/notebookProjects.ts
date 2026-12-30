@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
+import { hash, readOptional } from '#lib/jobs/files.ts'
 import { projectFolders, projectScope } from '#lib/notebook/projectFolders.ts'
-import { hash, readOptional } from '#lib/outbox/files.ts'
 import ProjectDocument, { type ProjectStatus } from '#shared/models/Project/mod.ts'
 import { overviewSources } from './notebookOverview.ts'
 import { projectState } from './projectLifecycle.ts'

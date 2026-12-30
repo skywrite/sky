@@ -2,7 +2,7 @@ import { access, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } fro
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { AssignmentStore } from '#lib/agents/work/store.ts'
-import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, readOptional, withLock } from '#lib/jobs/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { assert, test } from '#test'
 import { resolveWorkstreamFile } from './files.ts'

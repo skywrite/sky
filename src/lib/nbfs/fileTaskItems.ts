@@ -1,4 +1,4 @@
-import { readOptional } from '#lib/outbox/files.ts'
+import { readOptional } from '#lib/jobs/files.ts'
 import type { WorkstreamStorageConfig } from '#lib/workstreams/storagePaths.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import type { Link } from '#shared/models/Markdown/Link/mod.ts'

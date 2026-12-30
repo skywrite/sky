@@ -9,7 +9,7 @@ import { changeDetails as datasetDetails, mutationLabel } from '#lib/datasets/pr
 import { applicationLabel, recommendationLabel } from '#lib/involvement/application.ts'
 import type { ReviewStage } from '#lib/involvement/discussion.ts'
 import type { PendingRequest } from '#lib/involvement/protocol.ts'
-import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, readOptional } from '#lib/jobs/files.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { agentRequest } from '../agents/bridge.ts'
 import { dueFields, pressing, sentence } from './rows.ts'

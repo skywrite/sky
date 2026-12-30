@@ -23,8 +23,7 @@ import { createAssignmentStore } from '#lib/agents/work/runtime.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import type { AssignmentRecord } from '#lib/agents/work/types.ts'
 import type { CalendarResult } from '#lib/calendar/protocol.ts'
-import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
-import { OutboxError } from '#lib/outbox/types.ts'
+import { atomicWrite, FileError, hash, readOptional, withLock } from '#lib/jobs/files.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { modelsConnected, sharingModels } from '#shared/ai/sharedInference.ts'
@@ -1033,7 +1032,7 @@ async function withTurnLock(host: InitiativeHost, run: () => Promise<HeartbeatRe
         return run()
       })
     } catch (error) {
-      if (entered || !(error instanceof OutboxError) || error.status !== 409) throw error
+      if (entered || !(error instanceof FileError) || error.status !== 409) throw error
       const live = await host.heartbeat()
       if (live?.status !== 'active' || live.revision !== waitFor.revision) return deferred('Heartbeat changed.')
       const pending = await pendingAppWakes(appLocal(host.store))
@@ -1105,7 +1104,7 @@ export async function scanInitiative(host: InitiativeHost, now: string): Promise
       host.waitForTurn ? job : undefined,
     )
   } catch (error) {
-    if (error instanceof OutboxError && error.status === 409) return deferred('A Heartbeat check is already running.')
+    if (error instanceof FileError && error.status === 409) return deferred('A Heartbeat check is already running.')
     throw error
   } finally {
     if (wake && job.status === 'active' && (await host.heartbeat())?.revision === job.revision)

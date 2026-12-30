@@ -1,6 +1,6 @@
 import * as path from 'node:path'
 import { z } from 'zod'
-import { atomicWrite, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, readOptional, withLock } from '#lib/jobs/files.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { workstreamFile } from '#lib/workstreams/files.ts'
 import { Id, type WorkstreamRecord } from '#lib/workstreams/types.ts'

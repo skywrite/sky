@@ -1,5 +1,5 @@
 import * as path from 'node:path'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { dayReviewConfig, loadSkyConfig } from '#shared/config/loader.ts'
 import { fetchNow } from '#shared/nbfs/mod.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'

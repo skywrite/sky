@@ -4,6 +4,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { streamSSE } from 'hono/streaming'
 import { z } from 'zod'
+import { hash } from '#lib/jobs/files.ts'
 import { createMostImportantAI } from '#lib/mostImportant/ai.ts'
 import { saveMostImportant } from '#lib/mostImportant/store.ts'
 import {
@@ -13,7 +14,6 @@ import {
   type MIDraftInput,
   type MostImportantAI,
 } from '#lib/mostImportant/types.ts'
-import { hash } from '#lib/outbox/files.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { link, lstat, mkdir, open, readFile, readdir, rmdir, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
-import { hash, missing, shouldSyncWrites, withLock } from '#lib/outbox/files.ts'
+import { hash, missing, shouldSyncWrites, withLock } from '#lib/jobs/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { workstreamFile } from './files.ts'
 import { workstreamStoragePaths, type WorkstreamStorageConfig } from './storagePaths.ts'

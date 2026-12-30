@@ -14,7 +14,7 @@ import {
 import { AgentError, type AgentsHost } from '#lib/agents/host.ts'
 import { agentKey, selfKey } from '#lib/agents/types.ts'
 import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
 import Automation from '#shared/models/Automation/mod.ts'
 import { setAutomationStatus } from '#shared/models/Automation/setStatus.ts'

@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { missing } from '#lib/outbox/files.ts'
+import { missing } from '#lib/jobs/files.ts'
 import { channelFileName } from './cache.ts'
 import { type PullRun, readRoster } from './roster.ts'
 import { readRules } from './rules.ts'

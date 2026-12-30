@@ -50,6 +50,7 @@ export {
 export { beeperText, decodeEntities } from './text.ts'
 export {
   AccountRuleSchema,
+  beeperCapture,
   BeeperSyncStateSchema,
   chatLabel,
   HeldChatSchema,

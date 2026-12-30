@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { z } from 'zod'
 import { appManifest } from '#lib/agents/appRegistry.ts'
-import { atomicWrite, hash } from '#lib/outbox/files.ts'
+import { atomicWrite, hash } from '#lib/jobs/files.ts'
 import { AppSlug } from '#lib/views/schema.ts'
 
 const bundle = appManifest.pick({ title: true, summary: true }).extend({

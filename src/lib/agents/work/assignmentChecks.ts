@@ -4,7 +4,7 @@ import type { SharedSource, SharedPassage } from '#lib/agents/collectionSources.
 import { rejectionFrom } from '#lib/agents/inference/rejection.ts'
 import { changeState } from '#lib/agents/maintenance/diagnosis.ts'
 import type { WorkPolicy } from '#lib/agents/workPolicy.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type { AppsStore } from '#lib/views/apps.ts'
 import { ItemDecision } from '#lib/views/decisions.ts'
 import { WorkstreamError, type Activity, type WorkstreamRecord } from '#lib/workstreams/types.ts'

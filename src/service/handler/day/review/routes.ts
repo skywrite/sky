@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import { isMeetingExpired } from '#lib/dayRecovery/mod.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type { TrackingStore } from '#lib/tracking/store.ts'
 import { DAY_REVIEW_DEFAULTS } from '#shared/config/loader.ts'
 import type { DayReviewConfig } from '#shared/config/types.ts'

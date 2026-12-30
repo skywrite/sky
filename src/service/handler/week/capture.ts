@@ -2,7 +2,7 @@ import { lstat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { z } from 'zod'
-import { atomicWrite, hash, missing, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, missing, readOptional, withLock } from '#lib/jobs/files.ts'
 import { weekDir } from '#shared/nbfs/mod.ts'
 import { type PlainDate, Week } from '#universal/dates/nbdt/mod.ts'
 

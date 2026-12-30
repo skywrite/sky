@@ -1,6 +1,6 @@
 import { mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { readOptional } from '#lib/outbox/files.ts'
+import { readOptional } from '#lib/jobs/files.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
 import StreakDocument from '#shared/models/Streak/mod.ts'
 import { daySummaryPath } from '#shared/nbfs/daySummary.ts'

@@ -8,8 +8,7 @@ import {
   type DesktopOptions,
   type Session,
 } from '#lib/coding/desktop.ts'
-import { readJson, writeJson } from '#lib/jobs/files.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash, readJson, writeJson } from '#lib/jobs/files.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import { wasApplied } from './application.ts'
 import { latestRevision, reviewStage, type Discussion } from './discussion.ts'

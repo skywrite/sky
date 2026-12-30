@@ -13,9 +13,9 @@ import {
   whenNBTime,
 } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
+import { withLock } from '#lib/jobs/files.ts'
 import { DayDirFileWriter, writeDayItems } from '#lib/nbfs/mod.ts'
 import { copyFileDedup } from '#lib/notebook/attachments.ts'
-import { withLock } from '#lib/outbox/files.ts'
 import { openEditor } from '#lib/shell/openEditor.ts'
 import slugify from '#lib/string/slugify.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'

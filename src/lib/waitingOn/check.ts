@@ -1,4 +1,4 @@
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { Instant, type PlainDate, type ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { type Batch, batchesOf } from './batches.ts'
 import { applyReading } from './changes.ts'

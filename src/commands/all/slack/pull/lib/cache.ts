@@ -1,5 +1,5 @@
 import * as path from 'node:path'
-import { atomicWrite, readOptional } from '#lib/outbox/files.ts'
+import { atomicWrite, readOptional } from '#lib/jobs/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { parseSlackConversation } from '#shared/models/Message/slack/parse.ts'
 import { updateSlackConversation, type SlackWriteMessage } from '#shared/models/Message/slack/write.ts'

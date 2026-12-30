@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { findOpenPastDays } from '#lib/dayRecovery/mod.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type { TrackingStore } from '#lib/tracking/store.ts'
 import type { DayReviewConfig } from '#shared/config/types.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'

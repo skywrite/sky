@@ -6,7 +6,7 @@ import { basename, dirname, join } from 'node:path'
 import process from 'node:process'
 import { z } from 'zod'
 import { photoPath, validName } from '#lib/agents/folders/protocol.ts'
-import { hash, missing } from '#lib/outbox/files.ts'
+import { hash, missing } from '#lib/jobs/files.ts'
 
 const relative = z
   .string()

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import { readOptional } from '#lib/jobs/files.ts'
 import { projectFolders, projectIdentity, projectScope } from '#lib/notebook/projectFolders.ts'
-import { readOptional } from '#lib/outbox/files.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
 import stripHtmlComments from '#shared/models/Markdown/Document/_stripHtmlComments.ts'
 import ProjectDocument, { PROJECT_STATUSES } from '#shared/models/Project/mod.ts'

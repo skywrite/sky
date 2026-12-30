@@ -13,7 +13,7 @@ import {
   undoAudioAppend,
 } from '#commands/all/message/_lib/savedAudioConversation.ts'
 import { notesFromDocument } from '#commands/all/notes/lib/fromDocument.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'

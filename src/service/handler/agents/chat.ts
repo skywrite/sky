@@ -10,8 +10,7 @@ import { formatLessonsPrompt, readAgentLessons } from '#lib/agents/lessons.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { replyToOwner } from '#lib/agents/work/ai.ts'
 import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
-import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
-import { OutboxError } from '#lib/outbox/types.ts'
+import { atomicWrite, FileError, hash, readOptional, withLock } from '#lib/jobs/files.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
 import { decisionText } from '#lib/views/decisions.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
@@ -436,7 +435,7 @@ export function guestChat(host: AssignmentHost) {
       if (entry.appReceipt) return { protocol: 1 as const, agent, items: [], turns: [entry.turn] }
       return report(agent)
     }).catch((error) => {
-      if (error instanceof OutboxError) throw new AgentError('The agent is still replying. Wait a moment and retry.')
+      if (error instanceof FileError) throw new AgentError('The agent is still replying. Wait a moment and retry.')
       throw error
     })
   }

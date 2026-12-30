@@ -4,8 +4,7 @@ import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
 import { calendarTools } from '#lib/calendar/tools.ts'
 import { datasetTools, modelResult } from '#lib/datasets/tools.ts'
-import { hash, missing, readOptional, withLock } from '#lib/outbox/files.ts'
-import { OutboxError } from '#lib/outbox/types.ts'
+import { FileError, hash, missing, readOptional, withLock } from '#lib/jobs/files.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
@@ -529,7 +528,7 @@ export async function replyToOwner(
       false,
     )
   } catch (error) {
-    if (!acquired && error instanceof OutboxError) return reply()
+    if (!acquired && error instanceof FileError) return reply()
     throw error
   }
 }

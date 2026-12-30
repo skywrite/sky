@@ -1,5 +1,5 @@
 import * as path from 'node:path'
-import { missing, readOptional } from '#lib/outbox/files.ts'
+import { missing, readOptional } from '#lib/jobs/files.ts'
 import { readDir } from '#shared/fs/mod.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'

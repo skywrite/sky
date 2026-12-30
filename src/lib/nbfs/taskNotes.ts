@@ -1,6 +1,6 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { atomicWrite, hash, notebookFile } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, notebookFile } from '#lib/jobs/files.ts'
 import slugify from '#lib/string/slugify.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { Instant, instantNow, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'

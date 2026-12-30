@@ -10,6 +10,7 @@ import { Hono } from 'hono'
 import type { MomentTagEnricher } from '#commands/all/moment/lib/enrichTags.ts'
 import { checkSummaryFreshness, findOpenPastDays } from '#lib/dayRecovery/mod.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
+import { FileError, readOptional } from '#lib/jobs/files.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
 import { blockRaw } from '#lib/nbfs/listBlocks.ts'
 import { computeReminderExpiry, dayStartedEpochMs } from '#lib/nbfs/reminderExpiry.ts'
@@ -24,8 +25,6 @@ import {
 import { planningDate } from '#lib/nbfs/taskDestination.ts'
 import type { DayMoon, NeedsResponseHost } from '#lib/needsResponse/mod.ts'
 import type { TagCount } from '#lib/notebook/enrich/corpus.ts'
-import { readOptional } from '#lib/outbox/files.ts'
-import { OutboxError } from '#lib/outbox/types.ts'
 import { resolveWorkstreamDayItems } from '#lib/workstreams/day.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
@@ -446,7 +445,7 @@ export function createDayRoutes(options: DayRoutesOptions): Hono {
   app.onError((error, c) =>
     c.json(
       { error: error.message },
-      error instanceof WorkstreamError || error instanceof OutboxError ? error.status : 500,
+      error instanceof WorkstreamError || error instanceof FileError ? error.status : 500,
     ),
   )
   const itemOptions: ItemRoutesOptions = {

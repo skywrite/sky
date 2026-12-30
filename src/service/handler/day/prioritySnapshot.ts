@@ -1,7 +1,7 @@
 import { z } from 'zod'
+import { hash } from '#lib/jobs/files.ts'
 import { planSections } from '#lib/nbfs/listBlocks.ts'
 import { priorityGroupOf, priorityOrder, priorityOrderRows, type PriorityGroup } from '#lib/nbfs/priorityOrder.ts'
-import { hash } from '#lib/outbox/files.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import type { PriorityEvidence } from './priorityAI.ts'
 

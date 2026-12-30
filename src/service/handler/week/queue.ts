@@ -19,9 +19,9 @@
 
 import * as path from 'node:path'
 import { appendWeekNext } from '#commands/all/week/lib/weekNext.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { planSection, removeBlock } from '#lib/nbfs/listBlocks.ts'
 import { readScheduledItem } from '#lib/nbfs/scheduledItems.ts'
-import { hash } from '#lib/outbox/files.ts'
 import { exists, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import type { PlainDate, Week } from '#universal/dates/nbdt/mod.ts'
 

@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import type * as Config from '#config'
-import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, readOptional, withLock } from '#lib/jobs/files.ts'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
 import {

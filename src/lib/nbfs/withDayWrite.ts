@@ -1,5 +1,5 @@
 import * as path from 'node:path'
-import { withLock } from '#lib/outbox/files.ts'
+import { withLock } from '#lib/jobs/files.ts'
 import { workstreamStoragePaths, type WorkstreamStorageConfig } from '#lib/workstreams/storagePaths.ts'
 
 /**

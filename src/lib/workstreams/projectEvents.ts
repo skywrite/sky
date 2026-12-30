@@ -1,7 +1,7 @@
 import * as path from 'node:path'
+import { readOptional, withLock } from '#lib/jobs/files.ts'
 import { insertBlock, planSection } from '#lib/nbfs/listBlocks.ts'
 import type { PlanningChange } from '#lib/nbfs/planningChanges.ts'
-import { readOptional, withLock } from '#lib/outbox/files.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { dayFile, notebookTimeAt } from '#shared/nbfs/mod.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'

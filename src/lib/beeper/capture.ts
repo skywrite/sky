@@ -35,12 +35,20 @@ import { beeperText } from './text.ts'
  * per chat per day, in the shape the Gmail capture already writes. Each run
  * asks Beeper which chats moved since the last run, pulls the messages after
  * what each chat has shown, and appends them to the day's file. Your own messages
- * are saved too, so Outbox can see when you answered. A chat whose messages
+ * are saved too, so Sky can see when you answered. A chat whose messages
  * Beeper leaves unanswered is skipped so the rest still save, and asked for
  * again every hour (docs/README.md, "When Beeper is closed or stops answering").
  */
 
 export type BeeperSource = Pick<BeeperClient, 'accounts' | 'searchChats' | 'chat' | 'messages' | 'downloadAsset'>
+
+/** A capture written by the Beeper sync carries its chat and account ids. */
+export function beeperCapture(doc: MessageDocument): { chat: string; account: string; group: boolean } | null {
+  const chat = doc.yaml.chat
+  const account = doc.yaml.account
+  if (typeof chat !== 'string' || !chat || typeof account !== 'string' || !account) return null
+  return { chat, account, group: doc.yaml.group === true }
+}
 
 /**
  * What a source beside Beeper knows about a handle — a number or an address.

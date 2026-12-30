@@ -6,7 +6,7 @@ import { action, type Action, type Result } from '#lib/agents/broker/protocol.ts
 import { diagnostic } from '#lib/agents/diagnostic.ts'
 import { workPolicy } from '#lib/agents/managedGuest.ts'
 import { purchaseRequest, type BuyItemInput } from '#lib/agents/terminal/mod.ts'
-import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, readOptional } from '#lib/jobs/files.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import type { AssignmentStore } from './store.ts'
 

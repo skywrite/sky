@@ -17,7 +17,7 @@ import {
 import type { AssignmentResource } from '#lib/agents/work/schema.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import type { AssignmentRecord } from '#lib/agents/work/types.ts'
-import { atomicWrite, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, readOptional, withLock } from '#lib/jobs/files.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { setConfigValues } from '#shared/config/write.ts'

@@ -1,5 +1,5 @@
 import { isMap, parseDocument } from 'yaml'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { canvasRefs, canvasIssue, emptyCanvas, mapCanvas, type Canvas } from '#shared/models/Canvas/mod.ts'
 import { groupCanvas, profileRefs } from '#shared/models/Group/canvas.ts'
 import { groupKey, groupNames } from '#shared/models/Group/names.ts'

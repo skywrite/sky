@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import type * as Config from '#config'
-import { atomicWrite, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, readOptional, withLock } from '#lib/jobs/files.ts'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import { type AutomationFileEntry, loadAutomationDir } from '#shared/models/Automation/loadAutomationDir.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'

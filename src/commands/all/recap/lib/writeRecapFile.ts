@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises'
 import * as path from 'node:path'
 import { DIR_TIME } from '#config'
-import { atomicWrite } from '#lib/outbox/files.ts'
+import { atomicWrite } from '#lib/jobs/files.ts'
 import { readDir } from '#shared/fs/mod.ts'
 import { dayActionDir } from '#shared/nbfs/mod.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'

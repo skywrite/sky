@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { exists, makeTempDir } from '#shared/fs/mod.ts'
 import { weekDir } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'

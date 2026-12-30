@@ -2,9 +2,8 @@ import { lstat, mkdir, readdir, readFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { isMap, parseDocument } from 'yaml'
 import { MAP_TYPE_DIR } from '#commands/all/places/_google.ts'
-import { withProcessLock } from '#lib/jobs/files.ts'
+import { atomicWrite, hash, withProcessLock } from '#lib/jobs/files.ts'
 import { createDayFile } from '#lib/nbfs/createDayFile.ts'
-import { atomicWrite, hash } from '#lib/outbox/files.ts'
 import { countryPlaces } from '#lib/places/geography.ts'
 import {
   ensureCityIn,

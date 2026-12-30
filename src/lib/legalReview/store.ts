@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir } from 'node:fs/promises'
 import * as path from 'node:path'
-import { atomicWrite, missing, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, missing, readOptional, withLock } from '#lib/jobs/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import {

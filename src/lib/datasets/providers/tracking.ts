@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { currentMoment } from '#commands/all/track/lib/moment.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { TrackingStore } from '#lib/tracking/store.ts'
 import type { Tracker } from '#lib/tracking/types.ts'
 import { columnsSchema, type Column } from '../protocol.ts'

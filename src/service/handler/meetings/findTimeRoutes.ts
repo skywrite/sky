@@ -12,8 +12,7 @@ import {
 import { availabilityZone, findAvailableTimes, windowsSchema } from '#lib/calendarScheduler/findTime.ts'
 import { interpretAvailability } from '#lib/calendarScheduler/interpretAvailability.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
-import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
-import { readOptional } from '#lib/outbox/files.ts'
+import { readJson, readOptional, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { aiModel } from '#shared/ai/models.ts'
 
 const formatSchema = z.object({ template: z.string(), dayLine: z.string(), timeSeparator: z.string() })

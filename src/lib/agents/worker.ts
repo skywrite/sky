@@ -8,8 +8,8 @@ import {
   type AssignmentWorkReport,
 } from '#lib/agents/work/runner.ts'
 import { runAgentWorkload, type AgentWorkload } from '#lib/agents/work/workload.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { createProcessJob } from '#lib/jobs/mod.ts'
-import { hash } from '#lib/outbox/files.ts'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'

@@ -2,8 +2,7 @@ import * as path from 'node:path'
 import { z } from 'zod'
 import { pendingAgentWakes, type AgentWake } from '#lib/agents/appWake.ts'
 import { waitingForRetry } from '#lib/agents/maintenance/repair.ts'
-import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
-import { OutboxError } from '#lib/outbox/types.ts'
+import { atomicWrite, FileError, hash, readOptional, withLock } from '#lib/jobs/files.ts'
 import { Id, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import type { DecisionModel } from '#shared/ai/decisions.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
@@ -395,7 +394,7 @@ export async function runAgentWorkload(options: Options) {
   try {
     await withLock(path.join(options.store.stateDir, 'agent-workload.lock'), () => drain(options), false)
   } catch (error) {
-    if (error instanceof OutboxError && error.status === 409) return
+    if (error instanceof FileError && error.status === 409) return
     throw error
   }
 }

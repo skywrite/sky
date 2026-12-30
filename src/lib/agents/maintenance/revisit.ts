@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { assignmentHold, awaitingEvidence, draftActivity, repairIncident } from '#lib/agents/work/assignment.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { assignmentTerminal } from '#lib/agents/work/terminalAssignment.ts'
-import { hash, withLock } from '#lib/outbox/files.ts'
+import { hash, withLock } from '#lib/jobs/files.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { changeQuestion, changeReason, isReadOnlyDiagnosis } from './diagnosis.ts'
 

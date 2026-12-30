@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { atomicWrite, readOptional } from '#lib/outbox/files.ts'
+import { atomicWrite, readOptional } from '#lib/jobs/files.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
 import { daySummaryPath } from '#shared/nbfs/daySummary.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'

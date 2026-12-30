@@ -1,4 +1,4 @@
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type { DraftVersion, WritingDraft } from './draftTypes.ts'
 import { EditId, WritingVoiceError, type VoiceEditRecord } from './types.ts'
 

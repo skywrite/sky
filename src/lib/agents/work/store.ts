@@ -1,6 +1,6 @@
 import { readdir } from 'node:fs/promises'
 import * as path from 'node:path'
-import { atomicWrite, hash, missing, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, missing, readOptional, withLock } from '#lib/jobs/files.ts'
 import { workstreamFile } from '#lib/workstreams/files.ts'
 import { WorkstreamStore, workstreamNow } from '#lib/workstreams/store.ts'
 import {

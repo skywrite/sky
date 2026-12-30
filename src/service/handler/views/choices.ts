@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { AgentsHost } from '#lib/agents/host.ts'
-import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, readOptional, withLock } from '#lib/jobs/files.ts'
 import { AppDecision, decisionText } from '#lib/views/decisions.ts'
 import { chatRequest } from '../agents/bridge.ts'
 

@@ -1,7 +1,7 @@
 import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
-import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, readOptional } from '#lib/jobs/files.ts'
 import { Id } from '#lib/workstreams/types.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { compileView } from './compile.ts'

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { link, mkdir, open, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
+import { atomicWrite } from '#lib/jobs/files.ts'
 import { withMarkdownWrite } from '#lib/nbfs/withMarkdownWrite.ts'
-import { atomicWrite } from '#lib/outbox/files.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import type { OwnerSnapshot } from '#shared/models/Markdown/Store/owner.ts'
 

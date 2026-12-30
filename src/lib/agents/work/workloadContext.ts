@@ -1,6 +1,6 @@
 import { readdir, stat } from 'node:fs/promises'
 import * as path from 'node:path'
-import { hash, readOptional } from '#lib/outbox/files.ts'
+import { hash, readOptional } from '#lib/jobs/files.ts'
 import { workstreamFile } from '#lib/workstreams/files.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'

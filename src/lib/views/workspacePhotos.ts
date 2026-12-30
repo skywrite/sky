@@ -1,5 +1,5 @@
 import type { AssignmentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type { WorkspacePhotoRef } from './schema.ts'
 
 export const maxPreviewBytes = 512 * 1024

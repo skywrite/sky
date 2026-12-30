@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import { withDayNotebook } from '#commands/all/day/_testNotebook.ts'
-import { readOptional } from '#lib/outbox/files.ts'
+import { readOptional } from '#lib/jobs/files.ts'
 import { exists, outputFile, readTextFile } from '#shared/fs/mod.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'

@@ -1,5 +1,5 @@
 import { unlink } from 'node:fs/promises'
-import { atomicWrite, readOptional } from '#lib/outbox/files.ts'
+import { atomicWrite, readOptional } from '#lib/jobs/files.ts'
 import { createDayFile } from './createDayFile.ts'
 import { ItemEditError } from './listBlocks.ts'
 

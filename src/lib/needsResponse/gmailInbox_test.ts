@@ -1,5 +1,5 @@
 import type { GmailMessage } from '#lib/google/gmail.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { assert, test } from '#test'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
 import { cleanBody, type GmailInboxClient, scanGmailInbox } from './gmailInbox.ts'

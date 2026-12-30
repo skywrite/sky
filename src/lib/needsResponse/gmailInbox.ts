@@ -1,7 +1,7 @@
 import { decodeEntities } from '#lib/beeper/text.ts'
 import type { GmailMessage, GmailThreadRef } from '#lib/google/gmail.ts'
 import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
 import { requestWindow, unansweredMessages } from './exchange.ts'
 import { NEEDS_RESPONSE_EXPIRY_DAYS } from './score.ts'

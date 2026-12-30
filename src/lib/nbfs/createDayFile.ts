@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { HEADLESS } from '#config'
-import { atomicWrite } from '#lib/outbox/files.ts'
+import { atomicWrite } from '#lib/jobs/files.ts'
 import { linkOrRename } from './linkOrRename.ts'
 
 /** Publish a complete canonical day file without overwriting or creating a day-2.md. */

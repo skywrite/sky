@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Hono, type Context } from 'hono'
+import { atomicWrite, readOptional } from '#lib/jobs/files.ts'
 import { setMostImportantComplete } from '#lib/mostImportant/store.ts'
 import { rebasePriorityOrder, priorityOrder, priorityGroupOf, priorityOrderKey } from '#lib/nbfs/priorityOrder.ts'
 import {
@@ -10,7 +11,6 @@ import {
   type ReminderMetadata,
 } from '#lib/nbfs/reminderState.ts'
 import { appendTaskOutcome } from '#lib/nbfs/taskNotes.ts'
-import { atomicWrite, readOptional } from '#lib/outbox/files.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { ItemEditError, planSection, replaceEditedBlock } from './editingText.ts'
 import { bodyOf, dayFileOf, type ItemRoutesOptions } from './itemContext.ts'

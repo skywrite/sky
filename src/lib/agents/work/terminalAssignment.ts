@@ -11,7 +11,7 @@ import {
   type TerminalProgress,
 } from '#lib/agents/terminal/mod.ts'
 import { incomplete, terminalResult } from '#lib/agents/terminal/outcome.ts'
-import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, readOptional } from '#lib/jobs/files.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import type { AssignmentStore } from './store.ts'
 const attempt = z.number().int().nonnegative()

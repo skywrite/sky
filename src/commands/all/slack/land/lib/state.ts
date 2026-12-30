@@ -1,4 +1,4 @@
-import { atomicWrite, readOptional } from '#lib/outbox/files.ts'
+import { atomicWrite, readOptional } from '#lib/jobs/files.ts'
 import { parse, stringify } from '#shared/yaml/mod.ts'
 
 /** What one landing pass came to. */

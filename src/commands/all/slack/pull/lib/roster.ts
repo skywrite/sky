@@ -1,4 +1,4 @@
-import { atomicWrite, readOptional } from '#lib/outbox/files.ts'
+import { atomicWrite, readOptional } from '#lib/jobs/files.ts'
 import { parse, stringify } from '#shared/yaml/mod.ts'
 
 /** A joined channel the pull keeps up to date, with Sky's own cursor into it. */

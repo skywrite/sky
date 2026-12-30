@@ -1,6 +1,6 @@
 import { readdir, realpath, stat } from 'node:fs/promises'
 import * as path from 'node:path'
-import { readOptional } from '#lib/outbox/files.ts'
+import { readOptional } from '#lib/jobs/files.ts'
 import { activeGoalsDir } from '#shared/models/Goal/mod.ts'
 import { dayDir, weekDir } from '#shared/nbfs/mod.ts'
 import { PlainDate, Week } from '#universal/dates/nbdt/mod.ts'

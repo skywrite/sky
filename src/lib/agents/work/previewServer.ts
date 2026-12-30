@@ -8,7 +8,7 @@ import { serve } from '@hono/node-server'
 import { chromium, type FrameLocator, type Page } from 'playwright'
 import { guestAppServers } from '#lib/agents/appServers.ts'
 import { browserBinary } from '#lib/browser/mcp/browserDriver.ts'
-import { atomicWrite, hash } from '#lib/outbox/files.ts'
+import { atomicWrite, hash } from '#lib/jobs/files.ts'
 import { createAppGateway, type AppGateway } from '#service/handler/views/appGateway.ts'
 import { readServerBuild, registerBuild } from './serverBuild.ts'
 

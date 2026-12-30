@@ -1,4 +1,4 @@
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { editableRow, ItemEditError, listRow, planSection, type PlanBlock } from './editingText.ts'
 import type { DayItemAddress } from './organizingTypes.ts'
 import { moveItemMarkdown } from './planningText.ts'
