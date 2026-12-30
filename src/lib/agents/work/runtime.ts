@@ -3,6 +3,7 @@ import type * as Config from '#config'
 import { collectionSources, readShared } from '#lib/agents/collectionSources.ts'
 import { readHeartbeat } from '#lib/agents/heartbeat.ts'
 import { operationStatus } from '#lib/agents/maintenance/health.ts'
+import { managedGuest } from '#lib/agents/managedGuest.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { workstreamStoreArgs } from '#lib/workstreams/runtime.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
@@ -16,6 +17,13 @@ import type { AgentWorkload } from './workload.ts'
 export function createAssignmentStore(config: typeof Config) {
   const store = new AssignmentStore(...workstreamStoreArgs(config))
   store.agentConfigFile = path.join(config.DIR_SKY_LOCAL, 'config.jsonc')
+  if (config.HEADLESS && managedGuest()) {
+    store.upgradeWakes = async () => {
+      const { installation } = await import('#lib/upgrade/state.ts')
+      const { pendingUpgradeWakes } = await import('../upgradeWakes.ts')
+      return pendingUpgradeWakes(installation(config.DIR_CODE, config.DIR_BASE, config.DIR_HOME, true), store)
+    }
+  }
   // Only the upgrade reads the old scheduler, so an explicit pause survives the handoff to Heartbeat.
   store.legacyAssignmentsPaused = async () => {
     const { byName } = await loadAutomationDir(config.DIR_AUTOMATIONS, [path.join(store.stateDir, 'automations')], {

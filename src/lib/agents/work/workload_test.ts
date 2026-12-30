@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import * as config from '#config'
-import { appWakeFile, pendingAppWakes } from '#lib/agents/appWake.ts'
+import { appWakeFile, pendingAppWakes, type UpgradeWake } from '#lib/agents/appWake.ts'
 import { runHeartbeat } from '#lib/agents/autonomy.ts'
 import { receivedIndex } from '#lib/agents/collectionSources.ts'
 import { agentHeartbeatSetup } from '#lib/agents/heartbeat.ts'
@@ -398,6 +398,77 @@ test('Changing an explicit agent limit applies to accepted work without rewritin
       should: 'enforce it under the run lock and continue the same day with no change to authority',
       actual: [first.reviewed, stopped.summary, secondPass.reviewed, calls, (await f.store.getGrant(id)).revision],
       expected: [1, dailyEffortLimit, 1, 2, grant.revision],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Upgrade advice reaches the existing app owner once without changing any holds or creating feedback', async () => {
+  const f = await fixture()
+  try {
+    const id = await f.assign(first)
+    const inputs: ai.AgentWorkContext[] = []
+    const scan = (upgrade = false) => {
+      const run = f.runtime()
+      if (upgrade)
+        run.store.upgradeWakes = async () => {
+          const signals: UpgradeWake[] = []
+          for (const work of await run.store.list()) {
+            if (!work.assignment) continue
+            const file = path.join(run.store.stateDir, work.id + '.change')
+            if ((await readFile(file + '.ack', 'utf8').catch(() => '')) === 'checked') continue
+            signals.push({
+              file,
+              token: 'checked',
+              slug: 'proofs',
+              workId: work.id,
+              workspace: assignmentWorkspaceKey(work.id, work.assignment.requestHash),
+              improvement: {
+                target: 'a'.repeat(40),
+                app: 'proofs',
+                opportunity: 'Improve cropping.',
+                evidence: 'New crop tool.',
+              },
+            })
+          }
+          return signals
+        }
+      return runAgentAssignments({
+        ...run,
+        now: today + ' 08:00',
+        limit: 1,
+        draft: async (context) => {
+          inputs.push(context)
+          return {
+            draft: '',
+            question: '',
+            summary: 'Checked proofs.',
+            progress: { notes: 'Check again later.', resumeInMinutes: 90 },
+          }
+        },
+      })
+    }
+    await scan()
+    const held = await f.assign(second, undefined, true)
+    await scan(true)
+    await scan(true)
+    assert({
+      given: 'an app change while its owner is between checks, a held proposal and another worker pass',
+      should: 'use existing work once and keep advice separate from owner decisions',
+      actual: [
+        inputs.map((input) => [input.assignmentId, input.appWakes, input.newFeedback, !!input.upgradeReview]),
+        (await f.store.runs(held)).length,
+        (await f.store.get(held))?.assignment?.awaitingGoAhead,
+      ],
+      expected: [
+        [
+          [id, undefined, false, false],
+          [id, undefined, false, true],
+        ],
+        0,
+        true,
+      ],
     })
   } finally {
     await f.close()

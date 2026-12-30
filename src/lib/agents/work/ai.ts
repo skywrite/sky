@@ -29,7 +29,9 @@ import { checklist, progress, type AssignmentAnswer } from './assignmentProgress
 import { agentGenerationSchema } from './generationSchema.ts'
 import { AssignmentResource } from './schema.ts'
 
-export type AgentWorkContext = Record<string, unknown>
+export type AgentWorkContext = Record<string, unknown> & {
+  upgradeReview?: import('../appWake.ts').UpgradeWake['improvement'][]
+}
 export type ActionAssessor = (context: AgentWorkContext, signal?: AbortSignal) => Promise<ActionAssessment>
 
 export const interpretFeedback: FeedbackInterpreter = (context, signal) =>

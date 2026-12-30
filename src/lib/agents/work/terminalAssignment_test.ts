@@ -28,7 +28,7 @@ import { openPreviews } from './assignment.ts'
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
 import { updateAssignmentTodos } from './assignmentProgress.ts'
-import { assignmentWorkspace } from './assignmentWorkspace.ts'
+import { assignmentWorkspace, assignmentWorkspaceKey } from './assignmentWorkspace.ts'
 import { runAssignment } from './runner.ts'
 import { readServerBuild } from './serverBuild.ts'
 import type { AssignmentStore } from './store.ts'
@@ -2293,20 +2293,44 @@ test('A new attempt can read and republish the same assignment app', async () =>
       const workspace = assignmentWorkspace(dirname(store.agentConfigFile!), work.id, work.assignment!.requestHash)
       const builder = appBuilder(apps, { key: 'atlas', name: 'Atlas' }, work.id, workspace)
       const first = await builder.list()
+      const improvement = {
+        target: 'a'.repeat(40),
+        app: slug,
+        opportunity: 'Support live gallery updates.',
+        evidence: 'The installed server supports live updates.',
+      }
+      store.upgradeWakes = async () => [
+        {
+          slug,
+          workId: work.id,
+          workspace: assignmentWorkspaceKey(work.id, work.assignment!.requestHash),
+          improvement,
+          token: 'reviewed',
+          file: join(store.stateDir, 'upgrade'),
+        },
+      ]
       await run('2025-06-01 12:05')
       const latest = await builder.list()
       const previews = (await store.runs(work)).flatMap((run) => run.samples ?? [])
       assert({
-        given: 'an agent updating an app and asking about a particular entry',
+        given: 'an upgrade finding about an existing app and an agent asking about a particular entry',
         should: 'keep one live registration, reject unowned targets and save the linked question without a static copy',
         actual: [
           calls.length,
+          delegate.mock.calls.map(([mission]) => JSON.parse(mission.context!).upgradeReview),
           first[0]?.title,
           latest.map((a) => [a.title, a.workId]),
           previews.map((p) => p.preview.app),
           await apps.migration.get(slug),
         ],
-        expected: [2, 'Gallery', [['New Gallery', work.id]], [{ slug, focus: 'entry-1' }], null],
+        expected: [
+          2,
+          [undefined, improvement],
+          'Gallery',
+          [['New Gallery', work.id]],
+          [{ slug, focus: 'entry-1' }],
+          null,
+        ],
       })
     } finally {
       delegate.mockRestore()

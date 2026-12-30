@@ -85,6 +85,19 @@ The harness inspects `base..target`, checks `book/`, migrates files directly in 
 report to `result.json` (`complete`, `summary`, `changes`, `decisions`).
 Incomplete reports and unresolved `decisions` stop the plan without touching the live notebook or checkpoint.
 
+In a managed guest, the same review also considers how the agent could use installed capabilities.
+The [guest context](../../agents/upgradeContext.ts) adds selected recent Chat exchanges, active work, workspace
+notes and an app inventory to scratch, including source files from registered builder releases.
+These inputs sit outside `book/`. They can explain a missed commitment even when the upgrade needs zero file edits.
+The harness returns optional findings in `improvements`. Sky binds each app finding to its observed registration
+and includes it in the plan digest. A finding carries no permission and cannot select a work ID.
+
+After verification, [Heartbeat](../../agents/upgradeWakes.ts) reads the installed plan and checks its target,
+the notebook checkpoint and current app ownership. Only the agent or the eligible work that owns that app receives
+the finding. Its ordinary coding harness builds and tests any worthwhile changes through the existing publication path.
+The acknowledgement records delivery with a saved turn. Completion still requires checking the running result.
+An upgrade cannot simulate app input, approve a purchase or resume paused work.
+
 Sky diffs `book/` before and after the run to compute exact file edits (moves, in-place edits, creates and deletes) and
 stages the migrated file copies beside the plan (`plans/<id>/`).
 The reviewed plan hashes the input and output inventories, each edit, the Git range and the assessment.

@@ -1,4 +1,4 @@
-import type { AppWake } from '#lib/agents/appWake.ts'
+import { wakeContext, type AgentWake } from '#lib/agents/appWake.ts'
 import type { SharedSource } from '#lib/agents/collectionSources.ts'
 import { recentMessages } from '#lib/agents/deliveredMessages.ts'
 import { formatLessonsPrompt, readAgentLessons } from '#lib/agents/lessons.ts'
@@ -271,7 +271,7 @@ export function assignmentHold(work: Workstream, draft: Activity | undefined, gr
   return draft.waitingFor || 'No pending draft.'
 }
 
-export function workAppWakes(wakes: AppWake[], work: Workstream) {
+export function workAppWakes(wakes: AgentWake[], work: Workstream) {
   if (!wakes.length || !work.assignment || isHealthInvestigation(work) || !canCommissionMission(work)) return []
   const workspace = assignmentWorkspaceKey(work.id, work.assignment.requestHash)
   return wakes.filter((wake) => wake.workId === work.id && wake.workspace === workspace)
@@ -368,7 +368,7 @@ export async function assignmentReview(
   checks?: AssignmentChecks,
   lessons = '',
   newFeedback = false,
-  appWakes: AppWake[] = [],
+  appWakes: AgentWake[] = [],
 ) {
   const activity = work.activities.find((a) => a.id === draftActivity)!
   const last = work.history.at(-1)
@@ -400,7 +400,7 @@ export async function assignmentReview(
           due: work.due,
           feedback: activity.notes,
           newFeedback,
-          ...(appWakes.length && { appWakes: appWakes.map(({ slug }) => slug) }),
+          ...wakeContext(appWakes),
           outstandingQuestion: activity.waitingFor || recheck?.inReplyTo,
           recheck: recheck?.summary,
           previousDraft: previous?.content,

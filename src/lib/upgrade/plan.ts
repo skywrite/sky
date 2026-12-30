@@ -104,7 +104,13 @@ export async function createPlan(
         if (!install.headless) return review(install.code, range, workspace, files, migrator, signal)
         const { stageAgentBriefs } = await import('#lib/agents/upgradeBrief.ts')
         const prepared = await stageAgentBriefs(install.home, book, files)
-        return review(install.code, range, { ...workspace, prepared }, files, migrator, signal)
+        const { managedGuest } = await import('#lib/agents/managedGuest.ts')
+        let agentContext
+        if (managedGuest()) {
+          const { stageAgentContext } = await import('#lib/agents/upgradeContext.ts')
+          agentContext = await stageAgentContext(install, dir, await import('#config'))
+        }
+        return review(install.code, range, { ...workspace, prepared, agentContext }, files, migrator, signal)
       },
       signal,
     )

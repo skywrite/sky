@@ -34,7 +34,7 @@ import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { prepareTurn, runAgentTurn, scheduledRuntime, turnCheckpoint, turnDuty, turnLock } from './agentTurn.ts'
 import { appLocal } from './appRegistry.ts'
-import { acknowledgeAppWakes, pendingAppWakes } from './appWake.ts'
+import { acknowledgeAppWakes, pendingAgentWakes, pendingAppWakes, wakeContext } from './appWake.ts'
 import { requestBroker } from './broker/client.ts'
 import { changedDocuments, digest, type SharedSource } from './collectionSources.ts'
 import { changedMessages, type DeliveredMessage } from './deliveredMessages.ts'
@@ -309,7 +309,7 @@ async function wakeAssignments(host: InitiativeHost) {
 }
 
 async function hasPendingWork(store: AssignmentStore, now: string) {
-  const wakes = await pendingAppWakes(appLocal(store))
+  const wakes = await pendingAgentWakes(store)
   for (const work of await store.list()) {
     if (!isAssignment(work) || work.state !== 'active' || work.sky.mode === 'off') continue
     if (work.assignment.awaitingGoAhead) continue
@@ -861,7 +861,7 @@ async function reviewInitiative(
         let worked = false
         const reminder = due || changedNotes.some(({ title }) => /reminders$/i.test(title))
         const result = await act({
-          event: turn.appWakes.length
+          event: turn.appWakes.some((wake) => !wake.improvement)
             ? 'app-wake'
             : turn.events.app
               ? 'app-feedback'
@@ -879,7 +879,7 @@ async function reviewInitiative(
             ...context,
             agent,
             recentEvents: turn.events.recent,
-            ...(turn.appWakes.length && { appWakes: turn.appWakes.map((wake) => wake.slug) }),
+            ...wakeContext(turn.appWakes),
             unavailable,
             issues,
             previousUpdate: previous?.summary,

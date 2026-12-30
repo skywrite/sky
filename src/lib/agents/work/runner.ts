@@ -2,8 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
-import { appLocal } from '#lib/agents/appRegistry.ts'
-import { acknowledgeAppWakes, pendingAppWakes } from '#lib/agents/appWake.ts'
+import { acknowledgeAppWakes, pendingAgentWakes } from '#lib/agents/appWake.ts'
 import { describeFailure, rejectionFrom } from '#lib/agents/inference/rejection.ts'
 import { checkRecovery, repairOperation, waitingForRetry } from '#lib/agents/maintenance/repair.ts'
 import { assignmentLimits, workPolicy } from '#lib/agents/managedGuest.ts'
@@ -383,7 +382,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Assignm
       const sharedVersions = evidence?.versions
       if (selection && selection.evidence !== hash(JSON.stringify(sharedVersions)))
         return nothing(id, now, trigger, 'Shared evidence changed during prioritization.')
-      const appWakes = workAppWakes(await pendingAppWakes(appLocal(store)), workstream)
+      const appWakes = workAppWakes(await pendingAgentWakes(store), workstream)
       const recheckDraft = draft?.state === 'waiting'
       if (recheckDraft && !evidence?.changed.length && !appWakes.length)
         return nothing(id, now, trigger, 'No new shared evidence for the outstanding question.')

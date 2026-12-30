@@ -1,7 +1,6 @@
 import * as path from 'node:path'
 import { z } from 'zod'
-import { appLocal } from '#lib/agents/appRegistry.ts'
-import { pendingAppWakes, type AppWake } from '#lib/agents/appWake.ts'
+import { pendingAgentWakes, type AgentWake } from '#lib/agents/appWake.ts'
 import { waitingForRetry } from '#lib/agents/maintenance/repair.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
@@ -96,7 +95,7 @@ async function inspect(
   work: WorkstreamRecord,
   records: WorkstreamRecord[],
   today: string,
-  wakes: AppWake[],
+  wakes: AgentWake[],
   previous?: Entry,
 ): Promise<string | Ready> {
   if (!isAssignment(work)) return 'Missing assignment.'
@@ -269,7 +268,7 @@ async function drain(options: Options) {
     )
   }
   while (await active()) {
-    const wakes = await pendingAppWakes(appLocal(store))
+    const wakes = await pendingAgentWakes(store)
     if (options.appsOnly && !wakes.some((wake) => wake.workId)) break
     const today = store.today()
     const records = (await store.report()).items

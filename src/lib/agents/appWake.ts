@@ -4,11 +4,34 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { atomicWrite, hash, missing } from '#lib/outbox/files.ts'
 import { AppSlug } from '#lib/views/schema.ts'
-import { readRegistration } from './appRegistry.ts'
+import { appLocal, readRegistration } from './appRegistry.ts'
 import { agentWorkspaceKey } from './work/assignmentWorkspace.ts'
+import type { AssignmentStore } from './work/store.ts'
 
 type Scope = { workId?: string; workspace?: string }
-export type AppWake = Scope & { slug: string; file: string; token: string }
+type Signal = Scope & { file: string; token: string }
+export type AppWake = Signal & { slug: string; improvement?: never }
+export type UpgradeWake = Signal & {
+  slug: string | null
+  improvement: { target: string; app: string | null; opportunity: string; evidence: string }
+}
+export type AgentWake = AppWake | UpgradeWake
+
+// Upgrade findings share the existing worker and its durable acknowledgement. They are never app input.
+export async function pendingAgentWakes(store: AssignmentStore): Promise<AgentWake[]> {
+  const signals: AgentWake[] = await pendingAppWakes(appLocal(store))
+  if (store.upgradeWakes) signals.push(...(await store.upgradeWakes().catch(() => [])))
+  return signals
+}
+
+export function wakeContext(wakes: AgentWake[]) {
+  const appWakes = wakes.flatMap((wake) => (wake.improvement ? [] : [wake.slug]))
+  const upgradeReview = wakes.flatMap((wake) => (wake.improvement ? [wake.improvement] : []))
+  return {
+    ...(appWakes.length && { appWakes }),
+    ...(upgradeReview.length && { upgradeReview }),
+  }
+}
 
 // A standalone registration can omit its workspace. Tracked work must identify its own.
 export function appWorkspaceKey({ workId, workspace }: Scope) {
@@ -61,6 +84,6 @@ export async function pendingAppWakes(local?: string): Promise<AppWake[]> {
 }
 
 // A later write can arrive during the turn. Acknowledge the observed token separately, never unlink the signal.
-export async function acknowledgeAppWakes(wakes: AppWake[]) {
+export async function acknowledgeAppWakes(wakes: AgentWake[]) {
   for (const { file, token } of wakes) await atomicWrite(file + '.ack', token)
 }

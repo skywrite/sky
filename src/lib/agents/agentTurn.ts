@@ -10,7 +10,7 @@ import { createAppsStore } from '#lib/views/apps.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
-import { pendingAppWakes } from './appWake.ts'
+import { pendingAgentWakes } from './appWake.ts'
 import { AgentTurn } from './assignments.ts'
 import { accountBrowserDescription, folderDescription } from './broker/client.ts'
 import { brokerOutput } from './broker/output.ts'
@@ -137,7 +137,7 @@ export async function prepareTurn(store: AssignmentStore, duty: string, saved?: 
   const previous = saved?.duty === duty ? saved : undefined
   const actions = agentActions(store)
   const events = await agentEvents(store, saved?.cursor)
-  const appWakes = (await pendingAppWakes(localDir(store))).filter((wake) => !wake.workId)
+  const appWakes = (await pendingAgentWakes(store)).filter((wake) => !wake.workId)
   await actions.recover()
   const signal = AbortSignal.timeout(15_000)
   await actions.reconcile(signal)
@@ -391,7 +391,7 @@ export async function runAgentTurn({
   const reviewOnly = workPolicy(store.agentConfigFile).checkFirst
   const builder =
     !reviewOnly && runtime.apps && runtime.owner
-      ? appBuilder(runtime.apps, runtime.owner, undefined, workspace)
+      ? appBuilder(runtime.apps, runtime.owner, undefined, workspace, undefined, context.upgradeReview)
       : undefined
   if (builder) {
     Object.assign(

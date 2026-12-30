@@ -325,7 +325,7 @@ export async function superviseAssignment(
   }
   const builder =
     workspace && checks.apps && checks.agentOwner && terminal && memory
-      ? appBuilder(checks.apps, checks.agentOwner, checks.workId, workspace, checks.appChoices)
+      ? appBuilder(checks.apps, checks.agentOwner, checks.workId, workspace, checks.appChoices, context.upgradeReview)
       : undefined
   if (workspace) {
     tools.save_note = tool({

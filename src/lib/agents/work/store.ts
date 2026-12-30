@@ -19,6 +19,7 @@ import { RunSchema, type AssignmentGrant, type AssignmentRun } from './types.ts'
 /** Assignments use the same document revisions and writer lock as day and project edits. */
 export class AssignmentStore extends WorkstreamStore {
   agentConfigFile?: string
+  upgradeWakes?: () => Promise<import('../appWake.ts').UpgradeWake[]>
   legacyAssignmentsPaused?: () => Promise<boolean>
   interpretFeedback?: import('#lib/agents/feedback.ts').FeedbackInterpreter
   requestReviews?: import('#lib/agents/requestReviewWorker.ts').RequestReviewJobs
