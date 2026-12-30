@@ -14,8 +14,10 @@ import { createChatHost } from '#service/handler/chat/createSession.ts'
 import { moneyRows } from '#service/handler/needsYou/money.ts'
 import * as configLoader from '#shared/config/loader.ts'
 import { assert, test } from '#test'
+import { appCardFixture, exampleCard } from '#test/appCardFixture.ts'
 import { withAssignment } from '../../../test/assignmentTrial.ts'
 import { createAgentsHost } from '../host.ts'
+import { appPayments } from '../payments.ts'
 import { machine } from '../runtime.ts'
 import { connect } from '../software/channel.ts'
 import { beginInstallation, entry, reconcile, record } from '../software/state.ts'
@@ -1721,4 +1723,44 @@ test('guest.sh installs ripgrep and fd-find with fd symlink, hardens permissions
       preservesBootFiles: true,
     },
   })
+})
+
+test('The guest helper can use an owner-authorized card without a model-facing credential tool', async () => {
+  const f = await setup()
+  try {
+    const { money } = await appCardFixture(f.owner)
+    const host = broker(f.host, f.b, f.open, undefined, money)
+    const api = appPayments(exampleCard.slug, (action) => host.request(action))
+    const { focus, reference, amountMinor, checkoutOrigin } = exampleCard
+    const first = await api.requestCard({ focus, reference, amountMinor, checkoutOrigin })
+    const fill = { op: 'payments.fill', id: first.id, origin: checkoutOrigin, amountMinor }
+    const denied = await host.request(fill)
+    await money.cards.decide(f.b, {
+      action: 'authorize',
+      slug: exampleCard.slug,
+      id: first.id,
+      focus,
+      amountMinor,
+      ceilingMinor: 2500,
+    })
+    const result = await host.request(fill)
+    const status = await api.status(first.id)
+    assert({
+      given: 'a pending request and a private owner decision',
+      should: 'block raw model access and early or repeated claims, return fields privately and keep status clean',
+      actual: [
+        first.status,
+        brokerToolAction.safeParse(fill).success,
+        denied.ok,
+        result.ok,
+        'fields' in result,
+        (await host.request(fill)).ok,
+        status.status,
+        JSON.stringify(status).includes('synthetic-'),
+      ],
+      expected: ['pending', false, false, true, true, false, 'released', false],
+    })
+  } finally {
+    await f.close()
+  }
 })

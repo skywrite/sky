@@ -206,18 +206,37 @@ async function detectCaptchaOrChallenge(page: Page): Promise<string | null> {
   return null
 }
 
+const totalSelectors = [
+  '[data-checkout-total]',
+  '[data-testid="order-total"]',
+  '[data-testid="checkout-total"]',
+  '#order-total',
+  '.order-total',
+  '.checkout-total',
+]
+
+/** The guest can point to a merchant-specific total. Only a single visible USD amount can release a card. */
+export async function visibleCheckoutTotal(page: Page, selector = totalSelectors.join(',')): Promise<number | null> {
+  const labels = await page
+    .locator(selector)
+    .filter({ visible: true })
+    .allInnerTexts()
+    .catch(() => [])
+  if (labels.length !== 1) return null
+  const label = labels[0]!.trim()
+  const match =
+    /^(?:(?:order total|grand total|total(?: due)?|amount due)\s*:?\s*)?(?:US\$|USD\s*\$?|\$)\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?\s*(?:USD)?$/i.exec(
+      label,
+    )
+  if (!match) return null
+  const cents = Number(match[1]!.replaceAll(',', '')) * 100 + Number((match[2] ?? '').padEnd(2, '0'))
+  return Number.isSafeInteger(cents) && cents > 0 ? cents : null
+}
+
 /** Read an explicit checkout total displayed on the page (in integer cents) if unambiguously present. */
 async function readDisplayedTotalMinor(page: Page): Promise<number | null> {
   const raw = await page
-    .evaluate(() => {
-      const selectors = [
-        '[data-checkout-total]',
-        '[data-testid="order-total"]',
-        '[data-testid="checkout-total"]',
-        '#order-total',
-        '.order-total',
-        '.checkout-total',
-      ]
+    .evaluate((selectors) => {
       for (const sel of selectors) {
         const el = document.querySelector(sel)
         if (!el) continue
@@ -227,7 +246,7 @@ async function readDisplayedTotalMinor(page: Page): Promise<number | null> {
         if (text) return { text }
       }
       return null
-    })
+    }, totalSelectors)
     .catch(() => null)
 
   if (!raw) return null
@@ -442,15 +461,18 @@ async function fillShippingAndBilling(
   }
 }
 
-async function fillCardFields(
+export async function fillCardFields(
   page: Page,
   card: IssuedCardSecret,
   cardholderName: string,
   postalCode: string | undefined,
   allowedDomains: readonly string[],
   allowLoopback: boolean,
+  fieldOrigin?: string,
 ): Promise<{ panFilled: boolean; expFilled: boolean; cvvFilled: boolean }> {
-  const frames = verifiedCheckoutFrames(page, allowedDomains, allowLoopback)
+  const frames = verifiedCheckoutFrames(page, allowedDomains, allowLoopback).filter(
+    (frame) => !fieldOrigin || validateCheckoutUrl(frame.url(), false)?.origin === fieldOrigin,
+  )
   const panFilled = await fillFirstVisible(
     frames,
     [

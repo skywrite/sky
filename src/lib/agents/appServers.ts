@@ -55,7 +55,7 @@ function listening(port: number) {
 export function guestAppServers(
   local: string,
   onWake?: (signal: AbortSignal) => Promise<void>,
-  options: { graceMs?: number; updatePending?: () => Promise<boolean> } = {},
+  options: { payments?: boolean; graceMs?: number; updatePending?: () => Promise<boolean> } = {},
 ) {
   const root = join(local, 'app-servers')
   const entries = new Map<string, Entry>()
@@ -143,6 +143,8 @@ export function guestAppServers(
             TMPDIR,
             HOST: host,
             PORT: String(port),
+            SKY_APP_SLUG: slug,
+            ...(options.payments && { SKY_APP_PAYMENTS: import.meta.resolve('./payments.ts') }),
             ...(workspace && { SKY_APP_WORKSPACE: workspace, SKY_APP_WAKE: appWakeFile(local, slug, entry.spec) }),
           },
           stdio: ['ignore', log.fd, log.fd],

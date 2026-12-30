@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { CalendarError, queryCalendars } from '#lib/calendar/mod.ts'
 import type { DiscoverCalendars } from '#lib/calendar/source.ts'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
+import type { CardAction } from '#lib/money/cardProtocol.ts'
 import { MoneyError, type MoneyStore } from '#lib/money/store.ts'
 import type { PurchaseOrder } from '#lib/money/types.ts'
 import { calendarNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -57,6 +58,7 @@ function usesPollBudget(input: Action): boolean {
     input.op === 'accounts' ||
     (input.op === 'folders' && input.changes !== undefined) ||
     input.op === 'review.status' ||
+    input.op === 'payments.status' ||
     input.op === 'purchasing.status' ||
     input.op === 'purchasing.capabilities'
   )
@@ -114,7 +116,9 @@ function authorize(
   accounts: Account[],
   input: Exclude<
     Action,
-    FolderAction | { op: 'review.status' | 'calendar' | 'calendar.preview' | 'dataset' | 'harness.fallback' }
+    | FolderAction
+    | CardAction
+    | { op: 'review.status' | 'calendar' | 'calendar.preview' | 'dataset' | 'harness.fallback' }
   >,
 ) {
   if (state.settings.paused) throw new AgentError('Broker access is paused.')
@@ -169,13 +173,14 @@ export function broker(
   discover: DiscoverCalendars = discoverOwnerCalendars,
 ) {
   const local = localOf(b)
-  function locked<T>(operation: (state: Policy, accounts: Account[], automatic: boolean) => Promise<T>) {
+  function locked<T>(operation: (state: Policy, accounts: Account[], automatic: boolean, name: string) => Promise<T>) {
     return host.withAgent(b.key, async (current) => {
       if (current.registration !== b.registration) throw new AgentError(changed)
       return operation(
         await policy(local, b.registration),
         visible(await registry(b.owner), b),
         current.workPolicy?.automaticCheckout === true,
+        current.name,
       )
     })
   }
@@ -197,7 +202,7 @@ export function broker(
       approval: review?.id,
     }
     try {
-      const prepared = await locked(async (state, accounts, automatic) => {
+      const prepared = await locked(async (state, accounts, automatic, name) => {
         facts.policyVersion = state.version
         let approved: Review | undefined
         if (review) {
@@ -368,6 +373,33 @@ export function broker(
             },
           }
         }
+        if (
+          input.op === 'payments.requestCard' ||
+          input.op === 'payments.status' ||
+          input.op === 'payments.cancel' ||
+          input.op === 'payments.fill'
+        ) {
+          detail = operation = facts.operation = input.op
+          if (state.settings.paused) throw new AgentError('Broker access is paused.')
+          if (!money) throw new AgentError('Money is unavailable on the owner’s Sky.')
+          if (input.op === 'payments.fill') return { fill: input, money, version: state.version }
+          try {
+            let payment
+            if (input.op === 'payments.requestCard') {
+              const { op: _op, ...data } = input
+              payment = await money.cards.request({ ...b, name }, data)
+            } else
+              payment =
+                input.op === 'payments.cancel'
+                  ? await money.cards.cancel(b, input.id)
+                  : await money.cards.status(b, input.id)
+            if (input.op !== 'payments.status') await logEvent(local, 'policy', 'complete', input.op, payment.id, facts)
+            return { result: { ok: true, payment, message: 'Card request ' + payment.status + '.' } }
+          } catch (error) {
+            if (error instanceof MoneyError) throw new AgentError(error.message)
+            throw new AgentError('Payment status could not be verified. Check the existing request before continuing.')
+          }
+        }
         if (input.op === 'dataset') {
           source = 'work'
           operation = facts.operation = 'dataset.' + input.request.op
@@ -482,6 +514,20 @@ export function broker(
         reference = (await logEvent(local, source, 'started', detail, approved?.id, facts)).id
         return { input, auth, settings: state.settings, automatic }
       })
+      if (prepared.fill) {
+        // Never hold the agent lock over an issuer network call. Recheck registration and pauses before release.
+        const { id, origin, amountMinor } = prepared.fill
+        const fields = await prepared.money.cards.claim(b, id, origin, amountMinor).catch((error) => {
+          if (error instanceof MoneyError) throw new AgentError(error.message)
+          throw new AgentError('Could not verify the card with Privacy.')
+        })
+        return await locked(async (state) => {
+          if (state.settings.paused || state.version !== prepared.version) throw new AgentError(changed)
+          await logEvent(local, 'policy', 'complete', 'Released single-use card to the checkout helper', id, facts)
+          // Only the private VM transport sees fields. Keep them outside Result, brokerToolAction and Activity.
+          return { ok: true, message: 'Checkout fields ready.', fields }
+        })
+      }
       if (prepared.calendar) {
         const query = prepared.calendar
         const grants = prepared.preview ? prepared.grants.filter((g) => g.access === 'details') : prepared.grants

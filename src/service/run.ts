@@ -307,6 +307,7 @@ const server = createServer({
   agents,
   appServers: guestMonitor
     ? guestAppServers(config.DIR_SKY_LOCAL, (signal) => dispatchAppWake(config, signal), {
+        payments: true,
         updatePending: async () =>
           !!reload.status().pending || !!(await updateHistory(currentInstallation()))[0]?.waitingForApp,
       })
@@ -420,6 +421,24 @@ export default async function run() {
     setInterval(keepAgentsRunning, 15_000)
     if (terminalGuest()) (await import('#lib/agents/broker/delivery.ts')).startDelivery()
     await confirmService()
+    if (!agents.identity()) {
+      let checkingCards = false
+      const checkCards = async () => {
+        if (checkingCards || upgrading()) return
+        checkingCards = true
+        const release = hold('checking single-use cards')
+        try {
+          await money.cards.reconcile()
+        } catch {
+          logServer.warn('Could not reconcile single-use cards. Sky will check again.')
+        } finally {
+          checkingCards = false
+          release()
+        }
+      }
+      void checkCards()
+      setInterval(checkCards, 30_000).unref()
+    }
     startScheduler(currentInstallation(), (error) =>
       logServer.warn('Automatic update deferred. {message}', { message: String(error) }),
     )

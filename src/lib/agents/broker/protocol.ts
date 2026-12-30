@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { calendarAction, searchInput, type CalendarResult } from '#lib/calendar/protocol.ts'
 import { datasetAction, type DatasetChange, type DatasetResult } from '#lib/datasets/protocol.ts'
+import { cardAction, type CardSummary } from '#lib/money/cardProtocol.ts'
 import { folderAction, type Resource, type Entry, type FolderChange } from '../folders/protocol.ts'
 
 const line = z
@@ -150,6 +151,7 @@ export function fallbackDetail({ reason, phase }: HarnessFallback) {
 // Calendar has dedicated model tools. Only Heartbeat requests a preview.
 export const action = z.discriminatedUnion('op', [
   ...brokerToolAction.options,
+  ...cardAction.options,
   harnessFallback,
   z.strictObject({ op: z.literal('dataset'), request: datasetAction }),
   z.strictObject({ op: z.literal('calendar'), request: calendarAction }),
@@ -231,6 +233,7 @@ export type Coverage = Pick<Report, 'connected' | 'network' | 'heartbeat' | 'aud
 export type Message = { id: string; from: string; text: string; subject?: string; thread?: string }
 export type Available = Pick<Account, 'id' | 'provider' | 'label'> & Permissions & { personal: boolean }
 export type Result = {
+  payment?: CardSummary
   calendar?: CalendarResult
   dataset?: DatasetResult
   diagnostic?: import('../diagnostic.ts').Diagnostic
