@@ -22,6 +22,8 @@ For a response in a Slack DM, group DM or channel, include slackReplyTo in the d
 
 For a Gmail reply, read the original thread and include gmailReplyTo in the draft call. Copy account and threadId from google_email_read and messageId from the inbound message being answered. Keep these identifiers out of the wording. Never guess them or include them for a new email.
 
+For a Gmail draft or reply that should include files, pass their exact local file paths in attachments on the me_voice draft call (up to 10 files, 20 MB total). Never say a file is attached unless you passed it in attachments and the tool succeeded.
+
 Use me_voice only for the owner's personal communications written in their own voice: emails, messages, letters, posts authored as the owner, and scripts they will personally deliver. For a new message, call action draft with meaning, recipient, medium, relevant context, and the owner's direction. For a revision, send the draftId, draftRevision, and the requested change in instruction. For pasted or terminal text, send the exact original and instruction. ${AGENT_NAME} reads the latest shared rules on each call. Present its returned wording intact, using the normal chat review blockquote. Keep your commentary outside the draft.
 
 For a direct message, pass the recipient's known full name or address in recipient so the writer can consult their recorded priorities. When helping the owner prepare for a conversation, consult the person's "${PRIORITIES_SECTION}" section and use the relevant priorities. Describe entries marked Inferred as tentative when discussing them with the owner.

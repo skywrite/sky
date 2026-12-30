@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm, symlink } from 'node:fs/promises'
+import { mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { ToolHooks } from '#shared/models/Chat/ChatSession/mod.ts'
 import { assert, test } from '#test'
@@ -381,6 +381,94 @@ test('words given to revise reach the writer in chat and in a terminal, with the
           ['The proposal is ready.', true],
         ],
         [true, true, true],
+      ],
+    })
+  } finally {
+    await store.idle()
+    await f.dispose()
+  }
+})
+
+test('me_voice validates draft attachments, persists them across revisions, and rejects missing files', async () => {
+  const f = await voiceFixture()
+  const store = new WritingDraftStore(f.voice, undefined, async () => 'Atlas PDF Reply')
+  try {
+    const attachmentsRoot = path.join(f.root, 'attachments')
+    const dayFolder = path.join(attachmentsRoot, '2030', '04', '01')
+    await mkdir(dayFolder, { recursive: true })
+    const pdfPath = path.join(dayFolder, 'Atlas Report.pdf')
+    await writeFile(pdfPath, '%PDF-1.4 synthetic report')
+
+    const links: { id: string; turn: number }[] = []
+    let unsaved: WritingDraftView[] = []
+    const hooks = {
+      context: { instructions: '', conversation: [{ role: 'user', content: 'Send Maya the report PDF.' }] },
+      writingDrafts: {
+        list: () => links,
+        focus: () => links[0]?.id,
+        link: async (id: string, turn = 1) => {
+          links.push({ id, turn })
+        },
+      },
+    } as unknown as ToolHooks
+    const tools = writingDraftTools(hooks, store, async () => unsaved, { cwd: f.root, attachmentsRoot })
+
+    const missing = await failure(
+      tools.draft({
+        meaning: 'Here is the PDF.',
+        medium: 'Email',
+        recipient: 'Maya Lin',
+        attachments: [path.join(dayFolder, 'DoesNotExist.pdf')],
+      }),
+    )
+    const created = await tools.draft({
+      meaning: 'Here is the PDF.',
+      medium: 'Email',
+      recipient: 'Maya Lin',
+      attachments: [pdfPath],
+    })
+    unsaved = [
+      {
+        ...store.initial(
+          { meaning: 'Here is the PDF.', medium: 'Email', recipient: 'Maya Lin', attachments: created.attachments },
+          created.draft,
+          'chat:sample',
+          created.draftId,
+        ),
+        turn: 1,
+        unsaved: true,
+      },
+    ]
+    // Simulate a later turn revising the draft without specifying attachments: preserves them.
+    const revised = await writingDraftTools(hooks, store, async () => unsaved, { cwd: f.root, attachmentsRoot }).draft({
+      draftId: created.draftId,
+      draftRevision: 1,
+      instruction: 'Make it warmer.',
+    })
+    const saved = await store.require(revised.draftId)
+    // Explicitly passing empty attachments clears them on the saved draft.
+    await writingDraftTools(hooks, store, async () => [], { cwd: f.root, attachmentsRoot }).draft({
+      draftId: saved.id,
+      draftRevision: saved.revision,
+      instruction: 'Send without the file.',
+      attachments: [],
+    })
+    const cleared = await store.require(saved.id)
+
+    assert({
+      given: 'a missing attachment path, then a real day-attachment PDF, a revision, and an explicit clear',
+      should: 'refuse missing files, bind verified metadata and preview URL, preserve on revision, and clear on []',
+      actual: [
+        missing.includes('Could not attach DoesNotExist.pdf'),
+        created.attachments?.map(({ name, size, url }) => ({ name, size, url })),
+        saved.input.attachments?.map(({ name, url }) => ({ name, url })),
+        cleared.input.attachments,
+      ],
+      expected: [
+        true,
+        [{ name: 'Atlas Report.pdf', size: 25, url: '/day/2030-04-01/files/Atlas%20Report.pdf' }],
+        [{ name: 'Atlas Report.pdf', url: '/day/2030-04-01/files/Atlas%20Report.pdf' }],
+        undefined,
       ],
     })
   } finally {

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { gmailAccounts } from '#commands/all/google/email/lib/resolveGmailClient.ts'
 import { resolveGmailReply } from '#lib/google/send.ts'
 import { GmailReplySource } from '#lib/messaging/email.ts'
+import { DraftAttachmentSchema } from '#lib/messaging/emailFiles.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
 import type { MessageHost } from '#lib/messaging/send.ts'
 import { hash } from '#lib/outbox/files.ts'
@@ -20,6 +21,7 @@ import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 import { readSkyConfigFile } from '#shared/config/loader.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
 import { hold } from '../../activity.ts'
+import { publicEmailFile, threadEmailFiles } from './chatEmailFiles.ts'
 import { pendingDraftEdit } from './draftRetry.ts'
 import { suggestEmailAccount } from './emailAccount.ts'
 import { gmailReplyHint } from './gmailReply.ts'
@@ -84,7 +86,9 @@ function unsavedDrafts(
     const named = output.unsaved === true ? WritingDraftId.safeParse(output.draftId).data : undefined
     // Sky revised that draft before its turn ended: the same draft, one version on.
     const earlier = named ? drafts.find((draft) => draft.id === named) : undefined
+    const outputAttachments = z.array(DraftAttachmentSchema).safeParse(output.attachments).data
     if (earlier) {
+      if (outputAttachments) earlier.input.attachments = outputAttachments.length ? outputAttachments : undefined
       reviseUnsaved(earlier, { draft: text, agentModel })
       continue
     }
@@ -99,6 +103,7 @@ function unsavedDrafts(
         medium: typeof input.medium === 'string' && input.medium.trim() ? input.medium.slice(0, 80) : 'Message',
         recipient: typeof input.recipient === 'string' ? input.recipient.slice(0, 300) : '',
         gmailReplyTo: GmailReplySource.safeParse(input.gmailReplyTo).data,
+        ...(outputAttachments?.length ? { attachments: outputAttachments } : {}),
         slackReplyTo:
           typeof input.slackReplyTo === 'string' && input.slackReplyTo.trim()
             ? input.slackReplyTo.trim().slice(0, 2000)
@@ -165,6 +170,7 @@ export function registerWritingDraftRoutes(
     drain: (id: string) => void
   },
   sending?: MessageHost,
+  attachmentsRoot?: string,
 ): void {
   const read = async (id: string): Promise<Thread> => {
     await host.ready
@@ -204,6 +210,7 @@ export function registerWritingDraftRoutes(
       (thread, id) => ({
         ...sending,
         store,
+        list: () => list(thread, id),
         find: async (draftId) => {
           const draft = (await list(thread, id)).find((entry) => entry.id === draftId)
           return draft && withSource(thread, draft)
@@ -211,6 +218,7 @@ export function registerWritingDraftRoutes(
         link: (draftId, turn) => thread.session.linkWritingDraft(draftId, turn),
       }),
       host,
+      attachmentsRoot,
     )
 
   const discussions = new Map<string, Promise<string>>()
@@ -262,7 +270,8 @@ export function registerWritingDraftRoutes(
         ...withSource(thread, draft),
         failedEdit: pendingDraftEdit(thread.runs, draft)?.offer,
       }))
-      return c.json({ drafts, focused: thread.session.focusedWritingDraft })
+      const chatFiles = (await threadEmailFiles(thread, drafts, attachmentsRoot)).map(publicEmailFile)
+      return c.json({ drafts, focused: thread.session.focusedWritingDraft, chatFiles })
     } catch (error) {
       return c.json({ message: message(error) }, status(error))
     }

@@ -10,14 +10,15 @@ import { slackSuggestions } from '#commands/all/slack/read/lib/targets.ts'
 import { BeeperDestination, beeperDestinations } from '#lib/beeper/destinations.ts'
 import { readEmailFiles } from '#lib/google/attachments.ts'
 import { GmailDraftDestination } from '#lib/google/send.ts'
-import { emailDownloads } from '#lib/messaging/emailFiles.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
 import { Destination, type MessageFiles } from '#lib/messaging/send.ts'
 import { reviewDraftSend, reviewProviderDraft, type DraftSendHost } from '#lib/writingVoice/delivery.ts'
 import { WritingDraftId } from '#lib/writingVoice/draftId.ts'
+import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import { WritingVoiceError } from '#lib/writingVoice/types.ts'
 import { chatFileError, MAX_CHAT_FILE_BYTES } from '#universal/ai/chatFiles.ts'
 import { hold } from '../../activity.ts'
+import { threadEmailFiles } from './chatEmailFiles.ts'
 import type { Thread } from './mod.ts'
 
 const Request = z.discriminatedUnion('action', [
@@ -63,7 +64,13 @@ const BeeperSearch = z.strictObject({
   chatID: z.string().min(1).max(1024).optional(),
 })
 
-async function reviewFiles(form: FormData, input: z.infer<typeof Request>, thread: Thread): Promise<MessageFiles> {
+async function reviewFiles(
+  form: FormData,
+  input: z.infer<typeof Request>,
+  thread: Thread,
+  threadDrafts: readonly WritingDraftView[],
+  attachmentsRoot?: string,
+): Promise<MessageFiles> {
   const parts = form.getAll('file')
   if (
     !('destination' in input) ||
@@ -73,8 +80,10 @@ async function reviewFiles(form: FormData, input: z.infer<typeof Request>, threa
   )
     throw new SendError('Choose files when reviewing a message. Nothing was saved or sent.')
   if (input.destination.kind === 'gmail') {
-    // Resolve selections against the server's receipts. The browser never chooses a server path.
-    const downloads = new Map(emailDownloads(thread.runs).map((file) => [file.key, file]))
+    // Resolve selections against the server's verified receipts. The browser never chooses a server path.
+    const verified = new Map(
+      (await threadEmailFiles(thread, threadDrafts, attachmentsRoot)).map((file) => [file.key, file]),
+    )
     const sources = parts.map((item) => {
       if (item instanceof File) {
         if (!item.name.includes('%')) return item
@@ -84,12 +93,12 @@ async function reviewFiles(form: FormData, input: z.infer<typeof Request>, threa
           throw new SendError('Could not read the uploaded filename. Rename the file and try again.')
         }
       }
-      const file = downloads.get(item)
+      const file = verified.get(item)
       if (!file)
         throw new SendError(
-          'A selected download is no longer in this chat. Choose the files again. Nothing was saved or sent.',
+          'A selected file is no longer available in this chat. Choose the files again. Nothing was saved or sent.',
         )
-      downloads.delete(item)
+      verified.delete(item)
       return file
     })
     return { gmail: await readEmailFiles(sources) }
@@ -112,8 +121,9 @@ async function reviewFiles(form: FormData, input: z.infer<typeof Request>, threa
 export function registerMessageSend(
   app: Hono,
   read: (id: string) => Promise<Thread>,
-  drafts: (thread: Thread, id: string) => DraftSendHost,
+  drafts: (thread: Thread, id: string) => DraftSendHost & { list: () => Promise<WritingDraftView[]> },
   host: { accepting: Set<string>; changed: (thread: Thread) => void; drain: (id: string) => void },
+  attachmentsRoot?: string,
 ) {
   type Pending = { approvalId: string } & (
     | { action: 'send'; prepared: Awaited<ReturnType<typeof reviewDraftSend>> }
@@ -206,13 +216,13 @@ export function registerMessageSend(
           'Sky is still working on this conversation. Wait for it to finish, then review the draft.',
           409,
         )
-      const files = form ? await reviewFiles(form, input, thread) : undefined
+      const context = drafts(thread, id)
+      const files = form ? await reviewFiles(form, input, thread, await context.list(), attachmentsRoot) : undefined
       const reviews = pending.get(thread) ?? new Map<string, Pending>()
       pending.set(thread, reviews)
       const signal = c.req.raw.signal
       if ('destination' in input) {
         const approvalId = randomUUID()
-        const context = drafts(thread, id)
         const pendingReview: Pending =
           input.action !== 'review'
             ? {

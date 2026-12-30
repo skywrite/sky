@@ -1,17 +1,24 @@
 import * as path from 'node:path'
 import { resolveFilePath } from '#commands/lib/chat/resolveReadFile.ts'
-import { readArtifact } from '#lib/computerUse/files.ts'
-import { emailFileError } from '#lib/messaging/emailFiles.ts'
+import { digest, readArtifact } from '#lib/computerUse/files.ts'
+import {
+  attachmentDescription,
+  attachmentPreviewUrl,
+  emailFileError,
+  type DraftAttachment,
+  type EmailFileInfo,
+} from '#lib/messaging/emailFiles.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
 import { fileContentType } from '#shared/fs/fileContentType.ts'
 import { MAX_CHAT_FILE_BYTES, MAX_CHAT_FILES } from '#universal/ai/chatFiles.ts'
 import type { MimeAttachment } from './mime.ts'
 
-export const attachmentDescription =
-  'Exact local file paths to attach, including paths from google_email_attachments_download. Up to 10 files and 20 MB total. Use only files the owner requested.'
+export { attachmentDescription }
 
-export function attachmentInfo({ filename, data }: MimeAttachment) {
-  return { name: filename, size: data.byteLength }
+export type ReviewedMimeAttachment = MimeAttachment & { url?: string }
+
+export function attachmentInfo({ filename, data, url }: ReviewedMimeAttachment): EmailFileInfo {
+  return { name: filename, size: data.byteLength, ...(url ? { url } : {}) }
 }
 
 export function emailFilePaths(paths: readonly string[], cwd: string) {
@@ -22,11 +29,42 @@ export function emailFilePaths(paths: readonly string[], cwd: string) {
   })
 }
 
+/** Verify local paths requested on a Ghostwriter draft and return digest-bound attachment metadata. */
+export async function resolveDraftAttachments(
+  paths: readonly string[],
+  cwd: string,
+  attachmentsRoot?: string,
+): Promise<DraftAttachment[]> {
+  if (!paths.length) return []
+  const requested = emailFilePaths(paths, cwd)
+  const deduped: { path: string }[] = []
+  const seen = new Set<string>()
+  for (const entry of requested) {
+    if (seen.has(entry.path)) continue
+    seen.add(entry.path)
+    deduped.push(entry)
+  }
+  const files = await readEmailFiles(deduped)
+  return files.map((file, index) => {
+    const filePath = deduped[index]!.path
+    const sha256 = digest(file.data)
+    const url = attachmentPreviewUrl(filePath, attachmentsRoot)
+    return {
+      key: `draft:${index}:${sha256}`,
+      name: file.filename,
+      size: file.data.byteLength,
+      sha256,
+      path: filePath,
+      ...(url ? { url } : {}),
+    }
+  })
+}
+
 /** Hold the approved bytes privately. Never reopen a path at send time or put file data in the review. */
 export async function readEmailFiles(
-  sources: readonly (File | { path: string; sha256?: string })[],
-): Promise<MimeAttachment[]> {
-  const files: MimeAttachment[] = []
+  sources: readonly (File | { path: string; sha256?: string; url?: string })[],
+): Promise<ReviewedMimeAttachment[]> {
+  const files: ReviewedMimeAttachment[] = []
   let remaining = MAX_CHAT_FILE_BYTES
   if (sources.length > MAX_CHAT_FILES)
     throw new SendError('Choose up to ' + MAX_CHAT_FILES + ' files. Nothing was saved or sent.')
@@ -48,7 +86,8 @@ export async function readEmailFiles(
       }
     }
     const type = source instanceof File ? source.type.split(';')[0] : undefined
-    files.push({ filename, contentType: type || fileContentType(filename), data })
+    const url = source instanceof File ? undefined : source.url
+    files.push({ filename, contentType: type || fileContentType(filename), data, ...(url ? { url } : {}) })
     remaining -= data.byteLength
   }
   const problem = emailFileError(files.map(attachmentInfo))

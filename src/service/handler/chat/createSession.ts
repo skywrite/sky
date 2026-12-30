@@ -693,7 +693,10 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               parentModel: session.resolvedModel,
               onModel: (callId, model) => onEvent({ type: 'tool-model', tool: 'me_voice', callId, model }),
               source: `chat:${id}`,
-              drafts: writingDraftTools(hooks, writingDrafts, unsaved),
+              drafts: writingDraftTools(hooks, writingDrafts, unsaved, {
+                cwd: config.DIR_HOME,
+                attachmentsRoot: config.DIR_DAY_ATTACHMENTS,
+              }),
             }),
             ...webTools,
             ...createTerminalTools((text) =>

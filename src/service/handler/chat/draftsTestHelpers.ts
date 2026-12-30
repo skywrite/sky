@@ -41,6 +41,8 @@ export function writingDraftTestHost(
     recipient?: string
     slackReplyTo?: string
     gmailReplyTo?: VoiceDraftInput['gmailReplyTo']
+    attachments?: string[]
+    attachmentsRoot?: string
     downloads?: { path: string; bytes: number; sha256: string }[]
     /** The drafts list each turn was given, empty while the conversation has no draft. */
     briefs?: string[]
@@ -88,7 +90,7 @@ export function writingDraftTestHost(
       const tools = createWritingVoiceTools(drafts, {
         source: 'chat:fixture',
         onModel: (callId, model) => thread.onEvent({ type: 'tool-model', tool: 'me_voice', callId, model }),
-        drafts: writingDraftTools(hooks, drafts, unsaved),
+        drafts: writingDraftTools(hooks, drafts, unsaved, { cwd: root, attachmentsRoot: calls.attachmentsRoot }),
       })
       execute = (tools.me_voice as { execute: typeof execute }).execute
       const list = await writingDraftList(hooks, drafts, await unsaved())
@@ -129,6 +131,7 @@ export function writingDraftTestHost(
               meaning: ORIGINAL_DRAFT,
               ...(calls.slackReplyTo && { slackReplyTo: calls.slackReplyTo }),
               ...(calls.gmailReplyTo && { gmailReplyTo: calls.gmailReplyTo }),
+              ...(calls.attachments && { attachments: calls.attachments }),
             }),
       }
       const progress = new ToolProgress(report)

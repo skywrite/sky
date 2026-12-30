@@ -18,7 +18,16 @@ export function reviseDraft(
   const { draft: text, agentModel } = typeof writing === 'string' ? { draft: writing } : writing
   if (!text.trim() || text.length > MAX_WRITING_CHARS)
     throw new WritingVoiceError('Enter a nonempty draft within 40,000 characters.')
-  if (currentDraftVersion(draft).text === text) return
+  if (currentDraftVersion(draft).text === text) {
+    if (input) {
+      const nextInput = DraftInputSchema.parse(input)
+      if (JSON.stringify(nextInput.attachments ?? []) !== JSON.stringify(draft.input.attachments ?? [])) {
+        draft.input = nextInput
+        draft.updated = now
+      }
+    }
+    return
+  }
   draft.versions.push({
     version: draft.revision + 1,
     text,

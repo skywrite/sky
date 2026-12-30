@@ -1,6 +1,6 @@
 import { spyOn } from 'bun:test'
 import { Buffer } from 'node:buffer'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { addGmailAccount, withGmail } from '#commands/all/google/email/lib/testGmail.ts'
@@ -339,6 +339,97 @@ test('Gmail reviews bind uploaded files and verified thread downloads to one pri
             [true, true, true, true, true],
             [false, true, true, true, true],
           ],
+        ],
+      })
+    },
+  )
+})
+
+test('me_voice attachments and day-attachment PDFs linked in chat verify cleanly without exposing server paths', async () => {
+  const sentBodies: string[] = []
+  await withGmail(
+    (url, init) => {
+      if (url.pathname.endsWith('/profile')) return { emailAddress: gmail.email }
+      if (!url.pathname.endsWith('/messages/send')) throw new Error('Unexpected request')
+      sentBodies.push(Buffer.from(JSON.parse(String(init?.body)).raw, 'base64url').toString())
+      return { id: 'sent', threadId: 'main' }
+    },
+    async (context) => {
+      const root = context.config.DIR_STATE
+      const attachmentsRoot = path.join(root, 'attachments')
+      const dayFolder = path.join(attachmentsRoot, '2030', '04', '01')
+      await mkdir(dayFolder, { recursive: true })
+      const pdfPath = path.join(dayFolder, 'Atlas-Report.pdf')
+      const linkedCsvPath = path.join(dayFolder, 'Latency-Breakdown.csv')
+      await writeFile(pdfPath, '%PDF-1.4 atlas')
+      await writeFile(linkedCsvPath, 'metric,p99\napi,42\n')
+
+      const permissions = new SendPermissions(root)
+      await permissions.set(gmail, true)
+      const host = writingDraftTestHost(root, {
+        attachments: [pdfPath],
+        attachmentsRoot,
+        reply: (draft) =>
+          `Compiled [the CSV](/day/2030-04-01/files/Latency-Breakdown.csv).\n\n> ${draft.replaceAll('\n', '\n> ')}`,
+      })
+      const app = createChatRoutes({ ...host, sending: { permissions, secrets: context.secrets }, attachmentsRoot })
+      const msg = await app.request('/main/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Draft email with the PDF.', profile: 'test-thread-model', saves: true }),
+      })
+      if (!msg.ok) throw new Error(await msg.text())
+      await msg.text()
+
+      const draftsRes = await app.request('/main/drafts')
+      const draftsJson = (await draftsRes.json()) as {
+        drafts: WritingDraftView[]
+        chatFiles: { key: string; name: string; size: number; url?: string }[]
+      }
+      const draft = draftsJson.drafts[0]!
+      const form = new FormData()
+      form.set('input', JSON.stringify({ action: 'review', revision: draft.revision, destination: email }))
+      for (const file of draftsJson.chatFiles) form.append('file', file.key)
+      const reviewRes = await app.request(`/main/drafts/${draft.id}/send`, { method: 'POST', body: form })
+      const reviewJson = (await reviewRes.json()) as {
+        approvalId: string
+        review: { attachments: { name: string; size: number; url?: string }[] }
+      }
+      const confirmRes = await app.request(`/main/drafts/${draft.id}/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'send', approvalId: reviewJson.approvalId }),
+      })
+      assert({
+        given: 'a draft with a me_voice PDF attachment and a chat-linked day-attachment CSV',
+        should: 'surface both in chatFiles without leaking server paths and deliver both verified attachments',
+        actual: [
+          draft.input.attachments?.map(({ name, url }) => ({ name, url })),
+          draftsJson.chatFiles.map(({ name, url }) => ({ name, url })),
+          JSON.stringify(draftsJson.chatFiles).includes(root),
+          reviewRes.status,
+          reviewJson.review.attachments,
+          JSON.stringify(reviewJson).includes(root),
+          confirmRes.status,
+          sentBodies[0]?.includes('filename="Atlas-Report.pdf"'),
+          sentBodies[0]?.includes('filename="Latency-Breakdown.csv"'),
+        ],
+        expected: [
+          [{ name: 'Atlas-Report.pdf', url: '/day/2030-04-01/files/Atlas-Report.pdf' }],
+          [
+            { name: 'Atlas-Report.pdf', url: '/day/2030-04-01/files/Atlas-Report.pdf' },
+            { name: 'Latency-Breakdown.csv', url: '/day/2030-04-01/files/Latency-Breakdown.csv' },
+          ],
+          false,
+          200,
+          [
+            { name: 'Atlas-Report.pdf', size: 14, url: '/day/2030-04-01/files/Atlas-Report.pdf' },
+            { name: 'Latency-Breakdown.csv', size: 18, url: '/day/2030-04-01/files/Latency-Breakdown.csv' },
+          ],
+          false,
+          200,
+          true,
+          true,
         ],
       })
     },

@@ -1,3 +1,6 @@
+import { resolveDraftAttachments } from '#lib/google/attachments.ts'
+import type { DraftAttachment } from '#lib/messaging/emailFiles.ts'
+import { SendError } from '#lib/messaging/permissions.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { apiErrorMessage } from '#shared/models/Chat/ChatEngine/turnErrorMessage.ts'
 import type { ToolHooks } from '#shared/models/Chat/ChatSession/mod.ts'
@@ -28,14 +31,23 @@ The current drafts list arrives with the owner's message whenever it has changed
  * The writer's request to revise these words. The agent's own text becomes direction, so the writer
  * starts from the words it is changing rather than rewriting them from a description.
  */
-function revising(words: string, request: ChatDraftInput, instruction: string, draft?: WritingDraft): VoiceDraftInput {
+function revising(
+  words: string,
+  request: ChatDraftInput,
+  instruction: string,
+  draft?: WritingDraft,
+  attachments?: DraftAttachment[],
+): VoiceDraftInput {
+  const { attachments: _paths, ...rest } = request
+  const nextAttachments = attachments !== undefined ? attachments : draft?.input.attachments
   return {
-    ...request,
+    ...rest,
     meaning: words,
     medium: draft?.input.medium ?? request.medium,
     recipient: draft?.input.recipient || request.recipient,
     slackReplyTo: draft?.input.slackReplyTo ?? request.slackReplyTo,
     gmailReplyTo: draft?.input.gmailReplyTo ?? request.gmailReplyTo,
+    ...(nextAttachments?.length ? { attachments: nextAttachments } : {}),
     context: [
       request.meaning &&
         `Requested content from the chat agent: apply it only as required by the editing direction. Preserve unrelated details from the current draft supplied as meaning.\n${request.meaning}`,
@@ -51,11 +63,16 @@ function revising(words: string, request: ChatDraftInput, instruction: string, d
 }
 
 /** Without a linked draft, pasted words can still supply the text to revise. */
-export function standaloneDraft(request: ChatDraftInput, instruction = request.instruction ?? ''): VoiceDraftInput {
-  if (request.original !== undefined) return revising(request.original, request, instruction)
+export function standaloneDraft(
+  request: ChatDraftInput,
+  instruction = request.instruction ?? '',
+  attachments?: DraftAttachment[],
+): VoiceDraftInput {
+  if (request.original !== undefined) return revising(request.original, request, instruction, undefined, attachments)
   if (!request.meaning)
     throw new WritingVoiceError('Supply what the new message should say in meaning, or select a draft to revise.')
-  return { ...request, meaning: request.meaning }
+  const { attachments: _paths, ...rest } = request
+  return { ...rest, meaning: request.meaning, ...(attachments?.length ? { attachments } : {}) }
 }
 
 /** A model failure before a revision wrote anything. The chat can offer the exact edit again. */
@@ -98,6 +115,9 @@ export async function writingDraftList(
               recipient: draft.input.recipient,
               slackReplyTo: draft.input.slackReplyTo,
               gmailReplyTo: draft.input.gmailReplyTo,
+              ...(draft.input.attachments?.length
+                ? { attachments: draft.input.attachments.map((file) => file.name) }
+                : {}),
               medium: draft.input.medium,
               current: currentDraftVersion(draft),
             }
@@ -113,6 +133,7 @@ export async function writingDraftList(
     recipient: draft.input.recipient,
     slackReplyTo: draft.input.slackReplyTo,
     gmailReplyTo: draft.input.gmailReplyTo,
+    ...(draft.input.attachments?.length ? { attachments: draft.input.attachments.map((file) => file.name) } : {}),
     medium: draft.input.medium,
     current: currentDraftVersion(draft),
     unsaved: true,
@@ -126,9 +147,19 @@ export function writingDraftTools(
   hooks: Pick<ToolHooks, 'context' | 'writingDrafts'>,
   store: WritingDraftStore,
   unsaved: UnsavedDrafts = async () => [],
+  files?: { cwd: string; attachmentsRoot?: string },
 ): WritingDraftToolHost {
   const links = hooks.writingDrafts
   if (!links) throw new Error('This session does not support editable drafts.')
+  const resolveFiles = async (paths: readonly string[] | undefined): Promise<DraftAttachment[] | undefined> => {
+    if (paths === undefined) return undefined
+    try {
+      return await resolveDraftAttachments(paths, files?.cwd ?? store.voice.store.notebookDir, files?.attachmentsRoot)
+    } catch (error) {
+      if (error instanceof SendError) throw new WritingVoiceError(error.message, 400)
+      throw error
+    }
+  }
   const direction = () =>
     (hooks.context.conversation.findLast((turn) => turn.role === 'user')?.content ?? '').slice(0, 4000)
   const isLinked = (id: string) => links.list().some((ref) => ref.id === id)
@@ -199,7 +230,8 @@ export function writingDraftTools(
         message: 'Present this completed version. A second pass requires a specific unmet instruction from the owner.',
       }
     const instruction = request.instruction || request.unmetRequirement || direction()
-    const writing = revising(currentDraftVersion(before).text, request, instruction, before)
+    const resolvedAttachments = await resolveFiles(request.attachments)
+    const writing = revising(currentDraftVersion(before).text, request, instruction, before, resolvedAttachments)
     let result: VoiceDraft
     try {
       result = await store.voice.draft(writing, signal)
@@ -210,17 +242,32 @@ export function writingDraftTools(
     }
     if (waiting && (await shown(id))?.revision !== waiting.revision) throw stale()
     signal?.throwIfAborted()
+    const nextAttachments = resolvedAttachments !== undefined ? resolvedAttachments : before.input.attachments
     if (waiting && last?.unsaved) {
       // The page lists this result as the same draft's next version, still unsaved.
       const next = structuredClone(waiting)
+      if (resolvedAttachments !== undefined) {
+        next.input.attachments = resolvedAttachments.length ? resolvedAttachments : undefined
+      }
       reviseUnsaved(next, { ...result, draft: unquotedDraft(result.draft) })
-      return remember({ ...result, draftId: next.id, draftRevision: next.revision, unsaved: true })
+      return remember({
+        ...result,
+        draftId: next.id,
+        draftRevision: next.revision,
+        unsaved: true,
+        ...(nextAttachments?.length ? { attachments: nextAttachments } : {}),
+      })
     }
     // Only a finished revision saves the record: a failed one leaves the words where they were.
     const target = waiting ? await save(waiting) : before
     const saved = await store.revise(target.id, target.revision, result, 'sky', direction(), writing, target.input)
     store.learn(target.id)
-    return remember({ ...result, draftId: target.id, draftRevision: saved.revision })
+    return remember({
+      ...result,
+      draftId: target.id,
+      draftRevision: saved.revision,
+      ...(nextAttachments?.length ? { attachments: nextAttachments } : {}),
+    })
   }
   return {
     async draft(input, signal, expectedInput) {
@@ -241,10 +288,20 @@ export function writingDraftTools(
         }
       }
       // Untouched words stay in the chat that holds them. The owner's first use saves the record.
-      const result = await store.voice.draft(standaloneDraft(input, request.instruction || direction()), signal)
+      const resolvedAttachments = await resolveFiles(request.attachments)
+      const result = await store.voice.draft(
+        standaloneDraft(input, request.instruction || direction(), resolvedAttachments),
+        signal,
+      )
       // A provisional id, not a record's name: the record takes a readable one when the owner first uses it.
       const draftId = crypto.randomUUID().replaceAll('-', '')
-      return remember({ ...result, draftId, draftRevision: 1, unsaved: true })
+      return remember({
+        ...result,
+        draftId,
+        draftRevision: 1,
+        unsaved: true,
+        ...(resolvedAttachments?.length ? { attachments: resolvedAttachments } : {}),
+      })
     },
     async accept(id, revision) {
       const draft = await used(id, revision)

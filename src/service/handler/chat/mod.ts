@@ -1849,6 +1849,7 @@ export function createChatRoutes(
       options.writingDrafts,
       { ...replyHost, accepting, activeTurns, drain },
       options.sending,
+      options.attachmentsRoot,
     )
 
   app.get('/source/:id', async (c) => {

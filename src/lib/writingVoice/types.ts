@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { GmailReplySource } from '#lib/messaging/email.ts'
+import { DraftAttachmentSchema } from '#lib/messaging/emailFiles.ts'
+import { MAX_CHAT_FILES } from '#universal/ai/chatFiles.ts'
 import { EFFORTS } from '#universal/ai/effort.ts'
 
 export const MAX_WRITING_CHARS = 40_000
@@ -52,6 +54,7 @@ export const DraftInputSchema = z.object({
   gmailReplyTo: GmailReplySource.optional().describe(
     'For a Gmail reply only. Copy account, threadId and the original message id as messageId from google_email_read.',
   ),
+  attachments: z.array(DraftAttachmentSchema).max(MAX_CHAT_FILES).optional(),
   slackReplyTo: z
     .string()
     .trim()

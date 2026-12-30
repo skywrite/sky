@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { normalizeGmailReceiptUrl } from '#lib/google/gmailLinks.ts'
+import { attachmentDescription, type DraftAttachment } from '#lib/messaging/emailFiles.ts'
+import { MAX_CHAT_FILES } from '#universal/ai/chatFiles.ts'
 import { WritingDraftId } from './draftId.ts'
 import {
   DraftInputSchema,
@@ -101,6 +103,7 @@ export const ChatDraftInputSchema = DraftInputSchema.extend({
     .max(MAX_WRITING_CHARS)
     .optional()
     .describe('Required for a new message. A revision can use the current draft text.'),
+  attachments: z.array(z.string().min(1)).max(MAX_CHAT_FILES).optional().describe(attachmentDescription),
   draftId: WritingDraftId.optional(),
   draftRevision: z.number().int().positive().optional(),
   newDraft: z.boolean().optional(),
@@ -133,7 +136,15 @@ export interface WritingDraftToolHost {
     input: ChatDraftInput,
     signal?: AbortSignal,
     expectedInput?: VoiceDraftInput,
-  ): Promise<VoiceDraft & { draftId: string; draftRevision: number; unsaved?: true; message?: string }>
+  ): Promise<
+    VoiceDraft & {
+      draftId: string
+      draftRevision: number
+      unsaved?: true
+      attachments?: DraftAttachment[]
+      message?: string
+    }
+  >
   accept(id: string, revision: number): Promise<unknown>
   learn(input: VoiceEditInput & { draftId?: string; draftRevision?: number }): Promise<unknown>
 }

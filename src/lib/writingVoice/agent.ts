@@ -39,8 +39,13 @@ export class WritingVoice {
 
   async draft(input: VoiceDraftInput, signal?: AbortSignal): Promise<VoiceDraft> {
     signal?.throwIfAborted()
-    // The writer never needs delivery identifiers in the message.
-    const { slackReplyTo: _replyTo, gmailReplyTo: _gmail, ...value } = DraftInputSchema.parse(input)
+    // The writer never needs delivery identifiers or attached file metadata in the message.
+    const {
+      slackReplyTo: _replyTo,
+      gmailReplyTo: _gmail,
+      attachments: _attachments,
+      ...value
+    } = DraftInputSchema.parse(input)
     await this.store.initialize()
     const [rules, learned, priorities] = await Promise.all([
       this.store.rules(),
