@@ -814,7 +814,7 @@ test(
         })
         const card = page.locator('.sky-outbox-column .sky-writing-draft').first()
         const draftFiles = () => readdir(path.join(root, 'me', 'voice', 'drafts')).catch(() => [] as string[])
-        await card.locator('.sky-writing-draft-version').filter({ hasText: 'Version 1' }).waitFor()
+        await card.getByRole('button', { name: 'Versions · 1', exact: true }).waitFor()
         assert({
           given: 'a prepared reply opened in Outbox with nothing done to its words',
           should: 'show it in the shared editor without saving a draft record to the notebook',
@@ -824,6 +824,7 @@ test(
         await maybeScreenshot(page, 'outbox-unsaved.png', { envVar: 'SKY_DRAFT_SCREENSHOTS', fullPage: true })
         await card.getByRole('button', { name: 'Edit', exact: true }).click()
         await retype(card.getByLabel('Edit draft text', { exact: true }), 'with the launch team', 'by Friday')
+        await card.getByRole('button', { name: '+ Add a note for Sky', exact: true }).click()
         await card.getByLabel('Why I changed this (optional)').fill('Include the agreed review date.')
         assert({
           given: 'an unsaved edit in the shared Outbox editor',
@@ -832,7 +833,7 @@ test(
           expected: true,
         })
         await card.getByRole('button', { name: 'Save edit', exact: true }).click()
-        await card.locator('.sky-writing-draft-version').filter({ hasText: 'Version 2' }).waitFor()
+        await card.getByRole('button', { name: 'Versions · 2', exact: true }).waitFor()
         await drafts.idle()
         const draftId = (await store.get(item.id))!.draftId!
         assert({
@@ -857,7 +858,8 @@ test(
           ],
         })
 
-        await card.getByRole('button', { name: 'Work on this…', exact: true }).click()
+        await card.getByRole('button', { name: 'Revise', exact: true }).click()
+        await card.getByRole('button', { name: 'Open thread ↗', exact: true }).click()
         const panel = page.locator('.sky-reply-panel')
         await panel.getByRole('heading', { name: 'Draft Discussion', exact: true }).waitFor()
         await panel
@@ -881,13 +883,13 @@ test(
           expected: [draftId, WARM_DRAFT, 1, 0],
         })
         await panel.getByRole('button', { name: 'Close thread', exact: true }).click()
-        await card.getByRole('button', { name: 'Use this version', exact: true }).click()
-        await card.locator('.sky-writing-draft-version').filter({ hasText: 'Accepted' }).waitFor()
+        await card.getByRole('button', { name: 'Changes', exact: true }).click()
+        await card.getByRole('button', { name: 'Keep', exact: true }).click()
         await drafts.idle()
         await card.getByRole('button', { name: 'Undo', exact: true }).click()
-        await card.locator('.sky-writing-draft-version').filter({ hasText: 'Version 4' }).waitFor()
+        await card.getByRole('button', { name: 'Versions · 4', exact: true }).waitFor()
         await page.reload()
-        await card.locator('.sky-writing-draft-version').filter({ hasText: 'Version 4' }).waitFor()
+        await card.getByRole('button', { name: 'Versions · 4', exact: true }).waitFor()
         assert({
           given: 'an accepted AI revision followed by Undo and a page reload',
           should: 'retain every version while leaving delivery untouched',
@@ -919,11 +921,11 @@ test(
           expected: selected,
         })
         await card.getByRole('button', { name: 'Versions · 4', exact: true }).click()
-        await card.getByRole('region', { name: 'Changes if restored' }).waitFor()
+        await card.getByRole('region', { name: 'Changes from selected version' }).waitFor()
         await maybeScreenshot(page, 'outbox-desktop.png', { envVar: 'SKY_DRAFT_SCREENSHOTS', fullPage: true })
         await page.setViewportSize({ width: 430, height: 950 })
         await page.reload()
-        await card.locator('.sky-writing-draft-version').filter({ hasText: 'Version 4' }).waitFor()
+        await card.getByRole('button', { name: 'Versions · 4', exact: true }).waitFor()
         const hideDetails = page.getByRole('button', { name: 'Hide details', exact: true })
         if (await hideDetails.isVisible()) await hideDetails.click()
         const mobileEdit = card.getByRole('button', { name: 'Edit', exact: true })
@@ -943,7 +945,8 @@ test(
           expected: [true, true, []],
         })
         await maybeScreenshot(page, 'outbox-mobile.png', { envVar: 'SKY_DRAFT_SCREENSHOTS', fullPage: true })
-        await card.getByRole('button', { name: 'Work on this…', exact: true }).click()
+        await card.getByRole('button', { name: 'Revise', exact: true }).click()
+        await card.getByRole('button', { name: 'Open thread ↗', exact: true }).click()
         await panel.getByRole('textbox', { name: 'What would you like to change?', exact: true }).waitFor()
         await panel.getByRole('button', { name: 'Close thread', exact: true }).click({ trial: true })
         const panelWithinLayout = await panel.evaluate((element) => {

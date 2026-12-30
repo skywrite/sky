@@ -45,7 +45,7 @@ export function useWritingObjects(
       disabled={busy}
       onChange={update}
       delivery={delivery}
-      onAsk={(record) => void ask(record)}
+      onAsk={replyMode ? undefined : (record) => void ask(record)}
     />
   )
 

@@ -677,6 +677,7 @@ test(
           })
 
           await retype(editor, 'with the launch team', 'by Friday')
+          await card.getByRole('button', { name: '+ Add a note for Sky', exact: true }).click()
           await card
             .getByLabel('Why I changed this (optional)', { exact: true })
             .fill('State the action and timing explicitly.')
@@ -688,12 +689,13 @@ test(
             .getByText('The Atlas draft is ready. Please review it with the launch team.', { exact: true })
             .waitFor()
           await card.getByRole('button', { name: /^Versions/ }).click()
-          const comparison = card.getByRole('region', { name: 'Changes if restored', exact: true })
+          const comparison = card.getByRole('region', { name: 'Changes from selected version', exact: true })
           const diff = comparison.locator('.sky-writing-draft-diff')
-          await comparison.getByText('Current version 3 → Version 2', { exact: true }).waitFor()
+          await comparison.getByText('Changes from v2 → v3', { exact: true }).waitFor()
           assert({
             given: 'Versions is expanded after an undo',
-            should: 'report its expanded state and compare the previous version with the current draft by default',
+            should:
+              'report its expanded state and compare the previous version forward to the current draft by default',
             actual: [
               await card.getByRole('button', { name: /^Versions/ }).getAttribute('aria-expanded'),
               await diff.evaluate((element) =>
@@ -705,17 +707,53 @@ test(
               ),
               (await diff.locator('ins').count()) > 0 && (await diff.locator('del').count()) > 0,
             ],
-            expected: ['true', [ORIGINAL_DRAFT, EDITED_DRAFT], true],
+            expected: ['true', [EDITED_DRAFT, ORIGINAL_DRAFT], true],
           })
           await card.getByLabel('Version history', { exact: true }).click()
           await page.getByRole('option', { name: 'Version 2 · You', exact: true }).click()
-          await card.getByRole('button', { name: 'Restore this version', exact: true }).click()
+          await card.getByRole('button', { name: 'Restore version 2', exact: true }).click()
           await body.getByText('The Atlas draft is ready. Please review it by Friday.', { exact: true }).waitFor()
-          await card.getByRole('button', { name: /^Versions/ }).click()
+
+          await card.getByRole('button', { name: 'Revise', exact: true }).click()
+          await card.getByRole('button', { name: 'Warmer', exact: true }).click()
+          const inlineDiff = card.getByRole('region', { name: 'Latest changes', exact: true })
+          await inlineDiff.getByText('Changes from v4 → v5', { exact: true }).waitFor()
+          await inlineDiff
+            .getByRole('button', { name: 'Done', exact: true })
+            .or(inlineDiff.getByRole('button', { name: 'Keep', exact: true }))
+            .click()
+          await inlineDiff.waitFor({ state: 'hidden' })
+          await body
+            .getByText('The Atlas draft is ready. I would appreciate your review by Friday.', { exact: true })
+            .waitFor()
+          await card.getByRole('button', { name: 'Undo', exact: true }).click()
+          await body.getByText('The Atlas draft is ready. Please review it by Friday.', { exact: true }).waitFor()
+
+          // Highlighting a phrase in the draft body offers a selection-scoped rewrite without losing the highlight.
+          const phrase = 'Please review it by Friday.'
+          await body.evaluate((container, target) => {
+            const p = Array.from(container.querySelectorAll('p')).find((el) => el.textContent?.includes(target))!
+            const node = p.firstChild!
+            const start = node.textContent!.indexOf(target)
+            const range = document.createRange()
+            range.setStart(node, start)
+            range.setEnd(node, start + target.length)
+            const sel = window.getSelection()!
+            sel.removeAllRanges()
+            sel.addRange(range)
+          }, phrase)
+          const box = (await body.boundingBox())!
+          await page.mouse.up()
+          await body.dispatchEvent('mouseup', { clientX: box.x + 80, clientY: box.y + 40 })
+          const selectionToolbar = card.getByRole('toolbar', { name: 'Revise selected text', exact: true })
+          await selectionToolbar.waitFor()
+          await selectionToolbar.getByRole('button', { name: 'Revise selection', exact: true }).click()
+          await card.getByText(`Revising: “${phrase}”`, { exact: true }).waitFor()
+          await card.getByRole('button', { name: 'Clear selected text', exact: true }).click()
 
           const composer = page.locator('.sky-split-main').getByRole('textbox', { name: 'Message sky…', exact: true })
           await composer.fill('Keep this unsent main-chat message.')
-          await card.getByRole('button', { name: 'Work on this…', exact: true }).click()
+          await card.getByRole('button', { name: 'Open thread ↗', exact: true }).click()
           const panel = page.getByRole('complementary', { name: 'Thread', exact: true })
           await panel.getByRole('heading', { name: 'Draft Discussion', exact: true }).waitFor()
           const replyComposer = panel.getByRole('textbox', { name: 'What would you like to change?', exact: true })
@@ -724,23 +762,27 @@ test(
           await body
             .getByText('The Atlas draft is ready. I would appreciate your review by Friday.', { exact: true })
             .waitFor()
-          await panel.getByRole('button', { name: 'Use this version', exact: true }).click()
+          await panel.getByRole('button', { name: 'Close thread', exact: true }).click()
+          await card.getByRole('button', { name: 'Changes', exact: true }).click()
+          const latestDiff = card.getByRole('region', { name: 'Latest changes', exact: true })
+          await latestDiff.getByText('Changes from v6 → v7', { exact: true }).waitFor()
+          await latestDiff.getByRole('button', { name: 'Keep', exact: true }).click()
+          await latestDiff.waitFor({ state: 'hidden' })
           await host.writingDrafts.idle()
           const record = (
             (await (await page.request.get(`${origin}/chat/main/drafts`)).json()) as { drafts: { id: string }[] }
           ).drafts[0]!
           assert({
-            given: 'a revision requested in the draft’s reply thread',
-            should: 'update the single main draft without consuming its composer',
+            given: 'a revision requested in the draft’s reply thread and kept from the forward diff strip',
+            should: 'update and accept the single main draft without consuming its composer',
             actual: [
               await composerText(composer),
               await page.locator('.sky-split-main .sky-writing-draft').count(),
               currentDraftVersion(await host.writingDrafts.require(record.id)).text,
+              currentDraftVersion(await host.writingDrafts.require(record.id)).accepted,
             ],
-            expected: ['Keep this unsent main-chat message.', 1, WARM_DRAFT],
+            expected: ['Keep this unsent main-chat message.', 1, WARM_DRAFT, true],
           })
-          await panel.getByRole('button', { name: 'Close thread', exact: true }).click()
-          await card.getByRole('button', { name: 'Use this version', exact: true }).waitFor({ state: 'hidden' })
 
           await card.getByRole('button', { name: 'Edit', exact: true }).click()
           const unsaved = `${WARM_DRAFT}\n\nMy unsaved closing.`
@@ -782,7 +824,7 @@ test(
           await page.waitForFunction(() => document.querySelector('.sky-side')!.getBoundingClientRect().right <= 0)
           await body.getByText('A newer revision.', { exact: true }).waitFor()
           await card.getByRole('button', { name: /^Versions/ }).click()
-          await card.getByRole('region', { name: 'Changes if restored', exact: true }).waitFor()
+          await card.getByRole('region', { name: 'Changes from selected version', exact: true }).waitFor()
           await page.emulateMedia({ colorScheme: 'dark' })
           await page.waitForFunction(
             () => document.documentElement.getAttribute('data-mantine-color-scheme') === 'dark',
@@ -904,13 +946,15 @@ test(
           await second.getByRole('button', { name: 'Edit', exact: true }).waitFor()
           assert({
             given: 'a second model revised a draft whose earlier quote was reformatted',
-            should: 'label each frame and tool call with its own writer and effort',
+            should: 'attribute each frame and tool call to its own writer and effort',
             actual: [
-              await main.locator('.sky-writing-draft-head .sky-writing-draft-model').allTextContents(),
+              await replies.first().locator('.sky-writing-draft-version').getAttribute('title'),
+              await second.getByRole('button', { name: 'Versions · 2', exact: true }).getAttribute('title'),
               await main.locator('.sky-tool-chip .sky-tool-writer').allTextContents(),
             ],
             expected: [
-              ['Ghostwriter · Claude Opus 5.5 · High effort', 'Ghostwriter · Gemini 4 Neon · X-high effort'],
+              'Ghostwriter · Claude Opus 5.5 · High effort',
+              'Version 2 · Ghostwriter · Gemini 4 Neon · X-high effort',
               ['Claude Opus 5.5 · High effort', 'Gemini 4 Neon · X-high effort'],
             ],
           })
@@ -949,8 +993,8 @@ test(
           assert({
             given: 'the owner saved an edit',
             should: 'leave the owner’s words unattributed to a model',
-            actual: await second.locator('.sky-writing-draft-model').count(),
-            expected: 0,
+            actual: await second.getByRole('button', { name: 'Versions · 3', exact: true }).getAttribute('title'),
+            expected: 'Version 3 · Your edit',
           })
 
           // A third reply that does not quote the draft still carries the sole editor and full version history.
@@ -960,10 +1004,12 @@ test(
           await latest.getByRole('button', { name: 'Edit', exact: true }).waitFor()
           await page.reload()
           await latest.getByRole('button', { name: 'Edit', exact: true }).waitFor()
-          await latest
-            .locator('.sky-writing-draft-head')
-            .getByText('Ghostwriter · Claude Opus 5.5 · High effort')
-            .waitFor()
+          assert({
+            given: 'a reloaded revision written by a model',
+            should: 'keep the model attribution on its version control',
+            actual: await latest.getByRole('button', { name: 'Versions · 4', exact: true }).getAttribute('title'),
+            expected: 'Version 4 · Ghostwriter · Claude Opus 5.5 · High effort',
+          })
           await latest.getByRole('button', { name: 'Copy', exact: true }).click()
           assert({
             given: 'a revision whose reply omits the quote followed by a reload',
@@ -1047,9 +1093,9 @@ test(
           await frame.getByRole('button', { name: 'Stop retry' }).click()
           await stopped.promise
           await retry.click()
-          await frame.getByText('Version 2', { exact: true }).waitFor()
+          await frame.getByRole('button', { name: 'Versions · 2', exact: true }).waitFor()
           await page.reload()
-          await frame.getByText('Version 2', { exact: true }).waitFor()
+          await frame.getByRole('button', { name: 'Versions · 2', exact: true }).waitFor()
           assert({
             given: 'a failed correction to a provisional draft, a reload, and a canceled retry',
             should: 'keep the original and retry only the outstanding edit before saving both versions',

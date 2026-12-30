@@ -197,10 +197,10 @@ test('formatting matches cannot choose between distinct drafts with the same wor
   })
 })
 
-test('draft comparisons show what restoring a selected version would remove and add', () => {
+test('draft comparisons show forward changes from an earlier version to a newer one without bleeding across paragraphs', () => {
   assert({
-    given: 'the current draft says Monday and the selected version says Friday',
-    should: 'mark Monday for removal and Friday for addition, preserving paragraphs',
+    given: 'the earlier version says Monday and the newer version says Friday',
+    should: 'mark Monday as removed and Friday as added, preserving paragraphs',
     actual: writingDraftDiffHtml('Review on Monday.\n\nThanks.', 'Review on Friday.\n\nThanks.'),
     expected: 'Review on <del>Monday</del><ins>Friday</ins>.\n\nThanks.',
   })
@@ -209,6 +209,16 @@ test('draft comparisons show what restoring a selected version would remove and 
     should: 'keep each reading together rather than alternating words around unchanged spaces',
     actual: writingDraftDiffHtml('Review with the launch team.', 'Review by Friday.'),
     expected: 'Review <del>with the launch team</del><ins>by Friday</ins>.',
+  })
+  assert({
+    given: 'adjacent paragraphs both change their closing and sign-off',
+    should: 'keep each paragraph diff isolated instead of pulling the sign-off onto the prior line',
+    actual: writingDraftDiffHtml(
+      'Does Tuesday work on your end?\n\nBest,\nAlex',
+      'Would Tuesday work for you?\n\nThanks,\nAlex',
+    ),
+    expected:
+      '<del>Does</del><ins>Would</ins> Tuesday work <del>on your end</del><ins>for you</ins>?\n\n<del>Best</del><ins>Thanks</ins>,\nAlex',
   })
   assert({
     given: 'identical text that includes markup',

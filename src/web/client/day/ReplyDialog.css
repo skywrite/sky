@@ -25,9 +25,7 @@
 .sky-reply-stepper,
 .sky-reply-line,
 .sky-reply-loading,
-.sky-reply-link,
-.sky-reply-ideas,
-.sky-reply-input {
+.sky-reply-link {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -174,7 +172,6 @@
   color: var(--sky-text-2);
 }
 .sky-reply-frame,
-.sky-reply-direction,
 .sky-reply-manual {
   margin-top: 26px;
 }
@@ -183,22 +180,13 @@
   border-color: var(--reply-edge);
   border-radius: 19px;
 }
-.sky-reply-frame .sky-writing-draft[data-delivery] .sky-writing-draft-head {
+.sky-reply-frame .sky-writing-draft-head {
   background: color-mix(in srgb, var(--reply-accent) 6%, var(--sky-bg));
-  padding-block: 12px;
   font-size: 15px;
 }
-.sky-reply-frame .sky-writing-draft-head strong,
-.sky-reply-frame .sky-writing-draft-model {
-  color: var(--reply-accent);
-}
-.sky-reply-frame .sky-writing-draft-model {
-  font-size: 14px;
-  font-weight: 480;
-}
 .sky-reply-frame .sky-writing-draft-body {
-  padding-block: 25px;
-  min-height: 120px;
+  padding-block: 24px;
+  min-height: 110px;
   font-size: 20px;
   line-height: 1.55;
 }
@@ -221,21 +209,6 @@
 .sky-reply-frame .sky-writing-draft-editor .sky-wysiwyg {
   min-height: 130px;
 }
-.sky-reply-ideas {
-  gap: 8px;
-  margin-block: 14px;
-  flex-wrap: wrap;
-}
-.sky-reply-ideas .sky-button {
-  background: var(--sky-side);
-}
-.sky-reply-input {
-  align-items: flex-end;
-}
-.sky-reply-input .mantine-Textarea-root {
-  flex: 1;
-}
-.sky-reply-direction,
 .sky-reply-manual {
   scroll-margin-bottom: 28px;
 }
@@ -381,11 +354,8 @@
   .sky-reply-frame .sky-send-service {
     padding-inline: 7px;
   }
-  .sky-reply-frame .sky-writing-draft[data-delivery] .sky-writing-draft-head {
+  .sky-reply-frame .sky-writing-draft-head {
     font-size: 14px;
-  }
-  .sky-reply-frame .sky-writing-draft-model {
-    font-size: 13px;
   }
   .sky-reply-frame .sky-send-name {
     display: none;

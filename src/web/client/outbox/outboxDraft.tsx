@@ -1,4 +1,5 @@
 import { Button, Textarea, TextInput } from '@mantine/core'
+import { formatRewriteInstruction } from '#lib/writingVoice/draftRewrite.ts'
 import { WritingDraftEditor } from '../writing/writingDraft.tsx'
 import { type OutboxEditor, SHORTER_DIRECTION, WARMER_DIRECTION } from './outboxItemEditor.ts'
 import { OutboxText } from './outboxParts.tsx'
@@ -148,6 +149,13 @@ export function OutboxPreparedReply({ editor }: { editor: OutboxEditor }) {
             unsaved={!item.writingDraft}
             disabled={busy || placing}
             onEditingChange={editor.setSharedEditing}
+            onRewrite={
+              editable && !item.contextError
+                ? (instruction, selection) =>
+                    editor.compose(formatRewriteInstruction(instruction, selection).modelInstruction)
+                : undefined
+            }
+            rewriting={composing}
             onAsk={editable && !item.contextError ? (saved) => void editor.askAboutDraft(saved.id) : undefined}
             onChange={() => {}}
             mutate={editor.mutateDraft}

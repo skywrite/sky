@@ -1,20 +1,25 @@
-import type { DraftVersion, WritingDraft } from '#lib/writingVoice/draftTypes.ts'
-import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
-import { writerLabel } from './writerLabel.ts'
+import type { WritingDraft } from '#lib/writingVoice/draftTypes.ts'
+import { ServiceLogo } from '../day/ServiceLogo.tsx'
 
-export function DraftHeading({ input, agentModel }: Pick<WritingDraft, 'input'> & Pick<DraftVersion, 'agentModel'>) {
+function mediumService(medium: string): string {
+  const lower = medium.toLowerCase()
+  if (/mail/.test(lower)) return 'email'
+  if (/slack/.test(lower)) return 'slack'
+  if (/whatsapp/.test(lower)) return 'whatsapp'
+  if (/signal/.test(lower)) return 'signal'
+  if (/telegram/.test(lower)) return 'telegram'
+  if (/imessage|sms|text/.test(lower)) return 'imessage'
+  return medium
+}
+
+export function DraftHeading({ input }: Pick<WritingDraft, 'input'>) {
   return (
-    <div>
-      <strong>Draft</strong>
-      <span>
-        {input.medium}
-        {input.recipient ? ` · ${input.recipient}` : ''}
-      </span>
-      {agentModel && (
-        <span className="sky-writing-draft-model" title={agentModel.model}>
-          {toolDisplayName('me_voice')} · {writerLabel(agentModel)}
-        </span>
-      )}
+    <div className="sky-writing-draft-identity">
+      <ServiceLogo service={mediumService(input.medium)} />
+      <div className="sky-writing-draft-title">
+        <strong>{input.medium}</strong>
+        {input.recipient && <span>· {input.recipient}</span>}
+      </div>
     </div>
   )
 }

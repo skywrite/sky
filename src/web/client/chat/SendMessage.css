@@ -285,21 +285,29 @@
   padding-inline: 0;
   color: var(--sky-text-2);
 }
-@container writing-draft (max-width: 640px) {
-  .sky-send-service,
-  .sky-send-target {
-    min-height: 44px;
-    padding-inline: 10px;
-  }
-}
-@container writing-draft (max-width: 420px) {
+@container writing-draft (max-width: 580px) {
   .sky-send-name {
     display: none;
   }
   .sky-send-service,
   .sky-send-target {
+    min-height: 38px;
+    padding-inline: 10px;
+  }
+  .sky-send-service {
     padding-inline: 8px;
-    gap: 5px;
+    gap: 4px;
+  }
+}
+@container writing-draft (max-width: 420px) {
+  .sky-send-service,
+  .sky-send-target {
+    padding-inline: 8px;
+    gap: 4px;
+    font-size: 14px;
+  }
+  .sky-send-service {
+    padding-inline: 6px;
   }
 }
 @media (max-width: 600px) {

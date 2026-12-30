@@ -1,53 +1,255 @@
 .sky-writing-draft {
+  position: relative;
   margin: 20px 0;
   border: 1px solid var(--sky-border-soft);
   border-radius: var(--sky-card-radius);
   background: var(--sky-bg);
-  overflow: hidden;
   scroll-margin-top: 24px;
+  container: writing-draft / inline-size;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.sky-writing-draft[data-revising] {
+  border-color: color-mix(in srgb, var(--sky-accent) 42%, var(--sky-border-soft));
+}
+
+.sky-writing-draft[data-editing] {
+  border-color: color-mix(in srgb, var(--sky-action-primary) 55%, var(--sky-border-soft));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sky-action-primary) 10%, transparent);
 }
 
 .sky-writing-draft-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 16px 24px;
-  background: var(--sky-side);
-  color: var(--sky-text-2);
-  font-size: 14px;
-}
-
-.sky-writing-draft-head > div {
-  display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  min-width: 0;
+  gap: 8px 14px;
+  min-height: 50px;
+  padding: 8px 14px 8px 22px;
+  background: var(--sky-side);
+  border-bottom: 1px solid color-mix(in srgb, var(--sky-border-soft) 65%, transparent);
+  border-radius: calc(var(--sky-card-radius) - 1px) calc(var(--sky-card-radius) - 1px) 0 0;
+  color: var(--sky-text-2);
+  font-size: 14.5px;
   overflow-wrap: anywhere;
 }
-.sky-writing-draft-model {
-  flex-basis: 100%;
-  font-size: 13px;
-  letter-spacing: -0.015em;
-  text-wrap: pretty;
+
+/* Keep calendar drafts and custom headers working cleanly beside DraftHeading. */
+.sky-writing-draft-head > div:not(.sky-writing-versions) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  flex: 1 1 155px;
 }
+
+.sky-writing-draft-identity {
+  flex-wrap: nowrap;
+  gap: 9px;
+}
+
+.sky-writing-draft-identity .sky-nr-icon,
+.sky-writing-draft-identity .sky-nr-icon > svg {
+  display: block;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
+.sky-writing-draft-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 7px;
+  min-width: 0;
+}
+
 .sky-writing-draft-head strong {
   color: var(--sky-text);
   font-weight: 600;
 }
+
 .sky-writing-draft-version {
   flex-shrink: 0;
   color: var(--sky-dim);
-  font-size: 12px;
+  font-size: 13.5px;
 }
+
+.sky-writing-versions {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.sky-writing-versions .sky-button {
+  height: 30px;
+  padding-inline: 9px;
+  font-size: 13.5px;
+  border-radius: 999px;
+}
+
+.sky-writing-versions .sky-writing-undo-btn {
+  width: 30px;
+  padding: 0;
+}
+
+.sky-writing-versions .sky-button:hover,
+.sky-writing-versions .sky-button[aria-expanded='true'] {
+  background: var(--sky-s2);
+}
+
+.sky-writing-versions .sky-writing-draft-version {
+  font: inherit;
+  color: inherit;
+}
+
+.sky-writing-changes-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  color: var(--sky-text-2);
+  font-size: 13.5px;
+  font-weight: 500;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.sky-writing-changes-toggle:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--sky-accent) 45%, var(--sky-border-soft));
+  color: var(--sky-text);
+}
+
+.sky-writing-changes-toggle[aria-pressed='true'] {
+  background: var(--sky-accent-soft);
+  border-color: color-mix(in srgb, var(--sky-accent) 35%, transparent);
+  color: var(--sky-accent);
+  font-weight: 550;
+}
+
+.sky-writing-changes-toggle:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
+.sky-writing-changes-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--sky-dim);
+  opacity: 0.65;
+}
+
+.sky-writing-changes-dot[data-fresh] {
+  background: var(--sky-green);
+  opacity: 1;
+}
+
+.sky-writing-changes-toggle[aria-pressed='true'] .sky-writing-changes-dot {
+  background: currentColor;
+  opacity: 1;
+}
+
+/* Forward diff context strip directly under the header */
+.sky-writing-diff-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 9px 22px;
+  background: color-mix(in srgb, var(--sky-accent) 4.5%, var(--sky-bg));
+  border-bottom: 1px solid var(--sky-border-soft);
+  font-size: 13.5px;
+  color: var(--sky-text-2);
+}
+
+.sky-writing-diff-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.sky-writing-diff-meta strong {
+  color: var(--sky-text);
+  font-weight: 600;
+}
+
+.sky-writing-diff-dir {
+  max-width: 38ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-writing-diff-strip .sky-writing-draft-diff-legend {
+  margin: 0;
+  font-size: 13px;
+}
+
+.sky-writing-diff-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
 .sky-writing-draft-body,
 .sky-writing-draft-edit {
   padding: 22px 26px;
 }
+
 .sky-writing-draft-body {
+  position: relative;
   font-size: var(--sky-content-font-size);
   line-height: 1.65;
+  transition: opacity 160ms ease;
 }
+
+.sky-writing-draft[data-generating] .sky-writing-draft-body > .sky-rendered,
+.sky-writing-draft[data-generating] .sky-writing-draft-body > .sky-writing-draft-diff {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.sky-writing-generating {
+  position: absolute;
+  top: 14px;
+  right: 18px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+.sky-writing-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: sky-blink 1s steps(2, start) infinite;
+}
+
 /* A numbered list inside another list counts 1, a, i by depth, as Slack and Gmail show it. */
 .sky-writing-draft :is(ol, ul) ol {
   list-style-type: lower-alpha;
@@ -59,12 +261,59 @@
   list-style-type: decimal;
 }
 
-.sky-writing-draft-body > :first-child {
+.sky-writing-draft-body > .sky-rendered > :first-child {
   margin-top: 0;
 }
-.sky-writing-draft-body > :last-child {
+.sky-writing-draft-body > .sky-rendered > :last-child {
   margin-bottom: 0;
 }
+
+/* Floating selection-scoped rewrite bubble */
+.sky-writing-selection-menu {
+  position: absolute;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--sky-card);
+  border: 1px solid var(--sky-border-soft);
+  box-shadow:
+    0 10px 28px rgba(20, 29, 44, 0.16),
+    0 1px 3px rgba(20, 29, 44, 0.06);
+  transform: translate(-50%, -100%);
+  white-space: nowrap;
+}
+
+.sky-writing-selection-menu button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--sky-text);
+  transition:
+    background-color 130ms ease,
+    color 130ms ease;
+}
+
+.sky-writing-selection-menu button:hover,
+.sky-writing-selection-menu button:focus-visible {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+
+.sky-writing-selection-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--sky-border-soft);
+}
+
+/* Toolbar */
 .sky-writing-draft-actions {
   display: flex;
   align-items: center;
@@ -72,227 +321,389 @@
   gap: 4px 8px;
   padding: 0 16px 14px;
 }
+
 .sky-writing-tools {
-  display: contents;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
 }
 
-/* The same draft can be full width, in a reply pane, or on a phone. */
-.sky-writing-draft[data-delivery] {
-  container: writing-draft / inline-size;
-}
-.sky-writing-draft[data-delivery] .sky-writing-draft-head {
-  min-height: 56px;
-  padding: 8px 16px 8px 26px;
-  flex-direction: row;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px 16px;
-  overflow-wrap: anywhere;
-}
-.sky-writing-draft[data-delivery] .sky-writing-draft-head > div:first-child {
-  flex: 1 1 155px;
-  gap: 4px 10px;
-}
-.sky-writing-draft-head .sky-writing-versions {
-  align-items: center;
-  margin-left: auto;
-  gap: 2px;
-}
-.sky-writing-versions .sky-button {
-  padding-inline: 9px;
-  font-size: 14px;
-}
-.sky-writing-versions .sky-button:hover,
-.sky-writing-versions .sky-button[aria-expanded='true'] {
-  background: var(--sky-s2);
-}
-.sky-writing-versions .sky-writing-draft-version {
-  font: inherit;
-  color: inherit;
-}
-.sky-writing-versions .sky-writing-accept {
-  color: var(--sky-action-primary);
-  font-weight: 550;
-}
-.sky-writing-versions .mantine-Button-section[data-position='left'] {
-  margin-inline-end: 5px;
-}
-.sky-writing-draft-head + .sky-writing-draft-history {
-  border-bottom: 1px solid var(--sky-border-soft);
-}
 .sky-writing-toolbar {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 8px;
   align-items: center;
-  padding: 0 16px 14px;
+  padding: 0 14px 14px 16px;
 }
-.sky-writing-toolbar .sky-writing-tools {
-  display: flex;
-  gap: 4px;
-}
-.sky-writing-toolbar .sky-button {
+
+.sky-writing-toolbar .sky-button,
+.sky-writing-draft-actions .sky-writing-tools .sky-button {
   padding-inline: 10px;
   font-size: 15px;
 }
-.sky-writing-toolbar .mantine-Button-section[data-position='left'] {
-  margin-inline-end: 7px;
+
+.sky-writing-tools .sky-button[aria-pressed='true'] {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
 }
 
-@container writing-draft (max-width: 640px) {
-  .sky-writing-draft[data-delivery] .sky-writing-draft-head {
-    padding: 10px 10px 10px 16px;
-  }
-  .sky-writing-draft-body {
-    padding: 18px 16px;
-  }
-  .sky-writing-toolbar {
-    padding: 0 10px 10px;
-  }
-  .sky-writing-toolbar .sky-writing-tools {
-    gap: 0;
-  }
-  .sky-writing-toolbar .sky-button {
-    padding: 0;
-    width: clamp(36px, 11cqi, 44px);
-    height: 44px;
-  }
-  .sky-writing-toolbar .mantine-Button-label {
-    display: none;
-  }
-  .sky-writing-toolbar .mantine-Button-section[data-position='left'] {
-    margin: 0;
-  }
-  .sky-writing-versions .sky-button {
-    padding-inline: 6px;
-  }
+.sky-writing-tools .mantine-Button-section[data-position='left'] {
+  margin-inline-end: 6px;
 }
-@container writing-draft (max-width: 510px) {
-  .sky-writing-versions:has(.sky-writing-accept) {
-    flex-basis: 100%;
-    margin-inline-start: -6px;
-  }
-  .sky-writing-versions .sky-writing-accept {
-    margin-inline-start: auto;
-  }
+
+/* Inline Revise Tray */
+.sky-writing-revise-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 20px 16px;
+  border-top: 1px solid var(--sky-border-soft);
+  background: color-mix(in srgb, var(--sky-side) 85%, var(--sky-bg));
+  border-radius: 0 0 calc(var(--sky-card-radius) - 1px) calc(var(--sky-card-radius) - 1px);
 }
-@container writing-draft (max-width: 340px) {
-  .sky-writing-accept .mantine-Button-section {
-    display: none;
-  }
+
+.sky-writing-revise-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
 }
+
+.sky-writing-revise-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sky-writing-revise-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  color: var(--sky-text-2);
+  font-size: 13.5px;
+  font-weight: 500;
+  transition:
+    border-color 130ms ease,
+    background-color 130ms ease,
+    color 130ms ease;
+}
+
+.sky-writing-revise-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--sky-accent) 45%, var(--sky-border-soft));
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+
+.sky-writing-revise-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.sky-writing-revise-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.sky-writing-revise-link {
+  font-size: 13.5px;
+  color: var(--sky-dim);
+  white-space: nowrap;
+}
+
+.sky-writing-revise-link:hover:not(:disabled) {
+  color: var(--sky-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sky-writing-selection-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 4px 10px 4px 12px;
+  border-radius: 10px;
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+  font-size: 13.5px;
+}
+
+.sky-writing-selection-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-writing-selection-clear {
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 2px;
+  color: inherit;
+}
+
+.sky-writing-revise-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.sky-writing-revise-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Lightweight Edit Mode */
 .sky-writing-draft-edit {
   display: grid;
-  gap: 18px;
+  gap: 14px;
+  padding-bottom: 16px;
 }
-.sky-writing-draft-edit .sky-writing-draft-actions {
-  padding: 0;
-}
+
 .sky-writing-draft-editor.sky-journal-writer {
   margin: 0;
   background: var(--sky-bg);
 }
+
 .sky-writing-draft-editor.sky-journal-writer .sky-wysiwyg {
-  min-height: 160px;
+  min-height: 140px;
   line-height: 1.65;
+  padding-bottom: 12px;
 }
-.sky-writing-draft-history {
-  padding: 22px 26px;
+
+.sky-writing-note-toggle {
+  justify-self: start;
+  font-size: 14px;
+  color: var(--sky-dim);
+  padding: 2px 0;
+}
+
+.sky-writing-note-toggle:hover:not(:disabled) {
+  color: var(--sky-accent);
+}
+
+.sky-writing-edit-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
   border-top: 1px solid var(--sky-border-soft);
 }
+
+.sky-writing-edit-footer .sky-writing-draft-actions {
+  padding: 0;
+  margin-left: auto;
+}
+
+.sky-writing-kbd-hint {
+  font-size: 13px;
+  color: var(--sky-dim);
+}
+
+/* Version History Panel */
+.sky-writing-draft-history {
+  padding: 18px 24px 20px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  background: color-mix(in srgb, var(--sky-side) 65%, var(--sky-bg));
+}
+
+.sky-writing-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.sky-writing-history-head .mantine-Select-root {
+  flex: 1 1 240px;
+}
+
+.sky-writing-history-attribution {
+  font-size: 13.5px;
+  color: var(--sky-dim);
+  padding-bottom: 8px;
+}
+
 .sky-writing-draft-history > .sky-rendered {
-  margin-top: 22px;
+  margin-top: 18px;
   font-size: var(--sky-content-font-size);
 }
+
 [aria-expanded='true'] .sky-writing-draft-caret {
   transform: rotate(180deg);
 }
+
 .sky-writing-draft-comparison {
-  margin-top: 22px;
+  margin-top: 18px;
 }
+
 .sky-writing-draft-comparison-title {
   margin: 0 0 8px;
   font-size: 14px;
   font-weight: 600;
 }
+
 .sky-writing-draft-diff-legend {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: 6px 12px;
-  margin: 0 0 18px;
+  gap: 6px 10px;
+  margin: 0 0 14px;
   color: var(--sky-text-2);
   font-size: 14px;
 }
+
 .sky-writing-draft-diff {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: var(--sky-content-font-size);
   line-height: 1.65;
 }
+
 .sky-writing-draft-diff ins,
 .sky-writing-draft-added {
   color: var(--sky-green);
-  background: color-mix(in srgb, var(--sky-green) 10%, var(--sky-bg));
+  background: color-mix(in srgb, var(--sky-green) 11%, var(--sky-bg));
   text-decoration: underline;
   text-underline-offset: 3px;
+  border-radius: 3px;
+  padding-inline: 2px;
 }
+
 .sky-writing-draft-diff del,
 .sky-writing-draft-removed {
   color: var(--sky-action-danger);
   background: var(--sky-action-danger-soft);
   text-decoration: line-through;
+  border-radius: 3px;
+  padding-inline: 2px;
 }
+
 .sky-writing-draft-diff-legend span {
   padding-inline: 4px;
   border-radius: 3px;
 }
+
 .sky-writing-draft-diff del + ins {
   margin-left: 0.2em;
 }
+
 .sky-writing-draft-reason {
   color: var(--sky-text-2);
   white-space: pre-wrap;
   font-size: 14px;
 }
+
 .sky-writing-draft-error {
   padding: 0 26px 18px;
   color: var(--sky-action-danger);
   font-size: 14px;
 }
+
 .sky-writing-draft-retry {
   margin: 0 24px 18px;
   color: var(--sky-text-2);
 }
+
 .sky-writing-draft-retry p {
   margin: 0 0 8px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
 .sky-writing-draft-conflict {
   color: var(--sky-text-2);
   font-size: 14px;
 }
+
 .sky-writing-draft .sky-writing-questions {
   padding: 0 20px 18px;
 }
+
 .sky-writing-draft-reference {
   font-size: 14px;
 }
 
-@media (max-width: 600px) {
+/* Readable narrow layout: keep Edit & Revise labeled, collapse only Copy to icon. */
+@container writing-draft (max-width: 580px) {
   .sky-writing-draft-head {
-    padding: 14px 16px;
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 6px;
+    padding: 9px 10px 9px 14px;
   }
   .sky-writing-draft-body,
   .sky-writing-draft-edit,
   .sky-writing-draft-history {
-    padding: 18px 16px;
+    padding: 16px 16px 14px;
   }
+  .sky-writing-diff-strip {
+    padding: 9px 16px;
+  }
+  .sky-writing-toolbar {
+    padding: 0 10px 12px;
+    gap: 6px;
+  }
+  .sky-writing-revise-tray {
+    padding: 12px 14px 14px;
+  }
+  .sky-writing-tools {
+    gap: 2px;
+  }
+  .sky-writing-toolbar .sky-button {
+    padding-inline: 9px;
+    font-size: 14.5px;
+    min-height: 38px;
+  }
+  .sky-writing-toolbar .sky-writing-tool-copy {
+    width: 36px;
+    padding: 0;
+  }
+  .sky-writing-toolbar .sky-writing-tool-copy .mantine-Button-label {
+    display: none;
+  }
+  .sky-writing-toolbar .sky-writing-tool-copy .mantine-Button-section[data-position='left'] {
+    margin: 0;
+  }
+  .sky-writing-versions .sky-button {
+    padding-inline: 7px;
+  }
+  .sky-writing-kbd-hint {
+    display: none;
+  }
+}
+
+/* Very narrow (e.g. 320px phones): drop Edit/Revise leading icons so their labels stay readable on one row. */
+@container writing-draft (max-width: 420px) {
+  .sky-writing-toolbar {
+    padding: 0 8px 10px;
+    gap: 4px;
+  }
+  .sky-writing-toolbar .sky-writing-tool-edit .mantine-Button-section,
+  .sky-writing-toolbar .sky-writing-tool-revise .mantine-Button-section {
+    display: none;
+  }
+  .sky-writing-toolbar .sky-writing-tool-edit,
+  .sky-writing-toolbar .sky-writing-tool-revise {
+    padding-inline: 7px;
+    font-size: 14px;
+  }
+  .sky-writing-toolbar .sky-writing-tool-copy {
+    width: 34px;
+  }
+}
+
+@media (max-width: 600px) {
   .sky-writing-draft-actions {
-    padding-inline: 8px;
+    padding-inline: 10px;
     gap: 4px;
   }
 }

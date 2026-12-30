@@ -1,9 +1,11 @@
 import { Button } from '@mantine/core'
 import { useEffect, useMemo, useState } from 'react'
 import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
+import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { DraftHeading } from '../writing/DraftHeading.tsx'
+import { writerLabel } from '../writing/writerLabel.ts'
 import { WritingDraftEditor } from '../writing/writingDraft.tsx'
 import { chatLinkHref } from './chatLinks.ts'
 import { writingDraftRequest, type DraftSnapshot } from './chatWritingDrafts.ts'
@@ -46,6 +48,14 @@ export function ChatWritingDraft({
         if (selected && next.id !== draft.id) delivery.chooseService(next.id, selected)
         onChange(next, draft.id)
       }}
+      onRewrite={(instruction, selection, signal) =>
+        writingDraftRequest(
+          chatId,
+          draft.id,
+          { action: 'rewrite', revision: draft.revision, instruction, ...(selection ? { selection } : {}) },
+          signal,
+        )
+      }
       mutate={(body, signal) => writingDraftRequest(chatId, draft.id, body, signal)}
     />
   )
@@ -60,16 +70,21 @@ function WritingDraftSnapshot({ draft, snapshot }: { draft: WritingDraftView; sn
     const timer = setTimeout(() => setCopy('idle'), 1800)
     return () => clearTimeout(timer)
   }, [copy])
+  const modelTitle = agentModel ? `${toolDisplayName('me_voice')} · ${writerLabel(agentModel)}` : undefined
   return (
     <section
       className="sky-writing-draft"
       aria-label={`Earlier draft${draft.input.recipient ? ` to ${draft.input.recipient}` : ''}`}
     >
       <header className="sky-writing-draft-head">
-        <DraftHeading input={draft.input} agentModel={agentModel} />
-        <span className="sky-writing-draft-version">Earlier version</span>
+        <DraftHeading input={draft.input} />
+        <span className="sky-writing-draft-version" title={modelTitle}>
+          Earlier version
+        </span>
       </header>
-      <RenderedHtml className="sky-writing-draft-body sky-rendered" html={html} />
+      <div className="sky-writing-draft-body">
+        <RenderedHtml className="sky-rendered" html={html} />
+      </div>
       <div className="sky-writing-draft-actions">
         <Button
           size="sm"

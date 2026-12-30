@@ -9,11 +9,19 @@ import { SendReview } from '../chat/SendReview.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
 import { useDialogTitle } from '../lib/useDialogTitle.ts'
 import { inPlace } from '../shell/inPlace.ts'
+import type { ReviseChip } from '../writing/DraftReviseTray.tsx'
 import { WritingDraftEditor } from '../writing/writingDraft.tsx'
 import { openReplyChat, replyChatFor } from './replyChat.ts'
 import { ServiceLogo } from './ServiceLogo.tsx'
 import { useReply } from './useReply.ts'
 import './ReplyDialog.css'
+
+const REPLY_REVISE_CHIPS: readonly ReviseChip[] = [
+  { label: 'Shorter', instruction: 'Make it shorter' },
+  { label: 'Warmer', instruction: 'Make it warmer' },
+  { label: 'More direct', instruction: 'Make it more direct' },
+  { label: 'Ask for details', instruction: 'Ask for more details' },
+]
 
 function Arrow({ back = false }: { back?: boolean }) {
   return (
@@ -48,83 +56,6 @@ function Source({ item, open }: { item: NeedsResponseItem; open: () => void }) {
   ) : null
 }
 
-function Direction({
-  busy,
-  stop,
-  finish,
-  revise,
-}: {
-  busy: boolean
-  stop: () => void
-  finish: () => void
-  revise: (instruction: string) => void
-}) {
-  const [instruction, setInstruction] = useState('')
-  const input = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => {
-    input.current?.focus()
-  }, [])
-  const submit = () => {
-    if (!busy && instruction.trim()) revise(instruction.trim())
-  }
-  return (
-    <form
-      className="sky-reply-direction"
-      onSubmit={(e) => {
-        e.preventDefault()
-        submit()
-      }}
-    >
-      <div className="sky-reply-line">
-        <strong>Work on this with Ghostwriter</strong>
-        <UnstyledButton className="sky-reply-link" type="button" onClick={busy ? stop : finish}>
-          {busy ? 'Stop' : 'Done'}
-        </UnstyledButton>
-      </div>
-      <div className="sky-reply-ideas">
-        {['Make it shorter', 'Make it warmer', 'Ask for more details', 'Suggest another approach'].map((idea) => (
-          <Button
-            key={idea}
-            variant="primary-quiet"
-            type="button"
-            size="compact-sm"
-            disabled={busy}
-            onClick={() => {
-              setInstruction(idea)
-              input.current?.focus()
-            }}
-          >
-            {idea}
-          </Button>
-        ))}
-      </div>
-      <div className="sky-reply-input">
-        <Textarea
-          ref={input}
-          autosize
-          minRows={1}
-          maxRows={6}
-          maxLength={4000}
-          aria-label="Directions for Ghostwriter"
-          placeholder="What would you like to change?"
-          disabled={busy}
-          value={instruction}
-          onChange={(event) => setInstruction(event.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              submit()
-            }
-          }}
-        />
-        <Button size="sm" variant="primary" type="submit" disabled={!instruction.trim()} loading={busy}>
-          Rewrite
-        </Button>
-      </div>
-    </form>
-  )
-}
-
 export function ReplyDialog({
   item,
   items,
@@ -152,7 +83,7 @@ export function ReplyDialog({
   ways?: ReactNode
 }) {
   const reply = useReply(item, onSent, answer)
-  const { view, busy, working, approval, problem } = reply
+  const { view, busy, approval, problem } = reply
   const [pane, setPane] = useState<'draft' | 'thread' | 'why'>('draft')
   const [editing, setEditing] = useState(false)
   const [own, setOwn] = useState('')
@@ -184,11 +115,9 @@ export function ReplyDialog({
     if (dialog) dialog.scrollTop = 0
   }, [pane])
   useEffect(() => {
-    if (editing || working || manual)
-      root.current
-        ?.querySelector('.sky-writing-draft-edit,.sky-reply-direction,.sky-reply-manual')
-        ?.scrollIntoView({ block: 'nearest' })
-  }, [editing, working, manual])
+    if (editing || manual)
+      root.current?.querySelector('.sky-writing-draft-edit,.sky-reply-manual')?.scrollIntoView({ block: 'nearest' })
+  }, [editing, manual])
   const title = (
     <span className="sky-reply-title" tabIndex={-1} data-autofocus="">
       {pane !== 'draft' && (
@@ -426,7 +355,10 @@ export function ReplyDialog({
               onChange={reply.update}
               onEditingChange={setEditing}
               disabled={!!busy || outdated || reply.uncertain}
-              onAsk={() => reply.setWorking(!working)}
+              onRewrite={(instruction, selection) => reply.rewrite(instruction, selection)}
+              rewriting={busy === 'rewrite'}
+              onStopRewrite={reply.stop}
+              rewriteChips={REPLY_REVISE_CHIPS}
               sendControls={(disabled) => (
                 <div className="sky-send">
                   <UnstyledButton
@@ -465,14 +397,6 @@ export function ReplyDialog({
                 </div>
               )}
             />
-            {working && !editing && (
-              <Direction
-                busy={busy === 'rewrite'}
-                stop={reply.stop}
-                finish={() => reply.setWorking(false)}
-                revise={reply.rewrite}
-              />
-            )}
           </div>
         )}
         {ways && !locked && !outdated && <div className="sky-reply-ways">{ways}</div>}

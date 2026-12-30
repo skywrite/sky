@@ -19,7 +19,6 @@ export function useReply(
   const [view, setView] = useState<ReplyView>()
   const [busy, setBusy] = useState<ReplyCommand['action']>()
   const [problem, setProblem] = useState('')
-  const [working, setWorking] = useState(false)
   const [approval, setApproval] = useState<ReplyView['approval']>()
   const [uncertain, setUncertain] = useState(false)
   const [reload, setReload] = useState(0)
@@ -49,7 +48,6 @@ export function useReply(
         const answering = command.action === 'open' && answer !== undefined
         // Until the picked answer is written, a draft that may say something else stays out of sight.
         setView(answering ? { ...response, draft: undefined, plan: undefined } : response)
-        if (command.action === 'rewrite') setWorking(false)
         if (command.action === 'open' && (answering || !response.draft)) {
           setBusy('compose')
           const draft = await request({ action: 'compose', answer }, controller.signal)
@@ -121,8 +119,6 @@ export function useReply(
     view,
     busy,
     problem,
-    working,
-    setWorking,
     approval,
     uncertain,
     mutate,
@@ -130,8 +126,8 @@ export function useReply(
     reload: () => setReload((n) => n + 1),
     update: (next: WritingDraftView) => setView((previous) => previous && { ...previous, draft: next }),
     write: (text: string) => void process({ action: 'write', text }),
-    rewrite: (instruction: string) => {
-      if (ref) void process({ action: 'rewrite', ...ref, instruction })
+    rewrite: (instruction: string, selection?: string) => {
+      if (ref) void process({ action: 'rewrite', ...ref, instruction, ...(selection ? { selection } : {}) })
     },
     review: () => {
       if (ref) void process({ action: 'review', ...ref })

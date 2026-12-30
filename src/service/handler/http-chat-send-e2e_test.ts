@@ -983,11 +983,13 @@ test(
         await page.goto(thread)
         await suggesting
         const card = page.locator('.sky-split-main .sky-writing-draft').first()
-        await card.getByRole('button', { name: 'Use this version' }).waitFor()
-        await card
-          .locator('.sky-writing-draft-head')
-          .getByText('Ghostwriter · Claude Opus 5.5 · X-high effort')
-          .waitFor()
+        await card.getByRole('button', { name: 'Changes', exact: true }).waitFor()
+        assert({
+          given: 'a fifth revision written by Ghostwriter',
+          should: 'keep the writer model and effort on its version control tooltip',
+          actual: await card.getByRole('button', { name: 'Versions · 5', exact: true }).getAttribute('title'),
+          expected: 'Version 5 · Ghostwriter · Claude Opus 5.5 · X-high effort',
+        })
         await maybeScreenshot(card, 'ghostwriter-revision.png', { animations: 'disabled' })
         await card.getByRole('button', { name: 'Send via Email' }).click()
         await page.getByRole('menuitem', { name: 'Email · ' + mailbox }).click()
@@ -1014,19 +1016,22 @@ test(
                   Math.abs(y + height / 2 - buttons[0]!.y - buttons[0]!.height / 2) < 1,
               ),
               buttons.every((box, i) => i === 0 || box.left >= buttons[i - 1]!.right),
-              revisions.length === 3 && revisions.every((box) => box.y === revisions[0]!.y),
+              revisions.length === 3 &&
+                revisions.every(
+                  (box) => Math.abs(box.y + box.height / 2 - revisions[0]!.y - revisions[0]!.height / 2) < 1,
+                ),
               frame.scrollWidth <= frame.clientWidth,
             ]
           })
           assert({
             given: `a fifth revision and a long mailbox at ${width}px`,
-            should: 'keep Edit, Work on this, Copy, account and Send to aligned and reachable on one row',
+            should: 'keep Edit, Revise, Copy, account and Send to aligned and reachable on one row',
             actual: layout,
             expected: [5, true, true, true, true],
           })
         }
         await card.getByRole('button', { name: /^Versions/ }).click()
-        await card.getByRole('region', { name: 'Changes if restored' }).waitFor()
+        await card.getByRole('region', { name: 'Changes from selected version' }).waitFor()
         assert({
           given: 'an explicit mailbox choice during a slow suggestion and the version control on a phone',
           should: 'keep the chosen account and chat title while expanding history without another prediction',
