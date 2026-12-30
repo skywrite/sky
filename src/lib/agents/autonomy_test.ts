@@ -20,11 +20,9 @@ import {
   openPreviews,
 } from '#lib/agents/work/assignment.ts'
 import { updateAssignmentTodos } from '#lib/agents/work/assignmentProgress.ts'
-import { agentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
+import { agentWorkspace, assignmentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
 import { acceptAssignment } from '#lib/agents/work/handoff.ts'
 import * as modelCheck from '#lib/agents/work/modelCheck.ts'
-import { runAssignment } from '#lib/agents/work/runner.ts'
-import { createAssignmentRuntime } from '#lib/agents/work/runtime.ts'
 import { readServerBuild } from '#lib/agents/work/serverBuild.ts'
 import { commandOutcome } from '#lib/automations/commandOutcome.ts'
 import { invokeAutomation } from '#lib/automations/invoke.ts'
@@ -32,6 +30,8 @@ import runDueAutomations from '#lib/automations/runDue.ts'
 import { hash, readOptional, withLock } from '#lib/jobs/files.ts'
 import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
 import { installation } from '#lib/upgrade/state.ts'
+import { createAppsStore } from '#lib/views/apps.ts'
+import { guestAssignments } from '#service/handler/agents/assignments.ts'
 import { guestChat } from '#service/handler/agents/chat.ts'
 import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
 import * as models from '#shared/ai/models.ts'
@@ -39,6 +39,11 @@ import * as sharedInference from '#shared/ai/sharedInference.ts'
 import { dayFile, readDay } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { chatStep } from '#test/agentChatModel.ts'
+import { runAgentAssignments } from '#test/legacyAssignments.ts'
+import { appBuilder } from '#test/legacyWork/appBuilder.ts'
+import * as legacy from '#test/legacyWork/draft.ts'
+import { runAssignment } from '#test/legacyWork/runner.ts'
+import { createAssignmentRuntime } from '#test/legacyWork/runtime.ts'
 import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { blank, build } from '../../web/client/agents/builder/brief.ts'
 import { agentMemory, turnLock } from './agentTurn.ts'
@@ -60,7 +65,8 @@ import * as activity from './software/activity.ts'
 import * as jobs from './terminal/jobs.ts'
 import * as terminal from './terminal/mod.ts'
 import { observedOutcome } from './terminal/outcome.ts'
-import runWake, { assignmentWorker, dispatchAppWake, wakeAgentWork, runAgentAssignments } from './worker.ts'
+import { assignmentActions } from './work/assignmentActions.ts'
+import runWake, { agentWorker, dispatchAppWake } from './worker.ts'
 import { defaultWorkPolicy, type WorkPolicy } from './workPolicy.ts'
 
 const waitForRequest = 'Check the upcoming agenda when asked.'
@@ -227,7 +233,7 @@ test('A guest update resumes an accepted lookup once without changing authority 
     const tick = (time: string) =>
       runHeartbeat(f.local, day + ' ' + time, undefined, f.runtime().store, {
         probeResource: async (kind) => (kind === 'publicPage' ? browser : undefined),
-        wakeAssignments: async () => {
+        wakeAgent: async () => {
           wakes++
         },
       })
@@ -364,7 +370,7 @@ test('Resource recovery keeps real holds and unrelated owner questions on the or
         probes++
         return 'folder-v2'
       },
-      wakeAssignments: async () => {
+      wakeAgent: async () => {
         wakes++
       },
     })
@@ -439,7 +445,7 @@ test('An owner pause during a resource probe wins over the old recovery decision
         await f.store.put({ ...latest, state: 'paused' }, latest.revision)
         return 'available'
       },
-      wakeAssignments: async () => {
+      wakeAgent: async () => {
         wakes++
       },
     })
@@ -466,17 +472,17 @@ test('Managed handoffs and Heartbeat launch the same worker, which rechecks for 
     await mkdir(path.join(home, '.sky'))
     await writeFile(path.join(home, '.sky/config.jsonc'), guestConfig)
     const local = { ...f.local, DIR_HOME: home }
-    const worker = assignmentWorker(local)
-    const started = await wakeAgentWork(local, day + ' 08:30', 'context')
+    const worker = agentWorker(local)
+    const started = await worker.start(day + ' 08:30', 'context')
     if (!started || !('input' in started)) throw new Error('Expected a detached handoff')
     const outcome = await worker.wait(started.id)
     await writeFile(f.charter, charter)
-    const next = await wakeAgentWork(local, day + ' 08:35')
+    const next = await worker.start(day + ' 08:35', 'scheduled', { revision: (await readHeartbeat(local))!.revision })
     if (!next || !('input' in next)) throw new Error('Expected a detached Heartbeat')
     const active = await worker.wait(next.id)
     assert({
       given: 'a handoff while paused and a scheduled check after reactivation',
-      should: 'acknowledge the handoff, honor the pause and run the scheduled check in the same queue',
+      should: 'honor the pause and recheck the guest identity in the detached process for either trigger',
       actual: [
         started.status,
         started.input.trigger,
@@ -485,7 +491,8 @@ test('Managed handoffs and Heartbeat launch the same worker, which rechecks for 
         active,
         (await f.store.list()).length,
       ],
-      expected: ['running', 'context', 'inactive', 'scheduled', 'nothing', 0],
+      // The detached process is outside the VM and cannot inherit the parent's mocked guest identity.
+      expected: ['running', 'context', 'inactive', 'scheduled', 'inactive', 0],
     })
   } finally {
     managed.mockRestore()
@@ -1061,7 +1068,7 @@ test('an unsupported trigger backs off while daily planning and creation limits 
 test('A retired Projects schedule cannot control Heartbeat or its history', async () => {
   const f = await fixture()
   const plan = spyOn(ai, 'planInitiative').mockResolvedValue(start)
-  const draft = spyOn(ai, 'draftAssignment').mockResolvedValue({ draft: fact, summary: 'Ready.', question: '' })
+  const draft = spyOn(legacy, 'draftAssignment').mockResolvedValue({ draft: fact, summary: 'Ready.', question: '' })
   const verify = spyOn(ai, 'assessAssignment').mockResolvedValue({
     satisfied: true,
     rationale: 'Opening confirmed.',
@@ -1087,7 +1094,8 @@ test('A retired Projects schedule cannot control Heartbeat or its history', asyn
     const report = await service.run('automations:status', { verbose: false })
     assert({
       given: 'Projects paused during discovery, then Heartbeat paused while work is pending',
-      should: 'execute from Heartbeat alone and ignore the retired schedule after it is reactivated',
+      should:
+        'record the handoff without launching a separate draft run and ignore the retired schedule after reactivation',
       actual: [
         first.ran.map((item) => [item.name, item.outcome]),
         initial.length,
@@ -1099,7 +1107,7 @@ test('A retired Projects schedule cannot control Heartbeat or its history', asyn
         (await f.store.list())[0]?.activities[0].actionVerification?.outcome,
         report.data?.rows.map((row) => [row.name, row.runs?.length]).sort(),
       ],
-      expected: [[['heartbeat', 'acted']], 1, 1, [], 1, 1, 1, 'accepted', [['heartbeat', 1]]],
+      expected: [[['heartbeat', 'acted']], 1, 0, [], 1, 0, 0, undefined, [['heartbeat', 1]]],
     })
   } finally {
     plan.mockRestore()
@@ -1920,7 +1928,7 @@ test('Recurring weekly, folder-triggered and scheduled duties repeat after compl
 test('Scheduled at: charters and monitored folder changes repeat completed duties even without legacy recurrence words', async () => {
   const f = await fixture()
   const standupDuty = 'Prepare the team standup summary.'
-  const draft = spyOn(ai, 'draftAssignment').mockResolvedValue({
+  const draft = spyOn(legacy, 'draftAssignment').mockResolvedValue({
     summary: 'Needs the final schedule.',
     draft: '',
     question: 'When is the meeting?',
@@ -2405,7 +2413,7 @@ test('Heartbeat scans delivered incoming messages with untrusted framing, never 
     })
     let woke = 0
     const handoff = await runHeartbeat(f.local, day + ' 09:05', undefined, f.runtime().store, {
-      wakeAssignments: async () => {
+      wakeAgent: async () => {
         woke++
       },
     })
@@ -2578,7 +2586,7 @@ test('incoming delivered messages wake waiting assignments with untrusted framin
     const beforeEvidence = await assignmentEvidence(f.store, waitingWork, waitingTask)
     let woke = 0
     await runHeartbeat(f.local, day + ' 08:30', undefined, f.runtime().store, {
-      wakeAssignments: async () => {
+      wakeAgent: async () => {
         woke++
       },
     })
@@ -2609,7 +2617,7 @@ test('incoming delivered messages wake waiting assignments with untrusted framin
 
     // Heartbeat returns idle (no duplicate assignment) yet wakes the agent worker because a waiting assignment matches!
     await runHeartbeat(f.local, day + ' 09:00', undefined, f.runtime().store, {
-      wakeAssignments: async () => {
+      wakeAgent: async () => {
         woke++
       },
     })
@@ -2622,7 +2630,7 @@ test('incoming delivered messages wake waiting assignments with untrusted framin
       `---\nname: heartbeat\nstatus: active\nrun: agent:heartbeat\nevery: 15m\n---\n\n${waitForRequest}\n`,
     )
     await runHeartbeat(f.local, day + ' 09:15', undefined, f.runtime().store, {
-      wakeAssignments: async () => {
+      wakeAgent: async () => {
         woke++
       },
     })
@@ -2666,12 +2674,18 @@ test('incoming delivered messages wake waiting assignments with untrusted framin
       },
     })
 
-    // wakeAgentWork respects paused automation and runs when active.
-    const wakeReportActive = await wakeAgentWork(f.local, day + ' 09:25')
-    const scanFile = f.charter
-    const scanRaw = await readFile(scanFile, 'utf8')
-    await writeFile(scanFile, scanRaw.replace('status: active', 'status: paused'))
-    const wakeReportPaused = await wakeAgentWork(f.local, day + ' 09:26')
+    const active = await readHeartbeat(f.local)
+    const scanRaw = await readFile(f.charter, 'utf8')
+    await writeFile(f.charter, scanRaw.replace('status: active', 'status: paused'))
+    const wakeReportPaused = await runWake(
+      {
+        now: day + ' 09:26',
+        stateDir: f.store.stateDir,
+        trigger: 'context',
+        heartbeat: { revision: active!.revision },
+      },
+      f.local,
+    )
 
     const reloadedHeld = (await f.store.get(heldId))!
     assert({
@@ -2689,10 +2703,10 @@ test('incoming delivered messages wake waiting assignments with untrusted framin
         seenShared,
         heldRun.status,
         reloadedHeld.assignment?.awaitingGoAhead,
-        Boolean(wakeReportActive),
+        active?.status,
         wakeReportPaused,
       ],
-      expected: [0, 0, 1, 2, 1, true, true, undefined, 'nothing', true, true, undefined],
+      expected: [0, 0, 1, 2, 1, true, true, undefined, 'nothing', true, 'active', 'inactive'],
     })
   } finally {
     plan.mockRestore()
@@ -2753,7 +2767,7 @@ test('Heartbeat verifies the host fix and continues a failed browser mission in 
     let wakes = 0
     const tick = (time: string) =>
       runHeartbeat(f.local, day + ' ' + time, undefined, f.runtime().store, {
-        wakeAssignments: async () => {
+        wakeAgent: async () => {
           wakes++
         },
       })
@@ -2891,7 +2905,7 @@ for (const scenario of ['between checkpoints', 'on upgrade', 'on upgrade with a 
         })
       const tick = (at: string) =>
         runHeartbeat(f.local, day + ' ' + at, undefined, f.runtime().store, {
-          wakeAssignments: async () => {
+          wakeAgent: async () => {
             wakes++
           },
         })
@@ -3594,7 +3608,7 @@ test('A server can wake an idle agent through the existing worker without invent
     const charter = await readFile(f.charter, 'utf8')
     await writeFile(f.charter, charter.replace('status: active', 'status: paused'))
     const attempts: string[] = []
-    const worker: ReturnType<typeof assignmentWorker> = {
+    const worker: ReturnType<typeof agentWorker> = {
       start: async (now, trigger = 'scheduled', heartbeat) => {
         const busy = attempts.length === 0
         attempts.push(trigger)
@@ -3778,24 +3792,43 @@ test('A broker wait is independent of direct work and check limits, including on
   }
 })
 
-test('A direct turn can opt into a tracked deliverable while the existing worker keeps its grant', async () => {
-  const f = await directFixture({
-    name: 'track_work',
-    input: { title: task.title, objective: task.objective, quote: responsibility, summary: 'Prepare a tracked draft.' },
-  })
+test('Tracking a deliverable preserves the grant and continues on the next agent turn', async () => {
+  const f = await directFixture(
+    {
+      name: 'track_work',
+      input: {
+        title: task.title,
+        objective: task.objective,
+        quote: responsibility,
+        summary: 'Prepare a tracked draft.',
+      },
+    },
+    { name: 'save_note', input: { note: 'Checked the tracked brief.' } },
+    finishTurn('Checked the draft.'),
+  )
   try {
     let wakes = 0
     const result = await runHeartbeat(f.local, day + ' 10:00', undefined, f.store, {
-      wakeAssignments: async () => {
+      wakeAgent: async () => {
         wakes++
       },
     })
     const record = result.id && (await f.store.get(result.id))
+    const grant = record && (await f.store.getGrant(record.id))
+    await f.tick('10:05')
     assert({
       given: 'the agent chooses to track a distinct deliverable and cites the brief',
-      should: 'use the normal checked handoff exactly once',
-      actual: [result.outcome, !!record && record.title, wakes, (await f.store.list()).length],
-      expected: ['acted', task.title, 1, 1],
+      should: 'save the grant once and continue in the same agent with no second dispatch or assignment attempt',
+      actual: [
+        result.outcome,
+        !!record && record.title,
+        wakes,
+        (await f.store.list()).length,
+        grant && grant.mode,
+        record && (await f.store.runs(record)).length,
+        JSON.stringify(await agentMemory(f.store)).includes('Checked the tracked brief.'),
+      ],
+      expected: ['acted', task.title, 0, 1, 'drive', 0, true],
     })
   } finally {
     await f.close()
@@ -3811,18 +3844,26 @@ test('Existing work retains its wake when the direct model fails', async () => {
     )
     let wakes = 0
     const failed = await runHeartbeat(f.local, day + ' 10:00', undefined, f.store, {
-      wakeAssignments: async () => {
+      wakeAgent: async () => {
         wakes++
       },
     }).then(
       () => false,
       () => true,
     )
+    const retry = new MockLanguageModelV4({ doStream: [chatStep(finishTurn('Resumed the saved request.'))] })
+    f.selection.mockReturnValue({ model: retry })
+    await f.tick('10:20')
     assert({
       given: 'a model that cannot complete a new Heartbeat turn',
-      should: 'retain the error and deliver the accepted assignment to its existing worker',
-      actual: [failed, wakes, (await f.store.list()).length],
-      expected: [true, 1, 1],
+      should: 'retain the error and return the commitment to the next ordinary turn without launching another worker',
+      actual: [
+        failed,
+        wakes,
+        (await f.store.list()).length,
+        JSON.stringify(retry.doStreamCalls[0]?.prompt).includes('Atlas draft'),
+      ],
+      expected: [true, 0, 1, true],
     })
   } finally {
     await f.close()
@@ -4169,12 +4210,13 @@ test('A failed Chat handoff survives a reply and reaches Heartbeat for reconcili
   }
 })
 
-test('A read-only Money check leaves Chat free to hand an app change to its owning assignment', async () => {
+test('A read-only Money check leaves Chat free to continue an app change in the same agent', async () => {
   const f = await directFixture(
     { name: 'list_apps', input: {} },
     { name: 'buy_item', input: { request: { action: 'limits' } } },
     { name: 'prepare_action', input: { intent: 'steer', appSlug: 'proofs' } },
     'I’ll update the proof review.',
+    finishTurn('Checked the current version.'),
   )
   try {
     const work = await waitingProject(f, 'Atlas proofs', 'Which print?')
@@ -4192,17 +4234,333 @@ test('A read-only Money check leaves Chat free to hand an app change to its owni
     })
     const input = { requestId: crypto.randomUUID(), text: 'Check purchasing access and add card requests to Proofs.' }
     const receipt = await chat.send('atlas', input)
+    const calls = f.broker.mock.calls.map(([request]) => (request as { op: string }).op)
+    await f.tick('09:05')
+    const context = JSON.stringify(f.model.doStreamCalls[4]?.prompt)
     assert({
       given: 'a capability lookup before requesting an app change',
-      should: 'send only that instruction to the app owner without attempting a purchase',
+      should: 'continue with the exact request and target on the agent without a purchase or a Work command',
       actual: [
-        f.broker.mock.calls.map(([request]) => (request as { op: string }).op),
+        calls,
         receipt.turns.at(-1)?.workId,
         (await f.store.get(work.id))?.history.find((e) => e.id === input.requestId)?.summary,
+        context.includes(input.text),
+        context.includes('appTarget'),
+        context.includes('proofs'),
       ],
-      expected: [['purchasing.capabilities'], work.id, input.text],
+      expected: [['purchasing.capabilities'], undefined, undefined, true, true, true],
     })
   } finally {
     await f.close()
+  }
+})
+
+async function savedCommitment(f: Awaited<ReturnType<typeof directFixture>>) {
+  const { id } = await acceptAssignment(
+    { store: f.store, planDay: async (id) => (await f.store.get(id))!, now: () => day + ' 08:00' },
+    { requestId: 'atlas-draft', title: 'Atlas draft', brief: responsibility },
+  )
+  const work = (await f.store.get(id))!
+  const local = f.local.DIR_SKY_LOCAL
+  const space = assignmentWorkspace(local, id, work.assignment!.requestHash)
+  const key = path.basename(space.directory)
+  return { id, work, local, space, key, journal: path.join(f.store.stateDir, id + '.terminal.json') }
+}
+
+test('An upgraded app wakes the agent and its tested preview survives unlinking and restart', async () => {
+  const slug = 'proofs'
+  const f = await directFixture(
+    { name: 'read_app', input: { slug } },
+    { name: 'read_app', input: { slug, section: 'choices' } },
+    finishTurn('Checked the original preview.', true),
+    { name: 'save_app', input: { slug } },
+    createFolder,
+    finishTurn('Released the checked proofs.'),
+  )
+  const harness = spyOn(terminal, 'delegateToTerminalAgent').mockRejectedValue(new Error('Unexpected rebuild'))
+  const cleanup = spyOn(jobs, 'closeJob').mockResolvedValue()
+  try {
+    const { id, work, local, space, key, journal } = await savedCommitment(f)
+    const root = path.join(local, 'app-servers')
+    const file = path.join(root, slug + '.json')
+    const spec = { title: 'Proofs', command: ['bun', 'server.ts'], workId: id, workspace: key }
+    await mkdir(root, { recursive: true })
+    await writeFile(file, JSON.stringify(spec))
+    const choices = [{ id: 'blue', title: 'Blue proof', value: 'Skip' }]
+    work.history.push({
+      id: crypto.randomUUID(),
+      at: day + ' 08:05',
+      kind: 'steer',
+      actor: 'human',
+      summary: 'Skip blue',
+      appDecision: { slug, ...choices[0] },
+      feedback: { scope: 'item', next: 'Check other proofs.', answered: false },
+    })
+    await f.store.put(work, work.revision)
+    const reference = crypto.randomUUID()
+    await assignmentActions(f.store, work, async () => ({
+      ok: true,
+      state: 'pending',
+      reference,
+      message: 'Waiting.',
+    })).request({ op: 'folder.mkdir', folder, path: 'Proofs' }, AbortSignal.timeout(5000))
+    const builder = appBuilder(
+      createAppsStore(path.join(f.store.stateDir, 'apps')),
+      { key: 'atlas', name: 'Atlas' },
+      id,
+      space,
+      () => choices,
+    )
+    const brief = 'Review proofs.'
+    const checks = 'Skip a proof.'
+    // A guest from before typed build receipts saved both its checked candidate and a duplicate in flight.
+    await builder.build({ slug, brief, checks }, async (original) => {
+      const priorBase = hash(JSON.stringify([null, hash(JSON.stringify(spec)), choices]))
+      const missions: unknown[] = []
+      for (const target of ['a', 'b']) {
+        const upgradeReview = { target: target.repeat(40) }
+        const stamp = hash(JSON.stringify(['server', slug, brief, checks, priorBase, upgradeReview])).slice(0, 16)
+        const output = 'app-' + slug + '-' + stamp
+        const mission = {
+          ...original,
+          objective: 'Build and test Sky server app ' + slug + ' (' + stamp + '). ' + brief,
+          context: JSON.stringify({ ...JSON.parse(original.context!), output, upgradeReview }),
+        }
+        if (missions.length) {
+          missions.push({ mission, attempt: 0 })
+          continue
+        }
+        const dir = path.join(space.directory, output)
+        await mkdir(dir, { recursive: true })
+        await writeFile(path.join(dir, 'app.json'), JSON.stringify({ title: 'Reviewed Proofs', files: ['server.ts'] }))
+        await writeFile(path.join(dir, 'server.ts'), 'export const version = "checked"')
+        await writeFile(path.join(dir, 'test.ts'), 'export default async function check() {}')
+        const { version } = await readServerBuild((name) => readFile(path.join(dir, name), 'utf8'))
+        await writeFile(dir + '.preview', version)
+        missions.push({
+          mission,
+          attempt: 0,
+          result: {
+            outcome: 'completed',
+            report: 'Checked the original proofs.',
+            evidence: [version],
+            checks: ['Skipped the proof.'],
+            changes: [],
+            outstanding: [],
+          },
+        })
+      }
+      await writeFile(journal, JSON.stringify({ key, missions }))
+      return { error: 'Interrupted before publication.' }
+    })
+    const original = await readFile(journal, 'utf8')
+    const oldWake = path.join(root, slug + '.' + hash(JSON.stringify([id, key])) + '.wake')
+    await writeFile(oldWake, crypto.randomUUID())
+    const heartbeat = await readHeartbeat(f.local)
+    await runWake(
+      {
+        now: day + ' 09:00',
+        stateDir: f.store.stateDir,
+        trigger: 'context',
+        heartbeat: { revision: heartbeat!.revision, appWake: 'pending' },
+      },
+      f.local,
+    )
+    const prompt = JSON.stringify(f.model.doStreamCalls[2]?.prompt)
+    const before = JSON.parse(await readFile(file, 'utf8'))
+    assert({
+      given: 'an unacknowledged app click on an old release with an unfinished duplicate',
+      should: 'deliver feedback, the checked preview and the pending broker reference to one ordinary turn',
+      actual: [
+        prompt.includes('reviewableApps'),
+        prompt.includes('Skipped the proof.'),
+        prompt.includes('Blue proof'),
+        prompt.includes(reference),
+        cleanup.mock.calls.map(([job]) => job),
+        before.title,
+        (await pendingAppWakes(local)).length,
+      ],
+      expected: [true, true, true, true, [key + '-1'], 'Proofs', 0],
+    })
+    await writeFile(file, JSON.stringify({ ...spec, workId: undefined }))
+    const restarted = f.runtime().store
+    const list = spyOn(restarted, 'list').mockResolvedValue([])
+    try {
+      await runHeartbeat(f.local, day + ' 09:05', undefined, restarted)
+    } finally {
+      list.mockRestore()
+    }
+    const saved = JSON.parse(await readFile(file, 'utf8'))
+    assert({
+      given: 'a new process with no Work records or navigation link',
+      should: 'publish the same tested files without repeating an effect, reattaching Work or running a harness',
+      actual: [
+        saved.title,
+        saved.workspace,
+        saved.workId,
+        harness.mock.calls.length,
+        f.broker.mock.calls.filter(([r]) => (r as { op: string }).op === 'folder.mkdir').length,
+        (await readFile(journal, 'utf8')) === original,
+        JSON.parse(await readFile(path.join(local, 'agent.terminal.json'), 'utf8')).missions.length,
+      ],
+      expected: ['Reviewed Proofs', key, undefined, 0, 0, true, 2],
+    })
+  } finally {
+    cleanup.mockRestore()
+    harness.mockRestore()
+    await f.close()
+  }
+})
+
+test('The same agent resumes an imported job with the original harness ID only after an explicit pause ends', async () => {
+  const f = await directFixture(
+    finishTurn('Working independently.'),
+    { name: 'resume_terminal_mission', input: {} },
+    finishTurn('Checked the restored job.'),
+  )
+  const harness = spyOn(terminal, 'delegateToTerminalAgent').mockResolvedValue({
+    outcome: 'completed',
+    report: 'Checked the draft.',
+    checks: ['Verified.'],
+    changes: [],
+    evidence: ['Read it.'],
+    outstanding: [],
+  })
+  const cleanup = spyOn(jobs, 'closeJob').mockResolvedValue()
+  try {
+    const { work, key, journal } = await savedCommitment(f)
+    await writeFile(
+      journal,
+      JSON.stringify({ key, missions: [{ mission: { objective: 'Check the draft.' }, attempt: 0 }] }),
+    )
+    const paused = await f.store.put({ ...work, state: 'paused' }, work.revision)
+    await f.tick('09:00')
+    const held = JSON.stringify(f.model.doStreamCalls[0]?.prompt).includes('"interrupted":')
+    await f.store.put({ ...paused, state: 'active' }, paused.revision)
+    await f.tick('09:05')
+    assert({
+      given: 'an interrupted coding session on a paused commitment',
+      should: 'preserve the pause, then continue the original job once without scheduling Work',
+      actual: [held, harness.mock.calls.map(([mission, , , job]) => [mission.objective, job])],
+      expected: [false, [['Check the draft.', key + '-0']]],
+    })
+  } finally {
+    cleanup.mockRestore()
+    harness.mockRestore()
+    await f.close()
+  }
+})
+
+test('An agent-owned update reaches Work and Needs You without scheduling an assignment', async () => {
+  const f = await directFixture()
+  try {
+    const { id, work, local } = await savedCommitment(f)
+    work.history.push({
+      id: crypto.randomUUID(),
+      at: day + ' 08:01',
+      actor: 'human',
+      kind: 'steer',
+      summary: 'Use a narrow margin.',
+      feedback: { scope: 'item', next: 'Check the margin.', answered: true },
+    })
+    await f.store.put(work, work.revision)
+    const root = path.join(local, 'app-servers')
+    await mkdir(root, { recursive: true })
+    await writeFile(path.join(root, 'proofs.json'), JSON.stringify({ title: 'Proofs', command: ['bun', 'server.ts'] }))
+    const app = { slug: 'proofs', focus: 'cover' }
+    const summary = 'Checked the margins.'
+    const question = 'Keep this layout?'
+    const model = new MockLanguageModelV4({
+      doStream: [
+        chatStep({ name: 'share_progress', input: { id, summary, question, category: 'decision', app } }),
+        chatStep(finishTurn(summary, true)),
+      ],
+    })
+    f.selection.mockReturnValue({ model })
+    await f.tick('10:00')
+    const host = guestAssignments({ store: f.store, planDay: async (key) => (await f.store.get(key))! })
+    const before = (await host.report('atlas', id)).selected!
+    const request = before.invitationRevision
+    const followUp = new MockLanguageModelV4({
+      doStream: [
+        chatStep({
+          name: 'withdraw_request',
+          input: { id: request, reason: 'The owner already specified the margin.' },
+        }),
+        chatStep(finishTurn('Verified the instruction.')),
+      ],
+    })
+    f.selection.mockReturnValue({ model: followUp })
+    await f.tick('10:05')
+    const after = (await host.report('atlas', id)).selected!
+    assert({
+      given: 'a recorded owner direction and a question linked to an independently published app',
+      should: 'surface the actual feedback and current progress, then withdraw the question without answering it',
+      actual: [
+        JSON.stringify(model.doStreamCalls[0]?.prompt).includes('Use a narrow margin.'),
+        before.feedbackStatus?.status,
+        before.summary,
+        before.requestApp,
+        before.preview?.question,
+        !!request,
+        after.openQuestion,
+        (await f.store.runs(id)).length,
+        (await f.store.get(id))?.history.at(-1)?.requestChange?.action,
+      ],
+      expected: [true, 'received', summary, app, question, true, undefined, 0, 'withdraw'],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('An agent-owned result retains independent verification and required owner review', async () => {
+  for (const autoComplete of [false, true]) {
+    const f = await directFixture()
+    const verify = spyOn(ai, 'assessAssignment').mockResolvedValue({
+      satisfied: true,
+      requiresExternalResult: false,
+      requiresOwnerReview: false,
+      rationale: 'The checked draft covers the requested opening.',
+      sourceEvidence: [{ sourceId: 'brief', quote: responsibility }],
+      artifactEvidence: [fact],
+      missingInputs: [],
+      executions: [],
+    })
+    try {
+      await writeFile(f.identity, configuredAgent({ autoComplete }))
+      const { id } = await savedCommitment(f)
+      const model = new MockLanguageModelV4({
+        doStream: [
+          chatStep({
+            name: 'submit_result',
+            input: { id, summary: 'First pass.', draft: 'Missing the opening date.' },
+          }),
+          chatStep({ name: 'submit_result', input: { id, summary: 'Checked the opening.', draft: fact } }),
+          chatStep(finishTurn('Saved the checked release.')),
+        ],
+      })
+      f.selection.mockReturnValue({ model })
+      await f.tick('10:00')
+      const host = guestAssignments({ store: f.store, planDay: async (key) => (await f.store.get(key))! })
+      const after = (await host.details(id))!
+      const work = (await f.store.get(id))!
+      assert({
+        given: 'a rejected draft and a corrected result with automatic completion ' + autoComplete,
+        should: 'record only the verified private version and preserve the owner review preference',
+        actual: [
+          verify.mock.calls.length,
+          after.status,
+          after.draft,
+          work.artifacts.length,
+          work.assignment?.approvedDigest,
+          (await f.store.runs(id)).length,
+        ],
+        expected: [2, autoComplete ? 'completed' : 'review', fact, 1, undefined, 0],
+      })
+    } finally {
+      verify.mockRestore()
+      await f.close()
+    }
   }
 })

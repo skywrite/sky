@@ -3,12 +3,12 @@ import { writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { dailyEffortLimit, openPreviews } from '#lib/agents/work/assignment.ts'
 import { acceptAssignment } from '#lib/agents/work/handoff.ts'
-import { runAssignment } from '#lib/agents/work/runner.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import type { AssignmentPreview } from '#lib/agents/work/types.ts'
 import { hash } from '#lib/jobs/files.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { assert, test } from '#test'
+import { runAssignment } from '#test/legacyWork/runner.ts'
 import { now, profile, withAssignment } from '../../test/assignmentTrial.ts'
 import { failure, ModelRejection } from './inference/rejection.ts'
 import { migrateAgentState } from './migrations.ts'
@@ -53,7 +53,7 @@ function reviewer(
     active,
     now: () => now,
     probe: async () => null,
-    wakeAssignments: async () => {
+    wakeAgent: async () => {
       wakes++
     },
     build: async () => build(),

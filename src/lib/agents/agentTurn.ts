@@ -9,6 +9,8 @@ import { createAppsStore } from '#lib/views/apps.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
+import { agentHistory, shareProgress, type AgentHistory } from './agentHistory.ts'
+import { appTarget } from './appRegistry.ts'
 import { pendingAgentWakes } from './appWake.ts'
 import { AgentTurn } from './assignments.ts'
 import { accountBrowserDescription, folderDescription } from './broker/client.ts'
@@ -34,6 +36,7 @@ import { Initiative, type AgentWorkContext } from './work/ai.ts'
 import { appBuilder } from './work/appBuilder.ts'
 import { actionJournal } from './work/assignmentActions.ts'
 import { agentWorkspace, noteInput, workspaceInput } from './work/assignmentWorkspace.ts'
+import { deliverable } from './work/deliverable.ts'
 import { agentProfile, type AssignmentHost } from './work/handoff.ts'
 import type { AssignmentStore } from './work/store.ts'
 import { agentTerminal, recentAgentMissions, type AppAttempt } from './work/terminalAssignment.ts'
@@ -43,6 +46,7 @@ import { agentTerminal, recentAgentMissions, type AppAttempt } from './work/term
 const event = z.object({
   turn: AgentTurn.pick({ requestId: true, at: true, text: true, reply: true, workId: true, question: true }),
   appReceipt: z.boolean().optional(),
+  appTarget: appTarget.optional(),
   appFeedback: z.boolean().optional(),
   followUp: z.boolean().optional(),
   answered: z.boolean().optional(),
@@ -92,6 +96,7 @@ async function agentEvents(store: AssignmentStore, after?: string, latest = fals
       const isNew = !latest && incoming.includes(entry)
       return {
         ...turn,
+        appTarget: entry.appTarget,
         text: turn.text.slice(0, 4000),
         reply: turn.reply.slice(0, 800),
         source: appReceipt || appFeedback ? 'app' : 'chat',
@@ -126,6 +131,7 @@ export const turnCheckpoint = z.object({
   resume: z.boolean(),
   cursor: z.uuid().optional(),
   receipts: z.string().optional(),
+  inputs: z.string().optional(),
   waiting: z.boolean().optional(),
   summary: z.string(),
 })
@@ -136,7 +142,9 @@ export async function prepareTurn(store: AssignmentStore, duty: string, saved?: 
   const previous = saved?.duty === duty ? saved : undefined
   const actions = agentActions(store)
   const events = await agentEvents(store, saved?.cursor)
-  const appWakes = (await pendingAgentWakes(store)).filter((wake) => !wake.workId)
+  const history = await agentHistory(store, duty, actions)
+  const appWakes = (await pendingAgentWakes(store)).filter((w) => !w.workspace || history.available(w.workspace))
+  const newInput = history.version !== saved?.inputs && history.version !== hash('[]')
   await actions.recover()
   const signal = AbortSignal.timeout(15_000)
   await actions.reconcile(signal)
@@ -147,19 +155,21 @@ export async function prepareTurn(store: AssignmentStore, duty: string, saved?: 
   // Compare the receipt values, independent of the insertion order of those keys.
   const receipts = () =>
     hash(JSON.stringify(actions.receipts().map(({ id, state, reference }) => [id, state, reference])))
-  const changed = !!appWakes.length || events.changed || receipts() !== previous?.receipts
+  const changed = newInput || !!appWakes.length || events.changed || receipts() !== previous?.receipts
   return {
     actions,
     events,
     appWakes,
+    history,
     changed,
-    resuming: !!(appWakes.length || events.followUp || previous?.resume || (previous?.waiting && changed)),
+    resuming: !!(newInput || appWakes.length || events.followUp || previous?.resume || (previous?.waiting && changed)),
     record: (summary: string, resume: boolean) => ({
       duty,
       resume,
       summary,
       cursor: events.cursor,
       receipts: receipts(),
+      inputs: history.version,
       waiting: !!outstanding() || actions.receipts().some(({ state }) => state === 'unconfirmed'),
     }),
   }
@@ -202,6 +212,7 @@ interface TurnInput {
   context: AgentWorkContext
   current: () => Promise<boolean>
   started: () => Promise<void>
+  history: AgentHistory
   actions: ReturnType<typeof agentActions>
   signal: AbortSignal
 }
@@ -242,6 +253,7 @@ export async function runAgentTurn({
   current,
   started,
   actions,
+  history,
   signal,
 }: TurnInput): Promise<TurnResult> {
   if (!terminalGuest()) throw new WorkstreamError('Direct work requires a managed agent VM.')
@@ -252,7 +264,7 @@ export async function runAgentTurn({
   const active = AbortSignal.any([signal, revoked.signal])
   async function check() {
     active.throwIfAborted()
-    if (!(await current())) {
+    if (!(await current()) || !(await history.unchanged())) {
       const error = new WorkstreamError(
         'Work stopped because the agent’s instructions, permissions or active status changed.',
       )
@@ -260,7 +272,7 @@ export async function runAgentTurn({
       throw error
     }
   }
-  const terminal = agentTerminal(local, duty, check, limits.missions)
+  const terminal = agentTerminal(local, duty, check, limits.missions, undefined, history.available)
   await terminal.recover()
   const delegate = (mission: z.infer<typeof terminalMission>, build?: AppAttempt) =>
     terminal.delegate(mission, active, build)
@@ -291,13 +303,23 @@ export async function runAgentTurn({
       }
     }
   }
+  const fileInput = workspaceInput.extend({
+    space: z
+      .string()
+      .optional()
+      .describe('For existing files use the key from savedWorkspaces. Omit for your main workspace.'),
+  })
   const output = brokerOutput()
   const tools: ToolSet = {
     workspace: tool({
       description:
         'Manage private UTF-8 files in your persistent VM workspace. Use relative paths. List without path for the root. Read pages with offset. Write to create, use the current version to replace, edit or move.',
-      inputSchema: workspaceInput,
-      execute: ({ request }) => once(() => workspace.request(request)),
+      inputSchema: fileInput,
+      execute: ({ request, space }: z.infer<typeof fileInput>) =>
+        once(async () => {
+          if (space) await history.use(space)
+          return (space ? history.access(space) : workspace).request(request)
+        }),
     }),
     save_note: tool({
       description:
@@ -360,11 +382,18 @@ export async function runAgentTurn({
     resume_terminal_mission: tool({
       description:
         'Continue the interrupted job with the same harness history. First check that it still matches the current brief and owner feedback.',
-      inputSchema: z.strictObject({}),
-      execute: () =>
+      inputSchema: z.strictObject({
+        id: z
+          .string()
+          .regex(/^terminal-[1-9][0-9]*$/)
+          .optional()
+          .describe('Use an interrupted ID from missions to select a specific job.'),
+      }),
+      execute: ({ id }: { id?: string }) =>
         once(async () => {
-          const pending = terminal.pending()
-          if (!pending) return { error: 'There is no interrupted mission.' }
+          const pending = terminal.pending(id)
+          if (!pending) return { error: 'There is no matching interrupted mission.' }
+          await terminal.useMission(pending, history.use)
           return builder ? builder.resume(pending, delegate) : delegate(pending)
         }),
     }),
@@ -390,10 +419,10 @@ export async function runAgentTurn({
   }
   // In a live conversation prepare_action binds tracking to the owner's verbatim words.
   if (chat) delete tools.track_work
-  const reviewOnly = workPolicy(store.agentConfigFile).checkFirst
+  const reviewOnly = workPolicy(store.agentConfigFile).checkFirst && !history.approved.length
   const builder =
     !reviewOnly && runtime.apps && runtime.owner
-      ? appBuilder(runtime.apps, runtime.owner, undefined, workspace, undefined, context.upgradeReview, terminal)
+      ? appBuilder(runtime.apps, runtime.owner, workspace, { history, terminal, findings: context.upgradeReview })
       : undefined
   if (builder) {
     Object.assign(
@@ -401,10 +430,45 @@ export async function runAgentTurn({
       builder.tools((action, readOnly) => once(action, !readOnly), delegate),
     )
   }
+  if (history.records.length)
+    tools.share_progress = tool({
+      description:
+        'Record verified progress on a commitment by ID. Optionally ask one nonblocking question in Needs You and link an existing app. This cannot approve, submit or complete anything.',
+      inputSchema: shareProgress,
+      execute: (input) =>
+        once(async () => {
+          if (input.app && !(await builder?.ownsServer(input.app.slug)))
+            return { error: 'Choose an available published app.' }
+          return history.report(input, runtime.now)
+        }),
+    })
+  if (history.records.length)
+    tools.submit_result = tool({
+      description:
+        'Submit the final private draft for an existing commitment. Sky checks the evidence and enforces required owner review. This never publishes or sends the draft.',
+      inputSchema: deliverable,
+      execute: (input) =>
+        once(() => history.submit(input, { actions, terminal, signal: active, now: runtime.now, checkCurrent: check })),
+    })
+  const openRequests = history.openRequests()
+  if (openRequests.length)
+    tools.withdraw_request = tool({
+      description:
+        'Withdraw one obsolete nonblocking question by its exact openRequests ID. Preserve evidence, choices and approvals.',
+      inputSchema: z.strictObject({
+        id: z.string().regex(/^[a-f0-9]{64}$/),
+        reason: z.string().trim().min(1).max(500),
+      }),
+      execute: ({ id, reason }) => once(() => history.withdraw(id, reason, runtime.now)),
+    })
   const reference = {
     ...context,
+    commitments: history.records.length ? history.records : undefined,
+    openRequests: openRequests.length ? openRequests : undefined,
+    approvedApproaches: history.approved.length ? history.approved : undefined,
+    savedWorkspaces: history.spaces.length ? history.spaces : undefined,
     reviewableApps: await builder?.reviewableApps(),
-    publishedApps: builder ? (await builder.list()).filter((app) => !app.workId) : undefined,
+    publishedApps: await builder?.list(),
     workspace: { directory: workspace.directory, ...(await workspace.recall()) },
     receipts: actions.receipts().slice(-24),
     missions: terminal.coverage().slice(-12),
@@ -496,6 +560,7 @@ export async function replyToOwner(
         const [events] = await Promise.all([agentEvents(store, undefined, true), actions.recover()])
         const result = await runAgentTurn({
           event: 'chat',
+          history: await agentHistory(store, duty, actions),
           store,
           runtime,
           readShared,

@@ -11,7 +11,6 @@ import { lastOwnerAction, openPreviews } from '#lib/agents/work/assignment.ts'
 import { assignmentActions } from '#lib/agents/work/assignmentActions.ts'
 import { updateAssignmentTodos } from '#lib/agents/work/assignmentProgress.ts'
 import { acceptAssignment } from '#lib/agents/work/handoff.ts'
-import { createAssignmentRuntime } from '#lib/agents/work/runtime.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { hash } from '#lib/jobs/files.ts'
 import { createMoneyStore } from '#lib/money/store.ts'
@@ -20,6 +19,8 @@ import { moneyRows } from '#service/handler/needsYou/money.ts'
 import * as inference from '#shared/ai/sharedInference.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { assert, test } from '#test'
+import { runAgentAssignments } from '#test/legacyAssignments.ts'
+import { createAssignmentRuntime } from '#test/legacyWork/runtime.ts'
 import { AssignmentReport } from './assignments.ts'
 import { runHeartbeat } from './autonomy.ts'
 import * as client from './broker/client.ts'
@@ -34,7 +35,6 @@ import { migrateAgentState } from './migrations.ts'
 import * as activity from './software/activity.ts'
 import * as jobs from './terminal/jobs.ts'
 import * as terminal from './terminal/mod.ts'
-import { runAgentAssignments } from './worker.ts'
 import { defaultWorkPolicy } from './workPolicy.ts'
 
 const day = '2025-03-10'
@@ -315,7 +315,7 @@ test(
       let wakes = 0
       const heartbeat = (time: string) =>
         runHeartbeat(guest, day + ' ' + time, undefined, runtime().store, {
-          wakeAssignments: async () => {
+          wakeAgent: async () => {
             wakes++
           },
         })

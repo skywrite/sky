@@ -33,14 +33,14 @@ export function wakeContext(wakes: AgentWake[]) {
   }
 }
 
-// A standalone registration can omit its workspace. Tracked work must identify its own.
+// Signals belong to the app's data directory. An optional navigation link may change independently.
 export function appWorkspaceKey({ workId, workspace }: Scope) {
   return workspace ?? (workId ? undefined : agentWorkspaceKey)
 }
 
 // Keep the same signal across code updates, but never transfer a request to a different owner.
 export function appWakeFile(local: string, slug: string, spec: Scope) {
-  const scope = hash(JSON.stringify([spec.workId, appWorkspaceKey(spec)]))
+  const scope = hash(JSON.stringify([undefined, appWorkspaceKey(spec)]))
   return join(local, 'app-servers', AppSlug.parse(slug) + '.' + scope + '.wake')
 }
 
@@ -76,8 +76,11 @@ export async function pendingAppWakes(local?: string): Promise<AppWake[]> {
     if (!registration) continue
     const { workId } = registration.spec
     const workspace = appWorkspaceKey(registration.spec)
-    if (!workspace || (!workId && workspace !== agentWorkspaceKey)) continue
-    if (file !== appWakeFile(local, slug, registration.spec)) continue
+    if (!workspace) continue
+    if (file !== appWakeFile(local, slug, registration.spec)) {
+      // An older running server can still have an unacknowledged token under its original filename.
+      if (!workId || file !== join(root, slug + '.' + hash(JSON.stringify([workId, workspace])) + '.wake')) continue
+    }
     pending.push({ slug, file, token, workId, workspace })
   }
   return pending

@@ -14,7 +14,6 @@ import {
   isHealthInvestigation,
   lastOwnerAction,
   latestFirst,
-  workAppWakes,
 } from '#lib/agents/work/assignment.ts'
 import { plannedTodos, resumeHold } from '#lib/agents/work/assignmentProgress.ts'
 import { acceptAssignment, agentProfile, type AssignmentHost } from '#lib/agents/work/handoff.ts'
@@ -185,6 +184,7 @@ const deferred = (message: string): HeartbeatResult => ({ ...quiet(message), def
 
 export type InitiativeHost = AssignmentHost & {
   waitForTurn?: boolean
+  followUp?: boolean
   identity: () => AgentIdentity | undefined
   heartbeat: () => Promise<Heartbeat | undefined>
   invocation?: AutomationInvocation
@@ -241,10 +241,15 @@ async function inventory(host: InitiativeHost, records: WorkstreamRecord[]) {
     assignments.map(async (work) => {
       const draft = work.activities.find((a) => a.id === draftActivity)
       const todos = plannedTodos(work)
-      const status = await execution(host.store, work, running).catch(() => ({
-        state: 'unknown',
-        reason: 'Sky could not read the latest assignment status.',
-      }))
+      const status = host.act
+        ? {
+            state: work.state,
+            reason: undefined,
+          }
+        : await execution(host.store, work, running).catch(() => ({
+            state: 'unknown',
+            reason: 'Sky could not read the latest assignment status.',
+          }))
       return {
         id: work.id,
         brief: work.intent.slice(0, 500),
@@ -264,7 +269,11 @@ async function inventory(host: InitiativeHost, records: WorkstreamRecord[]) {
         ...status,
         draft: draft?.state,
         waitingFor: draft?.waitingFor.slice(0, 200),
-        progress: work.assignment?.progress?.summary.slice(0, 240),
+        progress: (host.act
+          ? (work.history.findLast((entry) => entry.actor === 'sky' && entry.kind === 'progress')?.summary ??
+            work.assignment?.progress?.summary)
+          : work.assignment?.progress?.summary
+        )?.slice(0, 240),
         sourceId: work.assignment?.initiativeSource,
       }
     }),
@@ -299,22 +308,21 @@ function sourceNote(source: SharedSource | undefined, quote: string): string | u
   return quote.slice(0, MAX_INITIATIVE_NOTE_CHARS)
 }
 
-async function wakeAssignments(host: InitiativeHost) {
+async function wakeAgent(host: InitiativeHost) {
   try {
-    await host.wakeAssignments?.()
+    await host.wakeAgent?.()
   } catch {
     // The next Heartbeat rechecks accepted work even without new planning input.
   }
 }
 
 async function hasPendingWork(store: AssignmentStore, now: string) {
-  const wakes = await pendingAgentWakes(store)
+  if ((await pendingAgentWakes(store)).length) return true
   for (const work of await store.list()) {
     if (!isAssignment(work) || work.state !== 'active' || work.sky.mode === 'off') continue
     if (work.assignment.awaitingGoAhead) continue
     const task = work.activities.find((a) => a.id === draftActivity)
     if (!task || task.executor !== 'sky') continue
-    if ((task.state === 'ready' || awaitingEvidence(task)) && workAppWakes(wakes, work).length) return true
     if (resumeHold(work, now)) continue
     if (task.state === 'ready') return true
     if (awaitingEvidence(task)) {
@@ -676,8 +684,10 @@ async function reviewInitiative(
   const previous = review.turn?.duty === duty ? review.turn : undefined
   const act = job.status === 'active' && !review.pending ? host.act : undefined
   const turn = act ? await prepareTurn(store, duty, review.turn) : undefined
+  // The only pending signal may belong to a paused workspace. Do not consume it or wake discovery for it.
+  if (host.waitForTurn && turn && !turn.appWakes.length) return quiet('No available app requests.')
   const due = !!(turn && previous && review.nextDuty && review.nextDuty <= clock)
-  const resuming = turn?.resuming || due
+  const resuming = turn?.resuming || due || !!(turn && host.followUp)
   const issues = job.status === 'active' ? await host.issues?.().catch(() => undefined) : undefined
   const current = async () => {
     const identity = host.identity()
@@ -690,19 +700,11 @@ async function reviewInitiative(
       live.revision === job.revision
     )
   }
-  // Tracked incidents retain the monitor's isolated repair grant and verification on the original assignment.
-  if (
-    job.status === 'active' &&
-    (!turn || review.pendingHealth || issues?.some((issue) => issue.component === 'assignment'))
-  ) {
-    const health = await investigate(
-      host,
-      { profile, heartbeat: job.brief, review, save },
-      current,
-      turn && !review.pendingHealth ? issues?.filter((issue) => issue.component === 'assignment') : issues,
-    )
+  // Managed agents inspect incident evidence in their normal turn.
+  if (job.status === 'active' && !host.act) {
+    const health = await investigate(host, { profile, heartbeat: job.brief, review, save }, current, issues)
     if (health) {
-      if (health.outcome === 'acted') await wakeAssignments(host)
+      if (health.outcome === 'acted') await wakeAgent(host)
       // Starting an investigation must not verify the very failure it is about to inspect.
       return { ...health, deferred: true }
     }
@@ -765,6 +767,7 @@ async function reviewInitiative(
   const stopped = assignments
     .filter(
       (a) =>
+        (!turn || a.state !== 'active') &&
         (!a.sourceId || a.sourceId === 'profile' || a.sourceId === 'heartbeat') &&
         ((a.state !== 'queued' && a.state !== 'working') || a.draft !== 'ready' || a.pendingAction),
     )
@@ -872,6 +875,7 @@ async function reviewInitiative(
           duty,
           store,
           actions: turn.actions,
+          history: turn.history,
           signal: planning,
           current: currentTurn,
           context: {
@@ -953,7 +957,7 @@ async function reviewInitiative(
         records,
       )
       review.projects = version
-      if (turn) review.turn = turn.record(review.summary, false)
+      if (turn) review.turn = turn.record(review.summary, !!id)
       delete review.pending
       delete review.planRetry
       delete review.modelHold
@@ -961,7 +965,7 @@ async function reviewInitiative(
       if (turn) await acknowledgeAppWakes(turn.appWakes)
       return id ? { outcome: 'acted' as const, message: review.summary, id } : quiet(review.summary)
     })
-    if (outcome.outcome === 'acted') await wakeAssignments(host)
+    if (!host.act && outcome.outcome === 'acted') await wakeAgent(host)
     return outcome
   } catch (error) {
     if (turn && error instanceof TrackingUnavailable) {
@@ -1036,7 +1040,7 @@ async function withTurnLock(host: InitiativeHost, run: () => Promise<HeartbeatRe
       const live = await host.heartbeat()
       if (live?.status !== 'active' || live.revision !== waitFor.revision) return deferred('Heartbeat changed.')
       const pending = await pendingAppWakes(appLocal(host.store))
-      if (!pending.some((wake) => !wake.workId)) return quiet('No pending app requests.')
+      if (!pending.length) return quiet('No pending app requests.')
     }
   }
 }
@@ -1066,19 +1070,20 @@ export async function scanInitiative(host: InitiativeHost, now: string): Promise
         // A CLI check can run before the service's first scheduled pass.
         const migrated = await migrateAgentState(host.store).catch(() => undefined)
         const { queued, blocked } =
-          job.status === 'active' && host.assignmentsActive
+          !host.act && job.status === 'active' && host.assignmentsActive
             ? await recoverAssignments(host.store, now, active, host.probeResource ?? probeGuestResource, host.monitor)
             : { queued: [], blocked: [] }
         // Recovery and continuation run even when planning is disabled, out of quota or fails.
         wake =
           job.status === 'active' &&
-          !!host.wakeAssignments &&
+          !host.act &&
+          !!host.wakeAgent &&
           (queued.length > 0 || (await hasPendingWork(host.store, now)))
         const result = await reviewInitiative(
           {
             ...host,
-            wakeAssignments:
-              host.wakeAssignments &&
+            wakeAgent:
+              host.wakeAgent &&
               (async () => {
                 wake = true
               }),
@@ -1107,8 +1112,7 @@ export async function scanInitiative(host: InitiativeHost, now: string): Promise
     if (error instanceof FileError && error.status === 409) return deferred('A Heartbeat check is already running.')
     throw error
   } finally {
-    if (wake && job.status === 'active' && (await host.heartbeat())?.revision === job.revision)
-      await wakeAssignments(host)
+    if (wake && job.status === 'active' && (await host.heartbeat())?.revision === job.revision) await wakeAgent(host)
   }
 }
 
@@ -1118,12 +1122,18 @@ export function runHeartbeat(
   now: string,
   invocation?: AutomationInvocation,
   store = createAssignmentStore(config),
-  options?: { wakeAssignments?: () => Promise<unknown>; probeResource?: ResourceProbe; waitForTurn?: boolean },
+  options?: {
+    wakeAgent?: () => Promise<unknown>
+    probeResource?: ResourceProbe
+    waitForTurn?: boolean
+    followUp?: boolean
+  },
 ) {
   return scanInitiative(
     {
       store,
       waitForTurn: options?.waitForTurn,
+      followUp: options?.followUp,
       act: managedGuest() ? runAgentTurn : undefined,
       identity: () => agentIdentity(readSkyConfigFile(path.join(config.DIR_SKY_LOCAL, 'config.jsonc'))?.parsed.agent),
       heartbeat: () => readHeartbeat(config, invocation?.name),
@@ -1136,7 +1146,7 @@ export function runHeartbeat(
       changes: (seen) => changedDocuments(config.DIR_BASE, config.DIR_STATE, seen),
       messages: (seen) => changedMessages(config.DIR_BASE, seen),
       lessons: () => readAgentLessons(config.DIR_BASE).catch(() => []),
-      wakeAssignments: options?.wakeAssignments,
+      wakeAgent: options?.wakeAgent,
       assignmentsActive: async () => (await readHeartbeat(config, invocation?.name))?.status === 'active',
       monitor: config.HEADLESS && terminalGuest() ? operationalMonitor(config.DIR_SKY_LOCAL) : undefined,
       probeResource: options?.probeResource,

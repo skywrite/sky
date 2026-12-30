@@ -6,6 +6,7 @@ import { AppSlug, type AppsStore, type SkyAppSummary } from '#lib/views/apps.ts'
 import { Id } from '#lib/workstreams/types.ts'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
 
+export const appTarget = z.strictObject({ slug: AppSlug, revision: z.string().regex(/^[a-f0-9]{64}$/) })
 export const appManifest = z.strictObject({
   title: z.string().trim().min(1).max(120),
   summary: z.string().trim().max(240).optional(),

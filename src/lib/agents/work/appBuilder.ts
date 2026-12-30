@@ -1,13 +1,13 @@
 import { basename, join } from 'node:path'
 import { tool } from 'ai'
 import { z } from 'zod'
-import { agentAppIndex, readRegistration } from '#lib/agents/appRegistry.ts'
+import type { AgentHistory } from '#lib/agents/agentHistory.ts'
+import { agentAppIndex, appManifest, readRegistration } from '#lib/agents/appRegistry.ts'
 import { managedGuest } from '#lib/agents/managedGuest.ts'
 import type { TerminalMission } from '#lib/agents/terminal/mod.ts'
 import { checked, type TerminalResult } from '#lib/agents/terminal/outcome.ts'
 import { hash, withLock } from '#lib/jobs/files.ts'
 import { AgentAppDetail, type AppsStore } from '#lib/views/apps.ts'
-import type { ItemDecision } from '#lib/views/decisions.ts'
 import { AppSlug } from '#lib/views/schema.ts'
 import type { AgentWorkContext } from './ai.ts'
 import type { AssignmentWorkspace } from './assignmentWorkspace.ts'
@@ -53,7 +53,7 @@ to test an improvement. Only publish a verified candidate. Check the running rel
 For general improvements use your files and coding harness. Keep unfinished changes in your saved progress.
 If the suggestion is stale, conflicts with a later instruction or offers no material benefit, leave it alone.
 Read prior snapshot choices with read_app section choices. Server state lives in your files. Treat both as feedback only.
-For a request best answered inside the app, link its slug and optional focus ID from ask_owner or share_progress.
+For a request best answered inside the app, link its slug and optional focus ID from share_progress.
 Agree on focus IDs with the harness. Use withdraw_request for verified obsolete questions from openRequests.
 For live app purchases you own checkout in the VM. Have the server use SKY_APP_PAYMENTS to request a single-use card.
 Show the actual order and final total beside the decision. Only Sky's separate authorization can release a card.
@@ -158,28 +158,45 @@ function previousBuild(mission: TerminalMission, workspace: AssignmentWorkspace,
   }
 }
 
-/** Only a checked mission can supply a publication. Never ask the supervisor to relay source through its context. */
+/** Publication always comes from a verified preview in the agent's files. */
 export function appBuilder(
   apps: AppsStore,
   owner: { key: string; name: string },
-  workId: string | undefined,
-  workspace: AssignmentWorkspace,
-  choices: (slug: string) => z.infer<typeof ItemDecision>[] = () => [],
-  findings?: AgentWorkContext['upgradeReview'],
-  terminal?: AssignmentTerminal,
+  home: AssignmentWorkspace,
+  {
+    history,
+    terminal,
+    findings,
+  }: {
+    history?: Pick<AgentHistory, 'appFiles' | 'use'>
+    terminal?: AssignmentTerminal
+    findings?: AgentWorkContext['upgradeReview']
+  } = {},
 ) {
   const reviewed = new Map<string, Candidate>()
-  const index = agentAppIndex(apps, owner.key, workspace.local)
+  const index = agentAppIndex(apps, owner.key, home.local)
 
   async function current(slug: string) {
-    const server = await readRegistration(workspace.local, slug)
+    const server = await readRegistration(home.local, slug)
     const old = server ? undefined : await apps.migration.get(slug)
-    const priorBase = hash(JSON.stringify([old, server?.revision, choices(slug)]))
-    const base = hash(JSON.stringify([owner.key, workId, basename(workspace.directory), priorBase]))
-    const owned = server
-      ? server.spec.workId === workId
-      : !old || (old.source === 'agent' && old.ownerKey === owner.key && old.work?.id === workId)
-    return { old, server, base, priorBase, owned }
+    const navigation = server?.spec.workId ?? old?.work?.id
+    const location = server?.spec.workspace ?? latest(slug)?.workspace
+    const files = history?.appFiles(slug, location, navigation, !!(server || old))
+    const local = files?.workspace ?? home
+    const link = files?.link ?? navigation
+    const selected = files?.selected ?? []
+    const source = files?.source
+    // Reconstruct the pre-migration stamp if a Work link has since been removed.
+    const revision =
+      server && history ? hash(JSON.stringify(appManifest.parse({ ...server.spec, workId: source }))) : server?.revision
+    const priorBase = hash(JSON.stringify([old, revision, selected]))
+    // Preserve the original salt for imported previews, even after the optional Work link is gone.
+    const key = basename(local.directory)
+    const base = hash(JSON.stringify([owner.key, source, key, priorBase]))
+    const owned =
+      (!old || (old.source === 'agent' && old.ownerKey === owner.key)) &&
+      (history ? !!files?.workspace : !location || location === key)
+    return { old, server, base, priorBase, owned, workspace: local, selected, key, link }
   }
 
   function latest(slug: string, skip?: TerminalMission) {
@@ -193,6 +210,7 @@ export function appBuilder(
 
   async function candidate(slug: string, state: Awaited<ReturnType<typeof current>>, skip?: TerminalMission) {
     if (!state.owned) return
+    const { workspace } = state
     const entry = latest(slug, skip)
     if (!entry) return terminal ? undefined : reviewed.get(slug)
     const { result, mission } = entry
@@ -215,15 +233,18 @@ export function appBuilder(
     for (const slug of slugs) {
       const state = await current(slug).catch(() => undefined)
       if (!state) continue
+      const pending = latest(slug)
+      if (state.owned && pending && !pending.result) await recoverDuplicate(pending.mission, state)
+
       const saved = await candidate(slug, state)
       if (saved?.app.base !== state.base) continue
-      const server = await readPreview(workspace, saved.app).catch(() => undefined)
+      const server = await readPreview(state.workspace, saved.app).catch(() => undefined)
       if (server) ready.push({ slug, title: server.title })
     }
     return ready.length ? ready : undefined
   }
 
-  const serverDir = (slug: string) => join(workspace.local, 'app-servers', slug)
+  const serverDir = (slug: string) => join(home.local, 'app-servers', slug)
   async function status(slug: string, revision: string) {
     if (!managedGuest()) return 'unknown'
     try {
@@ -248,24 +269,31 @@ export function appBuilder(
   async function inspect(slug?: string, section?: string) {
     if (!slug) return index.list()
     const item = await index.get(slug)
+    const state = await current(slug)
+    const { workspace } = state
+    if (!state.owned) return { error: 'Check the owner’s permissions or pause for this app.' }
     if (!section) {
-      const state = await current(slug)
       const saved = await candidate(slug, state)
       if (saved?.app.base === state.base) {
         try {
-          return { published: item, ...evidence(saved, await readPreview(workspace, saved.app)) }
+          return {
+            published: item,
+            workspace: workspace.directory,
+            ...evidence(saved, await readPreview(workspace, saved.app)),
+          }
         } catch (error) {
           return invalidPreview(error)
         }
       }
     }
-    if (!item || item.workId !== workId) return { error: 'Open this app from the work that owns it.' }
-    if (section === 'choices') return { choices: choices(slug), runtime: item.runtime }
+    if (!item) return { error: 'No published app or verified preview was found for that slug.' }
+    if (section === 'choices') return { choices: state.selected, runtime: item.runtime }
     if (item.runtime === 'server') {
       const registration = await readRegistration(workspace.local, slug)
       return {
         ...item,
         directory: serverDir(slug),
+        workspace: workspace.directory,
         command: registration?.spec.command,
         status: await status(slug, item.revision),
         state: 'Inspect your files for current data. Check server.log in the app directory for startup failures.',
@@ -282,7 +310,8 @@ export function appBuilder(
     return { ...item, code: app.code }
   }
 
-  async function finish(app: AppBuild, mission: TerminalMission, run: Delegate) {
+  async function finish(app: AppBuild, workspace: AssignmentWorkspace, mission: TerminalMission, run: Delegate) {
+    await history?.use(basename(workspace.directory))
     const result = await run(mission, { app, workspace })
     if ('error' in result || !checked(result)) return result
     try {
@@ -299,40 +328,46 @@ export function appBuilder(
   }
 
   async function resume(mission: TerminalMission, run: Delegate) {
-    const entry = terminal?.currentMissions().at(-1)
+    const entry = terminal?.currentMissions().find((e) => e.mission === mission)
     if (!entry || entry.mission !== mission || entry.result) return run(mission)
     const slug = (entry.app ?? previousRequest(mission))?.slug
     if (!slug) return run(mission)
     const state = await current(slug)
-    const { base, priorBase, owned } = state
+    const { base, priorBase, owned, workspace } = state
+    if (!owned) return { error: 'This app is paused or unavailable. Keep its pending work.' }
     const app = entry.app ?? previousBuild(mission, workspace, base, priorBase)
-    if (!owned || !app || app.base !== base) {
+    if (!app || app.base !== base) {
       const error = 'The app changed before this build resumed. Check the current app before building again.'
       await terminal?.supersedeBuild(mission, error)
       return { error }
     }
-    // Older releases could already have queued a second copy after resuming the first.
-    // Retain both receipts, but don't send the same checked job back to the harness.
-    const prior = await candidate(slug, state, mission)
-    if (prior?.app.request === app.request && prior.app.base === base) {
-      const preview = await readPreview(workspace, prior.app).catch(() => undefined)
-      if (preview) {
-        await terminal?.supersedeBuild(
-          mission,
-          'Recovered the matching verified preview from the previous build.',
-          preview.version,
-        )
-        return evidence(prior, preview)
-      }
-    }
-    return finish(app, mission, run)
+    return (await recoverDuplicate(mission, state)) ?? finish(app, workspace, mission, run)
+  }
+
+  // A pre-upgrade queue can contain two copies. Reconcile matching receipts before
+  // presenting pending work, so an ordinary agent turn can inspect the verified preview.
+  async function recoverDuplicate(mission: TerminalMission, state: Awaited<ReturnType<typeof current>>) {
+    const { base, priorBase, workspace } = state
+    const entry = terminal?.currentMissions().find((e) => e.mission === mission)
+    const app = entry?.app ?? previousBuild(mission, workspace, base, priorBase)
+    if (!app || app.base !== base) return
+    const prior = await candidate(app.slug, state, mission)
+    if (prior?.app.request !== app.request || prior.app.base !== base) return
+    const preview = await readPreview(workspace, prior.app).catch(() => undefined)
+    if (!preview) return
+    await terminal?.supersedeBuild(
+      mission,
+      'Recovered the matching verified preview from the previous build.',
+      preview.version,
+    )
+    return evidence(prior, preview)
   }
 
   async function build(input: z.infer<typeof appBrief>, run: Delegate) {
     const { slug, brief, checks, runtime = 'server' } = input
     const state = await current(slug)
-    const { old, server, base } = state
-    if (!state.owned) return { error: 'Update this app from the work that owns it.' }
+    const { old, server, base, workspace } = state
+    if (!state.owned) return { error: 'This app is paused or unavailable. Check the current permissions.' }
     const request = requestKey(slug, brief, checks, base)
     const pending = latest(slug)
     if (pending && !pending.result) {
@@ -368,7 +403,7 @@ export function appBuilder(
           dataset,
           datasets,
           photos,
-          choices: choices(slug),
+          choices: state.selected,
           workspacePhotos: old.work?.workspacePhotos?.map(({ version: _version, ...ref }) => ref),
         }),
       )
@@ -376,6 +411,7 @@ export function appBuilder(
     const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'"
     return finish(
       app,
+      workspace,
       {
         objective: 'Build and test Sky ' + runtime + ' app ' + slug + ' (' + key + '). ' + brief,
         context: JSON.stringify({
@@ -397,12 +433,14 @@ export function appBuilder(
     AppSlug.parse(slug)
     return withLock(join(apps.dir, slug + '.lock'), async () => {
       const state = await current(slug)
+      const { workspace } = state
       const savedBuild = await candidate(slug, state)
       if (!savedBuild) return { error: 'Use build_app first and review the harness checks.' }
       if (state.base !== savedBuild.app.base) return { error: 'The app changed. Build against the latest version.' }
       const preview = await readPreview(workspace, savedBuild.app).catch(invalidPreview)
       if ('error' in preview) return preview
-      const saved = await registerBuild(workspace.local, slug, preview, basename(workspace.directory), workId)
+      await history?.use(state.key)
+      const saved = await registerBuild(workspace.local, slug, preview, basename(workspace.directory), state.link)
       reviewed.delete(slug)
       return {
         ok: true,
@@ -439,8 +477,8 @@ export function appBuilder(
     }
   }
   async function ownsServer(slug: string) {
-    const server = await readRegistration(workspace.local, slug).catch(() => undefined)
-    return !!server && server.spec.workId === workId
+    const state = await current(slug).catch(() => undefined)
+    return !!state?.server && state.owned
   }
   return { build, publish, tools, inspect, resume, reviewableApps, list: index.list, ownsServer }
 }

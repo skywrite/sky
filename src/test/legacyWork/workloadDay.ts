@@ -1,5 +1,7 @@
 import * as path from 'node:path'
 import { z } from 'zod'
+import { draftActivity } from '#lib/agents/work/assignment.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { atomicWrite, readOptional, withLock } from '#lib/jobs/files.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { workstreamFile } from '#lib/workstreams/files.ts'
@@ -8,8 +10,6 @@ import DayDocument from '#shared/models/Day/document/mod.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { draftActivity } from './assignment.ts'
-import type { AssignmentStore } from './store.ts'
 
 const list = 'Most Important'
 const receipt = z.object({

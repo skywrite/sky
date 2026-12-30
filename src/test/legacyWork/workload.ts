@@ -2,11 +2,6 @@ import * as path from 'node:path'
 import { z } from 'zod'
 import { pendingAgentWakes, type AgentWake } from '#lib/agents/appWake.ts'
 import { waitingForRetry } from '#lib/agents/maintenance/repair.ts'
-import { atomicWrite, FileError, hash, readOptional, withLock } from '#lib/jobs/files.ts'
-import { Id, type WorkstreamRecord } from '#lib/workstreams/types.ts'
-import type { DecisionModel } from '#shared/ai/decisions.ts'
-import type { AgentIdentity } from '#shared/config/types.ts'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import {
   assignmentEvidence,
   assignmentHold,
@@ -21,12 +16,17 @@ import {
   prerequisitesMet,
   repairBaseline,
   repairIncident,
-  workAppWakes,
-} from './assignment.ts'
-import { plannedTodos, resumeHold } from './assignmentProgress.ts'
+} from '#lib/agents/work/assignment.ts'
+import { plannedTodos, resumeHold } from '#lib/agents/work/assignmentProgress.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
+import type { AssignmentRun } from '#lib/agents/work/types.ts'
+import { atomicWrite, FileError, hash, readOptional, withLock } from '#lib/jobs/files.ts'
+import { Id, type WorkstreamRecord } from '#lib/workstreams/types.ts'
+import type { DecisionModel } from '#shared/ai/decisions.ts'
+import type { AgentIdentity } from '#shared/config/types.ts'
+import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { workAppWakes } from './review.ts'
 import type { AssignmentWorkReport } from './runner.ts'
-import type { AssignmentStore } from './store.ts'
-import type { AssignmentRun } from './types.ts'
 import { contextVersions, workloadContext } from './workloadContext.ts'
 import { carryAssignment, projectFocus, type Focus } from './workloadDay.ts'
 import { priorityReason, rateAssignments, rating, type Candidate, type Rating } from './workloadPriority.ts'

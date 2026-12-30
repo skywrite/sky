@@ -9,7 +9,6 @@ import { runHeartbeat } from '#lib/agents/autonomy.ts'
 import { receivedIndex } from '#lib/agents/collectionSources.ts'
 import { agentHeartbeatSetup } from '#lib/agents/heartbeat.ts'
 import { migrateAgentState } from '#lib/agents/migrations.ts'
-import { runAgentAssignments } from '#lib/agents/worker.ts'
 import { hash } from '#lib/jobs/files.ts'
 import { planWorkstreamDay, resolveWorkstreamDayItems } from '#lib/workstreams/day.ts'
 import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
@@ -18,15 +17,17 @@ import { guestAssignments } from '#service/handler/agents/assignments.ts'
 import type { DecisionRequest, DecisionModel } from '#shared/ai/decisions.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
+import { runAgentAssignments } from '#test/legacyAssignments.ts'
+import * as legacy from '#test/legacyWork/draft.ts'
+import { runAssignment, type RunAssignmentOptions } from '#test/legacyWork/runner.ts'
+import { createAssignmentRuntime } from '#test/legacyWork/runtime.ts'
+import type { Candidate } from '#test/legacyWork/workloadPriority.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import * as ai from './ai.ts'
 import { dailyEffortLimit, effortLimit } from './assignment.ts'
 import { assignmentWorkspaceKey } from './assignmentWorkspace.ts'
 import { acceptAssignment } from './handoff.ts'
 import { createAssignmentHost } from './host.ts'
-import { runAssignment, type RunAssignmentOptions } from './runner.ts'
-import { createAssignmentRuntime } from './runtime.ts'
-import type { Candidate } from './workloadPriority.ts'
 
 const today = '2026-01-12'
 const first = 'Opening release'
@@ -179,7 +180,6 @@ test('Only the agent worker resumes accepted assignments when Heartbeat is react
     const charter = path.join(f.local.DIR_AUTOMATIONS, 'heartbeat.md')
     const active = await readFile(charter, 'utf8')
     await f.put(charter, active.replace('status: active', 'status: paused'))
-    await host.wakeAssignments!()
     await f.scan()
     const paused = await host.store.runs(id)
     await f.put(charter, active)
@@ -221,7 +221,7 @@ test('Heartbeat carries accepted work past 32 attempts when discovery fails, wit
     const initial = await f.scan(32)
     const prior = (await f.store.get(id))!
     const result = await runHeartbeat(f.local, today + ' 08:05', undefined, f.runtime().store, {
-      wakeAssignments: () => f.scan(),
+      wakeAgent: () => f.scan(),
     }).then(
       () => 'success',
       () => 'unavailable',
@@ -595,7 +595,7 @@ test('An agent checkpoints its own work and continues on schedule across a resta
     const report = guestAssignments({
       store: f.store,
       now: () => '2026-01-13 00:31',
-      wakeAssignments: async () => {},
+      wakeAgent: async () => {},
       planDay: async () => before,
     })
     const selected = await report.details(id)
@@ -697,7 +697,7 @@ test('the active scheduler picks up feedback that arrives after a long checkpoin
     const report = guestAssignments({
       store: f.store,
       now: () => today + ' 08:05',
-      wakeAssignments: async () => {},
+      wakeAgent: async () => {},
       planDay: async () => (await f.store.get(id))!,
     })
     async function guide(text: string) {
@@ -952,14 +952,17 @@ test('work that is cut off continues by itself, keeps retrying within the daily 
     return draft(input, signal, checks)
   }
   f.execution.draft = work
-  const woken = spyOn(ai, 'draftAssignment').mockImplementation(work)
+  const woken = spyOn(legacy, 'draftAssignment').mockImplementation(work)
   try {
     const id = await f.assign(third, today)
     await f.assign(second)
     const host = createAssignmentHost(f.local)
+    // Simulate a handoff under the retired scheduler to verify historical records.
+    host.wakeAgent = () =>
+      runAgentAssignments({ ...f.runtime(), store: host.store, now: today + ' 09:30', trigger: 'context' })
     spyOn(host.store, 'today').mockReturnValue(today)
     let pass: Promise<unknown> | undefined
-    const guest = guestAssignments({ ...host, wakeAssignments: () => (pass = host.wakeAssignments!()) })
+    const guest = guestAssignments({ ...host, wakeAgent: () => (pass = host.wakeAgent!()) })
     const seen: unknown[] = []
     const look = async () => {
       const { status, summary } = (await guest.details(id))!
@@ -976,7 +979,7 @@ test('work that is cut off continues by itself, keeps retrying within the daily 
     const plan = await f.plan()
     const byHand = await runAssignment({ ...f.runtime(), ...f.execution, id, now: '2026-01-13 09:00' })
     long = false
-    await host.wakeAssignments!()
+    await host.wakeAgent!()
     await pass
     await look()
     assert({
@@ -1150,16 +1153,19 @@ test('concurrent wakes, dependencies and revoked grants never bypass the assignm
 })
 test('an owner handoff immediately wakes the same supervised queue without waiting for the next scan', async () => {
   const f = await fixture()
-  const draft = spyOn(ai, 'draftAssignment').mockImplementation(f.execution.draft!)
+  const draft = spyOn(legacy, 'draftAssignment').mockImplementation(f.execution.draft!)
   const verify = spyOn(ai, 'assessAssignment').mockImplementation(f.execution.verifyAction!)
   try {
     const host = createAssignmentHost(f.local)
+    // Simulate a handoff under the retired scheduler to verify historical records.
+    host.wakeAgent = () =>
+      runAgentAssignments({ ...f.runtime(), store: host.store, now: today + ' 09:30', trigger: 'context' })
     spyOn(host.store, 'today').mockReturnValue(today)
     const passes: Promise<unknown>[] = []
     const guest = guestAssignments({
       ...host,
-      wakeAssignments: () => {
-        const pending = host.wakeAssignments!()
+      wakeAgent: () => {
+        const pending = host.wakeAgent!()
         passes.push(pending)
         return pending
       },
@@ -1253,7 +1259,7 @@ test('An owner correction goes before urgent background work without bypassing t
     const report = guestAssignments({
       store: f.store,
       now: () => today + ' 08:00',
-      wakeAssignments: async () => {},
+      wakeAgent: async () => {},
       planDay: async () => (await f.store.get(id))!,
     })
     const inputs: ai.AgentWorkContext[] = []

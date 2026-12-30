@@ -18,11 +18,9 @@ import * as terminal from '#lib/agents/terminal/mod.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
 import { draftActivity } from '#lib/agents/work/assignment.ts'
 import { updateAssignmentTodos } from '#lib/agents/work/assignmentProgress.ts'
-import { runAssignment, type RunAssignmentOptions } from '#lib/agents/work/runner.ts'
 import { AssignmentSettings } from '#lib/agents/work/schema.ts'
 import { AssignmentStore } from '#lib/agents/work/store.ts'
 import type { AssignmentRun } from '#lib/agents/work/types.ts'
-import { runAgentAssignments } from '#lib/agents/worker.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/jobs/files.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
@@ -32,6 +30,8 @@ import { dayFile } from '#shared/nbfs/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { chatStep } from '#test/agentChatModel.ts'
+import { runAgentAssignments } from '#test/legacyAssignments.ts'
+import { runAssignment, type RunAssignmentOptions } from '#test/legacyWork/runner.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { maintenanceRequest } from './agents/bridge.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
@@ -149,7 +149,7 @@ async function fixture(activity = false, maintenance?: Pick<AgentsHost, 'mainten
       now: () => now,
       identityTime: () => now,
       assignmentsActive: async () => !switches.paused,
-      wakeAssignments: (id) => {
+      wakeAgent: (id) => {
         if (!id) return Promise.resolve()
         const run = runAssignment({ store, id, trigger: 'context', now, ...execution })
         runs.push(run)

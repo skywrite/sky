@@ -79,7 +79,7 @@ export type OwnerReply = {
   imagePrompt?: string
   view?: AssignmentView
   followUp?: boolean
-  updateApp?: { slug: string; workId: string; revision: string }
+  updateApp?: { slug: string; revision: string }
 }
 
 /** Every event uses this session. Only delivery to the owner adds reply and preview controls. */
@@ -190,7 +190,7 @@ export async function runAgentSession(
         }
         if (command.appSlug && (command.intent !== 'steer' || !listed.has(command.appSlug))) {
           if (command.intent === 'steer') missedHandoff = true
-          return { error: 'Use list_apps first. Only steer a published app with an owning assignment.' }
+          return { error: 'Use list_apps first and choose the current app to update.' }
         }
         activity('preparing')
         execution?.handoff()
@@ -228,13 +228,13 @@ export async function runAgentSession(
     const { apps, owner } = runtime
     tools.list_apps = tool({
       description:
-        'Find live app registrations and migration inputs. Snapshots are archived and cannot be opened. A workId identifies the assignment that owns an app.',
+        'Find live app registrations and migration inputs. Snapshots are archived and cannot be opened. A workId is an optional reference to the recorded conversation.',
       inputSchema: z.strictObject({}),
       execute: async () => {
         const publications = await agentAppIndex(apps, owner.key, appLocal(runtime.store)).list()
         listed.clear()
         return publications.map(({ slug, title, summary, workId, revision, runtime }) => {
-          if (workId) listed.set(slug, { slug, workId, revision })
+          listed.set(slug, { slug, revision })
           return { slug, title, summary, workId, runtime }
         })
       },
@@ -312,7 +312,7 @@ export async function runAgentSession(
             ? 'The broker intent is available for explicit account, messaging or host browser requests. Only the current message goes to the broker for independent authorization.'
             : '',
         chat && runtime?.apps && runtime.owner
-          ? 'Keep one-time visuals inline. Use list_apps before changing an app. If it has a workId, route the owner’s request to that assignment through prepare_action with intent steer and the listed appSlug. For unassigned apps use build_app directly when available. Respect review and pause settings.'
+          ? 'Keep one-time visuals inline. Use list_apps and read_app before changing an app. You own all of your apps. Use the same tools with or without a Work link. Respect reviews and pauses.'
           : '',
         tools.build_app ? (await import('./work/appBuilder.ts')).appGuidance : '',
       ]

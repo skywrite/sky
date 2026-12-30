@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { assert, test } from '#test'
-import { runAssignment } from './runner.ts'
+import { runAssignment } from '#test/legacyWork/runner.ts'
 import { AssignmentSettings } from './schema.ts'
 import { AssignmentStore } from './store.ts'
 

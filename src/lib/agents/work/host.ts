@@ -4,23 +4,21 @@ import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { readHeartbeat } from '../heartbeat.ts'
 import { managedGuest } from '../managedGuest.ts'
-import { dispatchHeartbeat, wakeAgentWork } from '../worker.ts'
+import { dispatchHeartbeat } from '../worker.ts'
 import type { AssignmentHost } from './handoff.ts'
-import { createAssignmentRuntime } from './runtime.ts'
+import { createAssignmentStore } from './runtime.ts'
 
-/** Handoffs can wake the same queue between scheduled Heartbeats. */
+/** Chat and Work both notify the agent after saving owner input. */
 export function createAssignmentHost(config: typeof Config): AssignmentHost {
-  const runtime = createAssignmentRuntime(config)
-  const { store } = runtime
+  const store = createAssignmentStore(config)
   return {
     store,
     now: workstreamNow,
     identityTime: workstreamIdentityTime,
     planDay: (id, activityId, day, revision) =>
       planWorkstreamDay({ store, timeDir: config.DIR_TIME, now: workstreamNow }, id, activityId, day, revision),
-    assignmentsActive: async () => (await runtime.agentWorkload()?.enabled()) ?? false,
+    assignmentsActive: async () => (await readHeartbeat(config))?.status === 'active',
     heartbeat: () => readHeartbeat(config),
     wakeAgent: managedGuest() ? () => dispatchHeartbeat(config, workstreamNow(), undefined, 'context') : undefined,
-    wakeAssignments: () => wakeAgentWork(config, workstreamNow(), 'context', runtime),
   }
 }

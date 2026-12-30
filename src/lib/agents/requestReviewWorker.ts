@@ -10,7 +10,7 @@ import { readHeartbeat } from './heartbeat.ts'
 import { managedGuest } from './managedGuest.ts'
 import { probeGuestResource } from './recovery.ts'
 import { hasReviewQuestions, reviewAgentRequests, type ReviewResult } from './requestReview.ts'
-import { assignmentWorker, guestJob } from './worker.ts'
+import { dispatchHeartbeat, guestJob } from './worker.ts'
 
 type Wake = { stateDir: string; scope: string }
 
@@ -70,9 +70,8 @@ export default async function runRequestReview(wake: Wake): Promise<ReviewResult
     probe: probeGuestResource,
     build: async () => (await import('#lib/upgrade/git.ts')).gitText(config.DIR_CODE, 'rev-parse', 'HEAD'),
     review: async (context, signal) => (await import('#lib/agents/work/ai.ts')).reviewRequests(context, signal),
-    wakeAssignments: async () => {
-      const job = await assignmentWorker(config).start(workstreamNow())
-      if (job.status === 'failed') throw new Error('The assignment worker did not start.')
+    wakeAgent: async () => {
+      await dispatchHeartbeat(config, workstreamNow(), undefined, 'context')
     },
   })
 }

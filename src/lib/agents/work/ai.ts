@@ -20,14 +20,9 @@ import { cachedInstructions, withOpenAIBreakpoints } from '#shared/ai/promptCach
 import { DIR_CODE_SRC } from '#shared/config.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile } from '#shared/prompts/mod.ts'
-import { questionCategories } from '#universal/agentRequests.ts'
 import { assignmentFor, MODEL_TASKS, taskEffort } from '#universal/ai/tasks.ts'
 import { ActionAssessmentSchema, executionProofs, type ActionAssessment } from './actionOutcome.ts'
-import type { AssignmentChecks } from './assignmentChecks.ts'
-import { superviseAssignment } from './assignmentLoop.ts'
-import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
 import { agentGenerationSchema } from './generationSchema.ts'
-import { AssignmentResource } from './schema.ts'
 
 export type AgentWorkContext = Record<string, unknown> & {
   upgradeReview?: import('../appWake.ts').UpgradeWake['improvement'][]
@@ -39,7 +34,7 @@ export const interpretFeedback: FeedbackInterpreter = (context, signal) =>
 
 type PromptTask = Exclude<AgentTaskId, 'broker-auditor'>
 
-async function instructions(task: PromptTask, proposal = false): Promise<string> {
+export async function instructions(task: PromptTask, proposal = false): Promise<string> {
   // Read the exact template configured in Settings. Its catalog ID also identifies saved overrides.
   const entry = MODEL_TASKS.find((item) => item.id === task)
   if (!entry || !('prompt' in entry)) throw new Error('Missing agent prompt for ' + task)
@@ -48,16 +43,6 @@ async function instructions(task: PromptTask, proposal = false): Promise<string>
   if (task === 'agent-turn' || task === 'agent-supervise') return withAgentAutonomy(output)
   return output
 }
-
-const AssignmentResult = z.object({
-  summary: z.string().trim().min(1).max(1200),
-  draft: z.string().trim().max(24000),
-  question: z.string().trim().max(1000),
-  category: z.enum(questionCategories).optional(),
-  resource: AssignmentResource.optional(),
-  progress: progress.optional(),
-  todos: checklist.optional(),
-})
 
 export type AgentTaskId =
   | 'agent-feedback'
@@ -89,15 +74,6 @@ export function reviewRequests(context: AgentWorkContext, signal: AbortSignal) {
   return generateOngoingWork('agent-request-review', requestPlan, context, signal, {
     cachePrompt: true,
   })
-}
-
-export async function draftAssignment(
-  context: AgentWorkContext,
-  signal: AbortSignal,
-  checks?: AssignmentChecks,
-): Promise<AssignmentAnswer> {
-  if (checks) return superviseAssignment(context, signal, checks, await instructions('agent-supervise'))
-  return generateOngoingWork('agent-supervise', AssignmentResult, context, signal)
 }
 
 export const assessAssignment: ActionAssessor = (context, signal) =>
@@ -216,7 +192,7 @@ interface OngoingWorkOptions {
   cachePrompt?: boolean
 }
 
-async function generateOngoingWork<T extends z.ZodType>(
+export async function generateOngoingWork<T extends z.ZodType>(
   task: PromptTask,
   validator: T,
   context: AgentWorkContext,

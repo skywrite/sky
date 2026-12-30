@@ -10,26 +10,12 @@ import { betweenUpdates } from '#lib/agents/software/activity.ts'
 import { delegateToTerminalAgent, terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { checked } from '#lib/agents/terminal/outcome.ts'
 import { agentKey } from '#lib/agents/types.ts'
-import { atomicWrite, hash, readOptional, withLock } from '#lib/jobs/files.ts'
-import { createAppsStore } from '#lib/views/apps.ts'
-import {
-  Id,
-  WorkstreamError,
-  type Artifact,
-  type WorkstreamRecord,
-  type WorkstreamSource,
-} from '#lib/workstreams/types.ts'
-import { modelsConnected, sharingModels } from '#shared/ai/sharedInference.ts'
-import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
-import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
-import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
-import type { ActionVerification } from './actionOutcome.ts'
-import { assessAssignment, draftAssignment, type ActionAssessor } from './ai.ts'
+import type { ActionVerification } from '#lib/agents/work/actionOutcome.ts'
+import { assessAssignment, type ActionAssessor } from '#lib/agents/work/ai.ts'
 import {
   assignmentEvidence,
   assignmentHold,
   assignmentLessons,
-  assignmentReview,
   awaitingEvidence,
   canCommissionMission,
   continueLimit,
@@ -46,22 +32,36 @@ import {
   prerequisitesMet,
   repairBaseline,
   repairIncident,
-  workAppWakes,
-} from './assignment.ts'
-import { assignmentActions } from './assignmentActions.ts'
-import { assignmentChecks } from './assignmentChecks.ts'
+} from '#lib/agents/work/assignment.ts'
+import { assignmentActions } from '#lib/agents/work/assignmentActions.ts'
+import { assignmentChecks } from '#lib/agents/work/assignmentChecks.ts'
 import {
   assignmentTodos,
   readyTodos,
   resumeHold,
   updateAssignmentTodos,
   verificationCandidate,
-} from './assignmentProgress.ts'
-import { assignmentWorkspace } from './assignmentWorkspace.ts'
-import { lostSharedConnection, modelAnswers, strandedByRestart } from './modelCheck.ts'
-import type { AssignmentStore } from './store.ts'
-import { assignmentTerminal } from './terminalAssignment.ts'
-import type { AssignmentGrant, AssignmentRun } from './types.ts'
+} from '#lib/agents/work/assignmentProgress.ts'
+import { assignmentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
+import { lostSharedConnection, modelAnswers, strandedByRestart } from '#lib/agents/work/modelCheck.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
+import { assignmentTerminal } from '#lib/agents/work/terminalAssignment.ts'
+import type { AssignmentGrant, AssignmentRun } from '#lib/agents/work/types.ts'
+import { atomicWrite, hash, readOptional, withLock } from '#lib/jobs/files.ts'
+import { createAppsStore } from '#lib/views/apps.ts'
+import {
+  Id,
+  WorkstreamError,
+  type Artifact,
+  type WorkstreamRecord,
+  type WorkstreamSource,
+} from '#lib/workstreams/types.ts'
+import { modelsConnected, sharingModels } from '#shared/ai/sharedInference.ts'
+import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
+import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
+import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { draftAssignment } from './draft.ts'
+import { assignmentReview, workAppWakes } from './review.ts'
 import type { Selection } from './workload.ts'
 
 type SourceSnapshot = WorkstreamSource & { content: string; version: string; error?: string; truncated: boolean }

@@ -5,16 +5,8 @@ import * as path from 'node:path'
 import { MockLanguageModelV4 } from 'ai/test'
 import * as entities from '#commands/all/ai/context/_entityContext.ts'
 import { renderChatSystemPrompt } from '#commands/lib/chat/systemPrompt.ts'
-import {
-  agentTaskModel,
-  assessAssignment,
-  draftAssignment,
-  planInitiative,
-  replyToOwner,
-  reviewRequests,
-} from '#lib/agents/work/ai.ts'
+import { agentTaskModel, assessAssignment, planInitiative, replyToOwner, reviewRequests } from '#lib/agents/work/ai.ts'
 import type { AssignmentChecks } from '#lib/agents/work/assignmentChecks.ts'
-import { superviseAssignment } from '#lib/agents/work/assignmentLoop.ts'
 import { modelAnswers, probeModel } from '#lib/agents/work/modelCheck.ts'
 import * as models from '#shared/ai/models.ts'
 import * as config from '#shared/config/loader.ts'
@@ -24,6 +16,8 @@ import * as memory from '#shared/models/Memory/mod.ts'
 import * as prompts from '#shared/prompts/load.ts'
 import { assert, test } from '#test'
 import { chatStep } from '#test/agentChatModel.ts'
+import { superviseAssignment } from '#test/legacyWork/assignmentLoop.ts'
+import { draftAssignment } from '#test/legacyWork/draft.ts'
 import { MODEL_TASKS } from '#universal/ai/tasks.ts'
 import { withAgentAutonomy } from './autonomyPrompt.ts'
 import * as broker from './broker/client.ts'

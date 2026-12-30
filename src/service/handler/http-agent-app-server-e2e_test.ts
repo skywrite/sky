@@ -94,7 +94,7 @@ test({ name: 'A harness can preview and publish a live app without a Work record
   const root = await mkdtemp(join(tmpdir(), 'sky-server-build-'))
   const workspace = agentWorkspace(root)
   const apps = createAppsStore(join(root, 'apps'))
-  const builder = appBuilder(apps, { key: 'atlas', name: 'Atlas' }, undefined, workspace)
+  const builder = appBuilder(apps, { key: 'atlas', name: 'Atlas' }, workspace)
   const request = { slug: 'queue', brief: 'Review one entry at a time.', checks: 'Skip an entry and reload.' }
   await workspace.request({ op: 'write', path: 'cursor', content: '7' })
   const servers = guestAppServers(root)

@@ -1,5 +1,6 @@
 import * as path from 'node:path'
 import { z } from 'zod'
+import { agentAppIndex, appLocal, appTarget } from '#lib/agents/appRegistry.ts'
 import { AgentTurn, ChatHandoff, type AgentChat, type AgentMessage } from '#lib/agents/assignments.ts'
 import { chatEvidence } from '#lib/agents/chatEvidence.ts'
 import type { ChatObserver } from '#lib/agents/chatStream.ts'
@@ -25,6 +26,7 @@ const Entry = z.strictObject({
   pending: ChatHandoff.optional(),
   appReceipt: z.literal(true).optional(),
   appFeedback: z.literal(true).optional(),
+  appTarget: appTarget.optional(),
   followUp: z.literal(true).optional(),
   answered: z.literal(true).optional(),
   // An explicitly discussed assignment can stay on screen without logging a new handoff.
@@ -316,15 +318,14 @@ export function guestChat(host: AssignmentHost) {
       }
     }
     if (result.intent === 'steer' && result.updateApp) {
-      const { slug, workId, revision } = result.updateApp
-      if (replyTo && replyTo.id !== workId)
+      const { slug, revision } = result.updateApp
+      const current = await agentAppIndex(apps, agent, appLocal(store)).get(slug)
+      if (!current || current.revision !== revision)
         throw new AgentError(
-          'This app belongs to different work. Send the requested change in Chat without another work item selected.',
+          'The app changed during this conversation. Check the current release before requesting the update.',
         )
-      if (input.document || text.length > 4000)
-        throw new AgentError('Send app changes as text up to 4,000 characters. The app was left unchanged.')
-      // Bind the verbatim request to the publication seen in this turn. The guest revalidates the target at handoff.
-      return { digest, turn, pending: { action: 'steer', app: slug, id: workId, revision, feedback: text } }
+      // Save the exact message and app version together. A Work link never selects a different executor.
+      return { digest, turn, appTarget: { slug, revision }, followUp: true, discussed: replyTo?.id }
     }
     if (result.intent === 'steer' || (result.intent === 'revise' && canSteer)) return steer(result.reply)
     if (result.intent === 'revise') {
@@ -430,7 +431,7 @@ export function guestChat(host: AssignmentHost) {
         await atomicWrite(file, JSON.stringify(entries), { sync: true })
       }
       // Only committed feedback is visible to the agent. A busy worker or restart leaves it for Heartbeat.
-      if (dispatch) void host.wakeAgent?.().catch(() => undefined)
+      if (dispatch) void host.wakeAgent?.(entry.turn.workId).catch(() => undefined)
       // Keep the receipt addressable for retries without consuming a visible chat turn per click.
       if (entry.appReceipt) return { protocol: 1 as const, agent, items: [], turns: [entry.turn] }
       return report(agent)

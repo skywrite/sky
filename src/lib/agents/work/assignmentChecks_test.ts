@@ -1,10 +1,10 @@
 import { workPolicy } from '#lib/agents/managedGuest.ts'
 import { assert, test } from '#test'
+import { runAssignment } from '#test/legacyWork/runner.ts'
 import { cases, score } from '../../../test/assignmentCases.ts'
 import { now, withAssignment } from '../../../test/assignmentTrial.ts'
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
-import { runAssignment } from './runner.ts'
 import { assignmentTerminal } from './terminalAssignment.ts'
 
 test('A draft check follows the exact proposed artifact and the current evidence', async () => {

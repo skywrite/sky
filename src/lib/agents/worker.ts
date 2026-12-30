@@ -1,13 +1,6 @@
 import * as path from 'node:path'
 import type { AutomationInvocation } from '#commands/lib/core/CommandContext.ts'
 import * as config from '#config'
-import {
-  attention,
-  runAssignment,
-  type RunAssignmentOptions,
-  type AssignmentWorkReport,
-} from '#lib/agents/work/runner.ts'
-import { runAgentWorkload, type AgentWorkload } from '#lib/agents/work/workload.ts'
 import { hash } from '#lib/jobs/files.ts'
 import { createProcessJob } from '#lib/jobs/mod.ts'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
@@ -18,57 +11,7 @@ import { runHeartbeat, type HeartbeatResult } from './autonomy.ts'
 import { readHeartbeat } from './heartbeat.ts'
 import { operationalMonitor } from './maintenance/health.ts'
 import { managedGuest } from './managedGuest.ts'
-import { migrateAgentState, PartialAgentUpgrade } from './migrations.ts'
-import { createAssignmentRuntime } from './work/runtime.ts'
-
-/** The accepted-work queue belongs to the agent. Heartbeat and immediate handoffs share its durable lock. */
-export async function runAgentAssignments(
-  options: Omit<RunAssignmentOptions, 'id' | 'trigger' | 'selection'> & {
-    agentWorkload: () => AgentWorkload | undefined
-    limit?: number
-    maxDurationMs?: number
-    clock?: () => number
-    trigger?: WakeTrigger
-    appsOnly?: boolean
-  },
-): Promise<AssignmentWorkReport> {
-  const result: AssignmentWorkReport = {
-    outcome: 'nothing',
-    considered: 0,
-    reviewed: 0,
-    failed: 0,
-    skipped: 0,
-    errors: [],
-  }
-  const agent = options.agentWorkload()
-  if (!agent || !(await agent.enabled())) return result
-  let upgraded: ReadonlySet<string> | undefined
-  try {
-    await migrateAgentState(options.store)
-  } catch (error) {
-    if (!(error instanceof PartialAgentUpgrade)) throw error
-    upgraded = error.ready
-    result.errors.push({ id: 'upgrade', message: error.message })
-    result.failed++
-  }
-  const now = new PlainDateTime(options.now).normalize().toString()
-  await runAgentWorkload({
-    agent,
-    current: options.agentWorkload,
-    upgraded,
-    store: options.store,
-    now,
-    limit: options.limit,
-    maxDurationMs: options.maxDurationMs,
-    clock: options.clock,
-    appsOnly: options.appsOnly,
-    result,
-    run: (id, selection) => runAssignment({ ...options, id, selection, trigger: options.trigger ?? 'scheduled' }),
-    attention: (id, reason) => attention(options.store, id, now, reason),
-  })
-  result.outcome = result.failed ? 'failed' : result.reviewed ? 'acted' : 'nothing'
-  return result
-}
+import { createAssignmentStore } from './work/runtime.ts'
 
 type WakeTrigger = 'context' | 'scheduled'
 type Wake = {
@@ -78,18 +21,8 @@ type Wake = {
   heartbeat?: { revision: string; invocation?: Omit<AutomationInvocation, 'now'> & { now: string }; appWake?: string }
 }
 
-async function processWake(
-  runtime: ReturnType<typeof createAssignmentRuntime>,
-  now: string,
-  trigger: WakeTrigger,
-  appsOnly = false,
-) {
-  if (!(await runtime.agentWorkload()?.enabled())) return
-  return runAgentAssignments({ ...runtime, now, trigger, appsOnly, maxDurationMs: 2 * 60_000 })
-}
-
 /** An existing worker may have already read its inputs. On collision, recheck the files after it exits. */
-export async function dispatchAppWake(local: typeof config, signal: AbortSignal, worker = assignmentWorker(local)) {
+export async function dispatchAppWake(local: typeof config, signal: AbortSignal, worker = agentWorker(local)) {
   while (!signal.aborted && managedGuest()) {
     const pending = await pendingAppWakes(local.DIR_SKY_LOCAL)
     if (!pending.length) return
@@ -102,17 +35,6 @@ export async function dispatchAppWake(local: typeof config, signal: AbortSignal,
   }
 }
 
-/** A managed guest accepts handoffs into the same detached worker used by Heartbeat. */
-export function wakeAgentWork(
-  local: typeof config,
-  now: string,
-  trigger: WakeTrigger = 'scheduled',
-  runtime?: ReturnType<typeof createAssignmentRuntime>,
-) {
-  if (managedGuest()) return assignmentWorker(local).start(now, trigger)
-  return processWake(runtime ?? createAssignmentRuntime(local), now, trigger)
-}
-
 /** Hand the wake to the same worker as chat and feedback. Never occupy the Automations process for a tool turn. */
 export async function dispatchHeartbeat(
   local: typeof config,
@@ -121,11 +43,8 @@ export async function dispatchHeartbeat(
   trigger: WakeTrigger = 'scheduled',
 ): Promise<HeartbeatResult> {
   const job = managedGuest() && (await readHeartbeat(local, invocation?.name))
-  if (!job || job.status !== 'active')
-    return runHeartbeat(local, now, invocation, undefined, {
-      wakeAssignments: () => wakeAgentWork(local, now),
-    })
-  const worker = assignmentWorker(local)
+  if (!job || job.status !== 'active') return runHeartbeat(local, now, invocation)
+  const worker = agentWorker(local)
   const wake = await worker.start(now, trigger, {
     revision: job.revision,
     invocation: invocation && { ...invocation, now: invocation.now.toString() },
@@ -144,30 +63,21 @@ export async function dispatchHeartbeat(
 export default async function runWake({ now, stateDir, trigger, heartbeat }: Wake, local = config) {
   if (workstreamStoragePaths(local).stateDir !== stateDir)
     throw new Error('The agent workspace changed before work could start.')
-  const runtime = createAssignmentRuntime(local)
-  if (!heartbeat) return (await processWake(runtime, now, trigger))?.outcome ?? 'inactive'
-  const invocation = heartbeat.invocation
+  const invocation = heartbeat?.invocation
   const job = await readHeartbeat(local, invocation?.name)
-  if (!managedGuest() || job?.status !== 'active' || job.revision !== heartbeat.revision) return 'inactive'
-  if (heartbeat.appWake) {
-    const pending = await pendingAppWakes(local.DIR_SKY_LOCAL)
-    if (!pending.length) return 'nothing'
-    if (pending.every((wake) => wake.workId))
-      return (await processWake(runtime, now, trigger, true))?.outcome ?? 'inactive'
-  }
+  if (!managedGuest() || job?.status !== 'active' || (heartbeat && job.revision !== heartbeat.revision))
+    return 'inactive'
+  if (heartbeat?.appWake && !(await pendingAppWakes(local.DIR_SKY_LOCAL)).length) return 'nothing'
   const monitor = operationalMonitor(local.DIR_SKY_LOCAL)
-  let accepted = false
   try {
     const result = await runHeartbeat(
       local,
       now,
       invocation && { ...invocation, now: new PlainDateTime(invocation.now) },
-      runtime.store,
+      createAssignmentStore(local),
       {
-        waitForTurn: !!heartbeat.appWake,
-        wakeAssignments: async () => {
-          accepted = true
-        },
+        waitForTurn: !!heartbeat?.appWake,
+        followUp: trigger === 'context',
       },
     )
     if (!result.deferred) await monitor.heartbeat(job.name, false)
@@ -175,15 +85,10 @@ export default async function runWake({ now, stateDir, trigger, heartbeat }: Wak
   } catch (error) {
     await monitor.heartbeat(job.name, true)
     throw error
-  } finally {
-    // Never enqueue a second copy of this worker. Existing grants and interrupted attempts retain their own checks.
-    if (accepted || trigger === 'context') await processWake(runtime, now, trigger, !!heartbeat.appWake && !accepted)
   }
 }
 
-/** The time budget applies between attempts. A single attempt may take much longer
- * than a Heartbeat interval, so acknowledge the handoff after the worker starts. */
-export function assignmentWorker(local: typeof config) {
+export function agentWorker(local: typeof config) {
   const { stateDir } = workstreamStoragePaths(local)
   const worker = guestJob<Wake, Awaited<ReturnType<typeof runWake>>>(local, 'agent-work', import.meta.url)
   return {

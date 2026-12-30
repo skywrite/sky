@@ -147,6 +147,9 @@ export function guestAssignments(host: AssignmentHost) {
       (work.state === 'completed' && Boolean(completed) && !approved)
     const runs = needsRuns ? await store.runs(work) : []
     const pickup = owner && feedbackPickup(work, runs, owner)
+    // A direct update supersedes old execution messages. It never settles an approval or a question.
+    const update = work.history.findLast((h) => h.actor === 'sky' && h.kind === 'progress' && !h.operationId)
+    const received = update && owner && work.history.indexOf(update) > work.history.indexOf(owner)
     const budget = assignmentBudget(grant, runs, store.today(), store)
     const activeRun = runs.find((run) => run.status === 'running')
     const previous = latestFirst(runs).at(0)
@@ -183,6 +186,9 @@ export function guestAssignments(host: AssignmentHost) {
     } else if (!running) {
       status = 'paused'
       summary = 'Resume Heartbeat to continue this assignment.'
+    } else if (update) {
+      status = 'queued'
+      summary = update.summary
     } else if (activeRun) {
       status = 'working'
       summary =
@@ -281,6 +287,7 @@ export function guestAssignments(host: AssignmentHost) {
     if (
       active &&
       !scheduleNote &&
+      !update &&
       preview &&
       (activeRun ? activeRun.preview : !progress && work.history.at(-1)?.kind !== 'recheck')
     )
@@ -326,7 +333,7 @@ export function guestAssignments(host: AssignmentHost) {
       feedbackStatus:
         owner && !['approved', 'canceled'].includes(status)
           ? {
-              status: !pickup ? 'saved' : pickup.status === 'running' ? 'working' : 'received',
+              status: received ? 'received' : !pickup ? 'saved' : pickup.status === 'running' ? 'working' : 'received',
               direction: owner.feedback,
             }
           : undefined,
@@ -401,7 +408,7 @@ export function guestAssignments(host: AssignmentHost) {
         .map(({ slug, title, revision, updatedAt }) => ({ slug, title, revision, updatedAt }))
       if (apps.length) details.apps = apps
       if (
-        !apps.some((app) => app.slug === details.requestApp?.slug) ||
+        !publications.some((app) => app.slug === details.requestApp?.slug && (!app.workId || app.workId === work.id)) ||
         details.awaitingGoAhead ||
         !['decision', 'question'].includes(details.requestCategory ?? '')
       )
@@ -736,8 +743,8 @@ export function guestAssignments(host: AssignmentHost) {
         (wake || input.action === 'approve' || input.action === 'cancel') &&
         (await assignmentsActive())
       ) {
-        // Closing one assignment frees the worker for other eligible work.
-        const pending = host.wakeAssignments?.(wake ? id : undefined)
+        // Notify the agent after the change is durable. The record never selects a worker.
+        const pending = host.wakeAgent?.(wake ? id : undefined)
         void pending?.catch(() => {
           // Heartbeat rechecks the saved assignment.
         })

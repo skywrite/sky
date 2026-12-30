@@ -33,7 +33,7 @@ export interface RequestReviewer {
   active: () => Promise<boolean>
   review: (context: Record<string, unknown>, signal: AbortSignal) => Promise<{ reviews: RequestReview[] }>
   probe: ResourceProbe
-  wakeAssignments: () => Promise<void>
+  wakeAgent: () => Promise<void>
   now?: () => string
 }
 
@@ -413,7 +413,7 @@ export async function reviewAgentRequests(
       result.queued++
       if (!(await reviewer.active())) break
       try {
-        await reviewer.wakeAssignments()
+        await reviewer.wakeAgent()
       } catch {
         result.failures.push({
           revision: batch.saved.revision,

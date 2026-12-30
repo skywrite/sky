@@ -1,5 +1,7 @@
 import { readdir, stat } from 'node:fs/promises'
 import * as path from 'node:path'
+import { agentProfile } from '#lib/agents/work/handoff.ts'
+import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { hash, readOptional } from '#lib/jobs/files.ts'
 import { workstreamFile } from '#lib/workstreams/files.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
@@ -8,8 +10,6 @@ import { activeGoalsDir } from '#shared/models/Goal/paths.ts'
 import { availableToLegacyReaders, parseMemoryNote } from '#shared/models/Memory/note.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { agentProfile } from './handoff.ts'
-import type { AssignmentStore } from './store.ts'
 
 /** Read only the guest's own notebook. No following links from prose, project briefs or shared documents. */
 async function excerpts(store: AssignmentStore, dir: string, limit: number) {

@@ -18,7 +18,6 @@ import {
   assignmentBudget,
   assignmentContext,
   assignmentLessons,
-  assignmentReview,
   draftActivity,
   dailyEffortLimit,
 } from '#lib/agents/work/assignment.ts'
@@ -36,6 +35,7 @@ import * as models from '#shared/ai/models.ts'
 import { assert, test } from '#test'
 import { chatStep } from '#test/agentChatModel.ts'
 import { archivedAgentApp } from '#test/archivedAgentApp.ts'
+import { assignmentReview } from '#test/legacyWork/review.ts'
 import { guestAssignments } from './assignments.ts'
 import { guestChat } from './chat.ts'
 import { guestWorkspacePhotos } from './workspacePhotos.ts'
@@ -69,7 +69,7 @@ async function withGuest(
       now: () => now,
       identityTime: () => now,
       planDay: async (id) => (await store.get(id))!,
-      wakeAssignments: async () => {
+      wakeAgent: async () => {
         wakes.push(1)
       },
     })
@@ -1159,13 +1159,13 @@ const appInput = {
   source: 'agent' as const,
 }
 
-test('Chat can route a requested app update to the original assignment without an open invitation', async () => {
+test('Chat preserves app updates for the agent without steering a Work record', async () => {
   await withGuest(async ({ store, assign }) => {
     const id = await assign()
     const other = await assign('Another brief')
     const apps = createAppsStore(path.join(store.stateDir, 'apps'))
     const app = await archivedAgentApp(apps, appInput, { id })
-    const target = { slug: app.slug, revision: app.revision, workId: id }
+    const target = { slug: app.slug, revision: app.revision }
     const input = { requestId: randomUUID(), text: 'Show the map first in Atlas Gallery.' }
     const reply = spyOn(ai, 'replyToOwner').mockResolvedValue({
       intent: 'steer',
@@ -1178,19 +1178,22 @@ test('Chat can route a requested app update to the original assignment without a
     try {
       const chat = guestChat({ store, now: () => now, planDay: async (key) => (await store.get(key))! })
       const receipt = await chat.send('atlas', input)
+      const saved = JSON.parse(readFileSync(path.join(store.stateDir, 'agent-chat.json'), 'utf8')).at(-1)
       const changed = (await store.get(id))!.history.find((entry) => entry.id === input.requestId)
       const untouched = (await store.get(other))!.history.some((entry) => entry.id === input.requestId)
       assert({
         given: 'an owner request to revise a listed app while another assignment is active',
-        should: 'forward the original words to the app owner and leave publication to Work',
+        should: 'save the exact request and app revision for follow-up without changing either commitment',
         actual: [
           receipt.turns.at(-1)?.workId,
           changed?.summary,
-          changed?.feedback?.answered,
+          saved.appTarget,
+          saved.turn.text,
+          saved.followUp,
           untouched,
           (await apps.migration.get(app.slug))?.revision,
         ],
-        expected: [id, input.text, false, false, app.revision],
+        expected: [undefined, undefined, target, input.text, true, false, app.revision],
       })
     } finally {
       reply.mockRestore()
@@ -1231,7 +1234,7 @@ test('Chat and Work find the same live app after a snapshot upgrade', async () =
       const receipt = await chat.send('atlas', input)
       assert({
         given: 'a server taking over an existing URL while other work is also open',
-        should: 'show it once and route a requested change to the original work',
+        should: 'show it once and save the request to the same conversation',
         actual: [
           listing.selected?.apps?.map(({ title }) => title),
           JSON.stringify(model.doStreamCalls[1]?.prompt).includes('Proof Review'),
@@ -1239,7 +1242,7 @@ test('Chat and Work find the same live app after a snapshot upgrade', async () =
           (await store.get(id))?.history.find((entry) => entry.id === input.requestId)?.summary,
           (await store.get(other))?.history.some((entry) => entry.id === input.requestId),
         ],
-        expected: [['Proof Review'], true, id, input.text, false],
+        expected: [['Proof Review'], true, undefined, undefined, false],
       })
     } finally {
       select.mockRestore()
@@ -1268,9 +1271,6 @@ test('One-click feedback is a receipt scoped to the original assignment across a
       store,
       now: () => now,
       planDay: async (key) => (await store.get(key))!,
-      wakeAssignments: async () => {
-        dispatched.push('early')
-      },
       wakeAgent: async () => {
         const saved = JSON.parse(readFileSync(path.join(store.stateDir, 'agent-chat.json'), 'utf8')).at(-1)
         dispatched.push([saved.turn.requestId, saved.turn.workId, saved.pending, saved.appFeedback])

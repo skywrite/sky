@@ -14,6 +14,14 @@ import {
   terminalDescription,
   terminalMission,
 } from '#lib/agents/terminal/mod.ts'
+import { agentTaskModel, type AgentWorkContext } from '#lib/agents/work/ai.ts'
+import { appGuidance } from '#lib/agents/work/appBuilder.ts'
+import type { AssignmentChecks } from '#lib/agents/work/assignmentChecks.ts'
+import { checklist, progress, type AssignmentAnswer } from '#lib/agents/work/assignmentProgress.ts'
+import { noteInput, workspaceInput } from '#lib/agents/work/assignmentWorkspace.ts'
+import { AssignmentResource } from '#lib/agents/work/schema.ts'
+import type { AppAttempt } from '#lib/agents/work/terminalAssignment.ts'
+import { AssignmentPreview } from '#lib/agents/work/types.ts'
 import { calendarTools } from '#lib/calendar/tools.ts'
 import { datasetTools, modelResult } from '#lib/datasets/tools.ts'
 import { compileView } from '#lib/views/compile.ts'
@@ -22,14 +30,7 @@ import { pinWorkspacePhotos } from '#lib/views/workspacePhotos.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
 import { LINKED_FOLDER_IMAGE_LIMIT } from '#shared/models/Chat/ChatEngine/attachmentContext.ts'
 import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
-import { agentTaskModel, type AgentWorkContext } from './ai.ts'
-import { appBuilder, appGuidance } from './appBuilder.ts'
-import type { AssignmentChecks } from './assignmentChecks.ts'
-import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
-import { noteInput, workspaceInput } from './assignmentWorkspace.ts'
-import { AssignmentResource } from './schema.ts'
-import type { AppAttempt } from './terminalAssignment.ts'
-import { AssignmentPreview } from './types.ts'
+import { appBuilder } from './appBuilder.ts'
 
 const draft = z.string().trim().min(1).max(24000)
 const summary = z.string().trim().min(1).max(1200)

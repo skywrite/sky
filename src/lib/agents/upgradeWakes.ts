@@ -10,7 +10,7 @@ import { agentAppIndex, appLocal, readRegistration } from './appRegistry.ts'
 import { appWorkspaceKey, type UpgradeWake } from './appWake.ts'
 import { workPolicy } from './managedGuest.ts'
 import { agentKey } from './types.ts'
-import { agentWorkspaceKey, assignmentWorkspaceKey } from './work/assignmentWorkspace.ts'
+import { assignmentWorkspaceKey } from './work/assignmentWorkspace.ts'
 import type { AssignmentStore } from './work/store.ts'
 
 /** Read the verified plan, never a rehearsal, a code-only boot, or a rolled-back release. */
@@ -36,7 +36,7 @@ export async function pendingUpgradeWakes(install: Installation, store: Assignme
     if ((await readOptional(file + '.ack')) === token) continue
     const wake: UpgradeWake = { slug: app, file, token, improvement: { target, app, opportunity, evidence } }
     if (app !== null) {
-      // The harness cannot choose which work runs. Resolve and recheck ownership against the current registration.
+      // An upgrade finding is valid only for the release inspected during review.
       const current = await apps.get(app).catch(() => undefined)
       if (!current || current.revision !== item.revision) continue
       wake.workId = current.workId
@@ -44,7 +44,7 @@ export async function pendingUpgradeWakes(install: Installation, store: Assignme
         const server = await readRegistration(local, app).catch(() => undefined)
         if (!server || server.revision !== item.revision) continue
         wake.workspace = appWorkspaceKey(server.spec)
-        if (!wake.workspace || (!wake.workId && wake.workspace !== agentWorkspaceKey)) continue
+        if (!wake.workspace) continue
       } else if (wake.workId) {
         const work = await store.get(wake.workId)
         if (!work?.assignment) continue

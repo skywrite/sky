@@ -23,9 +23,8 @@ export type AssignmentHost = {
   now?: () => string
   identityTime?: () => string
   assignmentsActive?: () => Promise<boolean>
-  wakeAssignments?: (id?: string) => Promise<unknown>
   heartbeat?: () => Promise<import('../heartbeat.ts').Heartbeat | undefined>
-  wakeAgent?: () => Promise<unknown>
+  wakeAgent?: (changedRecord?: string) => Promise<unknown>
 }
 
 export async function agentProfile(store: AssignmentStore) {
