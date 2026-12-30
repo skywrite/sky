@@ -8,7 +8,8 @@ import { boot, isProcessAlive, missing, readJson, withProcessLock, writeJson } f
 interface Participant {
   pid: number
   boot?: string
-  kind: 'command' | 'worker' | 'service' | 'service-work'
+  kind: 'command' | 'worker' | 'service' | 'service-work' | 'app'
+  appTitle?: string
   supervised?: boolean
 }
 export interface Pause {
@@ -36,13 +37,13 @@ const busyMessage =
 
 /** The same short lock covers admission and closing the gate. A worker that loses the race
  * cannot import its task, even when the service that started it has already exited. */
-export async function participate(root: string, kind: Participant['kind'], supervised = false) {
+export async function participate(root: string, kind: Participant['kind'], supervised = false, appTitle?: string) {
   const file = path.join(root, 'active', `${process.pid}-${randomUUID()}.json`)
   await withProcessLock(admission(root), async () => {
     const pause = await readPause(root)
     if (pause && !(kind === 'service' && supervised && pause.service && pause.test && ownerRunning(pause)))
       throw new Error(busyMessage)
-    await writeJson(file, { pid: process.pid, boot, kind, supervised } satisfies Participant)
+    await writeJson(file, { pid: process.pid, boot, kind, supervised, appTitle } satisfies Participant)
   })
   const leave = () => {
     process.off('exit', leave)
@@ -83,7 +84,7 @@ export async function closeGate(root: string, automatic = false) {
     const active = await participants(root)
     if (active.some((p) => p.kind === 'service' && !p.supervised))
       throw new Error('Stop the manually started Sky service before upgrading.')
-    if (automatic && active.some((p) => p.kind !== 'service')) throw new Busy()
+    if (automatic) assertIdle(active)
     const pause: Pause = {
       id: randomUUID(),
       owner: process.pid,
@@ -97,9 +98,19 @@ export async function closeGate(root: string, automatic = false) {
 }
 
 export class Busy extends Error {
-  constructor() {
-    super('Waiting for active Sky assignments to finish.')
+  constructor(readonly appTitle?: string) {
+    super(
+      appTitle
+        ? 'Update ready. Waiting until you finish using ' + appTitle + '.'
+        : 'Waiting for active Sky assignments to finish.',
+    )
   }
+}
+
+/** Use the same reason during preparation and at the last, serialized admission check. */
+export function assertIdle(active: Participant[]) {
+  const app = active.find((p) => p.kind === 'app')
+  if (app || active.some((p) => p.kind !== 'service')) throw new Busy(app?.appTitle)
 }
 
 export async function drain(root: string, timeoutMs = 120_000, signal?: AbortSignal) {

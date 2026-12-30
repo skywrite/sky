@@ -1,6 +1,6 @@
 ---
 created: 2026-12-13
-updated: 2026-12-25
+updated: 2026-12-29
 ---
 
 # Git updates and notebook verification
@@ -115,6 +115,8 @@ They must stay outside the notebook and replaceable checkout.
 
 `gate.ts` serializes admission with the creation of `maintenance.json`.
 CLI commands and detached workers register before running.
+[Agent apps](../../agents/docs/README.md#agent-hosted-apps) register before the frame opens so an automatic
+switch cannot race the first request or interrupt an active viewer.
 The service refuses new requests during a switch and waits for [active work](../../../service/docs/README.md#restarts-wait-for-idle).
 A supervised service exits with code 3 so its launcher can start a fresh process when permitted.
 A previously stopped service stays stopped.

@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import process from 'node:process'
+import { appActivity } from '#lib/agents/appActivity.ts'
 import { writeJson } from '#lib/jobs/files.ts'
 import { runCommand } from '#lib/sys/mod.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
 import { fixture, problem } from './fixtures.ts'
-import { closeGate, participants, participate, paused, pausePath } from './gate.ts'
+import { closeGate, openGate, participants, participate, paused, pausePath } from './gate.ts'
 import { prepareRescue, rescueFile } from './safety.ts'
 import { ensurePrivateState } from './state.ts'
 import { reclaim } from './workspace.ts'
@@ -61,5 +62,43 @@ test('a rehearsal cut off by a crash is cleaned up, even when its process number
       actual: await exists(scratch),
       expected: false,
     })
+  })
+})
+
+test('App admission is scoped to one installation and serialized with closing its update gate', async () => {
+  await fixture(async ({ install: { root } }) => {
+    const other = path.join(root, 'other')
+    const apps = appActivity(() => {}, 60000, root)
+    try {
+      await apps.viewing('proofs', 'Proofs')
+      await apps.viewing('proofs', 'Proofs')
+      const first = await participants(root)
+      const busy = await problem(closeGate(root, true))
+      const independent = await closeGate(other, true)
+      await openGate(other, independent)
+      apps.close()
+      const pause = await closeGate(root, true)
+      const late = appActivity(() => {}, 60000, root)
+      try {
+        const refused = await problem(late.viewing('proofs', 'Proofs'))
+        assert({
+          given: 'two viewers of the same app and another agent with no active apps',
+          should: 'share one hold, defer only this agent and never admit a viewer during the actual switch',
+          actual: [
+            first.map((p) => p.kind),
+            busy,
+            paused(other),
+            refused.includes('Sky is upgrading'),
+            late.active('proofs'),
+          ],
+          expected: [['app'], 'Error: Update ready. Waiting until you finish using Proofs.', false, true, false],
+        })
+      } finally {
+        late.close()
+        await openGate(root, pause)
+      }
+    } finally {
+      apps.close()
+    }
   })
 })

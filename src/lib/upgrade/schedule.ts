@@ -12,7 +12,7 @@ import { CIError, selectGate, type CIGate } from './ci.ts'
 import { connected, connectivity, disconnected, intervalMs } from './connectivity.ts'
 import { discover, pinned, recheck, type Range } from './discovery.ts'
 import { Deferred, execute, green, production, WaitingForCI, type EngineTools } from './engine.ts'
-import { Busy, participants, paused } from './gate.ts'
+import { assertIdle, Busy, participants, paused } from './gate.ts'
 import { remoteHead, RemoteHeadError, revision } from './git.ts'
 import { guestBinary } from './guestBun.ts'
 import { fingerprint, NotebookChanged, scan } from './notebook.ts'
@@ -339,9 +339,12 @@ async function pendingAttempt(
     await tell('blocked', 'This build was rolled back. Waiting for a new build or a manual upgrade.', remote)
     return { handoffMigrate: false }
   }
-  if (pending?.rehearsed && (await participants(install.root)).some((entry) => entry.kind !== 'service')) {
-    await confirmed(pending.target)
-    throw new Busy()
+  if (pending?.rehearsed) {
+    const active = await participants(install.root)
+    if (active.some((entry) => entry.kind !== 'service')) {
+      await confirmed(pending.target)
+      assertIdle(active)
+    }
   }
   let range = pending?.range
   // A review hold only pauses Stage 2 migration on the ALREADY installed commit.
@@ -517,7 +520,10 @@ export async function migrateInstalled(install: Installation, tools: SchedulerTo
               : reason instanceof Deferred
                 ? { gate: reason.gate ?? gate, runUrl: reason.runUrl }
                 : { gate }
-          await tell('deferred', reason.message, target, undefined, meta)
+          await tell('deferred', reason.message, target, undefined, {
+            ...meta,
+            waitingForApp: reason instanceof Busy && !!reason.appTitle,
+          })
         } else throw error
       }
     })
@@ -566,7 +572,10 @@ export async function tick(install: Installation, tools = schedulerTools) {
               : reason instanceof Deferred
                 ? { gate: reason.gate ?? gate, runUrl: reason.runUrl }
                 : { gate }
-          await tell('deferred', reason.message, target, undefined, meta)
+          await tell('deferred', reason.message, target, undefined, {
+            ...meta,
+            waitingForApp: reason instanceof Busy && !!reason.appTitle,
+          })
         } else throw error
       }
     })

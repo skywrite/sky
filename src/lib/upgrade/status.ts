@@ -35,6 +35,7 @@ export interface UpdateEventMeta {
   from?: string
   /** True when a Stage 1 code switch finished with notebook migrations enabled and awaiting Stage 2. */
   migratePending?: boolean
+  waitingForApp?: boolean
 }
 
 export interface UpdateEvent extends UpdateEventMeta {
@@ -125,6 +126,7 @@ export async function report(
     ...(meta?.failure ? { failure: meta.failure } : {}),
     ...(meta?.from ? { from: meta.from } : {}),
     ...(meta?.migratePending ? { migratePending: true } : {}),
+    ...(meta?.waitingForApp ? { waitingForApp: true } : {}),
   }
   await writeJson(current(install), event)
   if (!['checked', 'current', 'updated', 'prepared', 'restored', 'deferred', 'blocked', 'failed'].includes(phase))

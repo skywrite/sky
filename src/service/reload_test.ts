@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { appActivity } from '#lib/agents/appActivity.ts'
 import { assert, test } from '#test'
 import { hold } from './activity.ts'
 import { createReloadGate, isServerSource, RELOAD_EXIT_CODE } from './reload.ts'
@@ -215,4 +216,50 @@ test({ name: 'reload - asked to restart now, it goes at once, held or not' }, as
     expected: { codes: [RELOAD_EXIT_CODE], events: ['reload'] },
   })
   gate.close()
+})
+
+test('A visible app holds a planned service restart through the last save', async () => {
+  const { gate, codes } = harness()
+  const idle: string[] = []
+  const apps = appActivity((slug) => idle.push(slug), 45)
+  try {
+    await apps.viewing('proofs', 'Proofs')
+    const saved = await apps.writing('proofs', 'Proofs')
+    const second = await apps.writing('proofs', 'Proofs')
+    gate.request('refresh')
+    await settle(80)
+    second()
+    second()
+    const waiting = gate.status().holding.includes('Using Proofs') && !codes.length
+    saved()
+    await settle(30)
+    assert({
+      given: 'the last viewer has left but a save is still in flight',
+      should: 'restart once only after the final write, including out-of-order responses',
+      actual: [waiting, idle, codes],
+      expected: [true, ['proofs'], [RELOAD_EXIT_CODE]],
+    })
+  } finally {
+    apps.close()
+    gate.close()
+  }
+})
+
+test('Explicit owner restarts still work when an app is open', async () => {
+  const { gate, codes } = harness()
+  const apps = appActivity(() => {})
+  try {
+    await apps.viewing('proofs', 'Proofs')
+    gate.request('code change')
+    gate.restartNow('owner request')
+    assert({
+      given: 'the owner asks for a restart',
+      should: 'allow it immediately',
+      actual: codes,
+      expected: [RELOAD_EXIT_CODE],
+    })
+  } finally {
+    apps.close()
+    gate.close()
+  }
 })

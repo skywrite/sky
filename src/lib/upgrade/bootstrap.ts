@@ -14,7 +14,7 @@ import { build, prepare, smoke, withCandidate } from './build.ts'
 import { CIError, DEFAULT_CI_GATE, formatCIError, selectGate, verifyCI, type CIGate, type CIResult } from './ci.ts'
 import { connected, connectivity, disconnected, intervalMs } from './connectivity.ts'
 import { discover, pinned, recheck, type Range } from './discovery.ts'
-import { Busy, closeGate, drain, participants, paused } from './gate.ts'
+import { assertIdle, Busy, closeGate, drain, participants, paused } from './gate.ts'
 import { gitText, remoteHead, RemoteHeadError, revision } from './git.ts'
 import { guestBinary } from './guestBun.ts'
 import { prepareRescue, rescueFile, watchUpgrade } from './safety.ts'
@@ -157,7 +157,7 @@ export async function flashCode(
           throw new Error('The candidate changed its source or lockfiles.')
         signal?.throwIfAborted()
         await authorize()
-        if (automatic && (await participants(root)).some((p) => p.kind !== 'service')) throw new Busy()
+        if (automatic) assertIdle(await participants(root))
         await prepareRescue(root)
         const finalCI = await verifyCodeCI(install, target, tools, gate, signal)
         await authorize()
@@ -341,6 +341,7 @@ export async function bootFirmwareCheck(install: Installation, tools: FirmwareTo
         await tell('deferred', error.message, undefined, undefined, {
           gate: error instanceof FirmwareDeferred ? (error.gate ?? gate) : gate,
           runUrl: error instanceof FirmwareDeferred ? error.runUrl : undefined,
+          waitingForApp: error instanceof Busy && !!error.appTitle,
         })
         return
       }

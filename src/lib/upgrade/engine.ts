@@ -15,7 +15,7 @@ import {
   type CIResult,
 } from './ci.ts'
 import { discover, pinned, recheck } from './discovery.ts'
-import { Busy, closeGate, drain, participants, readPause } from './gate.ts'
+import { assertIdle, closeGate, drain, participants, readPause } from './gate.ts'
 import { guestBinary } from './guestBun.ts'
 import { fingerprint, scan } from './notebook.ts'
 import { buildTools, createPlan, readPlan, rehearse, type Rehearsal, type Update } from './plan.ts'
@@ -160,7 +160,7 @@ export async function execute(
     update,
     async (verified) => {
       await authorize()
-      if (automatic && (await participants(root)).some((p) => p.kind !== 'service')) throw new Busy()
+      if (automatic) assertIdle(await participants(root))
       await prepareRescue(root)
       await prepareBootstrap(root).catch(() => {})
       const finalCI = await green(install, target, tools, gate, signal)

@@ -348,6 +348,20 @@ test(
       } finally {
         release()
       }
+      const leaveApp = await participate(install.root, 'app', false, 'Proofs')
+      try {
+        minute++
+        await tick(install, scheduler)
+        const event = (await status(install)).event
+        assert({
+          given: 'the worker is done but an app is still open',
+          should: 'retain the prepared update and name the app holding it',
+          actual: [event?.phase, event?.waitingForApp, event?.message, await checkpoint(install)],
+          expected: ['deferred', true, 'Update ready. Waiting until you finish using Proofs.', base],
+        })
+      } finally {
+        leaveApp()
+      }
       minute++
       await tick(install, scheduler)
       minute++
@@ -356,7 +370,7 @@ test(
         given: 'the next idle interval, then another poll',
         should: 'apply one approved change and keep subsequent checks lightweight',
         actual: [polls, checks, reviews, await checkpoint(install), await contents(install.notebook, newName)],
-        expected: [4, 1, 1, target, body],
+        expected: [5, 1, 1, target, body],
       })
     })
   },
