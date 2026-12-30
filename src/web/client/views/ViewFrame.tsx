@@ -162,7 +162,11 @@ export function ViewFrame({
   const slideThemes = useSlideThemes()
   const themesRef = useRef(slideThemes)
   themesRef.current = slideThemes
-  const [bundle, setBundle] = useState<{ runtime: RuntimeBundle; payload: CompiledViewPayload } | null>(null)
+  const [bundle, setBundle] = useState<{
+    runtime: RuntimeBundle
+    payload: CompiledViewPayload
+    reloadKey: number
+  } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [height, setHeight] = useState<number>(renderMode === 'presenter-next' ? 200 : 280)
   const [inspector, setInspector] = useState<ViewInspectorDetail | null>(null)
@@ -255,7 +259,8 @@ export function ViewFrame({
         if (!active) return
         initialSchemeRef.current = schemeRef.current
         onFeedbackTargetRef.current?.(payload.feedback)
-        setBundle({ runtime, payload })
+        // Keep the current document mounted until both its replacement and the matching data are ready.
+        setBundle({ runtime, payload, reloadKey })
       })
       .catch((err) => {
         if (!active) return
@@ -271,8 +276,8 @@ export function ViewFrame({
 
   const srcDoc = useMemo(() => {
     if (!bundle) return undefined
-    return buildSrcDoc(bundle.runtime, bundle.payload.compiled, initialSchemeRef.current, reloadKey)
-  }, [bundle, reloadKey])
+    return buildSrcDoc(bundle.runtime, bundle.payload.compiled, initialSchemeRef.current, bundle.reloadKey)
+  }, [bundle])
 
   useEffect(() => {
     if (!bundle) return

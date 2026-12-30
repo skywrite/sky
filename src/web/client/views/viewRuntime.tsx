@@ -288,7 +288,8 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
   }, [setColorScheme, printInit])
 
   useEffect(() => {
-    if (renderMode === 'stage' || renderMode === 'print') return
+    // Keep the previous frame height through a reload. The empty root would move controls below it.
+    if (!initialized || renderMode === 'stage' || renderMode === 'print') return
     const node = containerRef.current
     if (!node) return
     const report = () => {
