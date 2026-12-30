@@ -17,7 +17,7 @@ import {
 import { calendarTools } from '#lib/calendar/tools.ts'
 import { datasetTools, modelResult } from '#lib/datasets/tools.ts'
 import { compileView } from '#lib/views/compile.ts'
-import { AssignmentView } from '#lib/views/schema.ts'
+import { AssignmentView, type RequestApp } from '#lib/views/schema.ts'
 import { pinWorkspacePhotos } from '#lib/views/workspacePhotos.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
 import { LINKED_FOLDER_IMAGE_LIMIT } from '#shared/models/Chat/ChatEngine/attachmentContext.ts'
@@ -43,6 +43,7 @@ const view = AssignmentView.optional().describe(
 const finish = z.strictObject({ draft, summary, todos, view })
 const ask = z.strictObject({
   category: AssignmentPreview.shape.category.unwrap(),
+  app: AssignmentPreview.shape.app,
   summary,
   draft: z.string().trim().max(24000),
   question: z.string().trim().min(1).max(1000),
@@ -133,7 +134,13 @@ export async function superviseAssignment(
 ): Promise<AssignmentAnswer> {
   const { terminal, actions } = checks
   const workspace = context.initiativeSource !== 'health' && terminalGuest() ? checks.workspace : undefined
-  async function viewIssue(candidate?: AssignmentView) {
+  async function viewIssue(candidate?: AssignmentView, app?: RequestApp, category?: string) {
+    if (app) {
+      if (candidate || category === 'problem')
+        return 'Use an app link for a question or decision, without an inline view.'
+      if (!builder || !(await builder.ownsServer(app.slug)))
+        return 'Choose a server app registered to this work or omit app.'
+    }
     if (!candidate) return
     const compiled = await compileView(candidate.code)
     if (!compiled.ok) return `View failed to compile: ${compiled.error} Fix the TSX or omit view.`
@@ -236,7 +243,7 @@ export async function superviseAssignment(
       inputSchema: ask,
       execute: (input) =>
         once(async () => {
-          const error = await viewIssue(input.view)
+          const error = await viewIssue(input.view, input.app, input.category)
           if (error) return { error }
           const { scope, reason, ...result } = input
           if (scope === 'item' || checks.hasReady(result.todos)) {
@@ -262,7 +269,7 @@ export async function superviseAssignment(
           once(async () => {
             if (preview.question && !preview.category)
               return { error: 'Choose question, decision or problem for this request.' }
-            const error = await viewIssue(preview.view)
+            const error = await viewIssue(preview.view, preview.app, preview.category)
             if (error) return { error }
             const key = JSON.stringify(preview)
             if (shared.has(key))

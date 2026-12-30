@@ -18,6 +18,7 @@ import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import type { AssignmentRecord, AssignmentRun } from '#lib/agents/work/types.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
+import type { RequestApp } from '#lib/views/schema.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
@@ -69,6 +70,7 @@ type Ask = {
   context: string
   index: number
   blocking: boolean
+  app?: RequestApp
   products?: string[]
 }
 
@@ -81,6 +83,7 @@ function questions(work: AssignmentRecord, runs: AssignmentRun[]) {
       question: task.waitingFor,
       category: work.assignment!.requestCategory,
       blocking: true,
+      app: work.assignment!.requestApp,
       context: work.sky.lastSummary ?? '',
       index: work.history.findLastIndex((h) => h.operationId || h.requestChange?.action === 'revise'),
     })
@@ -93,6 +96,7 @@ function questions(work: AssignmentRecord, runs: AssignmentRun[]) {
       category: preview.category ?? (products ? 'decision' : undefined),
       products: products?.slice(0, 12).map((p) => p.name),
       blocking: false,
+      app: preview.app,
       context: preview.summary,
       index: work.history.findIndex((h) => h.operationId === origin || h.id === origin),
     })
@@ -149,6 +153,8 @@ function applyPlan(
         ask.products ||
         !survivor ||
         survivor.products ||
+        ask.app?.slug !== survivor.app?.slug ||
+        ask.app?.focus !== survivor.app?.focus ||
         ask.index < 0 ||
         survivor.index <= ask.index ||
         byId.get(survivor.id)?.action !== 'keep' ||
@@ -183,6 +189,7 @@ function applyPlan(
         task.waitingFor = ''
         delete work.sky.waitingFor
         delete work.assignment!.requestCategory
+        delete work.assignment!.requestApp
         queued = true
       }
     }

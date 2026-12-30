@@ -35,7 +35,9 @@ A missing row or unavailable guest cannot settle a request. **Set Aside** keeps 
 The parent keeps the last verified assignment summaries in `state/agent-requests/` for each registration.
 A timeout or restart can reuse those summaries. A successful response replaces them, including an empty result.
 An invitation keeps its own revision across progress updates. Actions still require current details from the source.
-See [Reviews in Apps](../../../../lib/agents/docs/README.md#reviews-in-apps) for persistent app feedback.
+A question with an explicit, matching [app target](../../../../lib/agents/docs/README.md#reviews-in-apps)
+opens that screen directly from either list. Details still opens the original request.
+An app’s presence alone cannot settle a question or replace an approval.
 
 ## Where Requests Are Settled
 

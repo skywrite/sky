@@ -1076,6 +1076,13 @@ An app handles interaction, persistence and live updates in the guest.
 Sky supplies a frame and navigation. It never overlays a second set of controls or queues clicks as Chat messages.
 The app can wake the agent for follow-through. Opening the app or choosing an item cannot approve a broker action.
 
+For a question best answered in the app, include `app: { slug, focus? }` in `share_progress` or `ask_owner`.
+The server registration must belong to the same work. Use stable, non-sensitive identifiers for focus.
+For example, `/agents/atlas/apps/proofs?focus=cover` opens the app with `#focus=cover`.
+The app reads `new URLSearchParams(location.hash.slice(1)).get('focus')` on load and on `hashchange`.
+Treat it as an untrusted navigation hint. Show a useful fallback if the item has gone away.
+Questions, app items and approvals have separate lifetimes.
+
 Old snapshots are private migration inputs.
 When converting one, the harness receives the saved content and prior decisions.
 Keep its slug and item identities. Outstanding offline receipts can still reach the same work on the original

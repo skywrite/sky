@@ -56,6 +56,13 @@ import { guestWorkspacePhotos, publishedView, workspacePreviews } from './worksp
 
 // Older owner installations validate a strict protocol. Only include live feedback controls when requested.
 export function compatibleProgress(report: AssignmentReport, query: Record<string, string>) {
+  if (query.appTargets !== '1') {
+    for (const item of report.items) delete item.requestApp
+    if (report.selected) {
+      delete report.selected.requestApp
+      if (report.selected.preview) delete report.selected.preview.app
+    }
+  }
   if (query.workspacePhotos !== '1') {
     if (report.selected?.view) delete report.selected.view.workspacePhotos
     if (report.selected?.preview?.view) delete report.selected.preview.view.workspacePhotos

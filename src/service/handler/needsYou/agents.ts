@@ -372,6 +372,16 @@ export function agentRows(
         item.requestAtUTC,
         now,
       ) ?? workCreated(id)
+    const requestApp =
+      !awaitingGoAhead &&
+      !item.investigation &&
+      status !== 'failed' &&
+      status !== 'review' &&
+      !agent.maintenance?.some((m) => m.workId === id) &&
+      (item.requestCategory === 'decision' || item.requestCategory === 'question') &&
+      item.apps?.some((app) => app.slug === item.requestApp?.slug)
+        ? item.requestApp
+        : undefined
     const href = `/agents/${key}/work/${encodeURIComponent(id)}`
     const limit =
       item.scheduleNote || item.dailyLimit
@@ -407,6 +417,7 @@ export function agentRows(
         urgent: pressing(due, now),
         type: 'assignment',
         ...(item.apps && { apps: item.apps }),
+        ...(requestApp && { requestApp }),
         work: id,
         status,
         ...(hasView && !waitingApproach && { hasView: true }),
@@ -416,46 +427,30 @@ export function agentRows(
       hasOpenInvitation &&
       (status === 'working' || status === 'queued' || status === 'completed' || status === 'failed')
     ) {
-      rows.push(
-        hasView
+      rows.push({
+        ...own,
+        time,
+        id: `invitation:${key}:${id}`,
+        version: item.invitationRevision ?? revision,
+        kind: 'direction',
+        ...ask(title, item.openQuestion),
+        requestCategory: item.requestCategory ?? 'question',
+        requestState: limit || status === 'failed' ? 'blocked' : status === 'completed' ? 'finished' : 'continuing',
+        ...(limit && { limit }),
+        ...dueFields(due, now),
+        urgent: pressing(due, now),
+        href,
+        ...(hasView || requestApp
           ? {
-              ...own,
-              time,
-              id: `invitation:${key}:${id}`,
-              version: item.invitationRevision ?? revision,
-              kind: 'direction',
-              ...ask(title, item.openQuestion),
-              requestCategory: item.requestCategory ?? 'question',
-              requestState:
-                limit || status === 'failed' ? 'blocked' : status === 'completed' ? 'finished' : 'continuing',
-              ...(limit && { limit }),
-              ...dueFields(due, now),
-              urgent: pressing(due, now),
-              type: 'assignment',
+              type: 'assignment' as const,
               ...(item.apps && { apps: item.apps }),
+              ...(requestApp && { requestApp }),
               work: id,
-              status: 'invitation',
-              hasView: true,
-              href,
+              status: 'invitation' as const,
+              ...(hasView && { hasView: true }),
             }
-          : {
-              ...own,
-              time,
-              id: `invitation:${key}:${id}`,
-              version: item.invitationRevision ?? revision,
-              kind: 'direction',
-              ...ask(title, item.openQuestion),
-              requestCategory: item.requestCategory ?? 'question',
-              requestState:
-                limit || status === 'failed' ? 'blocked' : status === 'completed' ? 'finished' : 'continuing',
-              ...(limit && { limit }),
-              action: 'Answer',
-              ...dueFields(due, now),
-              urgent: pressing(due, now),
-              type: 'page',
-              href,
-            },
-      )
+          : { type: 'page' as const, action: 'Answer' }),
+      })
     } else if (limit && status === 'queued') {
       rows.push({
         ...own,

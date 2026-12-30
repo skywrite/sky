@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { modelFailure } from '#lib/agents/inference/rejection.ts'
 import { ProductList } from '#lib/agents/productReview.ts'
-import { AssignmentView } from '#lib/views/schema.ts'
+import { AssignmentView, RequestApp } from '#lib/views/schema.ts'
 import { Id, WorkDate } from '#lib/workstreams/recordFields.ts'
 import type { Workstream, WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { questionCategories } from '#universal/agentRequests.ts'
@@ -10,6 +10,9 @@ import type { AssignmentSettings } from './schema.ts'
 // A sample is visible during a run. It never becomes a draft, a decision or evidence of completion.
 export const AssignmentPreview = z.strictObject({
   category: z.enum(questionCategories).optional(),
+  app: RequestApp.optional().describe(
+    'Open a live app from this work. Optional focus identifies a screen or item. Omit view when using app.',
+  ),
   summary: z.string().trim().min(1).max(1200),
   question: z.string().trim().min(1).max(1000).optional(),
   report: z

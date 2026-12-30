@@ -1424,3 +1424,51 @@ test('A Work view can show only its exact published workspace photos under the c
     }
   })
 })
+
+test('Requests target the same live app and work across progress, including when identical questions cover different records', async () => {
+  await withGuest(async ({ root, store, guest, assign }) => {
+    const id = await assign()
+    store.agentConfigFile = path.join(root, 'config.jsonc')
+    const dir = path.join(root, 'app-servers')
+    await mkdir(dir)
+    const writeManifest = (workId: string) =>
+      writeFile(
+        path.join(dir, 'proofs.json'),
+        JSON.stringify({ title: 'Proofs', command: ['bun', 'server.ts'], workId }),
+      )
+    await writeManifest(id)
+    const target = { slug: 'proofs', focus: 'second' }
+    const preview = {
+      summary: 'Choose a layout',
+      question: 'Which layout?',
+      category: 'decision' as const,
+      app: target,
+    }
+    await store.putRun({
+      id: 'results',
+      workstreamId: id,
+      status: 'completed',
+      trigger: 'scheduled',
+      started: now,
+      summary: 'Ready.',
+      artifactIds: [],
+      samples: [{ preview: { ...preview, app: { slug: 'proofs', focus: 'first' } } }, { preview }],
+    })
+    const linked = await guest.report('atlas', id)
+    await writeManifest('different')
+    const unlinked = await guest.report('atlas', id)
+    assert({
+      given:
+        'one registered app, two questions with different targets and a subsequent registration for different work',
+      should: 'preserve distinct addresses and drop the shortcut when ownership changes',
+      actual: [
+        linked.items[0]?.requestApp,
+        linked.selected?.requestApp,
+        linked.selected?.invitations?.length,
+        unlinked.items[0]?.requestApp,
+        unlinked.items[0]?.openQuestion,
+      ],
+      expected: [target, target, 2, undefined, preview.question],
+    })
+  })
+})

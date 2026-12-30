@@ -38,7 +38,7 @@ export function requestsFor(agent: Pick<AgentSummary, 'key' | 'registration'>, r
 }
 
 export function interactiveReview(need: Need): need is Extract<Need, { type: 'assignment' }> & { hasView: true } {
-  return need.type === 'assignment' && !!need.hasView && need.status !== 'failed'
+  return need.type === 'assignment' && !need.requestApp && !!need.hasView && need.status !== 'failed'
 }
 
 const sectionNames = ['Ready for Review', 'Approvals', 'Questions', 'Problems', 'Improvements'] as const
@@ -46,7 +46,7 @@ const sectionNames = ['Ready for Review', 'Approvals', 'Questions', 'Problems', 
 function sectionOf(need: Need): (typeof sectionNames)[number] {
   if (need.type === 'code-review' || need.requestCategory === 'improvement') return 'Improvements'
   if (need.requestCategory === 'problem' || (need.type === 'assignment' && need.status === 'failed')) return 'Problems'
-  if (interactiveReview(need)) return 'Ready for Review'
+  if (interactiveReview(need) || (need.type === 'assignment' && need.requestApp)) return 'Ready for Review'
   if (
     need.requestCategory === 'approval' ||
     need.via === 'Money' ||

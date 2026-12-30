@@ -1,6 +1,7 @@
 import { requestLabels } from '#universal/agentRequests.ts'
 import type { Need, NeedKind } from '../../../service/handler/needsYou/types.ts'
 import { AssignmentLimit } from '../agents/AssignmentLimit.tsx'
+import { agentAppHref } from '../agents/routes.ts'
 import { interactiveReview } from './agentRequests.ts'
 import { Chevron } from './Chevron.tsx'
 import type { Settled } from './dialog.ts'
@@ -69,7 +70,11 @@ export function Row({
   const category =
     (!inAgent || need.requestCategory === 'decision') && need.requestCategory && requestLabels[need.requestCategory]
   const state = need.type === 'code-review' && need.requestState === 'finished' ? undefined : need.requestState
-  const page = need.type === 'page' ? need.href : null
+  const target =
+    need.type === 'assignment' && need.requestApp
+      ? agentAppHref(need.agent, need.requestApp.slug, need.requestApp.focus)
+      : null
+  const page = need.type === 'page' ? need.href : target
   const answers = answersOf(need)
   const source = need.line.names[0]
   const verb =
@@ -93,7 +98,7 @@ export function Row({
     >
       <div
         className="sky-ny-row"
-        data-end={answers.length ? 'answers' : review ? 'review' : verb ? 'button' : 'arrow'}
+        data-end={answers.length || target ? 'answers' : review ? 'review' : verb ? 'button' : 'arrow'}
         onClick={go}
       >
         {!inAgent && (
@@ -133,7 +138,21 @@ export function Row({
           {need.prompt ? need.prompt.text : inAgent ? need.line.text : <Names line={need.line} navigate={navigate} />}
         </span>
         <Due due={need.due} first={first} />
-        {answers.length > 0 ? (
+        {target ? (
+          <span className="sky-ny-answers">
+            <Quiet
+              onClick={(event) => {
+                event.stopPropagation()
+                open(need)
+              }}
+            >
+              Details
+            </Quiet>
+            <QuietLink href={target} navigate={navigate}>
+              Open app
+            </QuietLink>
+          </span>
+        ) : answers.length > 0 ? (
           <span className="sky-ny-answers">
             {answers.map(({ short, says }, at) => (
               <Quiet

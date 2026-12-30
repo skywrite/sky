@@ -6,6 +6,7 @@ import { assignmentLimits } from '#lib/agents/managedGuest.ts'
 import { productReview } from '#lib/agents/productReview.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
+import { RequestApp } from '#lib/views/schema.ts'
 import { WorkstreamError, type Activity, type Workstream } from '#lib/workstreams/types.ts'
 import type { draftAssignment } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
@@ -170,9 +171,9 @@ export function openPreviews(work: Workstream, runs: AssignmentRun[]) {
     (entry) => entry.actor === 'sky' && entry.kind === 'request' && entry.requestChange,
   )
   const sampleId = (
-    { summary, question, report, view }: AssignmentPreview,
+    { summary, question, report, view, app }: AssignmentPreview,
     products?: ReturnType<typeof productReview>,
-  ) => hash(JSON.stringify([work.id, work.assignment?.requestHash, { summary, question, report, view }, products]))
+  ) => hash(JSON.stringify([work.id, work.assignment?.requestHash, { summary, question, report, view, app }, products]))
   const invitation = (revision: string, original: AssignmentPreview, origin: string, at: string) => {
     let preview = original
     for (const entry of changes) {
@@ -197,6 +198,7 @@ export function openPreviews(work: Workstream, runs: AssignmentRun[]) {
         summary: 'Question still open',
         question: entry.inReplyTo.slice(0, 1000),
         category: entry.heldCategory,
+        app: RequestApp.safeParse(entry.heldApp).data,
       }
       const revision = sampleId(preview)
       return [{ ...invitation(revision, preview, entry.id, entry.at), products: undefined }]
@@ -220,7 +222,15 @@ export function openPreviews(work: Workstream, runs: AssignmentRun[]) {
     .concat(held)
     .filter((item) => {
       const { revision, preview, products } = item
-      const digest = hash(JSON.stringify([preview.summary, preview.question, preview.report, preview.view]))
+      const digest = hash(
+        JSON.stringify([
+          preview.summary,
+          preview.question,
+          preview.report,
+          preview.view,
+          ...(preview.app ? [preview.app] : []),
+        ]),
+      )
       const previous = unique.get(digest)
       if (previous) {
         // Retries keep the newest version of the card and the time it first asked the owner.
@@ -421,6 +431,7 @@ export async function assignmentReview(
     result.progress && (result.draft || result.question || result.view)
       ? AssignmentPreview.parse({
           summary,
+          ...(result.app && { app: result.app }),
           category: result.question ? result.category : undefined,
           question: result.question || undefined,
           report: result.draft || undefined,
@@ -441,6 +452,7 @@ export async function assignmentReview(
     todos: result.todos,
     summary,
     waitingFor: question,
+    app: question ? result.app : undefined,
     category: question ? result.category : undefined,
     resource: question ? result.resource : undefined,
     unknowns: question ? [question.slice(0, 800)] : [],

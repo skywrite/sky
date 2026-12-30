@@ -636,3 +636,38 @@ test('Incidental progress and failed diagnostics do not replace a human question
     ]),
   })
 })
+
+test('Only a matching app target opens from a question', () => {
+  const requestApp = { slug: 'atlas-preview', focus: 'proof:1' }
+  const entry = {
+    revision: rev,
+    title: 'Proof review',
+    status: 'queued' as const,
+    summary: 'Ready',
+    hasOpenInvitation: true,
+    requestCategory: 'decision' as const,
+    openQuestion: 'Keep this proof?',
+    requestApp,
+    apps: [{ slug: requestApp.slug, title: 'Proofs', revision: rev, updatedAt: '2030-01-01' }],
+  }
+  const assignments: AssignmentReport = {
+    protocol: 1,
+    agent: 'atlas',
+    items: [
+      { ...entry, id: 'matching' },
+      { ...entry, id: 'missing', apps: undefined },
+      { ...entry, id: 'plain', requestApp: undefined },
+      { ...entry, id: 'review', status: 'review' },
+      { ...entry, id: 'held', status: 'waiting', awaitingGoAhead: true },
+      { ...entry, id: 'issue', status: 'waiting', requestCategory: 'problem' },
+      { ...entry, id: 'active', status: 'waiting' },
+    ],
+  }
+  const rows = agentRows(sampleAgent(), { assignments, pending: [] }, NOW, [])
+  assert({
+    given: 'an app, plain questions, a missing app, reviews and a problem',
+    should: 'link only the explicitly targeted decision and preserve the normal approval paths',
+    actual: rows.map((row) => (row.type === 'assignment' ? (row.requestApp ?? row.status) : row.type)),
+    expected: [requestApp, 'page', 'page', 'review', 'waiting', 'waiting', requestApp],
+  })
+})

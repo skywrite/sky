@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { hash } from '#lib/outbox/files.ts'
-import type { AssignmentView } from '#lib/views/schema.ts'
+import type { AssignmentView, RequestApp } from '#lib/views/schema.ts'
 import { ActivitySchema, type Workstream } from '#lib/workstreams/types.ts'
 import type { QuestionCategory } from '#universal/agentRequests.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -55,6 +55,7 @@ export type AssignmentAnswer = {
   draft: string
   question: string
   category?: QuestionCategory
+  app?: RequestApp
   resource?: AssignmentResource
   progress?: z.infer<typeof progress>
   todos?: z.infer<typeof checklist>

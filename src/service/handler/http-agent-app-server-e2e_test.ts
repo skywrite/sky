@@ -59,6 +59,9 @@ Bun.serve({
 })`
 const client = `
 const output = document.querySelector('output')
+const focus = () => {output.textContent = new URLSearchParams(location.hash.slice(1)).get('focus') || 'No focus'}
+focus()
+addEventListener('hashchange',focus)
 document.querySelector('button').onclick = async () => {
   const response = await fetch('./add?x=a%2Fb', {method:'POST',headers:{'Content-Type':'application/json'},body: JSON.stringify({increment:1})})
   const data = await response.json()
@@ -209,7 +212,32 @@ test(
       appGateway: bridge,
       assignments: { store: { stateDir: join(root, 'work') } } as AssignmentHost,
     })
-    const vm = serve({ fetch: guest.fetch, port: 0, hostname: '127.0.0.1' })
+    const vm = serve({
+      fetch: (request) => {
+        if (new URL(request.url).pathname !== '/agents/_api/_self/assignments') return guest.fetch(request)
+        return Response.json({
+          protocol: 1,
+          agent: 'atlas',
+          items: [
+            {
+              id: 'counter-check',
+              revision: 'a'.repeat(64),
+              title: 'Check the counter',
+              status: 'queued',
+              summary: 'Ready',
+              requestCategory: 'decision',
+              openQuestion: 'Check this total?',
+              hasOpenInvitation: true,
+              invitationRevision: 'c'.repeat(64),
+              requestApp: { slug: 'counter', focus: 'row:3' },
+              apps: [{ slug: 'counter', title: 'Counter', revision: 'b'.repeat(64), updatedAt: '2030-01-01' }],
+            },
+          ],
+        })
+      },
+      port: 0,
+      hostname: '127.0.0.1',
+    })
     vm.on('upgrade', bridge.upgrade)
     const port = (vm.address() as { port: number }).port
     const agent: AgentSummary = {
@@ -274,8 +302,43 @@ test(
       browser = await launchSharedBrowser()
       const page = await browser.newPage()
       page.setDefaultTimeout(12000)
-      await page.goto(url)
+      await page.goto(origin + '/needs-you')
+      const link = page.getByRole('link', { name: 'Open app', exact: true })
+      const globalTarget = await link.getAttribute('href')
+      await page.goto(origin + '/agents/atlas/needs-you')
+      await link.waitFor()
+      const target = await link.getAttribute('href')
+      await link.click()
       const view = page.frameLocator('.sky-hosted-app')
+      await view.getByText('row:3').waitFor()
+      const layout = () =>
+        page.locator('.sky-hosted-app').evaluate((node) => {
+          const { top, height } = node.getBoundingClientRect()
+          return [
+            top < 90,
+            height > window.innerHeight * 0.75,
+            document.documentElement.scrollWidth <= window.innerWidth,
+          ]
+        })
+      const desktop = await layout()
+      await page.setViewportSize({ width: 390, height: 844 })
+      const mobile = await layout()
+      await page.reload()
+      await view.getByText('row:3').waitFor()
+      assert({
+        given: 'a focused decision on both Needs You pages',
+        should: 'open directly, keep focus on reload and leave the viewport for the app on phone and desktop',
+        actual: [
+          globalTarget === target,
+          target,
+          desktop,
+          mobile,
+          await page.locator('.sky-app-choices').count(),
+          deliveries.length,
+        ],
+        expected: [true, '/agents/atlas/apps/counter?focus=row%3A3', [true, true, true], [true, true, true], 0, 0],
+      })
+      await page.setViewportSize({ width: 1280, height: 800 })
       await view.getByRole('button', { name: 'Add' }).click()
       await view.getByText('a/b 1').waitFor()
       await view.getByText('ready').waitFor()
@@ -329,11 +392,12 @@ test(
         ],
       })
       agent.status = 'stopped'
-      await page.goto(url)
+      await page.goto(url + '?focus=row%3A3')
       await page.getByText(/It will reconnect here/).waitFor()
       const offline = await (await fetch(api)).json()
       agent.status = 'running'
       await view.getByText('connected').waitFor()
+      await view.getByText('row:3').waitFor()
       const healthy = await fetch(frame.slice(0, -1), { method: 'HEAD' })
       await writeFile(
         registration,

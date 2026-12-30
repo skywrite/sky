@@ -710,6 +710,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Assignm
         next.unknowns = assignment.unknowns
         if (next.assignment) {
           next.assignment.requestCategory = assignment.category
+          next.assignment.requestApp = assignment.app
           if (assignment.view) next.assignment.view = assignment.view
           else if (!assignment.progress) delete next.assignment.view
           next.assignment.observedSources = sharedVersions

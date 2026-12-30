@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { agentDocument } from '#lib/agents/document.ts'
-import { AssignmentView } from '#lib/views/schema.ts'
+import { AssignmentView, RequestApp } from '#lib/views/schema.ts'
 import { Id } from '#lib/workstreams/recordFields.ts'
 import { questionCategories } from '#universal/agentRequests.ts'
 import { ActionPolicySchema } from './actionOutcome.ts'
@@ -37,6 +37,7 @@ export const AssignmentState = z.object({
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
   heartbeat: z.string().max(8000).optional(),
+  requestApp: RequestApp.optional(),
   requestCategory: z.enum(questionCategories).optional(),
   awaitingGoAhead: z.boolean().optional(),
   completedDigest: z.string().optional(),

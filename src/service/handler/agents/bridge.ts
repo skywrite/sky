@@ -195,7 +195,7 @@ async function exchange<T extends AssignmentReport>(
   try {
     const get = (suffix: string) => fetch(url + suffix, options).then((response) => readReport(response, key, schema))
     const features =
-      'completion=1&decisions=1&visibility=1&categories=1&schedule=1&views=1&capacity=1&requestTimes=1&workspacePhotos=1&requestIdentity=1'
+      'completion=1&decisions=1&visibility=1&categories=1&schedule=1&views=1&capacity=1&requestTimes=1&workspacePhotos=1&requestIdentity=1&appTargets=1'
     if (!input) return await get(query + '&' + features)
     // Verify the protocol and recipient before handing any owner text to a running guest.
     const attached = channel === 'chat' && 'document' in input && input.document

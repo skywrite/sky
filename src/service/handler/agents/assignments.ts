@@ -344,7 +344,8 @@ export function guestAssignments(host: AssignmentHost) {
       hasOpenInvitation: question ? true : undefined,
       invitationRevision: question?.revision,
       investigation: isHealthInvestigation(work) || undefined,
-      hasView: question?.preview.view || view ? true : undefined,
+      requestApp: status === 'waiting' ? work.assignment?.requestApp : question?.preview.app,
+      hasView: (status === 'waiting' || status === 'review' ? view : question?.preview.view) ? true : undefined,
       requestCategory:
         status === 'failed' || (isHealthInvestigation(work) && (status === 'review' || status === 'waiting'))
           ? 'problem'
@@ -357,7 +358,7 @@ export function guestAssignments(host: AssignmentHost) {
               : question
                 ? (question.preview.category ?? (question.products?.length ? 'decision' : 'question'))
                 : undefined,
-      openQuestion: question?.preview.question?.trim().slice(0, 1000),
+      openQuestion: status === 'waiting' ? undefined : question?.preview.question?.trim().slice(0, 1000),
       waitingForAction: waitingForAction || undefined,
       continuingActions: continuingActions.length ? continuingActions : undefined,
       invitations: invitations.length
@@ -400,6 +401,12 @@ export function guestAssignments(host: AssignmentHost) {
         .slice(0, 60)
         .map(({ slug, title, revision, updatedAt }) => ({ slug, title, revision, updatedAt }))
       if (apps.length) details.apps = apps
+      if (
+        !apps.some((app) => app.slug === details.requestApp?.slug) ||
+        details.awaitingGoAhead ||
+        !['decision', 'question'].includes(details.requestCategory ?? '')
+      )
+        delete details.requestApp
       if (work.id === selectedId) selected = details
       const {
         brief: _brief,

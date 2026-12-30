@@ -39,21 +39,25 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
     void load()
   }, [load])
 
-  const viewTarget = reviewTarget(details, need.status)
+  const viewTarget = need.requestApp ? undefined : reviewTarget(details, need.status)
   const hasActiveView = Boolean(viewTarget && !viewFailed)
   const viewEndpoint = viewTarget
     ? `/agents/_api/${encodeURIComponent(agent)}/assignments/view?id=${encodeURIComponent(details!.id)}&revision=${encodeURIComponent(viewTarget.revision)}`
     : null
 
   const products =
-    !viewTarget && details && ['waiting', 'review'].includes(details.status) && productReview(details.draft)
+    !need.requestApp &&
+    !viewTarget &&
+    details &&
+    ['waiting', 'review'].includes(details.status) &&
+    productReview(details.draft)
   if (
     products &&
     (details.status === 'review' || asksForProductChoices(details.summary) || asksForWebAccess(details.summary))
   )
     return (
       <Sheet need={need} close={close} navigate={navigate}>
-        <PublishedApps agent={agent} apps={details.apps} navigate={navigate} />
+        <PublishedApps agent={agent} target={details.requestApp} apps={details.apps} navigate={navigate} />
         <p className="sky-ny-notes">
           Review {products.length === 1 ? 'the product photo' : 'the ' + products.length + ' product photos'} one at a
           time.{' '}
@@ -224,7 +228,12 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
 
   return (
     <Sheet need={need} wide={Boolean(need.hasView || hasActiveView)} close={close} navigate={navigate}>
-      <PublishedApps agent={agent} apps={details ? details.apps : need.apps} navigate={navigate} />
+      <PublishedApps
+        agent={agent}
+        target={need.requestApp}
+        apps={details ? details.apps : need.apps}
+        navigate={navigate}
+      />
       {!details && !problem && <p role="status">Opening {name}’s work…</p>}
       {problem && (
         <p className="sky-ny-effect" data-blocked role="alert">

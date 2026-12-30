@@ -2267,7 +2267,21 @@ test('A new attempt can read and republish the same assignment app', async () =>
         checks: 'Check the updated entry.',
       }),
       step('next', 'save_app', { slug }),
-      step('handoff2', 'save_progress', { summary: 'Updated the gallery.', notes: 'Check the remaining references.' }),
+      step('foreign', 'share_progress', {
+        summary: 'Another app',
+        question: 'Another?',
+        category: 'decision',
+        app: { slug: 'other' },
+      }),
+      step('handoff2', 'ask_owner', {
+        summary: 'Updated the gallery.',
+        draft: 'Updated gallery.',
+        question: 'Keep this entry?',
+        category: 'decision',
+        scope: 'item',
+        reason: 'Check the remaining references.',
+        app: { slug, focus: 'entry-1' },
+      }),
     ]
     const model = new MockLanguageModelV4({ doStream: next })
     const managed = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
@@ -2280,11 +2294,18 @@ test('A new attempt can read and republish the same assignment app', async () =>
       const first = await builder.list()
       await run('2025-06-01 12:05')
       const latest = await builder.list()
+      const previews = (await store.runs(work)).flatMap((run) => run.samples ?? [])
       assert({
-        given: 'an app published before a handoff',
-        should: 'keep one live registration across turns without a static copy',
-        actual: [calls.length, first[0]?.title, latest.map((a) => [a.title, a.workId]), await apps.migration.get(slug)],
-        expected: [2, 'Gallery', [['New Gallery', work.id]], null],
+        given: 'an agent updating an app and asking about a particular entry',
+        should: 'keep one live registration, reject unowned targets and save the linked question without a static copy',
+        actual: [
+          calls.length,
+          first[0]?.title,
+          latest.map((a) => [a.title, a.workId]),
+          previews.map((p) => p.preview.app),
+          await apps.migration.get(slug),
+        ],
+        expected: [2, 'Gallery', [['New Gallery', work.id]], [{ slug, focus: 'entry-1' }], null],
       })
     } finally {
       delegate.mockRestore()

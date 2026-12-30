@@ -108,7 +108,11 @@ export async function reconsiderQuestion(
     activityId: task.id,
     summary: reason,
     inReplyTo: task.waitingFor,
-    ...(!wait && { keepQuestion: true, heldCategory: work.assignment?.requestCategory }),
+    ...(!wait && {
+      keepQuestion: true,
+      heldCategory: work.assignment?.requestCategory,
+      heldApp: work.assignment?.requestApp,
+    }),
   })
   task.state = 'ready'
   task.waitingFor = ''
@@ -185,7 +189,12 @@ export async function revisitAssignment(
     activityId: task.id,
     recoveryKey: key,
     summary: reason,
-    ...(waiting && { inReplyTo: waiting, keepQuestion: true, heldCategory: work.assignment?.requestCategory }),
+    ...(waiting && {
+      inReplyTo: waiting,
+      keepQuestion: true,
+      heldCategory: work.assignment?.requestCategory,
+      heldApp: work.assignment?.requestApp,
+    }),
   })
   task.state = 'ready'
   task.waitingFor = ''

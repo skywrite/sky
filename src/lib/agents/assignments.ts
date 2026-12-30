@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AssignmentPreview } from '#lib/agents/work/types.ts'
 import { ItemDecision } from '#lib/views/decisions.ts'
-import { AppSlug, AssignmentView } from '#lib/views/schema.ts'
+import { AppSlug, AssignmentView, RequestApp } from '#lib/views/schema.ts'
 import { HistorySchema, Id, WorkstreamSchema } from '#lib/workstreams/types.ts'
 import { questionCategories } from '#universal/agentRequests.ts'
 import { agentDocument, documentName } from './document.ts'
@@ -115,6 +115,7 @@ const Summary = z.strictObject({
     .optional(),
   investigation: z.boolean().optional(),
   hasView: z.boolean().optional(),
+  requestApp: RequestApp.optional(),
   requestCategory: z.enum([...questionCategories, 'approval', 'improvement']).optional(),
   openQuestion: z.string().max(1000).optional(),
   waitingForAction: z.boolean().optional(),

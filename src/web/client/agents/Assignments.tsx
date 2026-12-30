@@ -674,7 +674,14 @@ export function Assignments({
             >
               ‹ All work
             </a>
-            {!guest && <PublishedApps agent={agent.key} apps={active?.apps} navigate={navigate} />}
+            {!guest && (
+              <PublishedApps
+                agent={agent.key}
+                target={active?.status === 'waiting' ? active.requestApp : active?.preview?.app}
+                apps={active?.apps}
+                navigate={navigate}
+              />
+            )}
             {active && limitNotice(active)}
             {!guest && active?.invitations && (
               <div className="sky-agent-buttons">
