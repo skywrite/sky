@@ -2052,7 +2052,9 @@ test(
         await strip.waitFor()
         const previewHref = await strip.getByRole('link', { name: /Atlas-Report\.pdf/ }).getAttribute('href')
         const splitBtn = card.getByRole('button', { name: /Reply to Maya Lin/ })
-        const initialBadge = await splitBtn.getByLabel('1 attachment').isVisible()
+        // The attachment strip can render before Gmail resolves the reply target.
+        await splitBtn.waitFor()
+        const initialBadge = await splitBtn.getByLabel('1 attachment', { exact: true }).isVisible()
 
         // Removing the PDF from the card triggers the amber missing-PDF safeguard.
         await strip.getByRole('button', { name: 'Remove Atlas-Report.pdf' }).click()
