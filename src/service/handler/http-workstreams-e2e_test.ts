@@ -175,19 +175,11 @@ test(
 
       const update = current.activities.find((activity) => activity.title === 'Prepare partner update')!
       await page.getByRole('tab', { name: 'Actions', exact: false }).click()
-      await page
+      const accept = page
         .locator(`#activity-${update.id}`)
         .getByRole('button', { name: 'Accept next step', exact: true })
-        .click()
-      await page.waitForFunction(
-        async ({ id, activityId }) => {
-          const result = await fetch(`/workstreams/_api/${id}`).then((response) => response.json())
-          return result.workstream.activities.some(
-            (activity: { id: string; state: string }) => activity.id === activityId && activity.state === 'ready',
-          )
-        },
-        { id: item.id, activityId: update.id },
-      )
+      await accept.click()
+      await accept.waitFor({ state: 'hidden' })
       current = (await store.get(item.id))!
       assert({
         given: 'a saved proposal from a previous version',

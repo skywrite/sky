@@ -615,7 +615,7 @@ test(
         {
           project: 'Atlas-2',
           title: 'Revised Atlas pilot',
-          activities: [ActivitySchema.parse({ id: 'invite', title: 'Invite readers', state: 'ready' })],
+          activities: [ActivitySchema.parse({ id: 'invite', title: 'Invite readers', state: 'proposed' })],
         },
         NOW,
       )
@@ -632,14 +632,26 @@ test(
       await page.goForward()
       await page.waitForURL(canonical)
       await activity.waitFor()
-      const details = page.waitForResponse('**/workstreams/_api/' + project.id)
       await page.reload()
       await activity.waitFor()
+      const [saved] = await Promise.all([
+        page.waitForResponse(
+          (r) => r.request().method() === 'PUT' && r.url().endsWith('/workstreams/_api/' + project.id),
+        ),
+        page.locator('#activity-invite').getByRole('button', { name: 'Accept next step' }).click(),
+      ])
+      const updated = await f.store.get(project.id)
       assert({
-        given: 'a bookmarked project ID, Back and Forward, and a direct reload of the shorter URL',
-        should: 'keep the activity, title and folder name while loading details by the permanent ID',
-        actual: [page.url(), await page.title(), (await details).status(), f.errors],
-        expected: [canonical, 'sky · Revised Atlas pilot', 200, []],
+        given: 'a bookmarked project ID, Back and Forward, and accepting a step after reloading the shorter URL',
+        should: 'keep the activity link, title and folder name while saving by the permanent project ID',
+        actual: [
+          page.url(),
+          await page.title(),
+          saved.status(),
+          updated?.activities.find((a) => a.id === 'invite')?.state,
+          f.errors,
+        ],
+        expected: [canonical, 'sky · Revised Atlas pilot', 200, 'ready', []],
       })
     } finally {
       await f.cleanup()
