@@ -1,11 +1,37 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
+import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import type { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
-import { DraftInputSchema, EditInputSchema, WritingVoiceError } from '#lib/writingVoice/types.ts'
+import { fetchRecentSentSamples, type SentWritingSample } from '#lib/writingVoice/sentSamples.ts'
+import { CompactionSchema, DraftInputSchema, EditInputSchema, WritingVoiceError } from '#lib/writingVoice/types.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 
-export function createWritingVoiceRoutes(drafts: WritingDraftStore): Hono {
+const ReviewedCompactSchema = CompactionSchema.extend({
+  rulesRevision: z.string().min(1),
+  editRevisions: z.record(z.string(), z.string()),
+})
+
+const SeedRequestSchema = z.object({
+  fromSent: z.boolean().optional(),
+  samples: z
+    .array(
+      z.object({
+        medium: z.string().trim().min(1).max(80).default('Message'),
+        text: z.string().trim().min(1).max(20_000),
+      }),
+    )
+    .max(10)
+    .optional(),
+})
+
+export function createWritingVoiceRoutes(
+  drafts: WritingDraftStore,
+  options?: {
+    secrets?: SecretsProvider
+    fetchSentSamples?: () => Promise<{ samples: SentWritingSample[]; sources: string[] }>
+  },
+): Hono {
   const { voice, learning } = drafts
   const app = new Hono()
   app.use('*', bodyLimit({ maxSize: 256 * 1024 }))
@@ -82,6 +108,32 @@ export function createWritingVoiceRoutes(drafts: WritingDraftStore): Hono {
       edit: await learning.updateLesson(c.req.param('id'), input.revision, { text: input.text, scope: input.scope }),
     })
   })
-  app.post('/compact', async (c) => c.json(await runWithUsageSource('me:voice:compact', () => voice.compact())))
+  app.post('/compact/preview', async (c) =>
+    c.json(await runWithUsageSource('me:voice:compact', () => voice.previewCompact())),
+  )
+  app.post('/compact', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+    const reviewed = body && 'rulesRevision' in body ? ReviewedCompactSchema.parse(body) : undefined
+    return c.json(await runWithUsageSource('me:voice:compact', () => voice.compact(true, reviewed)))
+  })
+  app.post('/seed', async (c) => {
+    const input = SeedRequestSchema.parse(await c.req.json())
+    let samples = input.samples ?? []
+    let sources: string[] = []
+    if (input.fromSent) {
+      const loader = options?.fetchSentSamples ?? (() => fetchRecentSentSamples({ secrets: options?.secrets }))
+      const fetched = await loader()
+      samples = fetched.samples
+      sources = fetched.sources
+      if (!samples.length) {
+        throw new WritingVoiceError(
+          'No recent sent messages were found in Gmail or Slack. Connect an account under Settings → Connections, or paste a few samples instead.',
+          400,
+        )
+      }
+    }
+    const result = await runWithUsageSource('me:voice:learn', () => voice.seed(samples))
+    return c.json({ ...result, sampleCount: samples.length, sources })
+  })
   return app
 }

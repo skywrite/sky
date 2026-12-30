@@ -156,3 +156,72 @@ test('Writing voice HTTP supports skipping, restoring, and editing lessons with 
     await f.dispose()
   }
 })
+
+test('Writing voice HTTP supports merge preview, reviewed compaction, and rule seeding from pasted or sent samples', async () => {
+  const f = await voiceFixture()
+  try {
+    let sentSamples: Array<{ medium: 'Email' | 'Slack'; text: string }> = [
+      { medium: 'Email', text: 'Hi Maya, can we push Thursday’s Atlas review to Tuesday at 2pm? Thanks, Alex' },
+    ]
+    const app = createWritingVoiceRoutes(f.drafts, {
+      fetchSentSamples: async () => ({
+        samples: sentSamples,
+        sources: sentSamples.length ? ['Gmail'] : [],
+      }),
+    })
+
+    const example = await f.edited()
+    await f.learning.answer(example.id, example.revision, { option: 0 })
+    const previewRes = await app.request('/compact/preview', { method: 'POST' })
+    const preview = await previewRes.json()
+    const compactRes = await app.request('/compact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(preview),
+    })
+    const compactBody = await compactRes.json()
+
+    const pastedSeedRes = await app.request('/seed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        samples: [{ medium: 'Slack', text: 'Load tests passed at 5k req/s — clear for Thursday deploy.' }],
+      }),
+    })
+    const pastedSeed = await pastedSeedRes.json()
+
+    const sentSeedRes = await app.request('/seed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fromSent: true }),
+    })
+    const sentSeed = await sentSeedRes.json()
+
+    sentSamples = []
+    const emptySentRes = await app.request('/seed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fromSent: true }),
+    })
+
+    assert({
+      given: 'preview + reviewed compact, pasted seed, sent-message seed, and empty sent-message seed requests',
+      should:
+        'apply the previewed compaction cleanly, return seeded rules with source metadata, and report empty sent history',
+      actual: [
+        previewRes.status,
+        preview.lessons.length,
+        compactRes.status,
+        compactBody.compacted,
+        pastedSeedRes.status,
+        pastedSeed.rules.length,
+        sentSeedRes.status,
+        sentSeed.sources,
+        emptySentRes.status,
+      ],
+      expected: [200, 1, 200, 1, 200, 1, 200, ['Gmail'], 400],
+    })
+  } finally {
+    await f.dispose()
+  }
+})

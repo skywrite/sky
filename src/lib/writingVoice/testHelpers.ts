@@ -52,6 +52,12 @@ export const intelligence: VoiceIntelligence = {
     lessons: examples.map((example) => ({ ...example.lesson!, examples: [example.id] })),
     covered: [],
   }),
+  seed: async (_rules, samples) => ({
+    rules: samples.slice(0, 3).map((sample) => ({
+      scope: sample.medium,
+      text: `Keep ${sample.medium.toLowerCase()} messages direct and concise.`,
+    })),
+  }),
 }
 
 export async function voiceFixture(

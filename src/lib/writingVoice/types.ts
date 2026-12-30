@@ -73,6 +73,10 @@ export const CompactionSchema = z.object({
   covered: z.array(z.object({ examples: z.array(EditId).min(1), quote: Text.max(2000) })).max(24),
 })
 
+export const SeedRulesSchema = z.object({
+  rules: z.array(LessonSchema).max(8),
+})
+
 export type VoiceQuestion = z.infer<typeof QuestionSchema>
 export type VoiceLesson = z.infer<typeof LessonSchema>
 export type VoiceEditInput = z.input<typeof EditInputSchema>
@@ -86,6 +90,11 @@ export type WrittenText = { draft: string; agentModel?: WriterModel }
 export type VoiceDraft = WrittenText & { rulesRevision: string }
 export type VoiceWriter = (input: VoiceDraftInput) => Promise<VoiceDraft>
 export type VoiceCompaction = z.infer<typeof CompactionSchema>
+export type VoiceSeedRules = z.infer<typeof SeedRulesSchema>
+export type VoiceCompactPreview = VoiceCompaction & {
+  rulesRevision: string
+  editRevisions: Record<string, string>
+}
 /** `folding`: edits whose lessons the rules now hold, until their drafts are marked. */
 export type VoiceRules = { text: string; revision: string; folding: string[] }
 

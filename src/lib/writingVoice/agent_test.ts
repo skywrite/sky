@@ -2,6 +2,7 @@ import { APICallError, RetryError, type Tool } from 'ai'
 import { assert, test } from '#test'
 import { AUTO_COMPACT_LESSONS } from './agent.ts'
 import { parseEditId } from './draftEdits.ts'
+import { cleanEmailSample } from './sentSamples.ts'
 import { failure, intelligence, SAMPLE, voiceFixture } from './testHelpers.ts'
 import { createWritingVoiceTools, WRITING_VOICE_CHAT_INSTRUCTIONS } from './tools.ts'
 
@@ -332,5 +333,71 @@ test('terminal chat keeps the available words after a failed correction and wait
     })
   } finally {
     await fixture.dispose()
+  }
+})
+
+test('previewCompact returns proposed additions and compact applies that exact preview atomically', async () => {
+  let compactCalls = 0
+  const f = await voiceFixture({
+    compact: async (rules, examples) => {
+      compactCalls++
+      return intelligence.compact(rules, examples)
+    },
+  })
+  try {
+    const example = await f.edited()
+    await f.learning.answer(example.id, example.revision, { option: 0 })
+    await f.voice.idle()
+
+    const preview = await f.voice.previewCompact()
+    // Editing the style guide invalidates the earlier preview.
+    const rulesBefore = await f.store.rules()
+    await f.store.saveRules(`${rulesBefore.text}\n- Custom note.\n`, rulesBefore.revision)
+    const staleRulesError = await failure(f.voice.compact(true, preview))
+
+    const freshPreview = await f.voice.previewCompact()
+    const applied = await f.voice.compact(true, freshPreview)
+    const afterStatus = await f.voice.status()
+    assert({
+      given: 'a reviewed compaction preview after a stale-rules conflict and refresh',
+      should: 'reject the stale preview, apply the refreshed preview without re-calling the model, and fold the edit',
+      actual: [
+        preview.lessons.length,
+        staleRulesError.includes('changed since this preview'),
+        compactCalls,
+        applied.compacted,
+        afterStatus.edits.length,
+        afterStatus.rules.text.includes('I prefer stating the point directly in emails.'),
+      ],
+      expected: [1, true, 2, 1, 0, true],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('seed extracts starter rules, status tracks default rules, and cleanEmailSample strips reply chains', async () => {
+  const f = await voiceFixture()
+  try {
+    const initialStatus = await f.voice.status()
+    const seeded = await f.voice.seed([
+      { medium: 'Email', text: 'Hi Maya, let us move the Atlas review to Tuesday at 2pm. Thanks, Alex' },
+    ])
+    await f.store.saveRules(
+      `${initialStatus.rules.text}\n- **Email:** Lead with the decision.\n`,
+      initialStatus.rules.revision,
+    )
+    const customStatus = await f.voice.status()
+    const cleaned = cleanEmailSample(
+      'Hi Sam,\n\nSounds good — Tuesday works.\n\n--\nAlex Rivera\nVP Engineering\n\nOn Mon, Jan 1, 2025 Sam wrote:\n> Does Tuesday work?',
+    )
+    assert({
+      given: 'default rules, a synthetic sample, a custom save, and a signed reply email',
+      should: 'report isDefaultRules accurately, return proposed starter rules, and strip signatures and quotes',
+      actual: [initialStatus.isDefaultRules, seeded.rules.length, customStatus.isDefaultRules, cleaned],
+      expected: [true, 1, false, 'Hi Sam,\n\nSounds good — Tuesday works.'],
+    })
+  } finally {
+    await f.dispose()
   }
 })

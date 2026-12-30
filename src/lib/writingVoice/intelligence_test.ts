@@ -135,6 +135,9 @@ test('Every writing-voice operation uses arrays accepted by the Anthropic struct
   const compaction = { lessons: [{ ...lesson, examples: [example.id] }], covered: [] }
   response = compaction
   const generatedCompaction = await writer.compact('', [{ ...answered, lesson: generatedLesson }])
+  const seed = { rules: [{ scope: 'Status updates', text: 'Lead with the outcome in the first sentence.' }] }
+  response = seed
+  const generatedSeed = await writer.seed!('', [{ medium: 'Email', text: 'The Atlas draft is ready for review.' }])
   response = { draft: 'The Atlas draft is ready.' }
   const generatedDraft = await writer.draft({
     meaning: 'The Atlas draft is ready.',
@@ -143,10 +146,17 @@ test('Every writing-voice operation uses arrays accepted by the Anthropic struct
     examples: [answered],
   })
   assert({
-    given: 'the production question, lesson, compaction, and draft schemas pass through the provider adapter',
+    given: 'the production question, lesson, compaction, seed, and draft schemas pass through the provider adapter',
     should: 'return usable results with two choices and no unsupported arrays, including nested compaction arrays',
-    actual: [rejected, generatedQuestion, generatedLesson, generatedCompaction, generatedDraft.draft],
-    expected: [[true, false, false, false, false], question, lesson, compaction, 'The Atlas draft is ready.'],
+    actual: [rejected, generatedQuestion, generatedLesson, generatedCompaction, generatedSeed, generatedDraft.draft],
+    expected: [
+      [true, false, false, false, false, false],
+      question,
+      lesson,
+      compaction,
+      seed,
+      'The Atlas draft is ready.',
+    ],
   })
 })
 

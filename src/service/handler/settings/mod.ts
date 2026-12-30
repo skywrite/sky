@@ -782,7 +782,11 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
   app.all('/credentials/*', (c) => c.json({ message: 'The credential inventory API has been removed.' }, 410))
   if (options.aboutMe) app.route('/about-me', createAboutMeRoutes(options.aboutMe))
   if (options.prompts) app.route('/prompts', createPromptRoutes(options.prompts))
-  if (options.writingVoice) app.route('/writing-voice', createWritingVoiceRoutes(options.writingVoice))
+  if (options.writingVoice)
+    app.route(
+      '/writing-voice',
+      createWritingVoiceRoutes(options.writingVoice, { secrets: options.connections?.secrets }),
+    )
 
   // Everything the page shows, read afresh per request.
   app.get('/settings', async (c) => {
