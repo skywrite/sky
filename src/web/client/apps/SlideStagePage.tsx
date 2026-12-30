@@ -1,7 +1,6 @@
 import { Button } from '@mantine/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SkyAppSummary } from '#lib/views/apps.ts'
-import { agentAppHref } from '../agents/routes.ts'
 import { createDeckChannel, fetchServerDeckState, type SyncedDeckState } from '../views/deckSync.ts'
 import type { DeckReport } from '../views/kit/context.ts'
 import { ViewFrame } from '../views/ViewFrame.tsx'
@@ -30,7 +29,7 @@ async function fetchSummary(url: string, signal: AbortSignal): Promise<SkyAppSum
  */
 export function SlideStagePage({ slug, ownerKey, isSlides = false, navigate }: SlideStagePageProps) {
   const sessionKey = presentationSessionKey(slug, ownerKey)
-  const detailHref = ownerKey ? agentAppHref(ownerKey, slug) : isSlides ? slidesHref(slug) : appHref(slug)
+  const detailHref = isSlides ? slidesHref(slug) : appHref(slug)
   const [loaded, setLoaded] = useState<{ title: string; viewEndpoint: string } | null>(null)
   const [error, setError] = useState('')
   const [deckSync, setDeckSync] = useState<SyncedDeckState>({})
@@ -46,19 +45,10 @@ export function SlideStagePage({ slug, ownerKey, isSlides = false, navigate }: S
     setError('')
     async function load() {
       try {
-        if (ownerKey) {
-          const agentUrl = `/apps/_api/agent/${encodeURIComponent(ownerKey)}/${encodeURIComponent(slug)}`
-          const live = await fetchSummary(agentUrl, controller.signal).catch(() => null)
-          if (controller.signal.aborted) return
-          if (live) {
-            setLoaded({ title: live.title, viewEndpoint: `${agentUrl}/view` })
-            return
-          }
-        }
         const keptUrl = `/apps/_api/kept/${encodeURIComponent(slug)}`
         const kept = await fetchSummary(keptUrl, controller.signal)
         if (controller.signal.aborted) return
-        if (kept) {
+        if (kept && (!ownerKey || kept.ownerKey === ownerKey)) {
           setLoaded({ title: kept.title, viewEndpoint: `${keptUrl}/view` })
           return
         }

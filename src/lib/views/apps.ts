@@ -81,7 +81,7 @@ export const SkyAppInput = z.strictObject({
     .max(80)
     .optional(),
   ownerName: z.string().trim().min(1).max(80).optional(),
-  source: z.enum(['agent', 'chat']).default('chat'),
+  source: z.literal('chat').default('chat'),
   code: AssignmentView.shape.code,
   data: AssignmentView.shape.data,
   ...viewBindings.shape,
@@ -173,14 +173,14 @@ export function appSummary(record: SkyAppRecord): SkyAppSummary {
 export const AgentAppsReport = z.strictObject({
   protocol: z.literal(1),
   agent: z.string().max(40),
-  apps: z.array(SkyAppSummary).max(60),
+  apps: z.array(HostedApp).max(60),
 })
 export type AgentAppsReport = z.infer<typeof AgentAppsReport>
 
 export const AgentAppDetail = z.strictObject({
   protocol: z.literal(1),
   agent: z.string().max(40),
-  app: z.union([SkyAppRecord, HostedApp]),
+  app: HostedApp,
 })
 export type AgentAppDetail = z.infer<typeof AgentAppDetail>
 
@@ -199,7 +199,6 @@ export function appRevision(
   data?: string,
   photos?: readonly z.infer<typeof ViewPhotoRef>[],
   dataset?: ViewBindings['dataset'],
-  work?: SkyAppRecord['work'],
   datasets?: ViewBindings['datasets'],
   media?: readonly AppMediaAsset[],
 ): string {
@@ -209,7 +208,6 @@ export function appRevision(
       data ?? '',
       photos ?? [],
       ...(dataset ? [dataset] : []),
-      ...(work ? [work] : []),
       ...(datasets ? [{ datasets }] : []),
       ...(media?.length ? [{ media }] : []),
     ]),
@@ -295,7 +293,7 @@ export function createAppsStore(
     return path.join(filesDir, '_inline')
   }
 
-  async function get(slug: string): Promise<SkyAppRecord | null> {
+  async function readRecord(slug: string): Promise<SkyAppRecord | null> {
     const parsedSlug = AppSlug.safeParse(slug)
     if (!parsedSlug.success) return null
     const raw = await readOptional(fileFor(parsedSlug.data))
@@ -307,7 +305,23 @@ export function createAppsStore(
     }
   }
 
-  async function list(ownerKey?: string): Promise<SkyAppSummary[]> {
+  // Old snapshots are read-only migration inputs. Keep them out of Chat tools and every kept-app mutation.
+  function archived(record: SkyAppRecord) {
+    return record.source === 'agent' || !!record.work
+  }
+
+  async function get(slug: string) {
+    const record = await readRecord(slug)
+    return record && !archived(record) ? record : null
+  }
+
+  async function forSave(slug: string) {
+    const existing = await readRecord(slug)
+    if (existing && archived(existing)) throw new Error('This is an archived agent app. Choose a different slug.')
+    return existing
+  }
+
+  async function listRecords(ownerKey: string | undefined, archives: boolean): Promise<SkyAppSummary[]> {
     let entries: string[]
     try {
       entries = await readdir(dir)
@@ -318,22 +332,20 @@ export function createAppsStore(
     for (const name of entries) {
       if (!name.endsWith('.json')) continue
       const slug = name.slice(0, -5)
-      const record = await get(slug)
-      if (!record) continue
+      const record = await readRecord(slug)
+      if (!record || archived(record) !== archives) continue
       if (ownerKey && record.ownerKey !== ownerKey) continue
       items.push(appSummary(record))
     }
     return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
 
-  async function save(rawInput: SkyAppInput, work?: SkyAppRecord['work']): Promise<SkyAppRecord> {
+  async function save(rawInput: SkyAppInput): Promise<SkyAppRecord> {
     const input = SkyAppInput.parse(rawInput)
     const compiled = await compileView(input.code)
     if (!compiled.ok) throw new Error(`App view failed to compile: ${compiled.error}`)
     const slug = input.slug ?? slugifyAppTitle(input.title)
-    const existing = await get(slug)
-    if (existing?.work && existing.work.id !== work?.id)
-      throw new Error('This app belongs to another assignment. Refresh it there or choose a different slug.')
+    const existing = await forSave(slug)
     const stamp = now()
     const data = staticAppData(input)
     const media = input.media !== undefined ? input.media : existing?.media
@@ -355,8 +367,7 @@ export function createAppsStore(
       ...(deckEdits && { deckEdits }),
       createdAt: existing?.createdAt ?? stamp,
       updatedAt: stamp,
-      ...(work && { work }),
-      revision: appRevision(input.code, data, input.photos, input.dataset, work, input.datasets, media),
+      revision: appRevision(input.code, data, input.photos, input.dataset, input.datasets, media),
     })
     await mkdir(dir, { recursive: true })
     await atomicWrite(fileFor(slug), JSON.stringify(record, null, 2))
@@ -411,8 +422,8 @@ export function createAppsStore(
     })
     const prev = (existing.media ?? []).filter((m) => m.id !== id)
     const nextMedia = [...prev, asset]
-    const { createdAt: _c, updatedAt: _u, revision: _r, work, ...rest } = existing
-    const record = await save({ ...rest, media: nextMedia }, work)
+    const { createdAt: _c, updatedAt: _u, revision: _r, work: _work, ...rest } = existing
+    const record = await save({ ...rest, source: 'chat', media: nextMedia })
     return { record, asset }
   }
 
@@ -444,8 +455,8 @@ export function createAppsStore(
       }
     }
     const remaining = (existing.media ?? []).filter((m) => m.id !== parsedId.data)
-    const { createdAt: _c, updatedAt: _u, revision: _r, media: _old, work, ...rest } = existing
-    return save({ ...rest, media: remaining }, work)
+    const { createdAt: _c, updatedAt: _u, revision: _r, media: _old, work: _work, ...rest } = existing
+    return save({ ...rest, source: 'chat', media: remaining })
   }
 
   async function readMediaDataUri(slug: string, asset: AppMediaAsset): Promise<string | undefined> {
@@ -501,6 +512,7 @@ export function createAppsStore(
 
   async function adoptInlineMedia(slug: string, refs: readonly InlineMediaRef[]): Promise<AppMediaAsset[]> {
     if (!filesDir || refs.length === 0) return []
+    await forSave(slug)
     const targetDir = mediaDirFor(slug)
     await mkdir(targetDir, { recursive: true })
     const adopted: AppMediaAsset[] = []
@@ -543,7 +555,8 @@ export function createAppsStore(
     dir,
     filesDir,
     get,
-    list,
+    list: (ownerKey?: string) => listRecords(ownerKey, false),
+    migration: { get: readRecord, list: (ownerKey: string) => listRecords(ownerKey, true) },
     save,
     patchDeckEdits,
     addMedia,

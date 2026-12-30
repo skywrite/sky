@@ -1,5 +1,4 @@
 import { createContext, useCallback, useContext, useState } from 'react'
-import type { AppChoice } from '#lib/views/decisions.ts'
 import type { DeckEdits } from '#lib/views/deckEdits.ts'
 import type { ViewDraftAnswer, ViewInspectorDetail } from '#lib/views/schema.ts'
 import type { ResolvedSlideTheme } from '#lib/views/themeTypes.ts'
@@ -50,8 +49,6 @@ export interface SkyViewContextValue {
     theme?: DeckTheme
     sharedState: Record<string, unknown>
   }
-  choices: Readonly<Record<string, string>>
-  showChoices: (item: AppChoice | null) => void
   setAnswer: (answer: ViewDraftAnswer) => void
   clearAnswer: () => void
   inspect: (detail: ViewInspectorDetail) => void
@@ -70,8 +67,6 @@ export const SkyViewContext = createContext<SkyViewContextValue>({
   deckEdits: null,
   renderMode: 'interactive',
   deckSync: { sharedState: {} },
-  choices: {},
-  showChoices: noop,
   setAnswer: noop,
   clearAnswer: noop,
   inspect: noop,

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, spyOn } from 'bun:test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider'
 import { APICallError, simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
@@ -20,9 +20,10 @@ import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
 import * as models from '#shared/ai/models.ts'
 import * as shared from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
+import { archivedAgentApp } from '#test/archivedAgentApp.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { now, withAssignment } from '../../../test/assignmentTrial.ts'
-import { appBuilder, previewStamp } from './appBuilder.ts'
+import { appBrief, appBuilder } from './appBuilder.ts'
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
 import { updateAssignmentTodos } from './assignmentProgress.ts'
@@ -2100,7 +2101,8 @@ test('The app builder preserves the last publication when evidence is missing or
     const apps = createAppsStore(join(store.stateDir, 'apps'))
     const owner = { key: 'atlas', name: 'Atlas' }
     const slug = 'field-notes'
-    const original = await apps.save(
+    const original = await archivedAgentApp(
+      apps,
       {
         slug,
         source: 'agent',
@@ -2115,7 +2117,6 @@ test('The app builder preserves the last publication when evidence is missing or
     const builder = appBuilder(apps, owner, work.id, workspace)
     const request = {
       slug,
-      runtime: 'snapshot' as const,
       brief: 'Show the latest entry.',
       checks: 'Check the heading.',
     }
@@ -2123,23 +2124,25 @@ test('The app builder preserves the last publication when evidence is missing or
     const premature = await builder.publish(slug)
     const altered = await builder.build(request, async (mission) => {
       const { output } = JSON.parse(mission.context!)
-      const raw = JSON.stringify({ slug, title: original.title, code: original.code })
-      await writeFile(join(workspace.directory, output), raw + ' ')
-      await writeFile(join(workspace.directory, output + '.preview'), previewStamp(raw, undefined))
+      await writeFile(
+        join(workspace.directory, output),
+        JSON.stringify({ slug, title: original.title, code: original.code }),
+      )
       return done
     })
     const denied = await builder.publish(slug)
     assert({
-      given: 'a harness with incomplete checks and a modified file after preview',
+      given: 'incomplete checks and a retired static candidate',
       should: 'keep both candidates out of the published app',
       actual: [
+        appBrief.safeParse({ ...request, runtime: 'snapshot' }).success,
         'readyForReview' in unchecked,
         'error' in premature,
         'error' in altered,
         'error' in denied,
-        (await apps.get(slug))?.revision,
+        (await apps.migration.get(slug))?.revision,
       ],
-      expected: [false, true, true, true, original.revision],
+      expected: [false, false, true, true, true, original.revision],
     })
   })
 })
@@ -2149,7 +2152,8 @@ test('A reviewed server takes over its own snapshot once and keeps prior decisio
     const apps = createAppsStore(join(store.stateDir, 'apps'))
     const owner = { key: 'atlas', name: 'Atlas' }
     const slug = 'proofs'
-    const original = await apps.save(
+    const original = await archivedAgentApp(
+      apps,
       {
         slug,
         source: 'agent',
@@ -2210,7 +2214,7 @@ test('A reviewed server takes over its own snapshot once and keeps prior decisio
         'error' in stale,
         (await builder.list())[0]?.title,
         await readFile(running, 'utf8'),
-        (await apps.get(slug))?.revision,
+        (await apps.migration.get(slug))?.revision,
       ],
       expected: [
         true,
@@ -2233,40 +2237,32 @@ test('A new attempt can read and republish the same assignment app', async () =>
   await fixture(async (store, work) => {
     const apps = createAppsStore(join(store.stateDir, 'apps'))
     const slug = 'atlas-gallery'
-    const code = 'export default function View({data}) { return <div>{data.name}</div> }'
-    const app = {
-      slug,
-      title: 'Gallery',
-      code,
-      data: '{"name":"Alder"}',
-      datasets: {
-        photos: { op: 'query', id: 'atlas-photos' },
-        count: { op: 'aggregate', id: 'atlas-ratings', fn: 'count' },
-      },
-    }
     const briefs = ['Start the directory.', 'Update the directory.']
     const calls: string[] = []
     const delegate = spyOn(terminal, 'delegateToTerminalAgent').mockImplementation(async (mission) => {
       const { workspace, prior, output } = JSON.parse(mission.context!)
-      if (prior) {
-        const existing = JSON.parse(await readFile(join(workspace, prior), 'utf8'))
-        if (existing.data !== app.data) throw new Error('Missing original app.')
-      }
+      if (prior && !prior.command?.length) throw new Error('Missing prior server.')
       calls.push(mission.objective)
-      const raw = JSON.stringify({ ...app, data: prior ? '{"name":"Birch"}' : app.data })
-      await writeFile(join(workspace, output), raw)
-      await writeFile(join(workspace, output + '.preview'), previewStamp(raw, undefined))
+      const dir = join(workspace, output)
+      await mkdir(dir)
+      await writeFile(
+        join(dir, 'app.json'),
+        JSON.stringify({ title: prior ? 'New Gallery' : 'Gallery', files: ['server.ts'] }),
+      )
+      await writeFile(join(dir, 'server.ts'), 'export const title = "Gallery"')
+      await writeFile(join(dir, 'test.ts'), 'export default async function check() {}')
+      const stamp = await readServerBuild((name) => readFile(join(dir, name), 'utf8'))
+      await writeFile(dir + '.preview', stamp.version)
       return done
     })
     const next = [
-      step('build', 'build_app', { slug, runtime: 'snapshot', brief: briefs[0], checks: 'Open the preview.' }),
+      step('build', 'build_app', { slug, brief: briefs[0], checks: 'Open the preview.' }),
       step('first', 'save_app', { slug }),
       step('handoff', 'save_progress', { summary: 'Shared the first result.', notes: 'Refresh the gallery.' }),
       step('find', 'read_app', {}),
       step('inspect', 'read_app', { slug, section: 'data' }),
       step('build-next', 'build_app', {
         slug,
-        runtime: 'snapshot',
         brief: briefs[1],
         checks: 'Check the updated entry.',
       }),
@@ -2279,24 +2275,16 @@ test('A new attempt can read and republish the same assignment app', async () =>
     try {
       const run = (at: string) => runAssignment({ store, id: work.id, now: at, trigger: 'scheduled' })
       await run(now)
-      const first = await apps.get(slug)
+      const workspace = assignmentWorkspace(dirname(store.agentConfigFile!), work.id, work.assignment!.requestHash)
+      const builder = appBuilder(apps, { key: 'atlas', name: 'Atlas' }, work.id, workspace)
+      const first = await builder.list()
       await run('2025-06-01 12:05')
-      const latest = await apps.get(slug)
+      const latest = await builder.list()
       assert({
         given: 'an app published before a handoff',
-        should: 'recover prior data in a fresh turn and refresh one app linked to the same assignment',
-        actual: [
-          calls.length,
-          first?.work?.id,
-          first?.data,
-          JSON.stringify(model.doStreamCalls[5]?.prompt).includes('Alder'),
-          JSON.stringify(model.doStreamCalls[5]?.prompt).includes('atlas-ratings'),
-          latest?.data,
-          latest?.datasets,
-          latest?.work?.id,
-          (await apps.list()).length,
-        ],
-        expected: [2, work.id, app.data, true, true, '{"name":"Birch"}', app.datasets, work.id, 1],
+        should: 'keep one live registration across turns without a static copy',
+        actual: [calls.length, first[0]?.title, latest.map((a) => [a.title, a.workId]), await apps.migration.get(slug)],
+        expected: [2, 'Gallery', [['New Gallery', work.id]], null],
       })
     } finally {
       delegate.mockRestore()

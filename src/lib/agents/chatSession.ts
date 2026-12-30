@@ -221,7 +221,8 @@ export async function runAgentSession(
   if (runtime?.apps && runtime.owner) {
     const { apps, owner } = runtime
     tools.list_apps = tool({
-      description: 'Find registered servers and snapshots. A workId identifies the assignment that owns an app.',
+      description:
+        'Find live app registrations and migration inputs. Snapshots are archived and cannot be opened. A workId identifies the assignment that owns an app.',
       inputSchema: z.strictObject({}),
       execute: async () => {
         const publications = await agentAppIndex(apps, owner.key, appLocal(runtime.store)).list()

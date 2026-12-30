@@ -1,8 +1,8 @@
 import { asSchema } from 'ai'
 import type { ViewQuery } from '#lib/datasets/protocol.ts'
 import { assert, test } from '#test'
-import { createAppsStore } from './apps.ts'
-import { createRenderViewTool, createSaveAppTool } from './chatTool.ts'
+import { SkyAppInput } from './apps.ts'
+import { createRenderViewTool } from './chatTool.ts'
 import { resolveViewData, type ViewBindings } from './dataset.ts'
 
 const routes: ViewQuery = { op: 'query', id: 'atlas' }
@@ -11,9 +11,9 @@ const code = 'export default function View({data}) {return <p>{data.datasets.tri
 const options = { toolCallId: 'atlas', messages: [], context: {} }
 const page = { rows: [{ key: '1', values: { km: 3 } }], matched: 1, warnings: [], revision: '1'.repeat(64) }
 
-test('Chat and App tools only accept named queries and aggregates', async () => {
+test('Chat views and kept apps only accept named queries and aggregates', async () => {
   const render = asSchema(createRenderViewTool().inputSchema)
-  const save = asSchema(createSaveAppTool(createAppsStore('apps'), { key: 'atlas', name: 'Atlas' }).inputSchema)
+  const save = asSchema(SkyAppInput)
   const accepts = async (datasets: unknown) => {
     const input = { title: 'Atlas', code, datasets }
     return [(await render.validate!(input)).success, (await save.validate!({ ...input, slug: 'atlas' })).success]

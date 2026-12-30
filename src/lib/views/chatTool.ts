@@ -1,17 +1,15 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import type { AssignmentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
-import { AppSlug, type AppsStore, inspectSlideDeckCode, SkyAppInput, slugifyAppTitle } from './apps.ts'
+import { type AppsStore, inspectSlideDeckCode, slugifyAppTitle } from './apps.ts'
 import { compileView } from './compile.ts'
 import { resolveViewData, viewBindings, type ViewLookup } from './dataset.ts'
 import { type LocalAssetRoots, resolveLocalFile } from './localFiles.ts'
-import { AssignmentView, distinctPhotos, type InlineMediaRef, PhotoId, photoRule, workspacePhotos } from './schema.ts'
-import { pinWorkspacePhotos } from './workspacePhotos.ts'
+import { AssignmentView, type InlineMediaRef, PhotoId } from './schema.ts'
 
 const DATASET_VIEW_INSTRUCTIONS = `Use \`datasets\` for named reads, e.g. \`{"runs":{"id":"atlas","op":"query","limit":10},"total":{"id":"orbit","op":"aggregate","fn":"sum","column":"score"}}\`.
 Use the IDs from \`dataset_list\`. Each name can reference a different dataset or another query on the same dataset.
 Read plain values from \`data.datasets.runs.rows\` and \`data.datasets.total.rows[0].value\`. Check each page's \`matched\` and \`next\`.
-Omit \`revision\` for live Apps. Keep static settings in \`data\` and let Sky load the rows.`
+Omit \`revision\` for current data. Keep static settings in \`data\` and let Sky load the rows.`
 
 export const CHAT_VIEW_INSTRUCTIONS = `## Interactive Views (\`render_view\`)
 
@@ -264,66 +262,6 @@ export function createRenderViewTool(
         view: baseView,
         ...deckMeta,
         ...(warnings.length > 0 && { warnings }),
-      }
-    },
-  })
-}
-
-export const SaveAppToolInput = z
-  .strictObject({
-    slug: AppSlug,
-    title: SkyAppInput.shape.title,
-    summary: SkyAppInput.shape.summary,
-    code: AssignmentView.shape.code,
-    data: AssignmentView.shape.data,
-    ...viewBindings.shape,
-    photos: AssignmentView.shape.photos,
-    workspacePhotos,
-  })
-  .refine(distinctPhotos, photoRule)
-
-export function createSaveAppTool(
-  apps: AppsStore,
-  owner: { key: string; name: string },
-  onSaved?: (slug: string, title: string) => void,
-  work?: { id: string; workspace?: AssignmentWorkspace },
-) {
-  return tool({
-    description:
-      'Create or update a persistent Living App on your Apps tab (e.g. a dashboard, tracker, or visual workbench) using @sky/view TSX and JSON data. Reuse the same slug to refresh an existing app.',
-    inputSchema: SaveAppToolInput,
-    execute: async (input) => {
-      const compiled = await compileView(input.code)
-      if (!compiled.ok) {
-        return {
-          ok: false as const,
-          error: `App view failed to compile: ${compiled.error} Fix the TSX and retry.`,
-        }
-      }
-      const { workspacePhotos: refs, ...fields } = input
-      const error = await pinWorkspacePhotos(refs, work?.workspace)
-      if (error) return { ok: false as const, error }
-      const existing = await apps.get(input.slug)
-      if (existing?.work && existing.work.id !== work?.id)
-        return {
-          ok: false as const,
-          error: 'This app belongs to another assignment. Refresh it there or choose a different slug.',
-        }
-      const saved = await apps.save(
-        {
-          ...fields,
-          ownerKey: owner.key,
-          ownerName: owner.name,
-          source: 'agent',
-        },
-        work && { id: work.id, workspacePhotos: refs },
-      )
-      onSaved?.(saved.slug, saved.title)
-      return {
-        ok: true as const,
-        slug: saved.slug,
-        title: saved.title,
-        revision: saved.revision,
       }
     },
   })

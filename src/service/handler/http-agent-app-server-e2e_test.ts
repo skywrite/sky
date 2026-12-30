@@ -169,9 +169,9 @@ test({ name: 'A harness can preview and publish a live app without a Work record
         before.length,
         'ok' in saved && saved.revision === app?.serverRevision,
         html.includes('Item 7'),
-        await apps.list(),
+        await apps.migration.get(request.slug),
       ],
-      expected: [true, 0, true, true, []],
+      expected: [true, 0, true, true, null],
     })
   } finally {
     servers.close()

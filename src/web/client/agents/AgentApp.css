@@ -1,0 +1,54 @@
+.sky-agent-app {
+  min-height: 0;
+}
+
+.sky-agent-app > header {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 10px clamp(12px, 2vw, 28px);
+  gap: clamp(10px, 2vw, 24px);
+  border-bottom: 1px solid var(--sky-border-soft);
+  white-space: nowrap;
+}
+
+.sky-agent-app > header a {
+  margin: 0;
+  font-size: 15px;
+  color: var(--sky-accent);
+  text-decoration: none;
+}
+
+.sky-agent-app > header a:hover {
+  text-decoration: underline;
+}
+
+.sky-agent-app .sky-app-back,
+.sky-agent-app h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sky-agent-app .sky-app-back {
+  max-width: 30%;
+}
+
+.sky-agent-app h1 {
+  margin: 0;
+  flex: 1;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.sky-agent-app > p {
+  padding: 16px 24px;
+  color: var(--sky-text-2);
+}
+
+.sky-hosted-app {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+}

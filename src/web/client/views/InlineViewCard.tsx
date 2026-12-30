@@ -76,12 +76,7 @@ export async function keepViewAsApp(payload: KeepAppPayload): Promise<SavedAppLi
   }
   const slug = json.app.slug
   const kind = json.app.kind ?? payload.kind ?? 'app'
-  const href =
-    kind === 'slides'
-      ? `/slides/${encodeURIComponent(slug)}`
-      : payload.ownerKey
-        ? `/agents/${encodeURIComponent(payload.ownerKey)}/apps/${encodeURIComponent(slug)}`
-        : `/apps/${encodeURIComponent(slug)}`
+  const href = kind === 'slides' ? `/slides/${encodeURIComponent(slug)}` : `/apps/${encodeURIComponent(slug)}`
   return {
     slug,
     href,

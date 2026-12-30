@@ -24,7 +24,6 @@ import {
 import React, { Component, type ComponentType, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import * as jsxRuntime from 'react/jsx-runtime'
-import type { AppChoice } from '#lib/views/decisions.ts'
 import type { DeckEdits } from '#lib/views/deckEdits.ts'
 import type { SkyViewExportName } from '#lib/views/exports.ts'
 import type { ViewDraftAnswer, ViewInspectorDetail } from '#lib/views/schema.ts'
@@ -177,7 +176,6 @@ function buildThemeFontsCss(themes: readonly ResolvedSlideTheme[]): string {
 function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
   const { setColorScheme } = useMantineColorScheme()
   const printInit = globalThis.__SKY_VIEW_PRINT_INIT__
-  const [choices, setChoices] = useState<Record<string, string>>({})
   const [initialized, setInitialized] = useState(Boolean(printInit))
   const [data, setData] = useState<Record<string, unknown>>(printInit?.data ?? {})
   const [photos, setPhotos] = useState<Record<string, SkyViewPhoto>>(printInit?.photos ?? {})
@@ -255,10 +253,7 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
               ? (msg.sharedState as Record<string, unknown>)
               : {},
         })
-        setChoices((msg.choices ?? {}) as Record<string, string>)
         setInitialized(true)
-      } else if (msg.type === 'sky-view:choices') {
-        setChoices(msg.choices as Record<string, string>)
       } else if (msg.type === 'sky-view:theme' && (msg.colorScheme === 'dark' || msg.colorScheme === 'light')) {
         setColorScheme(msg.colorScheme)
         document.documentElement.setAttribute('data-mantine-color-scheme', msg.colorScheme)
@@ -309,9 +304,6 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
     }
   }, [initialized, renderMode])
 
-  const showChoices = useCallback((item: AppChoice | null) => {
-    post({ type: 'sky-view:show-choices', item })
-  }, [])
   const setAnswer = useCallback((answer: ViewDraftAnswer) => {
     post({ type: 'sky-view:answer', answer })
   }, [])
@@ -349,8 +341,6 @@ function SkyViewHost({ ViewComponent }: { ViewComponent: GuestComponent }) {
             deckEdits,
             renderMode,
             deckSync,
-            choices,
-            showChoices,
             setAnswer,
             clearAnswer,
             inspect,

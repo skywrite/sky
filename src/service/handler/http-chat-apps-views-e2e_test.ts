@@ -3,12 +3,12 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
-import sharp from 'sharp'
-import type { AgentChat, AgentMessage } from '#lib/agents/assignments.ts'
+import type { AgentChat } from '#lib/agents/assignments.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
 import { assert, test } from '#test'
+import { archivedAgentApp } from '#test/archivedAgentApp.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
@@ -64,35 +64,6 @@ export default function View({ data }: { data: { actuals: Array<{ date: string; 
 }
 `
 
-const LIVING_APP_CODE = `
-import { MetricStrip, RingGauge, SankeyChart, Stack, Text } from '@sky/view'
-
-export default function View({ data }: { data: { sankey: { nodes: Array<{ name: string }>; links: Array<{ source: number; target: number; value: number }> } } }) {
-  return (
-    <Stack gap="md">
-      <MetricStrip
-        items={[
-          { label: 'Daily budget', value: '2,150 kcal', hint: '-500 kcal deficit' },
-          { label: 'Adherence', value: '6 / 7 days', tone: 'positive', hint: 'This week' },
-          { label: 'Projected May', value: '179.4 lb', tone: 'positive' },
-        ]}
-      />
-      <RingGauge
-        items={[
-          { label: 'Calories', value: 2090, target: 2150, displayValue: '2,090', subtitle: 'of 2,150 kcal', color: 'teal' },
-          { label: 'Protein', value: 182, target: 175, displayValue: '182g', subtitle: '104% hit', color: 'green' },
-          { label: 'Workouts', value: 4, target: 4, displayValue: '4 / 4', subtitle: 'Complete', color: 'indigo' },
-        ]}
-      />
-      <Stack gap={4}>
-        <Text size="sm" fw={600}>Weekly Energy Balance Flow</Text>
-        <SankeyChart data={data.sankey} unit=" kcal" height={220} />
-      </Stack>
-    </Stack>
-  )
-}
-`
-
 test(
   {
     name: 'Agent Chat inline views, Split Canvas, Keep as App, Agent Apps tab, and global /apps shelf work end to end',
@@ -106,29 +77,14 @@ test(
     await mkdir(notesDir, { recursive: true })
 
     const guestApps = createAppsStore(guestAppsDir, () => '2026-04-01T09:50:00Z')
-    await guestApps.save({
+    await archivedAgentApp(guestApps, {
       slug: 'weekly-energy-cockpit',
       title: 'Weekly Energy Cockpit',
       summary: 'Macros, adherence rings, and weekly calorie flow updated after every check-in.',
       ownerKey: 'maya',
       ownerName: 'Maya',
       source: 'agent',
-      code: LIVING_APP_CODE,
-      data: JSON.stringify({
-        sankey: {
-          nodes: [
-            { name: 'Daily Burn (2,650)' },
-            { name: 'Protein (720)' },
-            { name: 'Carbs & Fat (1,370)' },
-            { name: 'Fat Deficit (560)' },
-          ],
-          links: [
-            { source: 0, target: 1, value: 720 },
-            { source: 0, target: 2, value: 1370 },
-            { source: 0, target: 3, value: 560 },
-          ],
-        },
-      }),
+      code: 'export default function View(){return <p>Archived view</p>}',
     })
 
     const turnId = '11111111-1111-4111-8111-111111111111'
@@ -185,41 +141,6 @@ test(
       return c.json({ protocol: 1, agent: 'maya', app: record })
     })
 
-    const jpeg = await sharp({ create: { width: 36, height: 18, channels: 3, background: '#2277aa' } })
-      .jpeg()
-      .toBuffer()
-    const sent: AgentMessage[] = []
-    guestApp.get('/agents/_api/_self/workspace-photos', (c) => {
-      if (c.req.query('slug') !== 'atlas-map' || c.req.query('path')) return c.notFound()
-      return c.json({
-        protocol: 1,
-        agent: 'maya',
-        revision: c.req.query('revision'),
-        photos: [
-          { id: 'map', jpeg: jpeg.toString('base64') },
-          { id: 'extra', jpeg: jpeg.toString('base64') },
-        ],
-      })
-    })
-    guestApp.post('/agents/_api/_self/chat', async (c) => {
-      const input = await c.req.json<AgentMessage>()
-      sent.push(input)
-      if (sent.length === 1) return c.json({ message: 'Try again.' }, 409)
-      return c.json({
-        protocol: 1,
-        agent: 'maya',
-        items: [],
-        turns: [
-          {
-            requestId: input.requestId,
-            text: input.text,
-            reply: 'Feedback saved.',
-            workId: 'atlas',
-            at: '2026-04-01T10:00:00Z',
-          },
-        ],
-      })
-    })
     const guestServer = serve({ fetch: guestApp.fetch, port: 0, hostname: '127.0.0.1' })
     const guestPort = (guestServer.address() as { port: number }).port
 
@@ -328,213 +249,31 @@ test(
       await keptFrame.getByText('184.2 lb').waitFor()
       await maybeScreenshot(page, 'agent-app-kept-detail.png', { animations: 'disabled' })
 
-      // Move kept app to Trash -> redirects back to /agents/maya/apps and file exists in trashDir
+      await page.setViewportSize({ width: 390, height: 844 })
+      const mobileDetailOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
       await page.getByRole('button', { name: 'Move to Trash' }).click()
       await page.getByRole('button', { name: 'Confirm move to Trash' }).click()
-      await page.locator('.sky-agent-apps').waitFor()
-      const trashEntries = await readdir(trashDir).catch(() => [])
-
-      // 3. Agent Apps shelf (/agents/maya/apps) shows Living App from guest VM
-      const shelfTitle = await page.title()
-      const livingCard = page.locator('.sky-app-card').filter({ hasText: 'Weekly Energy Cockpit' })
-      await livingCard.waitFor()
-      await maybeScreenshot(page, 'agent-apps-shelf.png', { animations: 'disabled' })
-
-      // Open Living App detail -> renders SankeyChart + RingGauge inside sandboxed iframe
-      await livingCard.click()
-      await page.locator('.sky-app-detail h1').filter({ hasText: 'Weekly Energy Cockpit' }).waitFor()
-      const livingDetailTitle = await page.title()
-      const livingFrame = page.locator('.sky-app-detail').frameLocator('iframe.sky-view-iframe')
-      await livingFrame.getByText('Weekly Energy Balance Flow').waitFor()
-      await livingFrame.locator('svg path').first().waitFor()
-      await maybeScreenshot(page, 'agent-app-living-detail.png', { animations: 'disabled' })
-
-      // 4. Global /apps shelf via sidebar navigation
-      await page.locator('nav.sky-side a', { hasText: 'Apps' }).click()
-      await page.locator('.sky-apps-head h1').filter({ hasText: 'Apps' }).waitFor()
+      await page.locator('.sky-apps-head').waitFor()
       const globalTitle = await page.title()
-      await page.locator('.sky-app-card').filter({ hasText: 'Weekly Energy Cockpit' }).waitFor()
-      await maybeScreenshot(page, 'global-apps-shelf.png', { animations: 'disabled' })
-
-      // 5. Mobile 390x844 layout checks (zero horizontal overflow)
-      await page.setViewportSize({ width: 390, height: 844 })
-      await page.goto(`${origin}/apps`)
-      await page.locator('.sky-app-card').filter({ hasText: 'Weekly Energy Cockpit' }).waitFor()
+      const trashEntries = await readdir(trashDir).catch(() => [])
+      await page.goto(origin + '/agents/maya/apps')
+      await page.locator('.sky-agent-apps').waitFor()
+      const shelfTitle = await page.title()
       const mobileShelfOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
-
-      await page.goto(`${origin}/agents/maya/apps/weekly-energy-cockpit`)
-      await page.locator('.sky-app-detail h1').waitFor()
-      await page
-        .locator('.sky-app-detail')
-        .frameLocator('iframe.sky-view-iframe')
-        .getByText('Weekly Energy Balance Flow')
-        .waitFor()
-      await maybeScreenshot(page, 'mobile-apps-detail.png', { animations: 'disabled' })
-      const mobileDetailOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
-
-      const review = await guestApps.save(
-        {
-          slug: 'atlas-map',
-          title: 'Atlas Map',
-          source: 'agent',
-          ownerKey: 'maya',
-          ownerName: 'Maya',
-          code: `
-          import {useSkyView} from '@sky/view'
-          export default function View({photos}) {
-            const {setAnswer}=useSkyView()
-            return <div>
-              {photos.map && <img src={photos.map.src} alt="Map preview" />}
-              {photos.extra && <p>Unexpected photo</p>}
-              <button onClick={()=>setAnswer({text:'Map A — keep',label:'Untrusted label'})}>Keep</button>
-            </div>
-          }
-        `,
-        },
-        { id: 'atlas', workspacePhotos: [{ id: 'map', path: 'example.jpg', version: 'a'.repeat(64) }] },
+      const archived = origin + '/apps/_api/agent/maya/weekly-energy-cockpit'
+      const oldEndpoints = await Promise.all(
+        ['view', 'choices', 'answer', 'pdf'].map(
+          async (suffix) =>
+            (await fetch(archived + '/' + suffix, { method: suffix === 'view' ? 'GET' : 'POST' })).status,
+        ),
       )
-      await page.goto(origin + '/agents/maya/apps/atlas-map')
-      const reviewFrame = page.frameLocator('.sky-app-detail iframe')
-      const width = await reviewFrame
-        .getByAltText('Map preview')
-        .evaluate((node) => (node as HTMLImageElement).naturalWidth)
-      await reviewFrame.getByRole('button', { name: 'Keep' }).click()
-      await page.locator('.sky-app-feedback').getByText('Map A — keep').waitFor()
-      const before = sent.length
-      const confirm = page.getByRole('button', { name: 'Send to Maya' })
-      await confirm.click()
-      await page.locator('.sky-app-feedback [role="alert"]').waitFor()
-      await confirm.click()
-      await page.getByText('Sent to Maya').waitFor()
-      const reviewTitle = await page.title()
-      const leaked = await reviewFrame.getByText('Unexpected photo').count()
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
-      await page.goBack()
-      await page.locator('.sky-app-detail h1').filter({ hasText: 'Weekly Energy Cockpit' }).waitFor()
-      await page.goForward()
-      await page.locator('.sky-app-detail h1').filter({ hasText: 'Atlas Map' }).waitFor()
       assert({
-        given: 'a sandboxed app, a failed delivery, retry and mobile history navigation',
-        should: 'display only published photos and send the visible answer once confirmed with a stable retry ID',
-        actual: [
-          width,
-          leaked,
-          before,
-          sent.length,
-          sent[0]?.requestId === sent[1]?.requestId,
-          sent[0]?.text,
-          sent[0]?.app?.revision === review.revision,
-          sent[0]?.app?.slug,
-          overflow,
-          reviewTitle.includes('Atlas Map'),
-          (await page.title()) === reviewTitle,
-        ],
-        expected: [36, 0, 0, 2, true, 'Map A — keep', true, 'atlas-map', false, true, true],
+        given: 'an older guest still offering a static publication',
+        should: 'keep its code and host feedback routes off the live app surface',
+        actual: [(await fetch(archived)).ok, oldEndpoints, await page.locator('.sky-app-card').count()],
+        expected: [false, [404, 404, 404, 404], 0],
       })
-
-      // A decision rendered by Sky is a single explicit click. No draft or sandbox message sends it.
-      const routes = await guestApps.save(
-        {
-          slug: 'route-review',
-          title: 'Route Review',
-          source: 'agent',
-          ownerKey: 'maya',
-          code: `import {useEffect} from 'react'
-import {useSkyView,Title,Card,Text} from '@sky/view'
-export default function View({data}){
- const {choices,showChoices}=useSkyView()
- const route=data.routes.find(r=>!choices[r.id])
- useEffect(()=>{showChoices(route ? {id:route.id,title:route.name,options:['Keep','Skip']} : null)},[route,showChoices])
- return route ? <Card><Text>Route {route.id} of 2</Text><Title order={2}>{route.name}</Title><Text>{route.description}</Text></Card>:<p>Review complete</p>
-}`,
-          data: '{"routes":[{"id":"1","name":"Cedar Grove","description":"A quiet woodland loop, 2 miles."},{"id":"2","name":"Lake Path","description":"A paved trail with open views, 3 miles."}]}',
-        },
-        { id: 'atlas' },
-      )
-      const choiceUrl = origin + '/agents/maya/apps/' + routes.slug
-      await page.goto(choiceUrl)
-      const options = page.locator('.sky-app-choices')
-      await options.getByText('Cedar Grove').waitFor()
-      const priorSent = sent.length
-      await options.getByRole('button', { name: 'Skip' }).click()
-      await options.getByText('Lake Path').waitFor()
-      await options.getByText('Saved', { exact: true }).waitFor()
-      const firstChoiceCount = sent.length
-      await page.reload()
-      await options.getByText('Lake Path').waitFor()
-      await options.getByRole('button', { name: 'Keep' }).click()
-      await page.frameLocator('.sky-app-detail iframe').getByText('Review complete').waitFor()
-      await options.getByText('Saved', { exact: true }).waitFor()
-      await options.getByRole('button', { name: 'Undo' }).click()
-      await options.getByText('Lake Path').waitFor()
-      await options.getByText('Saved', { exact: true }).waitFor()
-      assert({
-        given: 'three individual actions, including a reload and undo',
-        should: 'advance the review, persist decisions, deliver only the changed item and show no batch prompt',
-        actual: [
-          firstChoiceCount - priorSent,
-          sent.slice(priorSent).map((entry) => JSON.parse(entry.text).item),
-          sent.slice(priorSent).map((entry) => JSON.parse(entry.text).choice),
-          await page.locator('.sky-app-feedback').count(),
-        ],
-        expected: [1, ['1', '2', '2'], ['Skip', 'Keep', null], 0],
-      })
-      agentSummary.status = 'stopped'
-      const offline = await fetch(origin + '/apps/_api/agent/maya/atlas-map/view').then((response) => response.json())
-      const shelf = await fetch(origin + '/apps/_api?owner=maya').then((response) => response.json())
-      const choices = await fetch(origin + '/apps/_api/agent/maya/route-review/view').then((response) =>
-        response.json(),
-      )
-      const priorDecisions = sent.length
-      await page.reload()
-      await page.getByText('Saved copy', { exact: true }).first().waitFor()
-      await options.getByText('Lake Path').waitFor()
-      await options.getByRole('button', { name: 'Keep' }).click()
-      await page.frameLocator('.sky-app-detail iframe').getByText('Review complete').waitFor()
-      await options.getByRole('alert').waitFor()
-      const savedWhileOffline = sent.length === priorDecisions
-      const changed = await guestApps.save(
-        {
-          slug: routes.slug,
-          title: 'Trail Choices',
-          code: routes.code,
-          data: routes.data + ' ',
-          ownerKey: 'maya',
-          source: 'agent',
-        },
-        { id: 'atlas' },
-      )
-      agentSummary.status = 'running'
-      await page.reload()
-      await page.getByRole('heading', { name: changed.title }).first().waitFor()
-      await options.getByText('Saved', { exact: true }).waitFor()
-      await page.frameLocator('.sky-app-detail iframe').getByText('Review complete').waitFor()
-      assert({
-        given: 'the VM reconnects with a new version after the owner selected an option offline',
-        should: 'deliver the historical choice once, preserve progress and use the new title at the existing URL',
-        actual: [
-          savedWhileOffline,
-          sent.length - priorDecisions,
-          sent.at(-1)?.app?.revision,
-          changed.revision !== routes.revision,
-          page.url() === choiceUrl,
-          (await page.title()).includes(changed.title),
-        ],
-        expected: [true, 1, routes.revision, true, true, true],
-      })
-      assert({
-        given: 'an offline agent after a publication, photo preview and item decisions',
-        should: 'retain the shelf and choices while withholding photos that require a current grant',
-        actual: [
-          offline.offline,
-          !!offline.photos.map,
-          shelf.items.some((app: { slug: string; offline?: boolean }) => app.slug === routes.slug && app.offline),
-          choices.feedback.state.choices,
-        ],
-        expected: [true, false, true, { '1': 'Skip' }],
-      })
-
-      await page.goto(`${origin}/agents/maya`)
+      await page.goto(origin + '/agents/maya')
       await page.locator('.sky-inline-view').waitFor()
       await page.locator('.sky-inline-view').getByRole('button', { name: 'Expand' }).click()
       await page.locator('.sky-split-canvas').waitFor()
@@ -553,7 +292,6 @@ export default function View({data}){
           isolation,
           keptTitle,
           shelfTitle,
-          livingDetailTitle,
           globalTitle,
           trashedFiles: trashEntries.length,
           mobileShelfOverflow,
@@ -567,9 +305,8 @@ export default function View({data}){
           badCompileStatus: 422,
           sandboxAttr: 'allow-scripts',
           isolation: { origin: 'null', parentBlocked: true, fetchBlocked: true },
-          keptTitle: 'sky · Weekly Cut Projection · Maya · Agents',
+          keptTitle: 'sky · Weekly Cut Projection · Apps',
           shelfTitle: 'sky · Apps · Maya · Agents',
-          livingDetailTitle: 'sky · Weekly Energy Cockpit · Maya · Agents',
           globalTitle: 'sky · Apps',
           trashedFiles: 1,
           mobileShelfOverflow: false,

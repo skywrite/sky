@@ -12,6 +12,16 @@ export const AppSlug = z
   .regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'Use lowercase letters, numbers, and hyphens (1-64 chars).')
   .refine((slug) => slug !== '_api' && slug !== 'new', 'Reserved app slug.')
 
+// Navigation only. The guest interprets focus as a record or screen, never a URL or authority.
+export const RequestApp = z.strictObject({
+  slug: AppSlug,
+  focus: z
+    .string()
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$/)
+    .optional(),
+})
+export type RequestApp = z.infer<typeof RequestApp>
+
 export const PhotoId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/)
 const photoId = PhotoId
 

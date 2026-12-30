@@ -168,12 +168,8 @@ export type AssignmentReport = z.infer<typeof AssignmentReport>
 // The owner can share one document and, when replying, the work version they saw.
 // A model cannot supply an assignment identifier or any of the owner's review commands.
 export const AgentMessage = z.strictObject({
-  app: z
-    .union([
-      z.strictObject({ slug: AppSlug, revision: review.revision, item: ItemDecision, workId: Id }),
-      z.strictObject({ slug: AppSlug, revision: review.revision }),
-    ])
-    .optional(),
+  // Replay only item receipts already persisted by older Sky versions.
+  app: z.strictObject({ slug: AppSlug, revision: review.revision, item: ItemDecision, workId: Id }).optional(),
   requestId: z.uuid(),
   text: z.string().trim().min(1).max(12000),
   document: agentDocument.optional(),

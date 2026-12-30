@@ -6,7 +6,7 @@ import type { AppMediaAsset } from '#lib/views/schema.ts'
 import { inPlace } from '../shell/inPlace.ts'
 import { openChromelessStage, popOutDeck, triggerBlobDownload } from '../views/deckSync.ts'
 import type { DeckReport, DeckTheme } from '../views/kit/context.ts'
-import { AppStage } from './AppStage.tsx'
+import { ViewFrame } from '../views/ViewFrame.tsx'
 import { PresenterConsole } from './PresenterConsole.tsx'
 import { appStatus, formatAppUpdated, presentationSessionKey } from './routes.ts'
 import { SlideEditorPanel } from './SlideEditorPanel.tsx'
@@ -16,17 +16,13 @@ import './AppDetail.css'
 export interface AppDetailProps {
   slug: string
   mode?: 'app' | 'slides'
-  ownerKey?: string
-  ownerName?: string
   backHref: string
   backLabel: string
-  chatHref?: string
   navigate: (path: string, replace?: boolean) => void
   onTitleChange?: (title: string | null) => void
 }
 
 interface LoadedApp {
-  frame?: string
   summary: SkyAppSummary
   viewEndpoint: string
   pdfEndpoint: string
@@ -36,7 +32,6 @@ interface LoadedApp {
 }
 
 interface AppSummaryPayload {
-  frame?: string
   app?: SkyAppSummary
   deckEdits?: DeckEdits | null
   media?: AppMediaAsset[]
@@ -67,17 +62,7 @@ function visibleSlideIndex(deckInfo: DeckReport): number {
   return Math.max(0, Math.min(Math.max(0, visible - 1), target))
 }
 
-export function AppDetail({
-  slug,
-  mode = 'app',
-  ownerKey,
-  ownerName,
-  backHref,
-  backLabel,
-  chatHref,
-  navigate,
-  onTitleChange,
-}: AppDetailProps) {
+export function AppDetail({ slug, mode = 'app', backHref, backLabel, navigate, onTitleChange }: AppDetailProps) {
   const colorScheme = useComputedColorScheme('light', { getInitialValueInEffect: true })
   const [loaded, setLoaded] = useState<LoadedApp | null>(null)
   const [loading, setLoading] = useState(true)
@@ -116,29 +101,10 @@ export function AppDetail({
 
     async function load() {
       try {
-        if (ownerKey) {
-          const agentUrl = `/apps/_api/agent/${encodeURIComponent(ownerKey)}/${encodeURIComponent(slug)}`
-          const live = await fetchAppSummary(agentUrl, controller.signal).catch(() => null)
-          if (controller.signal.aborted) return
-          if (live?.app) {
-            setLoaded({
-              summary: live.app,
-              frame: live.frame,
-              viewEndpoint: `${agentUrl}/view`,
-              pdfEndpoint: `${agentUrl}/pdf`,
-              deckEdits: null,
-              media: [],
-              canUndoTweak: false,
-            })
-            onTitleChange?.(live.app.title)
-            setLoading(false)
-            return
-          }
-        }
         const keptUrl = `/apps/_api/kept/${encodeURIComponent(slug)}`
         const kept = await fetchAppSummary(keptUrl, controller.signal)
         if (controller.signal.aborted) return
-        if (kept?.app && (!ownerKey || kept.app.ownerKey === ownerKey)) {
+        if (kept?.app) {
           const edits = kept.deckEdits ?? null
           const assets = kept.media ?? []
           setLoaded({
@@ -179,46 +145,7 @@ export function AppDetail({
 
     void load()
     return () => controller.abort()
-  }, [slug, mode, ownerKey, refreshTick, onTitleChange])
-
-  // Never reload a healthy frame for a background check. The app owns its live data and UI state.
-  useEffect(() => {
-    if (!loaded?.summary.server) return
-    const controller = new AbortController()
-    const current = loaded
-    let timer: ReturnType<typeof setTimeout>
-    async function check() {
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)])
-      try {
-        if (current.frame) {
-          const status = await fetch(current.frame.slice(0, -1), { method: 'HEAD', signal })
-          if (!status.ok) throw new Error()
-        } else {
-          const live = await fetchAppSummary(current.viewEndpoint.replace(/\/view$/, ''), signal)
-          if (
-            live?.app?.server &&
-            (live.frame || live.app.server !== current.summary.server) &&
-            !controller.signal.aborted
-          ) {
-            setLoaded({ ...current, summary: live.app, frame: live.frame })
-            onTitleChange?.(live.app.title)
-            return
-          }
-        }
-      } catch {
-        if (current.frame && !controller.signal.aborted) {
-          setLoaded({ ...current, frame: undefined, summary: { ...current.summary, server: 'offline', offline: true } })
-          return
-        }
-      }
-      if (!controller.signal.aborted) timer = setTimeout(check, 5000)
-    }
-    timer = setTimeout(check, current.frame ? 5000 : 2000)
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
-    }
-  }, [loaded, onTitleChange])
+  }, [slug, mode, refreshTick, onTitleChange])
 
   const isSlides = mode === 'slides' || loaded?.summary.kind === 'slides'
 
@@ -247,15 +174,13 @@ export function AppDetail({
     }
   }
 
-  const sessionOwner = loaded?.summary.origin === 'agent' ? ownerKey : undefined
-  const sessionKey = presentationSessionKey(slug, sessionOwner)
+  const sessionKey = presentationSessionKey(slug)
 
   const launchStageWindow = useCallback(async () => {
     setActionError('')
     const result = await openChromelessStage({
       slug,
-      ownerKey: sessionOwner,
-      ...(isSlides && !sessionOwner ? { kind: 'slides' as const } : {}),
+      ...(isSlides ? { kind: 'slides' as const } : {}),
     })
     if (result.ok) {
       setStageStatus(result.browser ? `Audience stage live (${result.browser})` : 'Audience stage live')
@@ -263,18 +188,14 @@ export function AppDetail({
     }
     const stagePath =
       result.stagePath ??
-      (sessionOwner
-        ? `/agents/${encodeURIComponent(sessionOwner)}/apps/${encodeURIComponent(slug)}/stage`
-        : isSlides
-          ? `/slides/${encodeURIComponent(slug)}/stage`
-          : `/apps/${encodeURIComponent(slug)}/stage`)
+      (isSlides ? `/slides/${encodeURIComponent(slug)}/stage` : `/apps/${encodeURIComponent(slug)}/stage`)
     const popup = window.open(stagePath, `sky-stage:${sessionKey}`, 'popup,width=1280,height=740')
     if (popup) {
       setStageStatus('Audience popup live')
     } else {
       setStageStatus('Stage ready — open link if popup was blocked')
     }
-  }, [slug, sessionOwner, sessionKey, isSlides])
+  }, [slug, sessionKey, isSlides])
 
   const startPresentation = async () => {
     if (!deckInfo) return
@@ -299,8 +220,7 @@ export function AppDetail({
       const startIdx = visibleSlideIndex(deckInfo)
       const result = await popOutDeck({
         slug,
-        ownerKey: sessionOwner,
-        ...(isSlides && !sessionOwner ? { kind: 'slides' as const } : {}),
+        ...(isSlides ? { kind: 'slides' as const } : {}),
         state: { index: startIdx, theme: deckInfo.theme, sharedState },
       })
       if (!result.ok && result.error) setActionError(result.error)
@@ -442,7 +362,6 @@ export function AppDetail({
     }
   }, [deckInfo])
 
-  const isLive = loaded?.summary.origin === 'agent'
   const isKept = loaded?.summary.origin === 'kept'
   const hiddenCount = deckInfo ? deckInfo.slides.filter((s) => s.hidden).length : 0
 
@@ -467,11 +386,7 @@ export function AppDetail({
           <header className="sky-app-detail-head">
             <div className="sky-app-detail-heading">
               <div className="sky-app-detail-meta">
-                <Badge
-                  variant="light"
-                  color={isLive && !loaded.summary.offline ? 'teal' : isSlides ? 'yellow' : 'gray'}
-                  size="sm"
-                >
+                <Badge variant="light" color={isSlides ? 'yellow' : 'gray'} size="sm">
                   {appStatus(loaded.summary)}
                 </Badge>
                 {loaded.summary.liveData && !loaded.summary.offline && (
@@ -485,7 +400,7 @@ export function AppDetail({
                     {hiddenCount > 0 ? ` · ${hiddenCount} hidden` : ''}
                   </Badge>
                 )}
-                {(ownerName || loaded.summary.ownerName) && <span>{ownerName ?? loaded.summary.ownerName}</span>}
+                {loaded.summary.ownerName && <span>{loaded.summary.ownerName}</span>}
                 <span>·</span>
                 <span>{formatAppUpdated(loaded.summary.updatedAt)}</span>
               </div>
@@ -507,17 +422,6 @@ export function AppDetail({
                       Export PDF
                     </Button>
                   </>
-                )}
-                {chatHref && (
-                  <Button
-                    component="a"
-                    variant="secondary"
-                    size="xs"
-                    href={chatHref}
-                    onClick={(event) => inPlace(event, () => navigate(chatHref))}
-                  >
-                    Discuss in Chat
-                  </Button>
                 )}
                 <Button variant="subtle" size="xs" onClick={() => setRefreshTick((n) => n + 1)}>
                   Refresh
@@ -541,39 +445,13 @@ export function AppDetail({
             )}
           </header>
 
-          {loaded.summary.offline && !loaded.summary.server && (
-            <p role="status">
-              Showing the saved app. Choices will sync when the agent reconnects. Refresh then to load workspace photos.
-            </p>
-          )}
           {actionError && (
             <p className="sky-inline-view-error" role="alert">
               {actionError}
             </p>
           )}
 
-          {loaded.summary.server ? (
-            loaded.frame ? (
-              <iframe
-                className="sky-hosted-app"
-                title={loaded.summary.title}
-                sandbox="allow-scripts"
-                referrerPolicy="no-referrer"
-                src={loaded.frame}
-              />
-            ) : (
-              <div className="sky-app-detail-error" role="status">
-                <p>
-                  {loaded.summary.server === 'starting'
-                    ? 'The app is starting. It will open here when ready.'
-                    : `This app runs on ${ownerName ?? ownerKey}. It will reconnect here when the agent and app are online.`}
-                </p>
-                <Button variant="secondary" size="xs" onClick={() => setRefreshTick((n) => n + 1)}>
-                  Retry
-                </Button>
-              </div>
-            )
-          ) : presenting && presenterInitialDeck ? (
+          {presenting && presenterInitialDeck ? (
             <PresenterConsole
               title={loaded.summary.title}
               sessionKey={sessionKey}
@@ -588,17 +466,18 @@ export function AppDetail({
             />
           ) : (
             <>
-              <AppStage
-                key={`${loaded.viewEndpoint}:${refreshTick}`}
-                endpoint={loaded.viewEndpoint}
-                reloadKey={stageTick}
-                title={loaded.summary.title}
-                ownerName={isLive ? (ownerName ?? loaded.summary.ownerName ?? ownerKey) : undefined}
-                deckEdits={isKept ? deckEdits : undefined}
-                deckSync={interactiveSync}
-                onDeckChange={handleDeckChange}
-                onSharedStateChange={handleSharedStateChange}
-              />
+              <div className="sky-app-detail-stage">
+                <ViewFrame
+                  key={`${loaded.viewEndpoint}:${refreshTick}`}
+                  endpoint={loaded.viewEndpoint}
+                  reloadKey={stageTick}
+                  title={loaded.summary.title}
+                  deckEdits={isKept ? deckEdits : undefined}
+                  deckSync={interactiveSync}
+                  onDeckChange={handleDeckChange}
+                  onSharedStateChange={handleSharedStateChange}
+                />
+              </div>
 
               {isKept && deckInfo && (
                 <SlideEditorPanel

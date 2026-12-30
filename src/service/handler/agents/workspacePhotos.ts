@@ -8,7 +8,6 @@ import { canCommissionMission, draftActivity, isAssignment } from '#lib/agents/w
 import { assignmentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
 import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
 import { hash } from '#lib/outbox/files.ts'
-import { AppSlug, createAppsStore } from '#lib/views/apps.ts'
 import { VIEW_MAX_PHOTOS, WorkspacePhotoRef } from '#lib/views/schema.ts'
 import { maxPreviewBytes, rasterPreview } from '#lib/views/workspacePhotos.ts'
 import { Id } from '#lib/workstreams/types.ts'
@@ -17,10 +16,7 @@ import { readReport } from './bridge.ts'
 
 const revision = z.string().regex(/^[a-f0-9]{64}$/)
 const photoId = WorkspacePhotoRef.shape.id
-const target = z.union([
-  z.strictObject({ slug: AppSlug, revision }),
-  z.strictObject({ id: Id, revision, photo: photoId.optional() }),
-])
+const target = z.strictObject({ id: Id, revision, photo: photoId.optional() })
 type Target = z.infer<typeof target>
 const encodedLimit = 4 * Math.ceil(maxPreviewBytes / 3)
 const report = z.strictObject({
@@ -41,20 +37,11 @@ export async function guestWorkspacePhotos(assignments: AssignmentHost, agent: s
   const { store } = assignments
   if (!parsed.success || !terminalGuest() || !store.agentConfigFile) return
   const request = parsed.data
-  let id: string
-  let refs: WorkspacePhotoRef[] | undefined
-  if ('slug' in request) {
-    const app = await createAppsStore(path.join(store.stateDir, 'apps')).get(request.slug)
-    if (!app?.work || app.ownerKey !== agent || app.source !== 'agent' || app.revision !== request.revision) return
-    id = app.work.id
-    refs = app.work.workspacePhotos
-  } else {
-    id = request.id
-    const selected = await guestAssignments(assignments).details(id, request.revision)
-    if (!selected) return
-    refs = publishedView(selected, request.revision)?.workspacePhotos
-    if (request.photo) refs = refs?.filter((ref) => ref.id === request.photo)
-  }
+  const id = request.id
+  const selected = await guestAssignments(assignments).details(id, request.revision)
+  if (!selected) return
+  let refs = publishedView(selected, request.revision)?.workspacePhotos
+  if (request.photo) refs = refs?.filter((ref) => ref.id === request.photo)
   if (!refs?.length) return
   const work = await store.get(id)
   if (

@@ -1,8 +1,7 @@
 import { join } from 'node:path'
 import { asSchema } from 'ai'
 import { trackingFixture } from '#lib/tracking/testHelpers.ts'
-import { createAppsStore } from '#lib/views/apps.ts'
-import { createRenderViewTool, createSaveAppTool } from '#lib/views/chatTool.ts'
+import { createRenderViewTool } from '#lib/views/chatTool.ts'
 import { assert, test } from '#test'
 import { DatasetStore, type Page, type ViewQuery } from './mod.ts'
 import { datasetApproval, datasetApprovals, datasetTools, chatDatasetLookup } from './tools.ts'
@@ -10,7 +9,6 @@ import { datasetApproval, datasetApprovals, datasetTools, chatDatasetLookup } fr
 test('Chat validates dataset names locally without publishing Unicode regexes to OpenAI', async () => {
   const tools = {
     render_view: createRenderViewTool(),
-    save_app: createSaveAppTool(createAppsStore('apps'), { key: 'atlas', name: 'Atlas' }),
     ...datasetTools(async () => undefined),
   }
   const invalid: string[] = []

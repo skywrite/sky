@@ -8,7 +8,7 @@ import { updateReview, type UpdateAnswer } from '#lib/agents/maintenance/review.
 import { selfKey } from '#lib/agents/types.ts'
 import { discussionReport } from '#lib/involvement/discussion.ts'
 import { pendingReport, reviewReport, receiptReport, type Decision } from '#lib/involvement/protocol.ts'
-import { AgentAppDetail, AgentAppsReport } from '#lib/views/apps.ts'
+import { AgentAppDetail, AgentAppsReport, SkyAppSummary } from '#lib/views/apps.ts'
 import { AssignmentView } from '#lib/views/schema.ts'
 
 export async function readReport<T extends { agent: string }>(
@@ -262,7 +262,15 @@ export async function chatImage(host: AgentsHost, key: string, requestId: string
   return isChatPng(data) ? data : null
 }
 
-/** List living apps maintained inside a running agent VM. Older guests return 404 → empty list. */
+// While a VM is upgrading it can still list archived summaries beside its live servers.
+const serverList = AgentAppsReport.extend({
+  apps: z
+    .array(SkyAppSummary)
+    .max(60)
+    .transform((items) => items.filter((item) => item.server !== undefined)),
+}).pipe(AgentAppsReport)
+
+/** List the servers in the running guest. */
 export async function agentApps(host: AgentsHost, key: string, registration?: string) {
   const port = await host.assignmentPort(key, registration)
   const response = await fetch('http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/apps?servers=1', {
@@ -270,20 +278,14 @@ export async function agentApps(host: AgentsHost, key: string, registration?: st
     signal: AbortSignal.timeout(3000),
   })
   if (response.status === 404) return { protocol: 1 as const, agent: key, apps: [] }
-  return readReport(response, key, AgentAppsReport, 256_000)
+  return readReport(response, key, serverList, 256_000)
 }
 
-/** Fetch one living app record from a running agent VM for host-side compilation and photo proxying. */
+/** Fetch a server description. The application itself never enters the parent renderer. */
 export async function agentApp(host: AgentsHost, key: string, slug: string, registration?: string) {
   const port = await host.assignmentPort(key, registration)
   const response = await fetch(
-    'http://127.0.0.1:' +
-      port +
-      '/agents/_api/' +
-      selfKey +
-      '/apps/' +
-      encodeURIComponent(slug) +
-      '?workspacePhotos=1&servers=1',
+    'http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/apps/' + encodeURIComponent(slug) + '?servers=1',
     {
       redirect: 'error',
       signal: AbortSignal.timeout(4000),
@@ -292,7 +294,6 @@ export async function agentApp(host: AgentsHost, key: string, slug: string, regi
   if (response.status === 404) return null
   const detail = await readReport(response, key, AgentAppDetail, 256_000)
   if (detail.app.slug !== slug || detail.app.source !== 'agent') return null
-  if (!('server' in detail.app) && detail.app.ownerKey !== key) return null
   return { ...detail, port }
 }
 

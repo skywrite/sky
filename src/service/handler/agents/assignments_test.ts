@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { MockLanguageModelV4 } from 'ai/test'
 import sharp from 'sharp'
-import { AssignmentReport, ChatHandoff, AssignmentCommand } from '#lib/agents/assignments.ts'
+import { AgentMessage, AssignmentReport, ChatHandoff, AssignmentCommand } from '#lib/agents/assignments.ts'
 import { chatEvidence } from '#lib/agents/chatEvidence.ts'
 import type { ChatProgress } from '#lib/agents/chatStream.ts'
 import { addAgentLesson, readAgentLessons, readAgentLessonsDocument, saveAgentLessons } from '#lib/agents/lessons.ts'
@@ -29,13 +29,13 @@ import { AssignmentStore } from '#lib/agents/work/store.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
-import { createSaveAppTool } from '#lib/views/chatTool.ts'
 import { decisionText } from '#lib/views/decisions.ts'
 import { AssignmentView } from '#lib/views/schema.ts'
 import { pinWorkspacePhotos } from '#lib/views/workspacePhotos.ts'
 import * as models from '#shared/ai/models.ts'
 import { assert, test } from '#test'
 import { chatStep } from '#test/agentChatModel.ts'
+import { archivedAgentApp } from '#test/archivedAgentApp.ts'
 import { guestAssignments } from './assignments.ts'
 import { guestChat } from './chat.ts'
 import { guestWorkspacePhotos } from './workspacePhotos.ts'
@@ -1164,7 +1164,7 @@ test('Chat can route a requested app update to the original assignment without a
     const id = await assign()
     const other = await assign('Another brief')
     const apps = createAppsStore(path.join(store.stateDir, 'apps'))
-    const app = await apps.save(appInput, { id })
+    const app = await archivedAgentApp(apps, appInput, { id })
     const target = { slug: app.slug, revision: app.revision, workId: id }
     const input = { requestId: randomUUID(), text: 'Show the map first in Atlas Gallery.' }
     const reply = spyOn(ai, 'replyToOwner').mockResolvedValue({
@@ -1188,7 +1188,7 @@ test('Chat can route a requested app update to the original assignment without a
           changed?.summary,
           changed?.feedback?.answered,
           untouched,
-          (await apps.get(app.slug))?.revision,
+          (await apps.migration.get(app.slug))?.revision,
         ],
         expected: [id, input.text, false, false, app.revision],
       })
@@ -1204,7 +1204,7 @@ test('Chat and Work find the same live app after a snapshot upgrade', async () =
     const other = await assign('Another brief')
     store.agentConfigFile = path.join(root, 'config.jsonc')
     await writeFile(store.agentConfigFile, JSON.stringify({ agent: { name: 'Atlas', role: 'Writer' } }))
-    await createAppsStore(path.join(store.stateDir, 'apps')).save(appInput, { id })
+    await archivedAgentApp(createAppsStore(path.join(store.stateDir, 'apps')), appInput, { id })
     const dir = path.join(root, 'app-servers')
     await mkdir(dir)
     await writeFile(
@@ -1262,7 +1262,7 @@ test('One-click feedback is a receipt scoped to the original assignment across a
       preview: { summary: 'Source material', question: 'Include a glossary?', report: 'A few options.' },
     })
     const apps = createAppsStore(path.join(store.stateDir, 'apps'))
-    const app = await apps.save(appInput, { id })
+    const app = await archivedAgentApp(apps, appInput, { id })
     const dispatched: unknown[] = []
     const chat = guestChat({
       store,
@@ -1286,7 +1286,7 @@ test('One-click feedback is a receipt scoped to the original assignment across a
     }
     const before = await guest.details(id)
     const keep = event('Keep')
-    await apps.save({ ...appInput, data: '{"round":2}' }, { id })
+    await archivedAgentApp(apps, { ...appInput, data: '{"round":2}' }, { id })
     const receipt = await chat.send('atlas', keep)
     const retry = await chat.send('atlas', keep)
     const undo = event(null)
@@ -1328,7 +1328,7 @@ test('One-click feedback is a receipt scoped to the original assignment across a
         app.revision,
         false,
         0,
-        [{ slug: app.slug, title: app.title }],
+        undefined,
         true,
         true,
         undefined,
@@ -1338,82 +1338,20 @@ test('One-click feedback is a receipt scoped to the original assignment across a
   })
 })
 
-test('A published app sends durable feedback to its assignment without another model call', async () => {
-  await withGuest(async ({ store, guest, assign, wakes }) => {
-    const id = await assign()
-    const other = await assign('Another brief')
-    await store.putRun({
-      id: 'atlas-question',
-      workstreamId: id,
-      status: 'completed',
-      trigger: 'context',
-      started: now,
-      summary: 'Some options',
-      artifactIds: [],
-      preview: { summary: 'Source material', question: 'Include a glossary?', report: 'A few options.' },
-    })
-    const original = await guest.details(id)
-    const apps = createAppsStore(path.join(store.stateDir, 'apps'))
-    const app = await apps.save(appInput, { id })
-    const chat = guestChat({
-      store,
-      now: () => now,
-      planDay: async (id) => (await store.get(id))!,
-      wakeAssignments: async () => {
-        wakes.push(1)
-      },
-    })
-    const text = 'Map A — keep. Map B — revise.'
-    const input = { requestId: randomUUID(), text, app: { slug: app.slug, revision: app.revision } }
-    const before = wakes.length
-    const receipt = await chat.send('atlas', input)
-    const next = await apps.save({ ...appInput, data: '{"round":2}' }, { id })
-    const retried = await chat.send('atlas', input)
-    const stale = await chat.send('atlas', { ...input, requestId: randomUUID() }).then(
-      () => false,
-      () => true,
-    )
-    const replaced = await chat.send('atlas', { ...input, text: 'Different selections' }).then(
-      () => false,
-      () => true,
-    )
-    const details = await guest.details(id)
-    const work = (await store.get(id))!
-    const notes = work.activities.find((a) => a.id === draftActivity)?.notes
-    const events = work.history.filter((h) => h.id === input.requestId)
-    const paused = await guest.submit('atlas', { action: 'pause', id, revision: details!.revision })
-    const onHold = await chat
-      .send('atlas', { ...input, requestId: randomUUID(), app: { slug: next.slug, revision: next.revision } })
-      .then(
-        () => false,
-        () => true,
-      )
-    assert({
-      given: 'a second assignment, a pending question, refresh, lost response and explicit pause',
-      should: 'record the item choices once, keep the question open and refuse stale or paused writes',
-      actual: [
-        receipt.turns[0]?.workId,
-        retried.turns.length,
-        events.length,
-        events[0]?.summary,
-        events[0]?.feedback?.answered,
-        notes?.includes(text),
-        (await store.get(other))!.history.some((h) => h.id === input.requestId),
-        original?.invitations?.length,
-        details?.invitations?.[0]?.revision === original?.invitations?.[0]?.revision,
-        wakes.length - before,
-        work.assignment?.approvedDigest,
-        stale,
-        replaced,
-        onHold,
-        paused.selected?.status,
-      ],
-      expected: [id, 1, 1, text, false, true, false, 1, true, 1, undefined, true, true, true, 'paused'],
-    })
+test('Chat rejects the retired static app answer envelope', () => {
+  assert({
+    given: 'a free-form answer addressed to an app rather than a chat turn',
+    should: 'require a complete historical item receipt',
+    actual: AgentMessage.safeParse({
+      requestId: randomUUID(),
+      text: 'Keep',
+      app: { slug: 'atlas', revision: 'a'.repeat(64) },
+    }).success,
+    expected: false,
   })
 })
 
-test('An app or review can show only its exact published workspace photos under the current grant', async () => {
+test('A Work view can show only its exact published workspace photos under the current grant', async () => {
   await withGuest(async ({ root, store, assign, guest }) => {
     const id = await assign()
     store.agentConfigFile = path.join(root, 'config.jsonc')
@@ -1425,27 +1363,16 @@ test('An app or review can show only its exact published workspace photos under 
       .png()
       .toBuffer()
     await writeFile(file, bytes)
-    const apps = createAppsStore(path.join(store.stateDir, 'apps'))
-    const save = createSaveAppTool(apps, { key: 'atlas', name: 'Atlas' }, undefined, { id, workspace })
     const { slug, title, code } = appInput
     const refs = [{ id: 'map', path: 'map.png', version: '1'.repeat(64) }]
-    await save.execute!(
-      { slug, title, code, workspacePhotos: refs },
-      { messages: [], context: {}, toolCallId: 'publish' },
-    )
-    const app = (await apps.get(slug))!
+    await pinWorkspacePhotos(refs, workspace)
     const projects = {
       store,
       now: () => now,
       planDay: async (id: string) => (await store.get(id))!,
     }
-    const request = { slug, revision: app.revision }
     const managed = spyOn(terminal, 'terminalGuest').mockReturnValue(false)
     try {
-      const outside = await guestWorkspacePhotos(projects, 'atlas', request)
-      managed.mockReturnValue(true)
-      const read = () => guestWorkspacePhotos(projects, 'atlas', request)
-      const published = await read()
       const view = AssignmentView.parse({ code, title, workspacePhotos: refs })
       await store.putRun({
         id: 'example',
@@ -1458,9 +1385,15 @@ test('An app or review can show only its exact published workspace photos under 
         preview: { summary: 'Atlas', question: 'Keep this?', report: 'Map', view },
       })
       const revision = (await guest.details(id))!.steeringRevision!
+      const request = { id, revision }
+      const read = () => guestWorkspacePhotos(projects, 'atlas', request)
+      const outside = await read()
+      managed.mockReturnValue(true)
+      const published = await read()
       const cover = await guestWorkspacePhotos(projects, 'atlas', { id, revision, photo: 'map' })
       const wrong = await guestWorkspacePhotos(projects, 'atlas', { ...request, revision: '2'.repeat(64) })
       const arbitrary = await guestWorkspacePhotos(projects, 'atlas', { ...request, path: 'other.png' })
+      const oldRoute = await guestWorkspacePhotos(projects, 'atlas', { slug, revision })
       await writeFile(file, '<svg/>')
       const changed = await read()
       const invalid = await pinWorkspacePhotos(refs, workspace)
@@ -1469,12 +1402,12 @@ test('An app or review can show only its exact published workspace photos under 
       await store.configureSky(id, { ...current.sky!, mode: 'off' }, current.revision)
       const revoked = await read()
       assert({
-        given: 'a claimed version, an app, a shared view, a replaced file and a withdrawn grant',
+        given: 'a claimed version, a shared view, a replaced file and a withdrawn grant',
         should:
           'pin the actual bytes, strip file paths, and refuse unpublished, changed, invalid or unauthorized images',
         actual: [
-          app.work?.workspacePhotos?.[0]?.version,
-          'work' in (await apps.list())[0],
+          view.workspacePhotos?.[0]?.version,
+          !!oldRoute,
           outside,
           published?.photos[0]?.jpeg.startsWith('/9j/'),
           cover?.photos[0]?.id,

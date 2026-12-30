@@ -107,18 +107,17 @@ export function guestChat(host: AssignmentHost) {
     if (input.app) {
       if (input.document || replyTo || input.asFeedback || input.viewAnswer || text.length > 4000)
         throw new AgentError('Send only the selections shown in the app.')
-      const item = 'item' in input.app ? input.app.item : undefined
-      if (item && decisionText(item) !== text) throw new AgentError('The choice changed. Check this item and retry.')
-      const app = await apps.get(input.app.slug)
-      // An item event is a historical fact accepted by the parent against the displayed revision.
-      // It stays scoped to the same work across updates. Free-form drafts require the current revision.
-      const matches = 'workId' in input.app ? app?.work?.id === input.app.workId : app?.revision === input.app.revision
+      const item = input.app.item
+      if (decisionText(item) !== text) throw new AgentError('The choice changed. Check this item and retry.')
+      const app = await apps.migration.get(input.app.slug)
+      // An offline receipt stays scoped to the same work across a server upgrade.
+      const matches = app?.work?.id === input.app.workId
       if (!app?.work || !matches || app.ownerKey !== agent || app.source !== 'agent')
         throw new AgentError('The app changed. Refresh it and review your selections before sending again.')
       return {
         digest,
         appFeedback: true,
-        ...(item && { appReceipt: true as const }),
+        appReceipt: true,
         turn: {
           requestId,
           text,

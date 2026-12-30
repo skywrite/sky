@@ -85,11 +85,7 @@ async function readQuestions(
 }
 
 /** What a running agent is working on and stopped on. One that does not answer in time keeps what it said last. */
-export function createAgentAsk(
-  host: AgentsHost,
-  dir?: string,
-  sync?: (agent: AgentSummary, refs: NonNullable<AssignmentSummary['apps']>) => void,
-) {
+export function createAgentAsk(host: AgentsHost, dir?: string) {
   const file = (identity: string) => join(dir!, hash(identity) + '.json')
   // Store summaries only. Never reconstruct a draft or a capability from a stale read.
   async function restore(agent: AgentSummary, identity: string) {
@@ -126,10 +122,6 @@ export function createAgentAsk(
       // Even a slow detail request must leave the list and broker approvals available.
       last.set(identity, work)
       if (!assignments) return work
-      sync?.(
-        owner,
-        assignments.items.flatMap((item) => item.apps ?? []),
-      )
       const result = {
         ...work,
         assignments: await readQuestions(host, key, assignments, previous?.assignments, registration),

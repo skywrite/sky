@@ -10,6 +10,7 @@ import { useHideAmounts } from '../money/request.ts'
 import { requestsFor } from '../needsYou/agentRequests.ts'
 import type { NeedsYou } from '../needsYou/useNeedsYou.ts'
 import { inPlace } from '../shell/inPlace.ts'
+import { AgentApp } from './AgentApp.tsx'
 import { AgentApps } from './AgentApps.tsx'
 import { AgentPortrait } from './AgentPortrait.tsx'
 import { AgentRequests } from './AgentRequests.tsx'
@@ -67,7 +68,6 @@ function AgentPage({
   search,
   tab,
   selected,
-  app,
   section,
   control,
   refresh,
@@ -81,7 +81,6 @@ function AgentPage({
   search: string
   tab: AgentTab
   selected: string | null
-  app: string | null
   section: AgentSettingsSection | null
   refresh: () => void
   control: (action: AgentAction) => void
@@ -237,7 +236,7 @@ function AgentPage({
         </section>
       )}
       {view === 'Work' && !selected && <Repositories key={view} agent={a} work />}
-      {view === 'Apps' && <AgentApps agent={a} selectedSlug={app} ready={ready} navigate={navigate} />}
+      {view === 'Apps' && <AgentApps agent={a} ready={ready} navigate={navigate} />}
       {view === 'Money' && <EmbeddedAgentMoney agentKey={a.key} hideAmounts={hideAmounts} navigate={navigate} />}
       {view === 'Settings' && (
         <AgentSettings
@@ -397,6 +396,17 @@ export function AgentsMain({
       setBusy(false)
     }
   }
+  if (agent && route.kind === 'agent' && route.tab === 'apps' && route.app) {
+    return (
+      <AgentApp
+        key={agent.registration + '/' + route.app}
+        agent={agent}
+        slug={route.app}
+        search={search}
+        navigate={navigate}
+      />
+    )
+  }
   const newAgent = (
     <Button variant="primary" onClick={() => navigate(newAgentHref({ step: 'outcome', fresh: true }))}>
       ＋ New agent
@@ -453,7 +463,6 @@ export function AgentsMain({
                   search={search}
                   tab={route.tab}
                   selected={route.assignment}
-                  app={route.app}
                   section={route.section}
                   control={submit}
                   refresh={() => refresh((n) => n + 1)}

@@ -5,7 +5,6 @@ import { policy, recent, savePolicy } from '#lib/agents/broker/state.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { sleepInput, trackingFixture } from '#lib/tracking/testHelpers.ts'
 import { createAppsStore, compileAppPayload } from '#lib/views/apps.ts'
-import { createSaveAppTool } from '#lib/views/chatTool.ts'
 import { assert, test } from '#test'
 import { DatasetStore, noAccess, readOnly, type Column, type DatasetAction, type Receipt } from './mod.ts'
 
@@ -434,9 +433,9 @@ test('An agent can publish a dashboard with independent live queries and grants'
     const effort = await source('Effort', 'score\n6\n8\n')
     const fuel = await source('Fuel', 'grams\n40\n')
     const apps = createAppsStore(join(f.root, 'apps'))
-    const save = createSaveAppTool(apps, { key: agent.key, name: 'Atlas' })
     const input = {
       slug: 'atlas-training',
+      source: 'chat',
       title: 'Atlas Training',
       code: 'export default function View({data}) {return <p>{data.datasets.effort.rows[0].value}</p>}',
       data: '{"unit":"km","datasets":{"stale":{"rows":[]}}}',
@@ -446,8 +445,8 @@ test('An agent can publish a dashboard with independent live queries and grants'
         fuel: { op: 'query', id: fuel },
         total: { op: 'aggregate', id: distance, column: 'km', fn: 'sum' },
       },
-    } satisfies Parameters<NonNullable<typeof save.execute>>[0]
-    await save.execute!(input, { toolCallId: 'demo', messages: [], context: {} })
+    } satisfies Parameters<typeof apps.save>[0]
+    await apps.save(input)
     const record = (await apps.get(input.slug))!
     const open = () =>
       compileAppPayload(
@@ -505,7 +504,7 @@ test('An agent can publish a dashboard with independent live queries and grants'
     const denied = await open()
     const changed = await apps.save({
       ...input,
-      source: 'agent',
+      source: 'chat',
       ownerKey: agent.key,
       datasets: { ...input.datasets, effort: { ...input.datasets.effort, fn: 'max' } },
     })

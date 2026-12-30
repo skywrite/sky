@@ -69,14 +69,13 @@ export function presentationSessionKey(slug: string, ownerKey?: string): string 
   return ownerKey ? `agent:${ownerKey}:${slug}` : `kept:${slug}`
 }
 
-export function appTargetHref(app: Pick<SkyAppSummary, 'slug' | 'ownerKey'>): string {
-  return app.ownerKey ? agentAppHref(app.ownerKey, app.slug) : appHref(app.slug)
+export function appTargetHref(app: Pick<SkyAppSummary, 'slug' | 'ownerKey' | 'origin'>): string {
+  return app.ownerKey && app.origin !== 'kept' ? agentAppHref(app.ownerKey, app.slug) : appHref(app.slug)
 }
 
 export function appStatus(app: SkyAppSummary) {
   if (app.server === 'starting') return 'Starting'
   if (app.server) return app.server === 'running' && !app.offline ? 'Live' : 'Offline'
-  if (app.offline) return 'Saved copy'
   if (app.origin === 'agent' || app.source === 'agent') return 'Living App'
   return app.kind === 'slides' ? 'Sky Slides' : 'Kept from Chat'
 }

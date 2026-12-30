@@ -993,7 +993,7 @@ It can respond to an interaction without scheduling an agent turn.
 The server runs with the guest user's access, under the same VM and broker policies as the agent.
 Apps in the same VM share that user.
 
-For interactive work, `build_app` defaults to a live server.
+`build_app` produces a live server. Keep one-time interactive views in Chat or Work.
 The agent defines the outcome, agrees on files for sharing state and evaluates the evidence.
 Its coding harness designs and tests the candidate.
 An agent can do this directly from Chat or Heartbeat.
@@ -1062,7 +1062,7 @@ Use relative URLs for assets, HTTP requests, WebSockets and server-sent events s
 Keep persistent data on disk. The frame has an opaque origin and no cookie or browser storage contract.
 The guest writes stdout and stderr to `server.log` in the app directory and restarts failed processes with backoff.
 Change the optional version to restart after a code change. Rename the manifest to `counter.json.disabled` to stop.
-A registered server takes precedence over a static publication with the same slug.
+Only registered servers appear as agent apps. Views the owner keeps from Chat use separate `/apps/<slug>` URLs.
 
 The [gateway](../../../service/handler/views/appGateway.ts) uses the agent's verified Sky connection.
 No manifest can select a host destination. Only a live, authenticated app lookup can issue a frame URL.
@@ -1072,22 +1072,16 @@ It caches the listing for offline display. A new process gets a new frame when t
 
 ### Reviews in Apps
 
-For a saved view, tracked work can request `runtime: "snapshot"` with `build_app`.
-The desktop and phone preview records the candidate and image digests.
-When moving a snapshot to a server, the harness receives the previous view, data and recorded choices.
-Preserve item identities and reconcile those choices with the agent's files.
-The original snapshot remains in the guest. Pending decisions can finish delivery to the same work after the switch.
+An app handles interaction, persistence and live updates in the guest.
+Sky supplies a frame and navigation. It never overlays a second set of controls or queues clicks as Chat messages.
+The app can wake the agent for follow-through. Opening the app or choosing an item cannot approve a broker action.
 
-The parent keeps the last validated static publication per agent registration and slug.
-A VM outage or partial listing cannot remove it. Live data and private photos still require current access.
-The app may request trusted controls with `showChoices` and use `choices` to render progress.
-The owner clicks the exact item and option in Sky. Arbitrary text drafts still require confirmation.
-Sky records each decision or undo locally before delivery. Retries use the original request ID.
-A new publication can receive earlier item events only for the same assignment, with the original revision intact.
-The guest records these in Work without creating a Chat turn or answering an unrelated question.
-The agent can inspect current decisions with `read_app`. No choice grants permission for an external action.
+Old snapshots are private migration inputs.
+When converting one, the harness receives the saved content and prior decisions.
+Keep its slug and item identities. Outstanding offline receipts can still reach the same work on the original
+registration when the live app is listed or opened. Reconcile them against the agent's files.
 
-Views and apps can reference linked folders and private workspace images using separate lists of photo IDs.
+Inline Work views can reference linked folders and private workspace images using separate lists of photo IDs.
 The guest pins each workspace file at publication. When the owner opens a review, the guest resolves that publication,
 checks the current assignment grant and file digest, and returns only raster previews. The host checks the response
 and re-encodes the images before passing them to the sandbox. Replacing a file requires publishing again.

@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { AgentError, type AgentsHost } from '#lib/agents/host.ts'
+import type { AgentsHost } from '#lib/agents/host.ts'
 import type { DatasetStore } from '#lib/datasets/store.ts'
 import {
   AppSlug,
@@ -15,7 +15,6 @@ import {
   slugifyAppTitle,
 } from '#lib/views/apps.ts'
 import { inspectSlideDeckCode } from '#lib/views/chatTool.ts'
-import { AppDecision } from '#lib/views/decisions.ts'
 import { exportViewPdf } from '#lib/views/exportPdf.ts'
 import {
   createPresentationHub,
@@ -24,7 +23,7 @@ import {
   PresentationSessionKey,
   PresentationSyncEventSchema,
 } from '#lib/views/present.ts'
-import { AssignmentView, PhotoId, ViewDraftAnswer } from '#lib/views/schema.ts'
+import { AssignmentView, PhotoId } from '#lib/views/schema.ts'
 import {
   BUILTIN_THEMES,
   CustomThemeSlug,
@@ -35,7 +34,6 @@ import {
 } from '#lib/views/themes.ts'
 import { tweakView, type TweakViewModel, TweakViewRequest } from '#lib/views/tweakSlide.ts'
 import { getThemeAsset } from '../../../web/bundle.ts'
-import { chatRequest } from '../agents/bridge.ts'
 import { trashFile } from '../attachments/keep.ts'
 import { agentPublications } from './publications.ts'
 
@@ -70,7 +68,7 @@ function sameOrigin(reqUrl: string, origin: string | undefined, fetchSite: strin
  * - `POST /apps/_api/kept` — save a Chat view as a persistent Kept App
  * - `GET /apps/_api/kept/:slug/view` — compile & serve a Kept App for `<ViewFrame>`
  * - `DELETE /apps/_api/kept/:slug` — move a Kept App to Trash
- * - `GET /apps/_api/agent/:key/:slug/view` — fetch, compile & proxy photos for an agent-owned App
+ * - `GET /apps/_api/agent/:key/:slug` — open an isolated frame to the running agent app
  * - `POST /apps/_api/compile` — compile an inline Sky Chat `render_view` payload for `<ViewFrame>`
  */
 export function createViewsRoutes({
@@ -150,7 +148,7 @@ export function createViewsRoutes({
     const owner = c.req.query('owner')?.trim() || undefined
     // Slide decks belong in Sky Made (/slides/<slug>), not on the Apps shelf.
     const kept = (await apps.list(owner))
-      .filter((item) => item.kind !== 'slides')
+      .filter((item) => item.source === 'chat' && item.kind !== 'slides')
       .map((item): SkyAppSummary => ({ ...item, origin: 'kept' }))
     const agentItems: SkyAppSummary[] = []
 
@@ -230,7 +228,7 @@ export function createViewsRoutes({
     const slug = AppSlug.safeParse(c.req.param('slug'))
     if (!slug.success) return c.json({ message: 'App not found.' }, 404)
     const record = await apps.get(slug.data)
-    if (!record) return c.json({ message: 'App not found.' }, 404)
+    if (record?.source !== 'chat') return c.json({ message: 'App not found.' }, 404)
     const summary = appSummary(record)
     return c.json({
       app: { ...summary, origin: 'kept' },
@@ -246,7 +244,7 @@ export function createViewsRoutes({
     const slug = AppSlug.safeParse(c.req.param('slug'))
     if (!slug.success) return c.json({ message: 'App not found.' }, 404)
     const record = await apps.get(slug.data)
-    if (!record) return c.json({ message: 'App not found.' }, 404)
+    if (record?.source !== 'chat') return c.json({ message: 'App not found.' }, 404)
     const resolvePhoto =
       record.ownerKey && agents?.workspace
         ? (folder: string, photoPath: string) => agents.workspace!.reportPhoto(record.ownerKey!, folder, photoPath)
@@ -283,7 +281,7 @@ export function createViewsRoutes({
     const slug = AppSlug.safeParse(c.req.param('slug'))
     if (!slug.success) return c.json({ message: 'View not found.' }, 404)
     const record = await apps.get(slug.data)
-    if (!record) return c.json({ message: 'View not found.' }, 404)
+    if (record?.source !== 'chat') return c.json({ message: 'View not found.' }, 404)
     const parsed = TweakViewRequest.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ message: 'Enter a clear tweak instruction.' }, 400)
     const tweaked = await tweakView(record, parsed.data, tweakModel, c.req.raw.signal)
@@ -293,15 +291,13 @@ export function createViewsRoutes({
       ...(record.data !== undefined && { data: record.data }),
       ...(record.summary !== undefined && { summary: record.summary }),
     })
-    const { createdAt: _c, updatedAt: _u, revision: _r, work, ...rest } = record
-    const saved = await apps.save(
-      {
-        ...rest,
-        code: tweaked.result.code,
-        ...(tweaked.result.data !== undefined ? { data: tweaked.result.data } : {}),
-      },
-      work,
-    )
+    const { createdAt: _c, updatedAt: _u, revision: _r, work: _work, ...rest } = record
+    const saved = await apps.save({
+      ...rest,
+      code: tweaked.result.code,
+      ...(tweaked.result.data !== undefined ? { data: tweaked.result.data } : {}),
+      source: 'chat',
+    })
     const summary = appSummary(saved)
     return c.json({
       app: { ...summary, origin: 'kept' },
@@ -320,17 +316,15 @@ export function createViewsRoutes({
     const snapshot = undoSnapshots.get(slug.data)
     if (!snapshot) return c.json({ message: 'Nothing to undo for this view.' }, 404)
     const record = await apps.get(slug.data)
-    if (!record) return c.json({ message: 'View not found.' }, 404)
-    const { createdAt: _c, updatedAt: _u, revision: _r, data: _d, summary: _s, work, ...rest } = record
-    const restored = await apps.save(
-      {
-        ...rest,
-        code: snapshot.code,
-        ...(snapshot.data !== undefined && { data: snapshot.data }),
-        ...(snapshot.summary !== undefined && { summary: snapshot.summary }),
-      },
-      work,
-    )
+    if (record?.source !== 'chat') return c.json({ message: 'View not found.' }, 404)
+    const { createdAt: _c, updatedAt: _u, revision: _r, data: _d, summary: _s, work: _work, ...rest } = record
+    const restored = await apps.save({
+      ...rest,
+      code: snapshot.code,
+      ...(snapshot.data !== undefined && { data: snapshot.data }),
+      ...(snapshot.summary !== undefined && { summary: snapshot.summary }),
+      source: 'chat',
+    })
     undoSnapshots.delete(slug.data)
     return c.json({ app: { ...appSummary(restored), origin: 'kept' }, canUndoTweak: false })
   })
@@ -401,121 +395,24 @@ export function createViewsRoutes({
     const slug = AppSlug.safeParse(c.req.param('slug'))
     if (!slug.success) return c.json({ message: 'App not found.' }, 404)
     const detail = await publications?.open(key, slug.data)
+    if (detail === null)
+      return c.json({ message: 'This app is no longer registered. Open Apps to see the current list.' }, 404)
     if (!detail) return c.json({ message: 'Could not reach this app. Check the agent and try again.' }, 503)
-    if ('server' in detail.app) {
-      const { app, owner, port } = detail
-      const frame =
-        gateway && !detail.offline && port && app.server === 'running'
-          ? gateway.open(new URL(c.req.url).origin, owner, port, app)
-          : undefined
-      return c.json({
-        app: {
-          ...app,
-          ownerKey: key,
-          origin: 'agent',
-          server: detail.offline ? 'offline' : app.server,
-          offline: !frame,
-        },
-        frame,
-      })
-    }
-    return c.json({ app: { ...appSummary(detail.app), ownerKey: key, origin: 'agent', offline: detail.offline } })
-  })
-
-  const choiceRequest = z.strictObject({
-    registration: z.string().min(1).max(128),
-    revision: AppDecision.shape.revision,
-    choice: AppDecision.optional(),
-  })
-  app.post('/agent/:key/:slug/choices', bodyLimit({ maxSize: 8192 }), async (c) => {
-    c.header('Cache-Control', 'private, no-store')
-    if (
-      !agents ||
-      !publications ||
-      agents.identity() ||
-      !sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')) ||
-      c.req.header('content-type')?.split(';')[0]?.trim() !== 'application/json'
-    )
-      return c.json({ message: 'Record choices in Sky.' }, 403)
-    agents.requireOwner()
-    const slug = AppSlug.safeParse(c.req.param('slug'))
-    const parsed = choiceRequest.safeParse(await c.req.json().catch(() => null))
-    if (!slug.success || !parsed.success) return c.json({ message: 'Check this choice and retry.' }, 400)
-    const { registration, revision, choice } = parsed.data
-    const owner = await publications.identify(c.req.param('key'))
-    if (!owner || owner.registration !== registration)
-      return c.json({ message: 'The agent changed. Reopen this app.' }, 409)
-    const saved = await publications.saved(owner, slug.data)
-    const store = saved && publications.decisions(owner, saved.app)
-    if (!store || saved.app.revision !== revision || (choice && revision !== choice.revision))
-      return c.json({ message: 'The app changed. Refresh before making another choice.' }, 409)
-    try {
-      if (choice) {
-        const state = await store.record(choice)
-        // The owner can navigate away as soon as the local receipt is returned.
-        if (state.pending) void store.state(true).catch(() => {})
-        return c.json(state)
-      }
-      return c.json(await store.state(true))
-    } catch {
-      return c.json({ message: 'Sky could not verify this choice. Retry to check.' }, 409)
-    }
-  })
-
-  const answer = z.strictObject({
-    registration: z.string().min(1).max(128),
-    revision: z.string().regex(/^[a-f0-9]{64}$/),
-    requestId: z.uuid(),
-    text: ViewDraftAnswer.shape.text,
-  })
-  app.post('/agent/:key/:slug/answer', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
-    c.header('Cache-Control', 'private, no-store')
-    if (!agents || agents.identity()) return c.json({ message: 'Only the owner can send feedback.' }, 403)
-    if (
-      !sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')) ||
-      c.req.header('content-type')?.split(';')[0]?.trim() !== 'application/json'
-    )
-      return c.json({ message: 'Send feedback from Sky.' }, 403)
-    const slug = AppSlug.safeParse(c.req.param('slug'))
-    const input = answer.safeParse(await c.req.json().catch(() => null))
-    if (!slug.success || !input.success) return c.json({ message: 'Check your selections and try again.' }, 400)
-    const key = c.req.param('key')
-    const { requestId, text, revision, registration } = input.data
-    try {
-      agents.requireOwner()
-      const result = await chatRequest(
-        agents,
-        key,
-        { requestId, text, app: { slug: slug.data, revision } },
-        undefined,
-        undefined,
-        registration,
-      )
-      const receipt = result.turns.find((turn) => turn.requestId === requestId && turn.text === text)
-      if (!receipt?.workId) throw new AgentError('The agent did not confirm saving your feedback. Retry to check.')
-      return c.json({ requestId, workId: receipt.workId })
-    } catch (error) {
-      return c.json(
-        {
-          message:
-            error instanceof AgentError ? error.message : 'Could not confirm your feedback. Check the agent and retry.',
-        },
-        409,
-      )
-    }
-  })
-
-  app.get('/agent/:key/:slug/view', async (c) => {
-    c.header('Cache-Control', 'private, no-store')
-    c.header('X-Content-Type-Options', 'nosniff')
-    if (!agents || agents.identity()) return c.json({ message: 'App not found.' }, 404)
-    const key = c.req.param('key')
-    const slug = AppSlug.safeParse(c.req.param('slug'))
-    if (!slug.success) return c.json({ message: 'App not found.' }, 404)
-    const compiled = await publications?.compile(key, slug.data)
-    if (!compiled) return c.json({ message: 'Could not load the app. Check the agent and try again.' }, 503)
-    if (!compiled.ok) return c.json({ message: compiled.error }, 422)
-    return c.json(compiled.payload)
+    const { app, owner, port } = detail
+    const frame =
+      gateway && !detail.offline && port && app.server === 'running'
+        ? gateway.open(new URL(c.req.url).origin, owner, port, app)
+        : undefined
+    return c.json({
+      app: {
+        ...app,
+        ownerKey: key,
+        origin: 'agent',
+        server: detail.offline ? 'offline' : app.server,
+        offline: !frame,
+      },
+      frame,
+    })
   })
 
   app.post(
@@ -561,7 +458,7 @@ export function createViewsRoutes({
       const slug = AppSlug.safeParse(c.req.param('slug'))
       if (!slug.success) return c.json({ message: 'App not found.' }, 404)
       const record = await apps.get(slug.data)
-      if (!record) return c.json({ message: 'App not found.' }, 404)
+      if (record?.source !== 'chat') return c.json({ message: 'App not found.' }, 404)
       const opts = PdfOptionsInput.safeParse((await c.req.json().catch(() => ({}))) ?? {})
       if (!opts.success) return c.json({ message: 'Invalid PDF export options.' }, 400)
       const resolvePhoto =
@@ -584,45 +481,6 @@ export function createViewsRoutes({
           data: compiled.payload.data,
           photos: compiled.payload.photos,
           deckEdits: compiled.payload.deckEdits,
-          theme: opts.data.theme,
-          sharedState: opts.data.sharedState,
-          colorScheme: opts.data.colorScheme,
-        })
-        return c.body(new Uint8Array(pdf), 200, {
-          'Content-Type': 'application/pdf',
-          'Content-Disposition': `attachment; filename="${slug.data}.pdf"`,
-          'X-Content-Type-Options': 'nosniff',
-        })
-      } catch (error) {
-        return c.json({ message: error instanceof Error ? error.message : 'Could not export PDF.' }, 500)
-      }
-    },
-  )
-
-  app.post(
-    '/agent/:key/:slug/pdf',
-    bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.json({ message: 'PDF options exceed 32 KB.' }, 413) }),
-    async (c) => {
-      c.header('Cache-Control', 'private, no-store')
-      if (!agents || agents.identity()) return c.json({ message: 'App not found.' }, 404)
-      if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
-        return c.json({ message: 'Export PDFs from Sky.' }, 403)
-      const key = c.req.param('key')
-      const slug = AppSlug.safeParse(c.req.param('slug'))
-      if (!slug.success) return c.json({ message: 'App not found.' }, 404)
-      const opts = PdfOptionsInput.safeParse((await c.req.json().catch(() => ({}))) ?? {})
-      if (!opts.success) return c.json({ message: 'Invalid PDF export options.' }, 400)
-      const compiled = await publications?.compile(key, slug.data)
-      if (!compiled) return c.json({ message: 'Could not load the app. Check the agent and try again.' }, 503)
-      if (!compiled.ok) return c.json({ message: compiled.error }, 422)
-      try {
-        const [runtime, themePack] = await Promise.all([loadViewRuntime(), loadResolvedThemes()])
-        const pdf = await exportViewPdf({
-          ...runtime,
-          ...themePack,
-          compiled: compiled.payload.compiled,
-          data: compiled.payload.data,
-          photos: compiled.payload.photos,
           theme: opts.data.theme,
           sharedState: opts.data.sharedState,
           colorScheme: opts.data.colorScheme,

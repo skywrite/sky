@@ -34,7 +34,7 @@ import type { AssignmentHost } from '#lib/agents/work/handoff.ts'
 import { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import { calendarEdit } from '#lib/calendar/protocol.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
-import { AgentAppDetail, AgentAppsReport, AppSlug, compileAppPayload, createAppsStore } from '#lib/views/apps.ts'
+import { AgentAppDetail, AgentAppsReport, AppSlug, compileAppPayload } from '#lib/views/apps.ts'
 import { compileView } from '#lib/views/compile.ts'
 import { Id, WorkstreamError } from '#lib/workstreams/types.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
@@ -542,13 +542,7 @@ export function createAgentRoutes(
     if (!identity || !assignments) return c.notFound()
     c.header('Cache-Control', 'no-store')
     const agent = identity.folder ?? agentKey(identity.name)
-    const apps = createAppsStore(path.join(assignments.store.stateDir, 'apps'))
-    const hosted = c.req.query('servers') === '1' && servers ? await servers.list() : []
-    const list = [
-      ...hosted,
-      ...(await apps.list()).filter((item) => !hosted.some((server) => server.slug === item.slug)),
-    ]
-    return c.json(AgentAppsReport.parse({ protocol: 1, agent, apps: list }))
+    return c.json(AgentAppsReport.parse({ protocol: 1, agent, apps: (await servers?.list()) ?? [] }))
   })
   app.get('/_self/apps/:slug', async (c) => {
     const identity = host.identity()
@@ -557,13 +551,9 @@ export function createAgentRoutes(
     const slug = AppSlug.safeParse(c.req.param('slug'))
     if (!slug.success) return c.notFound()
     const agent = identity.folder ?? agentKey(identity.name)
-    const server = c.req.query('servers') === '1' && (await servers?.get(slug.data))
-    if (server) return c.json(AgentAppDetail.parse({ protocol: 1, agent, app: server }))
-    const apps = createAppsStore(path.join(assignments.store.stateDir, 'apps'))
-    const record = await apps.get(slug.data)
-    if (!record) return c.notFound()
-    if (c.req.query('workspacePhotos') !== '1') delete record.work
-    return c.json(AgentAppDetail.parse({ protocol: 1, agent, app: record }))
+    const server = await servers?.get(slug.data)
+    if (!server) return c.notFound()
+    return c.json(AgentAppDetail.parse({ protocol: 1, agent, app: server }))
   })
   app.get('/_self/maintenance', async (c) => {
     const identity = host.identity()

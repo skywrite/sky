@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from '#test'
+import { archivedAgentApp } from '#test/archivedAgentApp.ts'
 import { compileAppPayload, createAppsStore, slugifyAppTitle } from './apps.ts'
 import { createRenderViewTool, inspectSlideDeckCode } from './chatTool.ts'
 
@@ -17,7 +18,7 @@ export default function View({ data }: { data: { protein: number } }) {
 }
 `
 
-test({ name: 'createAppsStore persists, updates, compiles, and trashes living apps cleanly' }, async () => {
+test({ name: 'createAppsStore persists, updates, compiles, and trashes kept apps cleanly' }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-apps-store-'))
   const trashed: string[] = []
   let tick = 0
@@ -29,7 +30,7 @@ test({ name: 'createAppsStore persists, updates, compiles, and trashes living ap
       summary: 'Daily protein, steps, and 7-day scale trend.',
       ownerKey: 'atlas',
       ownerName: 'Atlas',
-      source: 'agent',
+      source: 'chat',
       code: VALID_APP_CODE,
       data: JSON.stringify({ protein: 148 }),
     })
@@ -40,7 +41,7 @@ test({ name: 'createAppsStore persists, updates, compiles, and trashes living ap
       summary: 'Updated after dinner log.',
       ownerKey: 'atlas',
       ownerName: 'Atlas',
-      source: 'agent',
+      source: 'chat',
       code: VALID_APP_CODE,
       data: JSON.stringify({ protein: 176 }),
     })
@@ -76,6 +77,47 @@ test({ name: 'createAppsStore persists, updates, compiles, and trashes living ap
         trashed: ['weekly-cut-dashboard.json'],
         afterCount: 0,
       },
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Kept apps cannot expose or mutate a previous agent publication by slug', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-archive-'))
+  try {
+    const store = createAppsStore(path.join(root, 'apps'), undefined, path.join(root, 'files'))
+    const slug = 'atlas-board'
+    const prior = await archivedAgentApp(store, {
+      slug,
+      ownerKey: 'atlas',
+      source: 'agent',
+      title: 'Board',
+      code: VALID_APP_CODE,
+    })
+    const trashed: string[] = []
+    const move = async (file: string) => trashed.push(file)
+    const rejected = (operation: Promise<unknown>) =>
+      operation.then(
+        () => false,
+        () => true,
+      )
+    assert({
+      given: 'a snapshot saved before server apps',
+      should: 'reserve its slug and leave its data intact for migration only',
+      actual: [
+        await store.get(slug),
+        await store.list('atlas'),
+        await store.patchDeckEdits(slug, null),
+        await rejected(store.addMedia(slug, { name: 'tile.png', bytes: new Uint8Array([1]) })),
+        await store.removeMedia(slug, 'tile', move),
+        await rejected(store.save({ slug, source: 'chat', title: 'Other', code: VALID_APP_CODE })),
+        await store.remove(slug, move),
+        trashed,
+        (await store.migration.get(slug))?.revision,
+        (await store.migration.list('atlas')).map((item) => item.slug),
+      ],
+      expected: [null, [], null, true, null, true, false, [], prior.revision, [slug]],
     })
   } finally {
     await rm(root, { recursive: true, force: true })

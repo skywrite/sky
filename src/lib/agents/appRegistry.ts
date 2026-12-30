@@ -41,7 +41,7 @@ function snapshot({ slug, title, summary, revision, updatedAt, workId }: SkyAppS
   return { slug, title, summary, revision, updatedAt, workId, runtime: 'snapshot' }
 }
 
-/** Agent-side discovery uses the same slug precedence as the VM app shelf. */
+/** Only the agent can inspect older content as a migration input. Work links to servers exclusively. */
 export function agentAppIndex(apps: AppsStore, key: string, local?: string) {
   async function registered(slug: string): Promise<Listing | undefined> {
     const entry = local && (await readRegistration(local, slug))
@@ -60,14 +60,11 @@ export function agentAppIndex(apps: AppsStore, key: string, local?: string) {
   async function get(slug: string) {
     const server = await registered(slug)
     if (server) return server
-    const record = await apps.get(slug)
+    const record = await apps.migration.get(slug)
     if (record?.source === 'agent' && record.ownerKey === key) return snapshot({ ...record, workId: record.work?.id })
   }
-  async function list() {
-    const results = new Map<string, Listing>()
-    for (const item of await apps.list(key)) {
-      if (item.source === 'agent') results.set(item.slug, snapshot(item))
-    }
+  async function servers() {
+    const results: Listing[] = []
     if (local) {
       const names = await readdir(join(local, 'app-servers')).catch((error: unknown) => {
         if (missing(error)) return []
@@ -76,10 +73,18 @@ export function agentAppIndex(apps: AppsStore, key: string, local?: string) {
       for (const name of names) {
         if (!name.endsWith('.json')) continue
         const item = await registered(name.slice(0, -5)).catch(() => undefined)
-        if (item) results.set(item.slug, item)
+        if (item) results.push(item)
       }
     }
+    return results
+  }
+  async function list() {
+    const results = new Map<string, Listing>()
+    for (const item of await apps.migration.list(key)) {
+      if (item.source === 'agent') results.set(item.slug, snapshot(item))
+    }
+    for (const server of await servers()) results.set(server.slug, server)
     return [...results.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
-  return { get, list }
+  return { get, list, servers }
 }

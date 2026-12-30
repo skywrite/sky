@@ -389,7 +389,7 @@ export function guestAssignments(host: AssignmentHost) {
     const running = records.length > 0 && (await assignmentsActive())
     const items: AssignmentSummary[] = []
     const publications = records.length
-      ? await agentAppIndex(createAppsStore(path.join(store.stateDir, 'apps')), agent, appLocal(store)).list()
+      ? await agentAppIndex(createAppsStore(path.join(store.stateDir, 'apps')), agent, appLocal(store)).servers()
       : []
     let selected: AssignmentDetails | undefined
     for (const work of records) {

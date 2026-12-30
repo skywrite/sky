@@ -146,9 +146,10 @@ export function agentWorkHref(key: string, assignment?: string | null): string {
   return assignment ? `${base}/${encodeURIComponent(assignment)}` : base
 }
 
-export function agentAppHref(key: string, slug?: string | null): string {
+export function agentAppHref(key: string, slug?: string | null, focus?: string): string {
   const base = agentHref(key, 'apps')
-  return slug ? `${base}/${encodeURIComponent(slug)}` : base
+  if (!slug) return base
+  return base + '/' + encodeURIComponent(slug) + (focus ? '?focus=' + encodeURIComponent(focus) : '')
 }
 
 export function agentAppStageHref(key: string, slug: string): string {

@@ -146,13 +146,6 @@ export function createChatAppTools(apps: AppsStore, options: ChatAppToolsOptions
 
       const targetSlug = input.slug ?? slugifyAppTitle(input.title)
       const existing = await apps.get(targetSlug)
-      if (existing?.work) {
-        return {
-          ok: false as const,
-          error: 'This App belongs to an agent assignment. Choose a different slug or edit it on that agent’s page.',
-        }
-      }
-
       const deck = inspectSlideDeckCode(input.code)
       const kind = deck.isDeck ? ('slides' as const) : ('app' as const)
 
@@ -172,18 +165,23 @@ export function createChatAppTools(apps: AppsStore, options: ChatAppToolsOptions
         }
       }
 
-      let saved = await apps.save({
-        slug: targetSlug,
-        kind,
-        title: input.title,
-        ...(input.summary && { summary: input.summary }),
-        ownerName: 'Sky',
-        source: 'chat',
-        code: input.code,
-        ...(input.data !== undefined && { data: input.data }),
-        ...(input.dataset && { dataset: input.dataset }),
-        ...(input.datasets && { datasets: input.datasets }),
-      })
+      let saved
+      try {
+        saved = await apps.save({
+          slug: targetSlug,
+          kind,
+          title: input.title,
+          ...(input.summary && { summary: input.summary }),
+          ownerName: 'Sky',
+          source: 'chat',
+          code: input.code,
+          ...(input.data !== undefined && { data: input.data }),
+          ...(input.dataset && { dataset: input.dataset }),
+          ...(input.datasets && { datasets: input.datasets }),
+        })
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : 'Could not save app.' }
+      }
 
       if (resolvedImages.length && apps.filesDir) {
         for (const img of resolvedImages) {
