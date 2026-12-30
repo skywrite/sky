@@ -3,7 +3,7 @@ import { chatHref } from './routes.ts'
 
 /** App routes that own their leading-slash paths, even when the path ends in `.md`. */
 const APP_ROUTE =
-  /^\/(?:_assets|automations|calendar|chat|clock|day|docs|explorer|extensions|future|import|made|markdown|meetings|outbox|recurring|responses|schedule|search|service|settings|thread|voice|week|whiteboard|\d{4}-\d{2}-\d{2})(?:\/|$)/i
+  /^\/(?:_assets|automations|calendar|chat|clock|day|docs|explorer|extensions|future|import|made|markdown|meetings|recurring|responses|schedule|search|service|settings|thread|voice|week|whiteboard|\d{4}-\d{2}-\d{2})(?:\/|$)/i
 
 /** API sub-routes under any section (`/people/_api/…`, `/projects/_api/…`). */
 const API_ROUTE = /^\/[^/]+\/_api(?:\/|$)/i

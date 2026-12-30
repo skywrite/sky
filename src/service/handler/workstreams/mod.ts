@@ -2,8 +2,7 @@ import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { atomicWrite, readOptional, withLock } from '#lib/outbox/files.ts'
-import { OutboxError } from '#lib/outbox/types.ts'
+import { atomicWrite, FileError, readOptional, withLock } from '#lib/jobs/files.ts'
 import type { CaptureContext } from '#lib/workstreams/capture.ts'
 import {
   CaptureRequestSchema,
@@ -43,11 +42,7 @@ export type WorkstreamsRoutesOptions = {
   today?: () => string
   draft: (intent: string, sources: Workstream['sources']) => Promise<unknown>
   capture?: (request: CaptureRequest, signal?: AbortSignal, context?: CaptureContext) => Promise<CaptureResponse>
-  communications?: (id: string) => Promise<unknown[]>
   planDay: (id: string, activityId: string, day: string, revision: string) => Promise<WorkstreamRecord>
-  outbox?: (id: string, activityId: string, data: Record<string, unknown>) => Promise<unknown>
-  sent?: (id: string, activityId: string, data: Record<string, unknown>) => Promise<unknown>
-  response?: (id: string, activityId: string, data: Record<string, unknown>) => Promise<unknown>
   /**
    * Bring the saved work in line with the notebook's project folders; returns the overviews it could not read.
    * Each project it adds is created through `place`, which gives it a position on the Map.
@@ -228,7 +223,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
   app.onError((error, c) =>
     c.json(
       { message: error.message },
-      error instanceof WorkstreamError || error instanceof OutboxError ? error.status : 400,
+      error instanceof WorkstreamError || error instanceof FileError ? error.status : 400,
     ),
   )
   const drafts = projectDrafts(host.store, host.trashDir)
@@ -350,7 +345,6 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
   app.get('/:id', async (c) =>
     c.json({
       workstream: await required(c.req.param('id')),
-      communications: (await host.communications?.(c.req.param('id'))) ?? [],
     }),
   )
   app.post('/:id/status', async (c) => {
@@ -480,7 +474,6 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
       activity.state !== 'waiting' ||
       activity.kind !== 'action' ||
       activity.agentTask ||
-      activity.outboxId ||
       activity.subworkstreamId ||
       activity.actionVerification ||
       work.assignment
@@ -611,16 +604,5 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
       ),
     )
   })
-  for (const [endpoint, operation] of [
-    ['outbox', host.outbox],
-    ['sent', host.sent],
-    ['response', host.response],
-  ] as const) {
-    app.post(`/:id/activities/:activityId/${endpoint}`, async (c) => {
-      if (!operation) throw new WorkstreamError('This communication operation is not available.', 503)
-      const data = z.record(z.string(), z.unknown()).parse(await c.req.json())
-      return c.json(await operation(c.req.param('id'), c.req.param('activityId'), data))
-    })
-  }
   return app
 }

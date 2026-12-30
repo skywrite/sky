@@ -6,7 +6,7 @@ import type { NeedDue, NeedTime } from './types.ts'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-/** Work and Outbox store UTC minutes, Money stores instants, and host approvals use epoch milliseconds. */
+/** Work stores UTC minutes, Money stores instants, and host approvals use epoch milliseconds. */
 export function requestTime(
   label: string,
   value: string | number | undefined,

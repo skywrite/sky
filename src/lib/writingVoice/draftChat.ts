@@ -1,7 +1,7 @@
 import { resolveDraftAttachments } from '#lib/google/attachments.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type { DraftAttachment } from '#lib/messaging/emailFiles.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
-import { hash } from '#lib/outbox/files.ts'
 import { apiErrorMessage } from '#shared/models/Chat/ChatEngine/turnErrorMessage.ts'
 import type { ToolHooks } from '#shared/models/Chat/ChatSession/mod.ts'
 import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
@@ -218,7 +218,6 @@ export function writingDraftTools(
     const before = waiting ?? (await store.require(id, request.draftRevision))
     if (expectedInput && JSON.stringify(before.input) !== JSON.stringify(expectedInput))
       throw new WritingVoiceError('The draft context changed. Review the current draft before retrying this edit.', 409)
-    if (!waiting) await store.beforeChange(before, 'sky')
     if (failedThisTurn.get(id) === before.revision)
       throw new WritingVoiceError(
         `The edit to version ${before.revision} already failed. Show that version and offer to retry the outstanding edit when the owner asks.`,

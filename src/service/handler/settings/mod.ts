@@ -414,7 +414,7 @@ export interface SettingsData {
   about: AboutBuild
   advanced: ConfigView
   /** The Experimental page's switches */
-  experimental: { contextPreflight: boolean; outbox?: boolean; jevBrowser?: boolean }
+  experimental: { contextPreflight: boolean; jevBrowser?: boolean }
 }
 
 /** The host behind the routes — production reads the machine, tests script it. */
@@ -509,7 +509,6 @@ export const SETTABLE_KEYS = {
   openSavedIn: ['openSavedIn'],
   trashImportedOriginals: ['trashImportedOriginals'],
   'experimental.contextPreflight': ['experimental', 'contextPreflight'],
-  'experimental.outbox': ['experimental', 'outbox'],
   'experimental.jevBrowser': ['experimental', 'jevBrowser'],
   'slack.forYou.dms': ['slack', 'forYou', 'dms'],
   'slack.forYou.mentions': ['slack', 'forYou', 'mentions'],
@@ -531,7 +530,6 @@ export const BOOLEAN_KEYS: ReadonlySet<SettableKey> = new Set<SettableKey>([
   'photos.firstNamesInFilenames',
   'calendar.classifyEvents',
   'experimental.contextPreflight',
-  'experimental.outbox',
   'experimental.jevBrowser',
   'slack.forYou.dms',
   'slack.forYou.mentions',
@@ -627,7 +625,6 @@ async function refuse(host: SettingsHost, key: SettableKey, value: string): Prom
     case 'photos.autoDescribe':
     case 'photos.firstNamesInFilenames':
     case 'experimental.contextPreflight':
-    case 'experimental.outbox':
     case 'experimental.jevBrowser':
     case 'calendar.classifyEvents':
     case 'slack.forYou.dms':
@@ -716,7 +713,6 @@ async function settingsData(host: SettingsHost): Promise<SettingsData> {
     advanced: describeConfig(snapshot),
     experimental: {
       contextPreflight: config.experimental.contextPreflight === true,
-      outbox: config.experimental.outbox === true,
       jevBrowser: config.experimental.jevBrowser === true,
     },
   }

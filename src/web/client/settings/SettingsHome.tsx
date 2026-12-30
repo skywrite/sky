@@ -165,11 +165,7 @@ function rowSummary(
       }
     }
     case 'experimental': {
-      const active = [
-        data.experimental?.contextPreflight,
-        data.experimental?.jevBrowser,
-        data.experimental?.outbox,
-      ].filter(Boolean).length
+      const active = [data.experimental?.contextPreflight, data.experimental?.jevBrowser].filter(Boolean).length
       return {
         primary: active > 0 ? `${active} active` : 'All off',
         secondary: 'Opt-in previews',

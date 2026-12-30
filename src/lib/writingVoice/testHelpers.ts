@@ -1,7 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
-import type { OutboxRecord } from '#lib/outbox/types.ts'
 import { WritingVoice } from './agent.ts'
 import { WritingDraftStore } from './drafts.ts'
 import type { VoiceIntelligence } from './intelligence.ts'
@@ -15,28 +14,6 @@ export const SAMPLE: VoiceEditInput = {
   context: 'A short project update.',
   original: 'I wanted to let you know that the draft is ready.',
   revised: 'The draft is ready.',
-}
-
-export function sampleOutboxItem(): OutboxRecord {
-  return {
-    id: 'a'.repeat(32),
-    revision: 'r1',
-    created: '2025-03-15',
-    updated: '2025-03-15',
-    status: 'needs_review',
-    conversation: { key: 'sample', version: 'v1', medium: 'Email', sources: [], target: null, limitations: [] },
-    title: 'Project update',
-    situation: 'A short project update.',
-    reasoning: 'The draft is ready.',
-    questions: [],
-    originalDraft: SAMPLE.original,
-    draft: SAMPLE.original,
-    edited: false,
-    stale: false,
-    reviews: [],
-    native: null,
-    placementError: null,
-  }
 }
 
 export const intelligence: VoiceIntelligence = {

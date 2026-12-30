@@ -8,23 +8,12 @@ import { statusGroup } from './projectStatus.ts'
 import { Prose } from './Prose.tsx'
 import { requiredResultAvailable } from './relationshipModel.ts'
 import { ResumeAction } from './ResumeAction.tsx'
-import { complete, useWorkstreamDetail, type WorkstreamCommunication } from './WorkstreamDetailContext.ts'
-
-function communicationStatus(value: WorkstreamCommunication): string {
-  if (value.delivery) return 'Owner reported sent'
-  if (value.status === 'placement_unknown') return 'Placement uncertain'
-  if (value.status === 'placing') return 'Preparing native draft'
-  if (value.stale) return 'Context changed · Review needed'
-  if (value.status === 'ready')
-    return value.native ? 'Native draft ready · Sending unconfirmed' : 'Draft prepared · Sending unconfirmed'
-  return value.status === 'dismissed' ? 'Dismissed' : 'Needs review'
-}
+import { complete, useWorkstreamDetail } from './WorkstreamDetailContext.ts'
 
 export function ActivityRow({ activity }: { activity: Activity }) {
   const {
     item,
     all,
-    communications,
     busy,
     navigate,
     onSelect,
@@ -35,8 +24,7 @@ export function ActivityRow({ activity }: { activity: Activity }) {
   } = useWorkstreamDetail()
   const expanded = expandedActivity === activity.id
   const missingResults = activity.requires.filter((requirement) => !requiredResultAvailable(requirement, all))
-  const communication = activity.outboxId ? communications.find((value) => value.id === activity.outboxId) : undefined
-  const waitingFor = activity.outboxId ? undefined : activity.waitingFor || missingResults[0]?.result
+  const waitingFor = activity.waitingFor || missingResults[0]?.result
   return (
     <div
       id={`activity-${activity.id}`}
@@ -73,10 +61,6 @@ export function ActivityRow({ activity }: { activity: Activity }) {
           ) : activity.state === 'proposed' ? (
             <Button size="xs" variant="primary-quiet" disabled={busy} onClick={() => actions.accept(activity)}>
               Accept next step
-            </Button>
-          ) : activity.outboxId ? (
-            <Button size="xs" variant="primary-quiet" onClick={() => expandActivity(activity.id)}>
-              View status
             </Button>
           ) : missingResults.length > 0 ? (
             <Button size="xs" variant="primary-quiet" onClick={() => expandActivity(activity.id)}>
@@ -121,11 +105,6 @@ export function ActivityRow({ activity }: { activity: Activity }) {
           <div className="sky-workstream-result">
             <Prose text={activity.result} />
           </div>
-        )}
-        {activity.outboxId && (
-          <p className="sky-workstream-hint">
-            Communication: {communication ? communicationStatus(communication) : 'Status unavailable'}
-          </p>
         )}
         {activity.requires.length > 0 && (
           <div className="sky-workstream-requires">
@@ -182,11 +161,6 @@ export function ActivityRow({ activity }: { activity: Activity }) {
             {!complete(activity) && (
               <Button size="xs" onClick={() => actions.planToday(activity)} disabled={busy}>
                 {activity.participation.some((entry) => !entry.removed) ? 'Plan for today' : 'Today'}
-              </Button>
-            )}
-            {!activity.outboxId && (
-              <Button size="xs" onClick={() => actions.prepareMessage(activity)}>
-                Prepare message
               </Button>
             )}
             <Button size="xs" onClick={() => actions.edit(activity)}>

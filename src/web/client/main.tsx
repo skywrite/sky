@@ -71,8 +71,6 @@ import { NoteMain } from './notes/NoteMain.tsx'
 import { noteRouteOf } from './notes/noteRoute.ts'
 import { keepAppInReach } from './offline/register.ts'
 import { useOutOfReach } from './offline/useOutOfReach.ts'
-import { OutboxMain } from './outbox/outbox.tsx'
-import { outboxItemOf, outboxLegacyItemPath } from './outbox/outboxRoutes.ts'
 import { PeopleMain, peopleRouteOf } from './people/people.tsx'
 import { PlacesMain, placesRouteOf } from './places/places.tsx'
 import { RecurringMain } from './recurring/RecurringMain.tsx'
@@ -152,8 +150,6 @@ function useRoute(): [
 ] {
   const readRoute = () => {
     if (window.location.pathname === '/voice') history.replaceState(null, '', `/thread/${crypto.randomUUID()}`)
-    const legacyOutboxItem = outboxLegacyItemPath(window.location.pathname, window.location.search)
-    if (legacyOutboxItem) history.replaceState(null, '', legacyOutboxItem)
     const project = legacyProjectHref(window.location)
     if (project) history.replaceState(null, '', project)
     const legacyAgent = legacyAgentPath(window.location.pathname, window.location.search, window.location.hash)
@@ -224,8 +220,8 @@ function Canvas() {
   // The address holds a review the person opened or acted in; until then the prompt shows it in every tab.
   const { promptDay, dismissPrompt, startedDay } = useReviewPrompt()
   const shownReview = reviewDay ?? promptDay
-  const sidebarExperiments = useSettingsBoot()
-  const moreGroups = moreDestinations(sidebarExperiments, !!agent)
+  useSettingsBoot()
+  const moreGroups = moreDestinations(!!agent)
   const destinations = moreGroups.flatMap((group) => group.links)
   const currentDestination = destinations.find((link) => path === link.href || path.startsWith(link.href + '/'))
   const { shortcuts, save: saveShortcuts } = useSidebarShortcuts(destinations)
@@ -311,9 +307,6 @@ function Canvas() {
   const isNewAutomation = automationRoute?.view === 'new'
   const automationDraftId = automationRoute?.view === 'new' ? automationRoute.draftId : null
   const automationName = automationRoute?.view === 'detail' ? automationRoute.name : null
-  // '' is the outbox list, an id one item's page, null any other page.
-  const outboxItem = outboxItemOf(path)
-  const isOutbox = outboxItem !== null
   // /future is the goals being pursued, /future/goals/<name> one goal's page.
   const futureRoute = futureRouteOf(path)
   const isFuture = futureRoute !== null
@@ -436,7 +429,6 @@ function Canvas() {
     !isClock &&
     !isSchedule &&
     !isAutomations &&
-    !isOutbox &&
     !isFuture &&
     !isTracking &&
     !isStreaks &&
@@ -472,7 +464,6 @@ function Canvas() {
       isWeek ||
       isSchedule ||
       isAutomations ||
-      isOutbox ||
       peopleRoute ||
       placesRoute !== null ||
       isRecurring ||
@@ -526,7 +517,6 @@ function Canvas() {
     isResponseScore,
     isNeedsYou,
     isWaitingOn,
-    isOutbox,
     peopleRoute,
     placesRoute,
     isRecurring,
@@ -629,7 +619,7 @@ function Canvas() {
       ? 'chat'
       : isFuture
         ? 'future'
-        : moreActive !== null || isOutbox || isProjects || extensionPage !== null || isClock
+        : moreActive !== null || isProjects || extensionPage !== null || isClock
           ? 'more'
           : isSearch
             ? null
@@ -902,18 +892,6 @@ function Canvas() {
                 lead={<SidebarMade active={isMade || isSlides} navigate={navigate} />}
                 leadActive={isMade || isSlides}
               />
-              {sidebarExperiments.outbox && (
-                <button
-                  type="button"
-                  className="sky-thread sky-side-primary sky-outbox-nav"
-                  data-active={isOutbox}
-                  aria-current={isOutbox ? 'page' : undefined}
-                  onClick={() => navigate('/outbox')}
-                >
-                  <SidebarIcon name="outbox" />
-                  <span>Outbox</span>
-                </button>
-              )}
               <button
                 type="button"
                 className="sky-thread sky-side-primary"
@@ -1053,8 +1031,6 @@ function Canvas() {
           />
         ) : isSchedule ? (
           <SchedulePage find={new URLSearchParams(search).get('tab') === 'find'} navigate={navigate} />
-        ) : isOutbox ? (
-          <OutboxMain item={outboxItem ?? ''} navigate={navigate} />
         ) : futureRoute ? (
           <FutureMain route={futureRoute} navigate={navigate} />
         ) : isTracking ? (

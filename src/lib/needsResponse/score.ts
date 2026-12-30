@@ -5,10 +5,7 @@ import type { NeedsResponseItem } from './types.ts'
 export const NEEDS_RESPONSE_EXPIRY_DAYS = 7
 export const NEEDS_RESPONSE_EXPIRY_HOURS = NEEDS_RESPONSE_EXPIRY_DAYS * 24
 
-/**
- * Jev probability thresholds required to admit a conversation to Needs Response.
- * Tunable independently from Outbox's conservative pre-filter.
- */
+/** Jev probability thresholds required to admit a conversation to Needs Response. */
 export const NEEDS_RESPONSE_SCREEN_THRESHOLDS = {
   needsResponseMin: 0.5,
   ownerAddressedMin: 0.4,

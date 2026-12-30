@@ -56,7 +56,6 @@ import type { ImportRoutesOptions } from './handler/import/mod.ts'
 import { throughTailnet } from './handler/localRequest.ts'
 import type { MadeRoutesOptions } from './handler/made/mod.ts'
 import type { ReferenceHost } from './handler/made/reference/createReferenceHost.ts'
-import type { OutboxRoutesOptions } from './handler/outbox/mod.ts'
 import type { PeopleOptions } from './handler/people/types.ts'
 import { warmSearchIndex } from './handler/search/notebook.ts'
 import type { SettingsRoutesOptions } from './handler/settings/mod.ts'
@@ -117,7 +116,6 @@ export interface ServerOptions {
   agents?: AgentsHost
   appServers?: import('#lib/agents/appServers.ts').GuestAppServers
   money?: MoneyStore
-  outbox?: OutboxRoutesOptions
   extensions?: ExtensionRoutesOptions
   people?: PeopleOptions
   places?: import('./handler/places/types.ts').PlacesOptions
@@ -338,7 +336,6 @@ export function createServer(options: ServerOptions): Server {
       clock,
       meetings: options.meetings,
       automations,
-      outbox: options.outbox,
       extensions: options.extensions,
       people: options.people,
       places: options.places,

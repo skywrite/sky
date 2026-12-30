@@ -5,7 +5,7 @@ import { formatLessonsPrompt, readAgentLessons } from '#lib/agents/lessons.ts'
 import { assignmentLimits } from '#lib/agents/managedGuest.ts'
 import { productReview } from '#lib/agents/productReview.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { RequestApp } from '#lib/views/schema.ts'
 import { WorkstreamError, type Activity, type Workstream } from '#lib/workstreams/types.ts'
 import type { draftAssignment } from './ai.ts'
@@ -59,7 +59,6 @@ export function repairBaseline(work: Workstream, previous?: AssignmentRun) {
 export function awaitingEvidence(task: Activity) {
   return (
     task.state === 'waiting' &&
-    !task.outboxId &&
     task.actionVerification?.outcome !== 'accepted' &&
     !task.actionVerification?.requiresExternalResult &&
     Boolean(task.waitingFor)

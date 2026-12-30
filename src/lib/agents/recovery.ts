@@ -14,7 +14,7 @@ import { plannedTodos, readyTodos, resumeHold } from '#lib/agents/work/assignmen
 import type { AssignmentResource } from '#lib/agents/work/schema.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import type { AssignmentGrant } from '#lib/agents/work/types.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { requestBroker } from './broker/client.ts'
 import { checkAssignments } from './maintenance/assignmentHealth.ts'
@@ -141,7 +141,6 @@ export function canRevisit(work: WorkstreamRecord) {
     task?.kind === 'action' &&
     !task.subworkstreamId &&
     task.executor === 'sky' &&
-    !task.outboxId &&
     (awaitingEvidence(task) || (task.state === 'ready' && assignment.progress?.waitForAction))
   )
 }

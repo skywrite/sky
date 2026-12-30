@@ -139,7 +139,7 @@ Transcripts of {{me.firstName}} working with an AI tool. The messages sit under 
 
 ## Waiting On
 
-[The mirror of Commitments Made: what {{me.firstName}} asked of others THIS DAY, and what others promised him this day, that the day's own evidence doesn't show answered. Only asks and promises made today, each with its source - never one carried from an earlier day, and no judgment about whether it is still open now; the Outbox tracks the balance across days. Omit the section entirely if nothing was asked or promised.]
+[The mirror of Commitments Made: what {{me.firstName}} asked of others THIS DAY, and what others promised him this day, that the day's own evidence doesn't show answered. Only asks and promises made today, each with its source - never one carried from an earlier day, and no judgment about whether it is still open now; Waiting On tracks the balance across days. Omit the section entirely if nothing was asked or promised.]
 
 | Waiting On | From Whom | Expected | Source |
 |------------|----------|----------|--------|

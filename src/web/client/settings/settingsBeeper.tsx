@@ -546,14 +546,6 @@ export function BeeperMain({ navigate }: { navigate: (to: string) => void }) {
         />
       )}
       {preview && <PreviewBlock preview={preview} hide={hidePreview} />}
-      {status && live && (
-        <Block
-          head="Replies"
-          note="A reply you approve in Outbox goes into the chat’s composer in Beeper. You press Send there. A draft you typed yourself is never replaced."
-        >
-          {null}
-        </Block>
-      )}
     </ConnectionPage>
   )
 }

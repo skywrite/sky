@@ -1,5 +1,4 @@
 import { extensionNavItems } from '../extensions/extensions.tsx'
-import type { SidebarExperiments } from '../settings/settings.tsx'
 import type { SidebarIconName } from './sidebarIcon.tsx'
 
 export interface MoreLink {
@@ -30,9 +29,8 @@ const tools: MoreLink[] = [
 
 const settings: MoreLink = { href: '/settings', label: 'Settings', icon: 'settings' }
 
-export function moreDestinations(experiments: SidebarExperiments, agentMode: boolean) {
+export function moreDestinations(agentMode: boolean) {
   const available = [...tools]
-  if (experiments.outbox) available.push({ href: '/outbox', label: 'Outbox', icon: 'outbox' })
   for (const entry of extensionNavItems) available.push({ ...entry, icon: 'extension' })
   return [
     {

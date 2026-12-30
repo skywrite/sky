@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type { AssignmentView, RequestApp } from '#lib/views/schema.ts'
 import { ActivitySchema, type Workstream } from '#lib/workstreams/types.ts'
 import type { QuestionCategory } from '#universal/agentRequests.ts'
@@ -80,7 +80,6 @@ export function assignmentTodos(work: Workstream) {
       a.kind === 'action' &&
       a.executor === 'sky' &&
       !a.subworkstreamId &&
-      !a.outboxId &&
       !a.agentTask &&
       !a.requires.length &&
       !a.artifactIds.length &&

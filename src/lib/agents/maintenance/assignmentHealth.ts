@@ -20,7 +20,7 @@ import { strandedByRestart } from '#lib/agents/work/modelCheck.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { assignmentTerminal, legacyCodexInterruption, unfinishedMission } from '#lib/agents/work/terminalAssignment.ts'
 import type { AssignmentRecord, AssignmentGrant, AssignmentRun } from '#lib/agents/work/types.ts'
-import { hash } from '#lib/outbox/files.ts'
+import { hash } from '#lib/jobs/files.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { sharedModelReady } from '#shared/ai/sharedInference.ts'
 import { repairableRequest } from '../inference/rejection.ts'
@@ -280,7 +280,6 @@ export async function checkAssignments(
         task.state !== 'ready' ||
         task.kind !== 'action' ||
         task.subworkstreamId ||
-        task.outboxId ||
         task.actionVerification?.requiresExternalResult ||
         task.actionVerification?.outcome === 'accepted' ||
         (work.assignment!.progress?.waitForAction && !readyTodos(work, undefined, () => true).length) ||

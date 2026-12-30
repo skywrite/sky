@@ -159,20 +159,14 @@ export interface SettingsData {
   about: AboutBuild
   advanced: ConfigView
   /** The Experimental page's switches */
-  experimental: { contextPreflight: boolean; outbox?: boolean; jevBrowser?: boolean }
+  experimental: { contextPreflight: boolean; jevBrowser?: boolean }
 }
 
 // ── Talking to the service ──────────────────────────────────────────
 
-const SETTING_CHANGED = 'sky:setting-changed'
 const SETTINGS_READ = 'sky:settings-read'
-type SettingChange = { key: string; value: string }
-type ShellSettings = Pick<SettingsData, 'theme' | 'textSize' | 'experimental'>
+type ShellSettings = Pick<SettingsData, 'theme' | 'textSize'>
 let cachedSettings: SettingsData | null = null
-
-function notifySettingChange(key: string, value: string): void {
-  window.dispatchEvent(new CustomEvent<SettingChange>(SETTING_CHANGED, { detail: { key, value } }))
-}
 
 /** One preference into the file. Resolves to null, or to what went wrong. */
 export async function saveSetting(key: string, value: string): Promise<string | null> {
@@ -181,9 +175,7 @@ export async function saveSetting(key: string, value: string): Promise<string | 
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ key, value }),
   }).catch(() => null)
-  const refusal = await refusalOf(r)
-  if (!refusal) notifySettingChange(key, value)
-  return refusal
+  return refusalOf(r)
 }
 
 function reveal(target: 'dir' | 'userDataDir' | 'config'): void {
@@ -199,48 +191,22 @@ export function applyTextSize(size: TextSize): void {
   document.body.style.zoom = size === 'large' ? '1.15' : ''
 }
 
-/** The sidebar entries that stay hidden until switched on under Experimental. */
-export type SidebarExperiments = { outbox: boolean }
-
-const SIDEBAR_EXPERIMENTS: Record<string, keyof SidebarExperiments> = {
-  'experimental.outbox': 'outbox',
-}
-
-/**
- * Apply saved appearance at app start and keep the sidebar's opt-in
- * entries in sync with successful settings writes.
- */
-export function useSettingsBoot(): SidebarExperiments {
+/** Apply saved appearance at app start and keep it in sync with settings reads. */
+export function useSettingsBoot(): void {
   const { setColorScheme } = useMantineColorScheme()
   // Mantine returns a new setter on every render. The shell reads settings once per mount.
   const applySavedTheme = useEffectEvent((theme: Theme) => setColorScheme(theme === 'system' ? 'auto' : theme))
-  const [sidebar, setSidebar] = useState<SidebarExperiments>({ outbox: false })
   useEffect(() => {
     let awaitingBoot = true
-    const changed = new Set<keyof SidebarExperiments>()
     const apply = (data: ShellSettings) => {
       applySavedTheme(data.theme)
       applyTextSize(data.textSize)
-      setSidebar((current) => {
-        const outbox = changed.has('outbox') ? current.outbox : data.experimental?.outbox === true
-        return outbox === current.outbox ? current : { outbox }
-      })
     }
     const onRead = (event: Event) => {
       // An explicit Settings read, including recovery after a refused save, supersedes a slow startup read.
       awaitingBoot = false
-      changed.clear()
       apply((event as CustomEvent<ShellSettings>).detail)
     }
-    const onChange = (event: Event) => {
-      const { key, value } = (event as CustomEvent<SettingChange>).detail
-      const entry = SIDEBAR_EXPERIMENTS[key]
-      if (!entry) return
-      changed.add(entry)
-      const on = value === 'true'
-      setSidebar((current) => (current[entry] === on ? current : { ...current, [entry]: on }))
-    }
-    window.addEventListener(SETTING_CHANGED, onChange)
     window.addEventListener(SETTINGS_READ, onRead)
     fetch('/settings/_api/settings')
       .then((r) => (r.ok ? (r.json() as Promise<SettingsData>) : null))
@@ -250,11 +216,9 @@ export function useSettingsBoot(): SidebarExperiments {
       .catch(() => {})
     return () => {
       awaitingBoot = false
-      window.removeEventListener(SETTING_CHANGED, onChange)
       window.removeEventListener(SETTINGS_READ, onRead)
     }
   }, [])
-  return sidebar
 }
 
 export function useSettings(section?: SettingsSection) {
@@ -271,10 +235,8 @@ export function useSettings(section?: SettingsSection) {
           if (read !== latestRead.current) return
           cachedSettings = saved
           setData(saved)
-          const { theme, textSize, experimental } = saved
-          window.dispatchEvent(
-            new CustomEvent<ShellSettings>(SETTINGS_READ, { detail: { theme, textSize, experimental } }),
-          )
+          const { theme, textSize } = saved
+          window.dispatchEvent(new CustomEvent<ShellSettings>(SETTINGS_READ, { detail: { theme, textSize } }))
           setNote(null)
         } else {
           const body = (await r.json().catch(() => ({}))) as { message?: string }
@@ -353,6 +315,7 @@ function ExperimentalPane({ data, change }: { data: SettingsData; change: Return
             </>
           }
           sub="Off by default: when Sky does a task in the browser, GPT 6.1 Sol (Ultrafast) reads the page and makes each move, or your reasoning model if you have no OpenAI key. On, Jev picks each move from a table of what is on the page, and your reasoning model reads the page when Jev is stuck, types into fields, checks the files, and writes the report. Needs your TypeSafe API key, under Connections."
+          last
         >
           <OnOff
             label="Jev drives the browser"
@@ -361,27 +324,6 @@ function ExperimentalPane({ data, change }: { data: SettingsData; change: Return
               change('experimental.jevBrowser', String(jevBrowser), (current) => ({
                 ...current,
                 experimental: { ...current.experimental, jevBrowser },
-              }))
-            }}
-          />
-        </Row>
-        <Row
-          label={
-            <>
-              Outbox
-              <span className="sky-set-chip">Sidebar</span>
-            </>
-          }
-          sub="Show Outbox in the sidebar to review replies Sky drafts for your messages."
-          last
-        >
-          <OnOff
-            label="Outbox"
-            value={data.experimental.outbox === true}
-            onChange={(outbox) => {
-              change('experimental.outbox', String(outbox), (current) => ({
-                ...current,
-                experimental: { ...current.experimental, outbox },
               }))
             }}
           />

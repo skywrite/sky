@@ -51,7 +51,7 @@ test(
       },
       calendar: { classifyEvents: false },
       theme: 'light',
-      experimental: { contextPreflight: false, outbox: false },
+      experimental: { contextPreflight: false, jevBrowser: false },
       textSize: 'default',
       voice: { current: 'marin', groups: { male: ['ash'], female: ['marin'] } },
       models: [{ role: 'reasoning', label: 'Reasoning', value: 'Sample model', profile: 'sample' }],
@@ -106,8 +106,8 @@ test(
       const input = (await c.req.json()) as { key: string; value: string | boolean }
       if (input.key === 'web.theme' && typeof input.value === 'string')
         settings.theme = input.value as SettingsData['theme']
-      if (input.key === 'experimental.outbox')
-        settings.experimental.outbox = input.value === true || input.value === 'true'
+      if (input.key === 'experimental.jevBrowser')
+        settings.experimental.jevBrowser = input.value === true || input.value === 'true'
       return c.json({ ok: true })
     })
     app.get('/settings/_api/connections', (c) =>
@@ -134,7 +134,6 @@ test(
       const base = `http://127.0.0.1:${address.port}`
       const home = page.locator('[data-settings-section="home"]')
       const sidebar = page.locator('.sky-side')
-      const outbox = sidebar.getByRole('button', { name: 'Outbox', exact: true })
 
       // 1. Settings Hub opens lazily (no remote build check), opens Appearance, and rolls back refused theme changes.
       await page.goto(`${base}/settings`)
@@ -239,18 +238,16 @@ test(
         expected: [['My unsaved local edit.', 'An edit from the notebook.'], 'An edit from the notebook.'],
       })
 
-      // 4. Live experimental Outbox toggle updates sidebar without a document reload, and prod bundle omits dev traces.
+      // 4. Experimental toggle saves in the same SPA session, and prod bundle omits React dev traces.
       await page.locator('.sky-main > .sky-head').getByRole('button', { name: '‹ Settings', exact: true }).click()
       await home.getByRole('link', { name: /^Experimental/ }).click()
       await page.evaluate(() => {
         document.documentElement.dataset.settingsSession = 'same-document'
       })
-      const savedOutbox = page.waitForResponse('**/settings/_api/set')
-      await page.getByRole('switch', { name: 'Outbox', exact: true }).click()
-      await savedOutbox
-      await outbox.waitFor({ state: 'visible' })
+      const savedExperiment = page.waitForResponse('**/settings/_api/set')
+      await page.getByRole('switch', { name: 'Jev drives the browser', exact: true }).click()
+      await savedExperiment
       await sidebar.getByRole('button', { name: 'Today', exact: true }).click()
-      await outbox.waitFor({ state: 'visible' })
       const hasDevTraces = await page.evaluate(() =>
         performance.getEntriesByType('measure').some((entry) => {
           const track = (entry as PerformanceMeasure).detail?.devtools
@@ -258,10 +255,10 @@ test(
         }),
       )
       assert({
-        given: 'enabling experimental Outbox and returning to Today',
-        should: 'show the sidebar item in the same SPA session without React dev performance traces',
+        given: 'enabling an experimental toggle and returning to Today',
+        should: 'save in the same SPA session without React dev performance traces',
         actual: [
-          settings.experimental.outbox,
+          settings.experimental.jevBrowser,
           await page.locator('html').getAttribute('data-settings-session'),
           hasDevTraces,
         ],

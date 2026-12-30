@@ -20,17 +20,9 @@ export function BriefTab({
   onRequestChange: (text: string) => void
   onSaveNote: () => void
 }) {
-  const { item, all, communications, busy, onRelate, openEditor, openArtifact, showView } = useWorkstreamDetail()
+  const { item, all, busy, onRelate, openEditor, openArtifact, showView } = useWorkstreamDetail()
   const active = statusGroup(item.state) === 'active'
-  const needsReview = item.activities.find(
-    (activity) =>
-      !complete(activity) &&
-      !!activity.outboxId &&
-      communications.some(
-        (value) => value.id === activity.outboxId && (value.status === 'needs_review' || value.stale),
-      ),
-  )
-  const attention = decisions[0] ?? needsReview
+  const attention = decisions[0]
   const nextActions = item.activities.filter(
     (activity) =>
       activity.id !== attention?.id &&
@@ -127,7 +119,7 @@ export function BriefTab({
         )}
         {active && attention && (
           <section className="sky-workstream-section sky-workstream-brief-next sky-project-decision">
-            <h3>{attention.kind === 'decision' ? 'Your Next Decision' : 'Needs Your Review'}</h3>
+            <h3>Your Next Decision</h3>
             <ActivityRow key={attention.id} activity={attention} />
           </section>
         )}

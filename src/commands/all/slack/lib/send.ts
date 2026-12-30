@@ -358,7 +358,7 @@ export async function saveSlackDraft(review: SlackReview, signal?: AbortSignal) 
     throw new SendError(
       `Could not check drafts for ${label}. Check the connection in Slack. Nothing was saved or sent.`,
     )
-  // Like Outbox, never replace words the owner may have written directly in Slack.
+  // Never replace words the owner may have written directly in Slack.
   const occupied = page.drafts.some((draft) =>
     draft.destinations.some((target) => target.channel_id === channel && target.thread_ts === threadTs),
   )

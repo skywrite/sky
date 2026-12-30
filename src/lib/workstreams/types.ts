@@ -84,7 +84,6 @@ export const ActivitySchema = z
     person: z.string().optional(),
     decisionPath: z.string().optional(),
     subworkstreamId: Id.optional(),
-    outboxId: z.string().optional(),
     artifactIds: z.array(Id).default([]),
     requires: z.array(z.object({ workstreamId: Id, activityId: Id, result: z.string().default('') })).default([]),
     participation: z.array(ParticipationSchema).default([]),

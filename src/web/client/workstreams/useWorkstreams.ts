@@ -1,18 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { WorkstreamRecord, WorkstreamReport } from '#lib/workstreams/types.ts'
+import type { WorkstreamReport } from '#lib/workstreams/types.ts'
 import { workstreamRequest } from './request.ts'
 import { projectRoutes } from './routes.ts'
-import type { WorkstreamCommunication } from './WorkstreamDetailContext.ts'
 
 function withRoutes(report: WorkstreamReport | null) {
   return { report, routes: projectRoutes(report?.items ?? [], report?.deleted) }
 }
 
-// The workstreams page's data: the status report, the open workstream's communications, and the
-// busy/error/notice state of actions run against them. Reads repeat every ten seconds and on focus.
-export function useWorkstreams(projectName: string | null) {
+// The workstreams page's data: the status report and the busy/error/notice state of actions run
+// against it. Reads repeat every ten seconds and on focus.
+export function useWorkstreams() {
   const [{ report, routes }, setData] = useState(() => withRoutes(null))
-  const [communications, setCommunications] = useState<WorkstreamCommunication[]>([])
   const readSequence = useRef(0)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -21,20 +19,8 @@ export function useWorkstreams(projectName: string | null) {
     const sequence = ++readSequence.current
     const next = await workstreamRequest<WorkstreamReport>('/status')
     if (sequence !== readSequence.current) return
-    const data = withRoutes(next)
-    setData(data)
-    const id = projectName && data.routes.idFor(projectName)
-    if (id && next.items.some((item) => item.id === id)) {
-      const detail = await workstreamRequest<{
-        workstream: WorkstreamRecord
-        communications?: WorkstreamCommunication[]
-      }>(`/${encodeURIComponent(id)}`)
-      if (sequence !== readSequence.current) return
-      setCommunications(detail.communications ?? [])
-    } else {
-      setCommunications([])
-    }
-  }, [projectName])
+    setData(withRoutes(next))
+  }, [])
   const latest = useRef(load)
   latest.current = load
   // Stable, so a callback created before navigation still reads the workstream open afterwards.
@@ -76,5 +62,5 @@ export function useWorkstreams(projectName: string | null) {
     ++readSequence.current
     setData((current) => withRoutes(update(current.report)))
   }
-  return { report, routes, communications, error, notice, busy, setError, setNotice, refresh, act, replaceReport }
+  return { report, routes, error, notice, busy, setError, setNotice, refresh, act, replaceReport }
 }

@@ -6,7 +6,6 @@ import { ProjectCollections } from '../collections/ProjectCollections.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
 import { ActivityEditor } from './ActivityEditor.tsx'
 import { BriefTab } from './BriefTab.tsx'
-import { CommunicationEditor } from './CommunicationEditor.tsx'
 import { DecisionSources } from './DecisionSources.tsx'
 import { DecisionsTab } from './DecisionsTab.tsx'
 import { DetailsEditor } from './DetailsEditor.tsx'
@@ -19,23 +18,15 @@ import { Prose } from './Prose.tsx'
 import { workstreamRequest } from './request.ts'
 import { TeamTab } from './TeamTab.tsx'
 import './WorkstreamDetail.css'
-import {
-  complete,
-  WorkstreamDetailContext,
-  type ActivityActions,
-  type WorkstreamCommunication,
-} from './WorkstreamDetailContext.ts'
+import { complete, WorkstreamDetailContext, type ActivityActions } from './WorkstreamDetailContext.ts'
 import { WorkstreamMenuButton } from './WorkstreamMenuButton.tsx'
 import type { CanvasRelationship } from './WorkstreamsCanvas.tsx'
 import { openWorkstreamMenu, type WorkstreamMenuTarget } from './WorkstreamsMenu.tsx'
 import { WorkTab } from './WorkTab.tsx'
 
-export type { WorkstreamCommunication } from './WorkstreamDetailContext.ts'
-
 type Props = {
   item: WorkstreamRecord
   all: WorkstreamRecord[]
-  communications: WorkstreamCommunication[]
   busy: boolean
   act: (action: () => Promise<void>) => Promise<void>
   patch: (item: WorkstreamRecord, patch: Partial<Workstream>) => Promise<WorkstreamRecord>
@@ -60,7 +51,6 @@ type Editor = 'overview' | 'details' | null
 export function WorkstreamDetail({
   item,
   all,
-  communications,
   busy,
   act,
   patch,
@@ -84,7 +74,6 @@ export function WorkstreamDetail({
   const folder = item.project ? item.projectFolder : undefined
   const [activityEdit, setActivityEdit] = useState<Activity | null>(null)
   const [resolution, setResolution] = useState<Activity | null>(null)
-  const [communication, setCommunication] = useState<Activity | null>(null)
   const [basis, setBasis] = useState<NonNullable<Activity['decisionBasis']>>({ rationale: '', citations: [] })
   const [result, setResult] = useState('')
   const [request, setRequest] = useState('')
@@ -126,10 +115,6 @@ export function WorkstreamDetail({
   const openActivity = (activity: Activity) => {
     setEditBase(item)
     setActivityEdit(activity)
-  }
-  const openCommunication = (activity: Activity) => {
-    setEditBase(item)
-    setCommunication(activity)
   }
   const openResolution = (activity: Activity) => {
     setEditBase(item)
@@ -196,7 +181,6 @@ export function WorkstreamDetail({
     reopen: acceptActivity,
     planToday: today,
     edit: openActivity,
-    prepareMessage: openCommunication,
     expand: promote,
     record: openResolution,
   }
@@ -206,7 +190,6 @@ export function WorkstreamDetail({
       value={{
         item,
         all,
-        communications,
         busy,
         act,
         navigate,
@@ -366,24 +349,6 @@ export function WorkstreamDetail({
             })
           }
         />
-        {communication && (
-          <CommunicationEditor
-            item={editBase}
-            activity={communication}
-            busy={busy}
-            onClose={() => setCommunication(null)}
-            onSave={(payload) =>
-              void act(async () => {
-                await workstreamRequest(`/${item.id}/activities/${communication.id}/outbox`, 'POST', {
-                  revision: editBase.revision,
-                  ...payload,
-                })
-                setCommunication(null)
-                notice('Draft saved for review. Nothing was sent.')
-              })
-            }
-          />
-        )}
         <ArtifactReader artifact={artifact} onClose={() => setArtifact(null)} />
       </Surface>
     </WorkstreamDetailContext.Provider>

@@ -54,8 +54,7 @@ export function WorkstreamsMain({
   draftParent?: string
   navigate: (path: string, replace?: boolean) => void
 }) {
-  const { report, routes, communications, error, notice, busy, setError, setNotice, act, replaceReport } =
-    useWorkstreams(projectName)
+  const { report, routes, error, notice, busy, setError, setNotice, act, replaceReport } = useWorkstreams()
   const id = projectName && routes.idFor(projectName)
   const selectProject = (key: string, activityId?: string) => navigate(routes.href(key, activityId))
   const savedHref = (item: WorkstreamRecord) =>
@@ -513,7 +512,6 @@ export function WorkstreamsMain({
               <WorkstreamDetail
                 item={selected}
                 all={report?.items ?? []}
-                communications={communications}
                 busy={busy}
                 act={act}
                 patch={patch}

@@ -95,7 +95,6 @@ import { createNeedsYouHost, type NeedsYouOptions } from './needsYou/host.ts'
 import { createNeedsYouRoutes } from './needsYou/mod.ts'
 import { profileLinks } from './needsYou/rows.ts'
 import { notebookScope } from './notebookScope.ts'
-import { type OutboxRoutesOptions, createOutboxRoutes } from './outbox/mod.ts'
 import { createPeopleRoutes } from './people/mod.ts'
 import { createPeopleStore } from './people/store.ts'
 import { profileHref, type PeopleOptions } from './people/types.ts'
@@ -179,7 +178,6 @@ export interface HttpHandlerOptions {
   appGateway?: AppGateway
   money?: MoneyStore
   collectionsService?: ReturnType<typeof collections>
-  outbox?: OutboxRoutesOptions
   /** Installed extensions and their commands, for the extensions' screens; absent, /extensions/_api is not served */
   extensions?: ExtensionRoutesOptions
   people?: PeopleOptions
@@ -677,7 +675,6 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   if (automations) {
     app.route('/automations/_api', createAutomationRoutes(automations, dictation))
   }
-  if (options.outbox) app.route('/outbox/_api', createOutboxRoutes(options.outbox))
   if (options.extensions) app.route('/extensions/_api', createExtensionRoutes(options.extensions))
   if (options.workstreams) {
     options.workstreams.store.readProjectEvidence = collectionService.reviewContext
@@ -723,7 +720,6 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         projects: options.workstreams && (() => options.workstreams!.store.list()),
         agents: options.agents,
         askAgent,
-        outbox: options.outbox,
         money: moneyStore,
         ...options.needsYou,
       }),
@@ -1297,10 +1293,6 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   app.get('/automations', (c) => {
     return c.html(renderAppHtml('sky'))
   })
-  app.get('/outbox', (c) => c.html(renderAppHtml('sky')))
-  app.get('/outbox/*', (c) =>
-    c.req.path.startsWith('/outbox/_api/') ? c.json({ message: 'Not found.' }, 404) : c.html(renderAppHtml('sky')),
-  )
   app.get('/needs-you', (c) => c.html(renderAppHtml('sky · Needs You')))
   app.get('/needs-you/*', (c) =>
     c.req.path === '/needs-you/_api' || c.req.path.startsWith('/needs-you/_api/')

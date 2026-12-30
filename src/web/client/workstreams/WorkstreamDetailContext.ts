@@ -2,20 +2,11 @@ import { createContext, useContext } from 'react'
 import type { Activity, Artifact, WorkstreamRecord } from '#lib/workstreams/types.ts'
 import type { CanvasRelationship } from './WorkstreamsCanvas.tsx'
 
-export type WorkstreamCommunication = {
-  id: string
-  status: 'needs_review' | 'placing' | 'ready' | 'placement_unknown' | 'dismissed'
-  native?: unknown
-  delivery?: { at: string; evidence: string; kind: 'owner_report' }
-  stale: boolean
-}
-
 export type ActivityActions = {
   accept: (activity: Activity) => void
   reopen: (activity: Activity) => void
   planToday: (activity: Activity) => void
   edit: (activity: Activity) => void
-  prepareMessage: (activity: Activity) => void
   expand: (activity: Activity) => void
   record: (activity: Activity) => void
 }
@@ -24,7 +15,6 @@ export type ActivityActions = {
 export type WorkstreamDetailState = {
   item: WorkstreamRecord
   all: WorkstreamRecord[]
-  communications: WorkstreamCommunication[]
   busy: boolean
   act: (action: () => Promise<void>) => Promise<void>
   navigate: (path: string) => void

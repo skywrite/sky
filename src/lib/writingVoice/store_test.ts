@@ -8,17 +8,17 @@ import { WritingDraftStore } from './drafts.ts'
 import { WritingVoiceStore } from './store.ts'
 import { failure, intelligence, SAMPLE, voiceFixture } from './testHelpers.ts'
 
-test('Writing voice seeds the shared rules from existing Outbox preferences and preserves hand edits', async () => {
+test('Writing voice preserves hand edits and custom metadata, and refuses stale saves', async () => {
   const f = await voiceFixture()
   try {
-    await mkdir(path.join(f.root, 'outbox'))
-    await writeFile(path.join(f.root, 'outbox', 'preferences.md'), '---\ncustom: keep\n---\nUse short paragraphs.\n')
+    await mkdir(f.store.dir, { recursive: true })
+    await writeFile(path.join(f.store.dir, 'rules.md'), '---\ncustom: keep\n---\nUse short paragraphs.\n')
     await f.store.initialize()
     const rules = await f.store.rules()
     await f.store.saveRules('Use readable paragraphs.\n', rules.revision)
     const doc = Document.fromMarkdown(await readFile(path.join(f.store.dir, 'rules.md'), 'utf8'))
     assert({
-      given: 'existing preferences and a manual rule edit',
+      given: 'existing rules with custom frontmatter and a manual rule edit',
       should: 'keep one shared guide and preserve metadata',
       actual: [rules.text.trim(), doc.markdown.trim(), doc.yaml.custom],
       expected: ['Use short paragraphs.', 'Use readable paragraphs.', 'keep'],
@@ -86,7 +86,7 @@ test('Folding lessons in preserves existing rules and every confirmed lesson, an
     const asked = await f.edited()
     const learned = await f.learning.answer(asked.id, asked.revision, { option: 0 })
     await f.voice.idle()
-    const unanswered = await f.edited({ ...SAMPLE, source: 'outbox:other' })
+    const unanswered = await f.edited({ ...SAMPLE, source: 'needs-response:other' })
     const before = await f.store.rules()
     const result = await f.voice.compact()
     const rules = await f.store.rules()

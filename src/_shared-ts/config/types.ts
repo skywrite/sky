@@ -156,8 +156,6 @@ export interface SkyConfig {
   podcast?: PodcastConfig
   /** Features still taking shape — the Experimental page's switches. */
   experimental: {
-    /** Show Outbox in the app sidebar; hidden unless explicitly enabled. */
-    outbox?: boolean
     /** Before a web chat reads the notebook, TypeSafe's Jev judges whether the message needs it. */
     contextPreflight?: boolean
     /** `sky browser:task`: TypeSafe's Jev picks each move in the browser (the default); false hands the browser to the reasoning model. */
@@ -184,7 +182,7 @@ export interface SkyConfig {
     decisionProfiles?: Record<string, AiProfileConfig>
     /** Each decision role chooses a named preset from ai.decisionProfiles or the built-in catalog. */
     decisionRoles?: Partial<Record<'default', string>>
-    /** Writing outside the Ghostwriter chat tool, including Outbox and background learning. */
+    /** Writing outside the Ghostwriter chat tool, including Today replies and background learning. */
     writingVoiceProfile?: string
   }
   server: {

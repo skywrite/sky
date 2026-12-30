@@ -68,7 +68,6 @@ import { createImportHost } from './handler/import/createImportHost.ts'
 import { createMadeHost, type MadeHost } from './handler/made/createMadeHost.ts'
 import { createReferenceHost } from './handler/made/reference/createReferenceHost.ts'
 import { createMeetingsHost } from './handler/meetings/createMeetingsHost.ts'
-import { createOutboxHost } from './handler/outbox/createOutboxHost.ts'
 import { createMapsHost } from './handler/places/google.ts'
 import { createSettingsHost } from './handler/settings/createSettingsHost.ts'
 import siteHtmlHandler from './handler/siteHtml.ts'
@@ -316,7 +315,6 @@ const server = createServer({
   automations: createAutomationsHost(config, env.toObject(), {
     connections: () => summarizeAvailableConnections(settings.connections),
   }),
-  outbox: createOutboxHost(config, env.toObject()),
   extensions: createExtensionsHost(config, env.toObject(), () => reload.request('extensions reloaded')),
   assignments,
   workstreams,

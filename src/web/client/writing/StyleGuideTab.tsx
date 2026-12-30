@@ -212,7 +212,7 @@ export function StyleGuideTab({
     ...model.choices,
   ]
 
-  const outboxSelectOptions = model.choices.some((choice) => choice.value === model.profile)
+  const backgroundSelectOptions = model.choices.some((choice) => choice.value === model.profile)
     ? model.choices
     : [{ value: model.profile, label: `Unavailable configuration: ${model.profile}`, disabled: true }, ...model.choices]
 
@@ -470,10 +470,10 @@ export function StyleGuideTab({
           </Row>
         )}
         <Row
-          label="Outbox & background learning"
+          label="Replies & background learning"
           sub={
             <>
-              Used for Outbox replies and learning from your edits. Manage presets under{' '}
+              Used for Today replies, writing practice, and learning from your edits. Manage presets under{' '}
               <a href={toolHref('me_voice')} onClick={go(toolHref('me_voice'))} className="sky-writing-inline-link">
                 AI → Models
               </a>
@@ -487,7 +487,7 @@ export function StyleGuideTab({
             searchable
             allowDeselect={false}
             value={model.profile}
-            data={outboxSelectOptions}
+            data={backgroundSelectOptions}
             onChange={(value) => value && onModelChange(value)}
             disabled={saving || modelBusy}
             nothingFoundMessage="No matching model configurations"

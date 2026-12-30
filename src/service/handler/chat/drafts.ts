@@ -2,11 +2,11 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { gmailAccounts } from '#commands/all/google/email/lib/resolveGmailClient.ts'
 import { resolveGmailReply } from '#lib/google/send.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { GmailReplySource } from '#lib/messaging/email.ts'
 import { DraftAttachmentSchema } from '#lib/messaging/emailFiles.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
 import type { MessageHost } from '#lib/messaging/send.ts'
-import { hash } from '#lib/outbox/files.ts'
 import { changeDraft, DraftMutationSchema, mutateWritingDraft } from '#lib/writingVoice/draftActions.ts'
 import { reviseUnsaved } from '#lib/writingVoice/draftChanges.ts'
 import { writingDraftTools } from '#lib/writingVoice/draftChat.ts'
@@ -227,7 +227,6 @@ export function registerWritingDraftRoutes(
       await host.ready
       const draftId = WritingDraftId.parse(c.req.param('draft'))
       const draft = await store.require(draftId)
-      await store.beforeChange(draft, 'sky')
       let opening = discussions.get(draftId)
       if (!opening) {
         opening = (async () => {

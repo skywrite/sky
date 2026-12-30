@@ -1,15 +1,12 @@
 import { stat } from 'node:fs/promises'
-import { z } from 'zod'
 import type * as Config from '#config'
-import { readOptional } from '#lib/outbox/files.ts'
-import { createOutboxRuntime } from '#lib/outbox/runtime.ts'
+import { readOptional } from '#lib/jobs/files.ts'
 import { draftWorkstream } from '#lib/workstreams/ai.ts'
 import { captureWorkstream } from '#lib/workstreams/capture.ts'
 import { loadCaptureContext } from '#lib/workstreams/captureContext.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
 import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
-import { createWorkstreamOutbox } from '#lib/workstreams/outbox.ts'
 import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
@@ -20,8 +17,6 @@ import { gatherProjectChat } from './projectChat.ts'
 
 export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesOptions {
   const store = createWorkstreamStore(config)
-  const outboxRuntime = createOutboxRuntime(config)
-  const communications = createWorkstreamOutbox({ workstreams: store, ...outboxRuntime, now: workstreamNow })
   return {
     store,
     now: workstreamNow,
@@ -96,39 +91,7 @@ export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesO
         today: store.today(),
       })
     },
-    communications: communications.list,
     planDay: (id, activityId, day, revision) =>
       planWorkstreamDay({ store, timeDir: config.DIR_TIME, now: workstreamNow }, id, activityId, day, revision),
-    outbox: (workstreamId, activityId, value) => {
-      const data = z
-        .object({
-          revision: z.string(),
-          title: z.string(),
-          draft: z.string(),
-          medium: z.enum(['Email', 'Slack']),
-          destination: z.string().optional(),
-          intentId: z.string().optional(),
-          sourceRef: z.string().optional(),
-          decisionIds: z.array(z.string()).optional(),
-          sourceIds: z.array(z.string()).optional(),
-        })
-        .parse(value)
-      return communications.prepare({ ...data, workstreamId, activityId })
-    },
-    sent: async (workstreamId, activityId, value) => {
-      const data = z.object({ evidence: z.string().min(1) }).parse(value)
-      const work = await store.get(workstreamId)
-      const activity = work?.activities.find((item) => item.id === activityId)
-      const item = activity?.outboxId ? await outboxRuntime.store.get(activity.outboxId) : null
-      if (!item) throw new WorkstreamError('This activity has no linked Outbox item.', 404)
-      await communications.reportSent(item.id, item.revision, data.evidence)
-      return store.get(workstreamId)
-    },
-    response: (workstreamId, activityId, value) => {
-      const data = z
-        .object({ revision: z.string(), sourceRef: z.string(), result: z.string(), accepted: z.boolean() })
-        .parse(value)
-      return communications.reportResponse({ ...data, workstreamId, activityId })
-    },
   }
 }

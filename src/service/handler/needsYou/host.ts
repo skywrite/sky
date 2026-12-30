@@ -7,14 +7,12 @@ import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { weekdayName } from '#universal/dates/whenLabel/mod.ts'
 import type { ServiceNeedsResponseHost } from '../day/needsResponse.ts'
 import type { FutureRoutesOptions } from '../future/mod.ts'
-import type { OutboxRoutesOptions } from '../outbox/mod.ts'
 import { requestHistory } from './agentHistory.ts'
 import { type AgentAsk, createAgentWork } from './agents.ts'
 import { createAside } from './aside.ts'
 import { decisionRows } from './decisions.ts'
 import { askedOnce, askOfMessage, messageId, messageRow } from './messages.ts'
 import { moneyRows } from './money.ts'
-import { outboxRows } from './outbox.ts'
 import { promiseRows } from './owed.ts'
 import { holdsOnly, piecesOf } from './pieces.ts'
 import { askOfProject, projectDecisions, projectId, projectRow } from './projects.ts'
@@ -39,7 +37,6 @@ export interface NeedsYouOptions {
   agents?: AgentsHost
   /** Shared with Waiting On, so an agent is asked once for both */
   askAgent?: AgentAsk
-  outbox?: Pick<OutboxRoutesOptions, 'report'>
   money?: MoneyStore
   /** Test seams: production asks the model Settings assigns to Needs You */
   read?: ReadAsks
@@ -120,7 +117,7 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
     const linkOf = (await options.links?.().catch(() => null)) ?? (() => null)
     const names = { now, linkOf }
     const continuing = new Map<string, Set<string>>()
-    const [messages, projects, wanted, decisions, agents, drafts, owed, money] = await Promise.all([
+    const [messages, projects, wanted, decisions, agents, owed, money] = await Promise.all([
       from(
         'Messages',
         'Sky couldn’t read who is waiting for a reply.',
@@ -136,12 +133,6 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
         [],
       ),
       from('Agents', 'Sky couldn’t reach your agents.', async () => agentWork?.(now, failed, continuing), []),
-      from(
-        'Outbox',
-        'Sky couldn’t read the replies it prepared.',
-        async () => (await options.outbox?.report())?.items,
-        [],
-      ),
       from('Promises', 'Sky couldn’t read your daily summaries.', () => promises.open(), {
         promises: [],
         through: null,
@@ -184,13 +175,11 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
       if (row.type === 'page' && row.agent && continuing.get(row.agent)?.has(row.id.slice('money:order:'.length)))
         row.requestState = 'continuing'
     }
-    const targets = requests.map(({ target }) => target)
     const all = [
       ...asked,
       ...(decisions ?? []),
       ...(agents ?? []),
       ...(money ?? []),
-      ...outboxRows(drafts ?? [], targets, now),
       ...promiseRows(owed.promises, names),
     ]
     const { needs, aside: off } = await aside.split(all)

@@ -1,7 +1,7 @@
 import { lstat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
-import { atomicWrite, hash, missing, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, FileError, hash, missing, readOptional, withLock } from '#lib/jobs/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import {
@@ -36,7 +36,6 @@ export class WritingVoiceStore {
     readonly notebookDir: string,
     readonly stateDir: string,
     readonly clock: () => string = now,
-    readonly outboxDir?: string,
   ) {
     this.dir = path.join(notebookDir, 'me', 'voice')
   }
@@ -57,21 +56,14 @@ export class WritingVoiceStore {
 
   async lock<T>(run: () => Promise<T>): Promise<T> {
     return withLock(path.join(this.stateDir, 'write.lock'), run).catch((error: unknown) => {
-      if (error instanceof Error && error.message === 'Outbox is already working. Try again in a moment.')
+      if (error instanceof FileError && error.status === 409)
         throw new WritingVoiceError('Your writing voice is updating. Try again in a moment.', 409)
       throw error
     })
   }
 
   private async rulesDocument(): Promise<{ doc: Document; revision: string }> {
-    const raw = await readOptional(await this.file('rules.md'))
-    // Existing Outbox preferences seed the shared guide until its first save.
-    const legacy =
-      raw === undefined ? await readOptional(path.join(this.notebookDir, 'outbox', 'preferences.md')) : undefined
-    // Read the legacy path first so a concurrent move cannot create a gap between the two reads.
-    const relocated =
-      raw === undefined && this.outboxDir ? await readOptional(path.join(this.outboxDir, 'preferences.md')) : undefined
-    const text = raw ?? relocated ?? legacy
+    const text = await readOptional(await this.file('rules.md'))
     const doc = text === undefined ? new Document({}, DEFAULT_VOICE_RULES) : Document.fromMarkdown(text)
     if (doc.yamlError) throw new WritingVoiceError('Writing rules have invalid frontmatter.')
     return { doc, revision: hash(text ?? DEFAULT_VOICE_RULES) }

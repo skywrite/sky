@@ -14,7 +14,7 @@ export { writingVoiceRequest }
 
 const normalizeRules = (text: string) => text.replace(/\n+$/, '')
 
-/** One unresolved question (or recent confirmation / undo strip) at a time, shared by Chat, Today and Outbox. */
+/** One unresolved question (or recent confirmation / undo strip) at a time, shared by Chat and Today. */
 export function WritingVoiceQuestions({
   source,
   refreshKey,

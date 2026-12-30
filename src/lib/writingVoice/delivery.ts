@@ -1,6 +1,7 @@
 import { reviewSlackMessage, saveSlackDraft } from '#commands/all/slack/lib/send.ts'
 import { reviewBeeperMessage, saveBeeperDraft } from '#lib/beeper/send.ts'
 import { reviewEmail, saveGmailDraft } from '#lib/google/send.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { addressLabel, emailDraftParts, emailLists } from '#lib/messaging/email.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
 import {
@@ -11,7 +12,6 @@ import {
   type MessageHost,
   type MessageFiles,
 } from '#lib/messaging/send.ts'
-import { hash } from '#lib/outbox/files.ts'
 import { acceptDraft } from './draftChanges.ts'
 import type { WritingDraftStore } from './drafts.ts'
 import { currentDraftVersion, supportsReviewedSend, type WritingDraft, type WritingDraftView } from './draftTypes.ts'
@@ -60,7 +60,7 @@ function check(draft: WritingDraft | undefined, revision: number, text?: string)
   if (!draft || draft.revision !== revision || (text !== undefined && currentDraftVersion(draft).text !== text))
     throw new WritingVoiceError('This draft changed. Nothing was sent. Reopen Send on the latest version.', 409)
   if (!supportsReviewedSend(draft))
-    throw new WritingVoiceError('Open the linked conversation in Outbox to review this reply. Nothing was sent.', 409)
+    throw new WritingVoiceError('This draft cannot be sent directly from here. Nothing was sent.', 409)
 }
 
 function checkUnsent(draft: WritingDraft, review: Review) {

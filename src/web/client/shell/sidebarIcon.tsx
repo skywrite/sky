@@ -80,7 +80,6 @@ const icons = {
       <path d="M7 9h10M7 13h6" />
     </>
   ),
-  outbox: <path d="M4 11 3 19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2l-1-8M3.5 15H8l1.5 3h5l1.5-3h4.5M12 12V2m-4 4 4-4 4 4" />,
   // The phone's bar: More holds everything else, and search sits beside it.
   more: (
     <>

@@ -10,7 +10,7 @@ import { betweenUpdates } from '#lib/agents/software/activity.ts'
 import { delegateToTerminalAgent, terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { checked } from '#lib/agents/terminal/outcome.ts'
 import { agentKey } from '#lib/agents/types.ts'
-import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, hash, readOptional, withLock } from '#lib/jobs/files.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
 import {
   Id,
@@ -253,7 +253,6 @@ function eligible(
           (options.recheckDraft && activity.id === draftActivity && awaitingEvidence(activity)) ||
           (options.allowRecheck === true &&
             activity.state === 'waiting' &&
-            !activity.outboxId &&
             options.grant?.actionPolicies[activity.id]?.activityTitle === activity.title &&
             activity.actionVerification?.outcome === 'needs_review' &&
             !activity.actionVerification.requiresExternalResult)),
@@ -1065,11 +1064,7 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Assignm
           ...(!applied && refusal && { modelFailure: refusal }),
           ...(modelAway && { modelAway }),
           ...(stale && { artifactIds: [] }),
-          status: applied
-            ? 'completed'
-            : cut || run.artifactIds.length || run.phase === 'awaiting_outbox'
-              ? 'interrupted'
-              : 'failed',
+          status: applied ? 'completed' : cut || run.artifactIds.length ? 'interrupted' : 'failed',
           finished: now,
           summary: applied
             ? 'The assignment result was recorded. Its history still needs reconciliation.'

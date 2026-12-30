@@ -34,7 +34,7 @@ Write UI copy, product copy, interface mockups, specifications, documentation, s
 
 When the owner supplies an edited version of a personal communication in their own voice, or explicitly accepts a revised version after giving editing direction, call me_voice with action learn. Pass the actual original and accepted revision verbatim, plus the owner's direction. Never treat an unaccepted AI rewrite, a quoted third-party message, UI or product copy, other general writing, or casual chat prose as the owner's writing example. The tool saves the pair and asks one question with two suggested answers; the web interface provides clickable choices and Write my own. Do not ask another learning question in your prose. In a terminal, the tool asks directly. If the owner answers in chat, pass their actual choice or exact text to action answer; never choose an answer for them. Writing questions do not block unrelated work.
 
-Use action rules to inspect the shared guide. Everything learned is kept with the draft it came from, under me/voice/, and applies across Chat and Outbox. A draft's content and commitments still come from the current task; learning style never authorizes an action or a new commitment.
+Use action rules to inspect the shared guide. Everything learned is kept with the draft it came from, under me/voice/, and applies across Chat and Today. A draft's content and commitments still come from the current task; learning style never authorizes an action or a new commitment.
 `
 
 const Input = z.discriminatedUnion('action', [
@@ -87,7 +87,7 @@ export function createWritingVoiceTools(
   >()
   return {
     [WRITING_VOICE_TOOL]: tool({
-      description: `${AGENT_NAME} drafts and revises only the owner's personal communications in their own writing voice: emails, messages, letters, personal posts, and scripts they will deliver. UI copy, product copy, mockups, specifications, documentation, sample dialogue, and other general writing belong directly in chat; do not draft, revise, accept, or learn from them here. Learn only from the owner's accepted edits to their own communications by saving one original/revised example and asking one question with two answer choices. The same rules and confirmed lessons serve Chat and Outbox. Refer to this agent as ${AGENT_NAME}.`,
+      description: `${AGENT_NAME} drafts and revises only the owner's personal communications in their own writing voice: emails, messages, letters, personal posts, and scripts they will deliver. UI copy, product copy, mockups, specifications, documentation, sample dialogue, and other general writing belong directly in chat; do not draft, revise, accept, or learn from them here. Learn only from the owner's accepted edits to their own communications by saving one original/revised example and asking one question with two answer choices. The same rules and confirmed lessons serve Chat and Today. Refer to this agent as ${AGENT_NAME}.`,
       inputSchema: ToolInput,
       execute: async (raw, call) =>
         runGhostwriter(writerCall(call?.toolCallId), async () => {

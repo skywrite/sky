@@ -587,7 +587,7 @@
   color: var(--sky-dim);
 }
 
-/* ── Voice learning cards (shared by Settings Learning, Try It, Chat, Today & Outbox) ── */
+/* ── Voice learning cards (shared by Settings Learning, Try It, Chat & Today) ── */
 .sky-writing-questions {
   margin: 0;
 }

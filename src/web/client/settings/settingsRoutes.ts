@@ -22,7 +22,7 @@ export const SETTINGS_PAGES = {
     label: 'Writing Style',
     href: '/settings/me/writing-style',
     group: 'Me',
-    description: 'How Ghostwriter writes in your voice across Chat, Today, and Outbox.',
+    description: 'How Ghostwriter writes in your voice across Chat and Today.',
   },
   'spelling-grammar': {
     label: 'Spelling & Grammar',

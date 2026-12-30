@@ -12,7 +12,6 @@ export function ResumeAction({ activity }: { activity: Activity }) {
     activity.state !== 'waiting' ||
     activity.kind !== 'action' ||
     activity.agentTask ||
-    activity.outboxId ||
     activity.subworkstreamId ||
     activity.actionVerification ||
     item.assignment

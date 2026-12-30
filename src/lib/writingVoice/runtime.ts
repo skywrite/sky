@@ -1,8 +1,5 @@
 import * as path from 'node:path'
-import { createOutboxDraftGuard } from '#lib/outbox/draftContext.ts'
-import { hash } from '#lib/outbox/files.ts'
-import type { SavedMessagesConfig } from '#lib/outbox/sources.ts'
-import { outboxStateDir } from '#lib/outbox/storage.ts'
+import { hash } from '#lib/jobs/files.ts'
 import { fetchRecipientPriorities } from '#lib/service/documents.ts'
 import { WritingVoice } from './agent.ts'
 import { WritingDraftStore } from './drafts.ts'
@@ -13,14 +10,12 @@ const voiceOf = (config: { DIR_BASE: string; DIR_STATE: string }): WritingVoice 
     new WritingVoiceStore(
       config.DIR_BASE,
       path.join(config.DIR_STATE, 'writing-voice', hash(config.DIR_BASE).slice(0, 16)),
-      undefined,
-      outboxStateDir(config),
     ),
     undefined,
     fetchRecipientPriorities,
   )
 
-/** The notebook's drafts without the Outbox guard, for places that learn from edits but never revise an Outbox reply. */
+/** The notebook's shared draft store, for places that draft and learn from edits. */
 export function createWritingLessons(config: { DIR_BASE: string; DIR_STATE: string }): WritingDraftStore {
   return new WritingDraftStore(voiceOf(config))
 }
@@ -30,6 +25,6 @@ export function createWritingVoice(config: { DIR_BASE: string; DIR_STATE: string
   return createWritingLessons(config).voice
 }
 
-export function createWritingDrafts(config: SavedMessagesConfig & { DIR_STATE: string }): WritingDraftStore {
-  return new WritingDraftStore(voiceOf(config), undefined, undefined, createOutboxDraftGuard(config))
+export function createWritingDrafts(config: { DIR_BASE: string; DIR_STATE: string }): WritingDraftStore {
+  return new WritingDraftStore(voiceOf(config))
 }

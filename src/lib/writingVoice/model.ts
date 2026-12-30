@@ -31,7 +31,7 @@ export function writerModel({ model, providerOptions }: ResolvedModel): WriterMo
   return { model: model.modelId, ...(effort && { effort }) }
 }
 
-// The draft store is shared by concurrent chats and Outbox. Keep the caller on this operation alone.
+// The draft store is shared by concurrent chats and background replies. Keep the caller on this operation alone.
 type WriterCall = { parent?: ResolvedModel; onModel?: (model: WriterModel) => void }
 const caller = new AsyncLocalStorage<WriterCall>()
 

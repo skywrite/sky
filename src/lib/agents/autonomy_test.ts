@@ -28,8 +28,8 @@ import { createAssignmentRuntime } from '#lib/agents/work/runtime.ts'
 import { commandOutcome } from '#lib/automations/commandOutcome.ts'
 import { invokeAutomation } from '#lib/automations/invoke.ts'
 import runDueAutomations from '#lib/automations/runDue.ts'
+import { hash, readOptional, withLock } from '#lib/jobs/files.ts'
 import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
-import { hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { installation } from '#lib/upgrade/state.ts'
 import { guestChat } from '#service/handler/agents/chat.ts'
 import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
@@ -605,7 +605,6 @@ test('the scheduled runtime creates, drafts and verifies private work without a 
         work.activities[0].actionVerification?.outcome,
         work.activities[0].state,
         work.assignment?.approvedDigest,
-        work.activities[0].outboxId,
         work.reporting.length,
         quietCalls,
         plan.mock.calls.length,
@@ -622,7 +621,6 @@ test('the scheduled runtime creates, drafts and verifies private work without a 
         true,
         'accepted',
         'waiting',
-        undefined,
         undefined,
         0,
         1,
@@ -1546,9 +1544,8 @@ test('Heartbeat can carry out a standing operational duty without an owner messa
           run.mock.calls.length,
           work.activities[0].actionVerification?.outcome === 'accepted',
           work.history.some((entry) => entry.actor === 'human'),
-          work.activities[0].outboxId,
         ],
-        expected: [source, askFirst ? 'nothing' : 'completed', allowed ? 1 : 0, allowed, false, undefined],
+        expected: [source, askFirst ? 'nothing' : 'completed', allowed ? 1 : 0, allowed, false],
       })
     } finally {
       run.mockRestore()

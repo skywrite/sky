@@ -852,8 +852,6 @@ test('settings validation table covers scalar, boolean, numeric, decision, Googl
     ['calendar.classifyEvents', true, 400],
     ['experimental.contextPreflight', 'false', 200],
     ['experimental.contextPreflight', 'maybe', 400],
-    ['experimental.outbox', 'true', 200],
-    ['experimental.outbox', 'yes', 400],
     ['experimental.jevBrowser', 'true', 200],
     ['experimental.jevBrowser', 'yes', 400],
     ['slack.forYou.dms', 'false', 200],
@@ -923,7 +921,7 @@ test('settings validation table covers scalar, boolean, numeric, decision, Googl
     actual: [
       statuses,
       writes.length,
-      BOOLEAN_KEYS.has('calendar.classifyEvents') && BOOLEAN_KEYS.has('experimental.outbox'),
+      BOOLEAN_KEYS.has('calendar.classifyEvents') && BOOLEAN_KEYS.has('experimental.jevBrowser'),
       [catOk.status, catBadCase.status, catSpaced.status, categoryWrites],
       [revealOk.status, revealTraversal.status, reveals],
       [sampleOk.status, sampleOk.headers.get('content-type'), sampleBad.status, sampleErr.status, sampled],

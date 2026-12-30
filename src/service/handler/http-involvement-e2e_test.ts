@@ -1086,7 +1086,7 @@ test(
             type: 'page',
             kind: 'review',
             version: '1',
-            via: 'Outbox',
+            via: 'Slack',
             href: '/',
             urgent: false,
             line: { text, names: [] },

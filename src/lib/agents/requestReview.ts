@@ -16,8 +16,7 @@ import { plannedTodos } from '#lib/agents/work/assignmentProgress.ts'
 import { missingModelKey } from '#lib/agents/work/modelCheck.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import type { AssignmentRecord, AssignmentRun } from '#lib/agents/work/types.ts'
-import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
-import { OutboxError } from '#lib/outbox/types.ts'
+import { atomicWrite, FileError, hash, readOptional, withLock } from '#lib/jobs/files.ts'
 import { ItemDecision } from '#lib/views/decisions.ts'
 import { AppSlug, type RequestApp } from '#lib/views/schema.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
@@ -262,7 +261,6 @@ function eligible(work: WorkstreamRecord): work is AssignmentRecord {
   if (
     !task ||
     task.executor !== 'sky' ||
-    task.outboxId ||
     task.subworkstreamId ||
     task.actionVerification?.requiresExternalResult ||
     task.actionVerification?.requiresOwnerReview ||
@@ -424,7 +422,7 @@ export async function reviewAgentRequests(
       }
     } catch (error) {
       signal.throwIfAborted()
-      if ((error instanceof WorkstreamError || error instanceof OutboxError) && error.status === 409) continue
+      if ((error instanceof WorkstreamError || error instanceof FileError) && error.status === 409) continue
       result.failures.push({
         revision: work.revision,
         reason:

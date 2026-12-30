@@ -87,7 +87,7 @@ export default class BeeperInboxSyncTask extends Command {
       'Asks Beeper Desktop which chats in the primary inbox moved since the',
       'last run and saves their new messages, one file per chat per day, in',
       'the shape Slack and Gmail captures use. Your own messages are saved too,',
-      'so Outbox can tell when you answered. Only networks switched on under',
+      'so Sky can tell when you answered. Only networks switched on under',
       'Settings → Connections → Beeper are saved; a network seen for the first',
       'time waits, off, and groups stay out until chosen. Muted, archived,',
       'low-priority and read-only chats stay out; Slack accounts stay out',

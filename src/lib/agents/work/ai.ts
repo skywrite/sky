@@ -270,7 +270,7 @@ async function generateOngoingWork<T extends z.ZodType>(
       if (task === 'agent-turn') feedback = planFeedback(error)
     }
     if (task === 'agent-turn' && incomplete) feedback = 'The plan was cut off. Shorten it and finish the JSON object.'
-    // Only pure generation is repeated. No controller state, artifacts, decisions, or Outbox effects have run.
+    // Only pure generation is repeated. No controller state, artifacts, or decision effects have run.
   }
   if (task === 'agent-turn') throw new InitiativeResponseError(feedback)
   throw new WorkstreamError(

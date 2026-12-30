@@ -47,7 +47,6 @@ export async function mutateWritingDraft(
   input: DraftMutation,
 ): Promise<WritingDraft> {
   const result = await store.transaction(id, 'revision' in input ? input.revision : undefined, async (draft, save) => {
-    await store.beforeChange(draft, 'you')
     changeDraft(draft, input, store.clock())
     await save()
     return draft

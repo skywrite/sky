@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, unlink, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { atomicWrite, missing, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, missing, readOptional, withLock } from '#lib/jobs/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { instantNow } from '#universal/dates/nbdt/mod.ts'
 import type { WritingVoice } from './agent.ts'
@@ -23,7 +23,6 @@ export class WritingDraftStore {
     readonly voice: WritingVoice,
     readonly clock: () => string = instantNow,
     readonly name: DraftName = createDraftName(),
-    readonly beforeChange: (draft: WritingDraft, author: 'sky' | 'you') => Promise<void> = async () => {},
   ) {
     this.learning = new DraftLearning(this)
     // The writer reads its lessons from these drafts.
@@ -108,7 +107,7 @@ export class WritingDraftStore {
 
   /**
    * The first time the owner works on a draft, it becomes a notebook record.
-   * Until then its words live only where Sky wrote them: a chat turn or an Outbox item.
+   * Until then its words live only where Sky wrote them, such as a chat turn.
    * The record takes a readable name and keeps the history it was shown with.
    */
   async adopt(shown: WritingDraft): Promise<WritingDraft> {
@@ -184,7 +183,6 @@ export class WritingDraftStore {
     return this.transaction(id, revision, async (draft, save) => {
       if (expectedInput && JSON.stringify(draft.input) !== JSON.stringify(expectedInput))
         throw new WritingVoiceError('The draft context changed while Sky was writing. Review it and try again.', 409)
-      await this.beforeChange(draft, author)
       reviseDraft(draft, writing, author, this.clock(), direction, input)
       await save()
       return draft
@@ -193,7 +191,6 @@ export class WritingDraftStore {
 
   async accept(id: string, revision: number, explanation = ''): Promise<WritingDraft> {
     return this.transaction(id, revision, async (draft, save) => {
-      await this.beforeChange(draft, 'you')
       acceptDraft(draft, this.clock(), explanation)
       await save()
       return draft
@@ -202,7 +199,6 @@ export class WritingDraftStore {
 
   async restore(id: string, revision: number, from: number): Promise<WritingDraft> {
     return this.transaction(id, revision, async (draft, save) => {
-      await this.beforeChange(draft, 'you')
       restoreDraft(draft, from, this.clock())
       await save()
       return draft

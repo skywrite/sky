@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { prerequisitesMet } from '#lib/agents/work/assignment.ts'
 import { AssignmentStore } from '#lib/agents/work/store.ts'
-import { readOptional } from '#lib/outbox/files.ts'
+import { readOptional } from '#lib/jobs/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { assert, test } from '#test'
 import { finishWorkstreamPurge, planWorkstreamPurge, readWorkstreamPurges, writeWorkstreamPurge } from './purge.ts'
@@ -53,7 +53,6 @@ test('deleting work preserves notebook evidence and restores its identity after 
             title: 'Approve scope',
             kind: 'decision',
             notes: 'Compare the options.',
-            outboxId: 'outbox-item',
             participation: [{ day: '2025-03-15', title: 'Approve scope', state: 'ready' }],
           }),
         ],
@@ -67,14 +66,14 @@ test('deleting work preserves notebook evidence and restores its identity after 
     const layoutFile = path.join(f.store.stateDir, 'layout.json')
     await writeFile(layoutFile, JSON.stringify({ [work.id]: { x: 320, y: -80, order: 2 } }))
     const dayFile = path.join(f.root, 'day-evidence.md'),
-      outboxFile = path.join(f.root, 'outbox-evidence.md')
+      messageFile = path.join(f.root, 'message-evidence.md')
     await writeFile(dayFile, `[Approve scope](/workstreams/${work.id}?activity=scope)`)
-    await writeFile(outboxFile, 'Reviewed message retained as historical evidence.')
+    await writeFile(messageFile, 'Reviewed message retained as historical evidence.')
     const evidence = [
       path.join(f.root, artifact.path),
       path.join(f.root, work.activities[0].decisionPath!),
       dayFile,
-      outboxFile,
+      messageFile,
       layoutFile,
     ]
     const before = await Promise.all(evidence.map((file) => readFile(file, 'utf8')))

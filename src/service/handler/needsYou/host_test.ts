@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import type { NeedsResponseRequests } from '#lib/needsResponse/mod.ts'
-import type { OutboxRecord } from '#lib/outbox/types.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
@@ -325,14 +324,6 @@ test('createNeedsYouHost() asks for the rest of what is open', async () => {
     },
     review: { view: async () => ({ suggestions: [{ name: 'new-office' }] }) },
   } as unknown as FutureRoutesOptions
-  const draft = (id: string, chat: string, status = 'needs_review') =>
-    ({
-      id,
-      title: `The ${id} answer.`,
-      revision: 'o1',
-      status,
-      conversation: { target: { medium: 'Beeper', account: 'a', chat } },
-    }) as unknown as OutboxRecord
   const agents = {
     list: async () => ({
       agents: [
@@ -358,10 +349,6 @@ test('createNeedsYouHost() asks for the rest of what is open', async () => {
       },
       projects: async () => [project, { ...project, id: 'done', state: 'completed' }],
       decisions,
-      outbox: {
-        report: async () =>
-          ({ items: [draft('dinner', 'one'), draft('venue', 'two'), draft('sent', 'three', 'sent')] }) as never,
-      },
       agents,
     },
     async (host) => {
@@ -369,7 +356,7 @@ test('createNeedsYouHost() asks for the rest of what is open', async () => {
       await host.settled()
       const { items } = await host.report()
       assert({
-        given: 'an active project, two open decisions, prepared replies and an agent that needs an answer',
+        given: 'an active project, two open decisions, a waiting message and an agent that needs an answer',
         should: 'list what only the owner can settle, once each',
         actual: items.map(({ id, kind, type, line, due }) => [id, kind, type, line.text, due?.text]),
         expected: [
@@ -379,7 +366,6 @@ test('createNeedsYouHost() asks for the rest of what is open', async () => {
           ['project:atlas:c', 'decision', 'project', 'Choose the pilot scope.', undefined],
           ['decision:new-office', 'decision', 'page', 'It looks like you already decided on “New office”.', undefined],
           ['update:milo:u1', 'direction', 'page', 'Milo needs your answer to finish its update.', undefined],
-          ['outbox:venue', 'review', 'page', 'Sky has a reply ready: The venue answer.', undefined],
         ],
       })
       const renew = items.find(({ id }) => id === 'decision:renew-lumen')

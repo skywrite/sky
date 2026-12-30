@@ -100,24 +100,24 @@ test('calendar classification is opt-in and persists as a boolean without replac
   }
 })
 
-test('experimental Outbox is off unless the config explicitly enables the boolean', async () => {
+test('experimental Jev browser is off unless the config explicitly enables the boolean', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'sky-experimental-config-'))
   const file = path.join(dir, 'config.jsonc')
   try {
-    const missing = loadSkyConfig(file).experimental.outbox === true
+    const missing = loadSkyConfig(file).experimental.jevBrowser === true
     const results: unknown[] = []
-    for (const outbox of [undefined, true, false, 'true', 1, null]) {
-      await writeFile(file, JSON.stringify({ experimental: { contextPreflight: true, outbox } }))
+    for (const jevBrowser of [undefined, true, false, 'true', 1, null]) {
+      await writeFile(file, JSON.stringify({ experimental: { contextPreflight: true, jevBrowser } }))
       const { experimental } = loadSkyConfig(file)
-      results.push({ outbox: experimental.outbox === true, contextPreflight: experimental.contextPreflight })
+      results.push({ jevBrowser: experimental.jevBrowser === true, contextPreflight: experimental.contextPreflight })
     }
     assert({
       given: 'no config file, an omitted switch, valid booleans and truthy non-boolean values',
-      should: 'enable Outbox only for true and preserve the independent preflight switch',
+      should: 'enable jevBrowser only for true and preserve the independent preflight switch',
       actual: [missing, results],
       expected: [
         false,
-        [false, true, false, false, false, false].map((outbox) => ({ outbox, contextPreflight: true })),
+        [false, true, false, false, false, false].map((jevBrowser) => ({ jevBrowser, contextPreflight: true })),
       ],
     })
   } finally {
@@ -125,17 +125,17 @@ test('experimental Outbox is off unless the config explicitly enables the boolea
   }
 })
 
-test('saving the Outbox switch preserves other experimental preferences and JSONC comments', async () => {
+test('saving an experimental switch preserves other experimental preferences and JSONC comments', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'sky-experimental-config-'))
   const file = path.join(dir, 'config.jsonc')
   try {
     await writeFile(file, '{\n  // Keep the other experiment.\n  "experimental": { "contextPreflight": true }\n}\n')
-    setConfigValue(['experimental', 'outbox'], true, file)
+    setConfigValue(['experimental', 'jevBrowser'], true, file)
     const enabled = loadSkyConfig(file).experimental
-    setConfigValue(['experimental', 'outbox'], false, file)
+    setConfigValue(['experimental', 'jevBrowser'], false, file)
     const text = await readFile(file, 'utf8')
     assert({
-      given: 'the Outbox preference enabled and then disabled in an existing commented config',
+      given: 'an experimental preference enabled and then disabled in an existing commented config',
       should: 'retain actual boolean values, the preflight setting and the owner’s comment',
       actual: [
         enabled,
@@ -144,9 +144,9 @@ test('saving the Outbox switch preserves other experimental preferences and JSON
         text.includes('// Keep the other experiment.'),
       ],
       expected: [
-        { outbox: true, contextPreflight: true },
-        { outbox: false, contextPreflight: true },
-        { contextPreflight: true, outbox: false },
+        { jevBrowser: true, contextPreflight: true },
+        { jevBrowser: false, contextPreflight: true },
+        { contextPreflight: true, jevBrowser: false },
         true,
       ],
     })

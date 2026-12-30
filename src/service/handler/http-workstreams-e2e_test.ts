@@ -2,17 +2,12 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
-import { OutboxReview } from '#lib/outbox/review.ts'
-import { SavedMessages } from '#lib/outbox/sources.ts'
-import { OutboxStore } from '#lib/outbox/store.ts'
 import type { CaptureRequest } from '#lib/workstreams/captureTypes.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
-import { createWorkstreamOutbox } from '#lib/workstreams/outbox.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { ActivitySchema } from '#lib/workstreams/types.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
-import { outboxHref } from '../../web/client/outbox/outboxRoutes.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
 
@@ -20,7 +15,7 @@ const NOW = '2025-03-15 12:00'
 
 test(
   {
-    name: 'Projects keep decisions, Today, notes and Outbox without running the project',
+    name: 'Projects keep decisions, Today, and notes without running the project',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 90000,
   },
@@ -29,78 +24,39 @@ test(
     const store = new WorkstreamStore(path.join(root, 'workstreams'), path.join(root, 'state'), root, () =>
       NOW.slice(0, 10),
     )
-    const outbox = new OutboxStore(path.join(root, 'outbox'), path.join(root, 'outbox-state'))
-    const sources = new SavedMessages(root, { Slack: [], Email: [] })
-    const communications = createWorkstreamOutbox({ workstreams: store, store: outbox, sources, now: () => NOW })
-    const reviewer = new OutboxReview(
-      outbox,
-      sources,
-      async () => {
-        throw new Error('This fixture has no external destination.')
-      },
-      () => NOW,
-      undefined,
-      communications.currentContext,
-    )
     const captureRequests: CaptureRequest[] = []
-    const app = createTestHttpApp(
-      [path.join(root, 'workstreams'), path.join(root, 'time'), path.join(root, 'outbox')],
-      {
-        chat: {
-          createSession: async () => {
-            throw new Error('No chat fixture')
-          },
-          timeDir: path.join(root, 'time'),
+    const app = createTestHttpApp([path.join(root, 'workstreams'), path.join(root, 'time')], {
+      chat: {
+        createSession: async () => {
+          throw new Error('No chat fixture')
         },
-        workstreams: {
-          store,
-          now: () => NOW,
-          today: () => NOW.slice(0, 10),
-          draft: async () => {
-            throw new Error('The capture UI must not request a full project draft.')
-          },
-          capture: async (request) => {
-            captureRequests.push(request)
-            return {
-              title: 'Atlas pilot',
-              outcome: request.intent,
-              suggestedOutcome: 'Agree a useful pilot scope.',
-              understanding: 'A small pilot will establish the approach.',
-              horizon: 'few-weeks',
-              horizonLabel: 'A few weeks',
-              question: null,
-              sources: [],
-              contextLimited: false,
-            }
-          },
-          communications: communications.list,
-          planDay: (id, activityId, day, revision) =>
-            planWorkstreamDay(
-              { store, timeDir: path.join(root, 'time'), now: () => NOW },
-              id,
-              activityId,
-              day,
-              revision,
-            ),
-        },
-        outbox: {
-          report: async () => ({
-            items: await outbox.list(),
-            done: [],
-            preferences: await outbox.preferences(),
-            automation: null,
-            lastScan: null,
-          }),
-          setup: async () => ({}),
-          scan: async () => ({ outcome: 'nothing' }),
-          save: (id, revision, draft) => reviewer.save(id, revision, draft),
-          approve: (id, revision, draft, changes) => reviewer.approve(id, revision, draft, changes),
-          dismiss: (id, revision) => reviewer.dismiss(id, revision),
-          preferences: (text, revision) => outbox.savePreferences(text, revision),
-          reportSent: communications.reportSent,
-        },
+        timeDir: path.join(root, 'time'),
       },
-    )
+      workstreams: {
+        store,
+        now: () => NOW,
+        today: () => NOW.slice(0, 10),
+        draft: async () => {
+          throw new Error('The capture UI must not request a full project draft.')
+        },
+        capture: async (request) => {
+          captureRequests.push(request)
+          return {
+            title: 'Atlas pilot',
+            outcome: request.intent,
+            suggestedOutcome: 'Agree a useful pilot scope.',
+            understanding: 'A small pilot will establish the approach.',
+            horizon: 'few-weeks',
+            horizonLabel: 'A few weeks',
+            question: null,
+            sources: [],
+            contextLimited: false,
+          }
+        },
+        planDay: (id, activityId, day, revision) =>
+          planWorkstreamDay({ store, timeDir: path.join(root, 'time'), now: () => NOW }, id, activityId, day, revision),
+      },
+    })
     const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('Missing test server address')
@@ -296,28 +252,6 @@ test(
           calls,
         ],
         expected: [1, 2, true, undefined, 0],
-      })
-      const { item: queued } = await communications.prepare({
-        workstreamId: item.id,
-        activityId: update.id,
-        revision: current.revision,
-        title: 'Confirm pilot scope',
-        draft: 'We chose an invited group.',
-        medium: 'Email',
-      })
-      await page.goto(origin + outboxHref(queued.id))
-      await page.locator('.sky-outbox-draft').waitFor()
-      current = (await store.get(item.id))!
-      assert({
-        given: 'a manually drafted communication for a project action',
-        should: 'link the local draft without native placement or sending',
-        actual: [
-          queued.status,
-          queued.conversation.target,
-          current.activities.find((a) => a.id === update.id)?.outboxId,
-          calls,
-        ],
-        expected: ['needs_review', null, queued.id, 0],
       })
       // A link saved in a day file before workstreams became projects still opens the project.
       await page.goto(`${origin}/workstreams/${item.id}`)

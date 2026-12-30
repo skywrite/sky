@@ -16,7 +16,6 @@ import { createHttpApp } from './http.ts'
 import type { ImportRoutesOptions } from './import/mod.ts'
 import type { MadeRoutesOptions } from './made/mod.ts'
 import type { ReferenceHost } from './made/reference/createReferenceHost.ts'
-import type { OutboxRoutesOptions } from './outbox/mod.ts'
 import type { PeopleOptions } from './people/types.ts'
 import type { ProofreadRoutesOptions } from './proofread/mod.ts'
 import type { SettingsRoutesOptions } from './settings/mod.ts'
@@ -74,7 +73,6 @@ export function createTestHttpApp(
     tweakViewModel?: import('#lib/views/tweakSlide.ts').TweakViewModel
     referenceFiles?: ReferenceHost
     future?: import('./future/mod.ts').FutureRoutesOptions
-    outbox?: OutboxRoutesOptions
     people?: PeopleOptions
     places?: import('./places/types.ts').PlacesOptions
     imports?: ImportRoutesOptions
@@ -139,7 +137,6 @@ export function createTestHttpApp(
     tweakViewModel: options.tweakViewModel,
     referenceFiles: options.referenceFiles,
     future: options.future,
-    outbox: options.outbox,
     people: options.people && {
       groupDecisionModel: () => null,
       groupTitleModel: async () => '{"name":null}',
