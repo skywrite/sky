@@ -183,7 +183,9 @@ export function agentWorkspace(local: string) {
   return workspace(local, agentWorkspaceKey)
 }
 
-function workspace(local: string, key: string) {
+// Upgrades adopt existing workspace directories in place. Their data paths and running servers stay valid.
+export function workspace(local: string, key: string) {
+  if (!/^[a-f0-9]{64}$/.test(key)) throw new WorkspaceError('Invalid workspace key.')
   async function request(input: Request, initialize = true) {
     if (!workspaceInput.safeParse({ request: input }).success)
       return { error: 'Check the operation and use relative paths without hidden names or traversal.' }

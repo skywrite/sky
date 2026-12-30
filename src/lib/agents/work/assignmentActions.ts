@@ -12,6 +12,9 @@ import type { AssignmentStore } from './store.ts'
 
 const record = z.strictObject({
   key: z.string(),
+  // Old reservation keys include their original salt. Retain it so a lost response
+  // cannot become permission to send the same action from the agent turn.
+  origin: z.object({ id: z.string(), brief: z.string() }).optional(),
   turn: z.uuid().optional(),
   op: z.string(),
   target: z.string(),
@@ -59,7 +62,10 @@ export function actionJournal(
   let loaded = false
   const save = () => atomicWrite(file, JSON.stringify({ brief, entries }), { sync: true })
   const receipts = () =>
-    entries.map(({ key: _key, turn: _turn, ...entry }, index) => ({ id: 'action-' + (index + 1), ...entry }))
+    entries.map(({ key: _key, turn: _turn, origin: _origin, ...entry }, index) => ({
+      id: 'action-' + (index + 1),
+      ...entry,
+    }))
   async function recover() {
     if (!loaded) {
       const raw = await readOptional(file)
@@ -84,7 +90,7 @@ export function actionJournal(
       const review = op.op === 'review.status'
       const reference = review ? op.reference : op.orderRef
       const entry = entries.find((item) => item.reference === reference && item.op.startsWith('purchasing.') !== review)
-      if (!entry) return { ok: false, message: 'Use a reference from this assignment’s action history.' }
+      if (!entry) return { ok: false, message: 'Use a reference from the saved action history.' }
       const result = await call(op, signal)
       if (result.ok && result.reference === reference && result.state) {
         if (entry.state !== result.state) {
@@ -118,8 +124,14 @@ export function actionJournal(
         ? ['order', op.listing.url, op.listing.variant, op.listing.quantity]
         : { ...op, requireReview: undefined }
     const key = hash(JSON.stringify([id, brief, identity]))
-    const prior = entries.find((item) => item.key === key)
-    if (prior && !['not_started', 'denied'].includes(prior.state)) {
+    const matching = entries.filter(
+      (item) =>
+        item.key === key ||
+        (item.origin && item.key === hash(JSON.stringify([item.origin.id, item.origin.brief, identity]))),
+    )
+    // A released reservation from one source cannot cancel a still-pending effect from another.
+    const prior = matching.find((item) => !['not_started', 'denied'].includes(item.state))
+    if (prior) {
       // A later instruction to buy an already proposed item requires the merchant result.
       if ('listing' in op && execution && !prior.requiresExecution) {
         prior.requiresExecution = true
@@ -141,7 +153,7 @@ export function actionJournal(
       state: 'unconfirmed',
       requiresExecution: execution && op.op !== 'draft',
     }
-    if (prior) entries[entries.indexOf(prior)] = entry
+    if (matching.length) entries[entries.indexOf(matching[0])] = entry
     else entries.push(entry)
     await save()
     signal.throwIfAborted()
@@ -170,6 +182,20 @@ export function actionJournal(
   }
   return {
     automatic,
+    async adopt(dir: string, origin: { id: string; brief: string }) {
+      const raw = await readOptional(join(dir, origin.id + '.actions.json'))
+      if (raw === undefined) return
+      const old = journal.parse(JSON.parse(raw))
+      if (old.brief !== origin.brief)
+        throw new WorkstreamError('The saved action history belongs to a different brief.')
+      await recover()
+      const keys = new Set(entries.map(({ key }) => key))
+      const incoming = old.entries.filter(({ key }) => !keys.has(key))
+      if (incoming.length) {
+        entries.push(...incoming.map((e) => ({ ...e, origin })))
+        await save()
+      }
+    },
     receipts,
     // Recover a lost response from the host's Activity record. An absent record never releases a reservation.
     async reconcile(signal: AbortSignal) {

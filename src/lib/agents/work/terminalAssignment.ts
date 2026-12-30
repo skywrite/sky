@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { z } from 'zod'
 import { modelFailure, ModelRejection } from '#lib/agents/inference/rejection.ts'
 import { plans } from '#lib/agents/resources.ts'
@@ -23,6 +23,14 @@ const receipt = z.strictObject({
     z.strictObject({
       mission: terminalMission,
       app: appBuild.optional(),
+      workspace: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
+      originalJob: z
+        .string()
+        .regex(/^[a-f0-9]{64}-[0-9]+$/)
+        .optional(),
       duplicateBuild: z.literal(true).optional(),
       verificationOf: z.enum(['diagnosis', 'repair']).optional(),
       attempt,
@@ -155,6 +163,34 @@ export async function recentAgentMissions(local: string) {
   return coverage(agentReceipt.parse(JSON.parse(raw)).missions).slice(-6)
 }
 
+// Import once under the turn lock. The old job ID is also the harness directory, so
+// resuming must not use the new position in the agent journal. Keep earlier direct jobs first.
+export async function adoptMissions(local: string, duty: string, dir: string, work: WorkstreamRecord, space: string) {
+  const raw = await readOptional(join(dir, work.id + '.terminal.json'))
+  if (raw === undefined) return
+  const saved = storedReceipt(JSON.parse(raw), work, space)
+  if (!saved) return
+  const file = agentFile(local)
+  const prior = await readOptional(file)
+  const data = agentReceipt.parse(prior === undefined ? { key: hash('agent'), missions: [] } : JSON.parse(prior))
+  const imported = new Set(data.missions.map((m) => m.originalJob))
+  const revision = work.history.findLast((e) => e.kind === 'revise' && e.actor === 'human')?.id
+  for (const [index, mission] of saved.missions.entries()) {
+    const originalJob = saved.key + '-' + index
+    if (imported.has(originalJob)) continue
+    // Reports from superseded instructions stay available as history only.
+    const current = mission.revision === revision
+    data.missions.push({
+      ...mission,
+      originalJob,
+      workspace: space,
+      revision: current ? duty : undefined,
+      result: current ? mission.result : (mission.result ?? incomplete('The owner changed the instructions.')),
+    })
+  }
+  await atomicWrite(file, JSON.stringify(agentReceipt.parse(data)), { sync: true })
+}
+
 /** A guest's own terminal work survives new turns and reboots without a Work record. */
 export function agentTerminal(
   local: string,
@@ -162,11 +198,13 @@ export function agentTerminal(
   check: () => Promise<void>,
   missionLimit: number,
   run: TerminalHarness = delegateToTerminalAgent,
+  available?: (space: string) => boolean,
 ) {
   const key = hash('agent')
   return missionJournal({
     key,
     file: agentFile(local),
+    available,
     revision: duty,
     retryHint: 'Check partial effects before resuming the interrupted job.',
     run,
@@ -176,10 +214,9 @@ export function agentTerminal(
     retries: 0,
     load: (saved) => {
       const journal = agentReceipt.parse(saved)
-      const last = journal.missions.at(-1)
-      // Keep evidence after a role change, without offering a job that still contains the old instructions.
-      if (last && !last.result && last.revision !== duty)
-        last.result = incomplete('The brief changed during this mission. Inspect partial effects before proceeding.')
+      for (const entry of journal.missions)
+        if (!entry.result && entry.revision !== duty)
+          entry.result = incomplete('The brief changed during this mission. Inspect partial effects before proceeding.')
       return journal
     },
   })
@@ -197,6 +234,7 @@ function missionJournal({
   retries,
   load,
   retryHint = retry,
+  available,
 }: {
   key: string
   file: string
@@ -209,9 +247,11 @@ function missionJournal({
   retries: number
   load: (saved: unknown) => Receipt | undefined
   retryHint?: string
+  available?: (space: string) => boolean
 }) {
+  const allowed = (entry: Receipt['missions'][number]) => !entry.workspace || !available || available(entry.workspace)
   const data: Receipt = { key, missions: [] }
-  let start = 0
+  let used = 0
   let loaded = false
   let busy = false
   const save = () => atomicWrite(file, JSON.stringify(data), { sync: true })
@@ -228,7 +268,7 @@ function missionJournal({
         last.result = incomplete(
           'The brief changed during this app build. Check the current request before continuing.',
         )
-      start = last && !last.result ? data.missions.length - 1 : data.missions.length
+      used = 0
       loaded = true
     }
     const last = data.missions.at(-1)
@@ -236,10 +276,8 @@ function missionJournal({
     return data
   }
 
-  const remaining = () => Math.max(0, missionLimit - (data.missions.length - start))
+  const remaining = () => Math.max(0, missionLimit - used)
   function pauseReason() {
-    const latest = data.missions.at(-1)?.result
-    if (!latest) return
     // Repeated objectives reuse their result, including denials. A different objective still has its own checks.
     return remaining() ? undefined : 'This attempt used its terminal budget. Save progress to continue.'
   }
@@ -249,7 +287,7 @@ function missionJournal({
     remaining,
     recover,
     coverage() {
-      return coverage(data.missions)
+      return coverage(data.missions).filter((_, index) => allowed(data.missions[index]))
     },
     history() {
       return {
@@ -260,17 +298,23 @@ function missionJournal({
       }
     },
     pauseReason,
-    pending() {
-      const last = data.missions.at(-1)
-      if (last && !last.result) return last.mission
+    pending(id?: string) {
+      return data.missions.findLast(
+        (entry, index) => !entry.result && allowed(entry) && (!id || id === 'terminal-' + (index + 1)),
+      )?.mission
+    },
+    async useMission(mission: TerminalMission, use: (space: string) => Promise<void>) {
+      const space = data.missions.find((entry) => entry.mission === mission)?.workspace
+      if (space) await use(space)
     },
     // A publication can outlive the eight missions shown in the model's context.
     currentMissions() {
-      return data.missions.filter((entry) => entry.revision === revision)
+      return data.missions.filter((entry) => entry.revision === revision && allowed(entry))
     },
     async supersedeBuild(mission: TerminalMission, reason: string, recoveredVersion?: string) {
-      const last = data.missions.at(-1)
-      if (!last || last.mission !== mission || last.result || busy) return
+      const index = data.missions.findIndex((entry) => entry.mission === mission)
+      const last = data.missions[index]
+      if (!last || last.result || busy) return
       await check()
       if (recoveredVersion) {
         // The original job supplies the review evidence. Record the reconciliation so Work
@@ -286,7 +330,7 @@ function missionJournal({
         }
       } else last.result = incomplete(reason)
       await save()
-      await closeJob(data.key + '-' + (data.missions.length - 1)).catch(() => {})
+      await closeJob(last.originalJob ?? data.key + '-' + index).catch(() => {})
     },
     blockedByPending(mission: TerminalMission) {
       const last = data.missions.at(-1)
@@ -333,32 +377,56 @@ function missionJournal({
         await check()
         const { missions } = await recover()
         active.throwIfAborted()
-        const last = missions.at(-1)
-        const existing = missions.find(
-          (m) => normalize(m.mission.objective) === normalize(mission.objective) && m.revision === revision,
-        )
-        if (existing?.result) return existing.result
         const build = typeof purpose === 'object' ? purpose : undefined
+        const resumeIndex = missions.findIndex((entry) => !entry.result && entry.mission === mission)
+        if (resumeIndex >= 0 && !allowed(missions[resumeIndex])) throw new WorkstreamError('This job is paused.')
+        // Imported sessions can coexist. A distinct objective gets a new slot and cannot overwrite a pending job.
+        const pending = missions.findLast(
+          (entry) =>
+            !entry.result &&
+            allowed(entry) &&
+            (!available || normalize(entry.mission.objective) === normalize(mission.objective)),
+        )
+        const last = resumeIndex >= 0 ? missions[resumeIndex] : pending
+        const space = build
+          ? basename(build.workspace.directory)
+          : last?.mission === mission
+            ? last.workspace
+            : undefined
+        const existing = missions.find(
+          (m) =>
+            normalize(m.mission.objective) === normalize(mission.objective) &&
+            m.revision === revision &&
+            (!m.workspace || m.workspace === space),
+        )
+        if (existing?.result && resumeIndex < 0) return existing.result
         const reason = pauseReason()
         if (reason) throw new WorkstreamError(reason)
-        if (last && !last.result && normalize(last.mission.objective) !== normalize(mission.objective))
+        if (last?.originalJob && last.mission !== mission)
+          throw new WorkstreamError(
+            'Use resume_terminal_mission with the original job ID to check its partial effects.',
+          )
+        if (last && normalize(last.mission.objective) !== normalize(mission.objective))
           throw new WorkstreamError(unfinishedMission)
-        if (last?.app && !last.result && (!build || build.app.key !== last.app.key || last.revision !== revision))
+        if (last?.app && (!build || build.app.key !== last.app.key || last.revision !== revision))
           throw new WorkstreamError('Check the original app request and use resume_terminal_mission.')
-        if (last && !last.result) missions.pop() // cut off, or retried by the owner
-        const job = data.key + '-' + missions.length // the same place in the journal, so this continues its work
+        const index = last ? missions.indexOf(last) : missions.length
+        const job = last?.originalJob ?? data.key + '-' + index
         const entry: Receipt['missions'][number] = {
           mission: terminalMission.parse(mission),
+          workspace: space,
+          originalJob: last?.originalJob,
           verificationOf: typeof purpose === 'string' ? purpose : undefined,
           app: build?.app,
           attempt: retries,
           revision,
         }
-        missions.push(entry)
+        missions[index] = entry
+        used++
         await save()
         active.throwIfAborted()
         watch = setInterval(() => void check().catch((error) => revoked.abort(error)), 1000)
-        const missionLabel = `Mission ${missions.length - start}/${missionLimit}`
+        const missionLabel = `Mission ${used}/${missionLimit}`
         const reportProgress: TerminalProgress | undefined = onProgress
           ? (text, observation) => {
               const clean = text.replace(/\s+/g, ' ').trim()
