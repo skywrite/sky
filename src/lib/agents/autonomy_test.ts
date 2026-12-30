@@ -4061,3 +4061,41 @@ test('A burst of decisions survives answered Chat messages and an edited brief',
     await f.close()
   }
 })
+
+test('A read-only Money check leaves Chat free to hand an app change to its owning assignment', async () => {
+  const f = await directFixture(
+    { name: 'list_apps', input: {} },
+    { name: 'buy_item', input: { request: { action: 'limits' } } },
+    { name: 'prepare_action', input: { intent: 'steer', appSlug: 'proofs' } },
+    'I’ll update the proof review.',
+  )
+  try {
+    const work = await waitingProject(f, 'Atlas proofs', 'Which print?')
+    const dir = path.join(f.local.DIR_SKY_LOCAL, 'app-servers')
+    await mkdir(dir, { recursive: true })
+    await writeFile(
+      path.join(dir, 'proofs.json'),
+      JSON.stringify({ title: 'Proofs', command: ['bun', 'server.ts'], workId: work.id }),
+    )
+    const chat = guestChat({
+      store: f.store,
+      heartbeat: () => readHeartbeat(f.local),
+      now: () => day + ' 09:00',
+      planDay: async (id) => (await f.store.get(id))!,
+    })
+    const input = { requestId: crypto.randomUUID(), text: 'Check purchasing access and add card requests to Proofs.' }
+    const receipt = await chat.send('atlas', input)
+    assert({
+      given: 'a capability lookup before requesting an app change',
+      should: 'send only that instruction to the app owner without attempting a purchase',
+      actual: [
+        f.broker.mock.calls.map(([request]) => (request as { op: string }).op),
+        receipt.turns.at(-1)?.workId,
+        (await f.store.get(work.id))?.history.find((e) => e.id === input.requestId)?.summary,
+      ],
+      expected: [['purchasing.capabilities'], work.id, input.text],
+    })
+  } finally {
+    await f.close()
+  }
+})

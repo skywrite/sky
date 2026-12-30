@@ -328,7 +328,9 @@ export async function runAgentTurn({
     buy_item: tool({
       description: buyItemDescription,
       inputSchema: buyItemInput,
-      execute: ({ request }) => once(() => actions.purchase(request, active)),
+      // A capability or status lookup must not consume the owner's app-change handoff.
+      execute: ({ request }) =>
+        once(() => actions.purchase(request, active), request.action === 'buy' || request.action === 'propose'),
     }),
     ...datasetTools((request) =>
       once(async () => {
