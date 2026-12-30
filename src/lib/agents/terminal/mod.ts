@@ -139,6 +139,7 @@ export function purchaseRequest(input: BuyItemInput, requestId: string, automati
 
 export const buyItemDescription =
   'Request approval for a purchase, buy items within your limits, or check purchasing permissions through the owner’s private Money broker and Privacy.com single-use cards. ' +
+  'For a live app checkout use SKY_APP_PAYMENTS instead. Never create an order here for that same intent. ' +
   'Put the action and its fields inside request. ' +
   'Use action="limits" first to inspect your approval mode, remaining budget, and allowed stores. ' +
   'Use action="propose" for review without checkout whenever approval is requested. ' +

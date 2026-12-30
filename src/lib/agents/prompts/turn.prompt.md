@@ -40,6 +40,10 @@ Use track_work for the proposal or prepare_action with assign in Chat. A proposa
 An unavailable source tells you nothing about its contents. Check it again before relying on it.
 When workPolicy.autoComplete is false, route the deliverable to Work for final review.
 When workPolicy.automaticCheckout is false or the owner requires approval, a purchase needs an explicit decision.
+For a live app purchase, keep the order in the app. Use SKY_APP_PAYMENTS for owner authorization in Sky.
+Have the harness add this to the existing server if needed. Never turn old feedback into a payment request.
+Only the broker's authorized status for that exact checkout lets you use fillPayment in the VM browser.
+Have the harness verify the total, fill privately, submit once and save the merchant result. Never also use buy_item.
 Never use a terminal mission as an alternative route to a broker action.
 
 Existing assignments retain their own permissions, history, reviews and pauses. Their worker handles eligible steps.

@@ -1104,11 +1104,52 @@ The guest pins each workspace file at publication. When the owner opens a review
 checks the current assignment grant and file digest, and returns only raster previews. The host checks the response
 and re-encodes the images before passing them to the sandbox. Replacing a file requires publishing again.
 
+### Live App Payments
+
+The app owns the basket, merchant checkout, order history and receipt.
+Sky owns the authorization bar outside the sandbox, the funding method, the spending rules and the issuer connection.
+A click inside the app expresses intent. It can never authorize a payment.
+Use this path only for requested purchases where the agent is responsible for browser checkout.
+Keep previous interest and feedback as feedback. Never create a second order through `buy_item` for the same intent.
+
+1. Show the exact item, merchant, variant and delivered total in the app.
+   If the final total is unknown, save the intent and wake the agent to verify it first.
+   Derive the amount on the server from the verified checkout. Never accept an arbitrary amount from the frame.
+2. Import `const { payments } = await import(process.env.SKY_APP_PAYMENTS)` in the live Bun server.
+   Save a stable reference per attempt before calling
+   `payments.requestCard({ reference, focus, amountMinor, checkoutOrigin })`.
+   Use integer USD cents, the item's stable focus ID and the exact public HTTPS origin.
+   Save the returned ID. Retry a lost response with the same reference and identical terms.
+   Simulate the broker in disposable previews only. Never serve credentials, a generic broker proxy or the wake token.
+3. While that exact order is visible, including on reload or hash change, send
+   `parent.postMessage({ type: 'sky.payment.focus', id, focus }, '*')`.
+   Clear both fields to null before leaving. For `sky.payment.show` from the parent, look up the saved ID and focus,
+   display that item, then acknowledge with the same focus message. Sky hides the controls until the item matches.
+4. Treat `sky.payment.status` as a refresh hint only. Check `payments.status(id)` on the server.
+   Persist changes and recheck outstanding requests after restart and while the page is closed, with backoff.
+   Signal `SKY_APP_WAKE` once for an authorized checkout. Withdraw obsolete requests with `payments.cancel(id)`.
+   Stop on a decline, failure, uncertain issuance or unknown order result. Never retry a purchase to learn its status.
+5. In a private guest script import `fillPayment` from `~/sky-app/src/lib/agents/payments.ts` with the home path expanded.
+   Verify the saved order, recipient, merchant, total and absence of prior submission.
+   `await fillPayment(page, id)` fills the existing Playwright checkout once and leaves submission to the agent.
+   If needed, pass a third argument { totalSelector, fieldOrigin } to target a single visible USD total
+   and the verified HTTPS origin of embedded payment fields. The default is the checkout's own origin.
+   A `released` card has already been handed to the guest. It cannot be fetched twice.
+   Turn off tracing, field inspection, screenshots and input logging. Verify terms again and save the attempt before
+   submitting once. Store the merchant receipt or an unresolved outcome. A charge alone cannot prove fulfillment.
+
+The host reserves the rounded whole-dollar card ceiling under the Money lock and issues only after the owner decides.
+Its memo lets Sky recover an ambiguous issuer response without a second attempt.
+Unused authorizations expire after ten minutes. Sky checks for charges and closes abandoned cards independently of the VM.
+The guest controls its browser and can inspect a filled card. The helper reduces accidental disclosure to the model.
+The single-use limit is enforced by the issuer. The funding credential stays on the host.
+
 ### Acting through the host
 
 For owner assignments and verified standing duties the agent can request account and host browser
 operations through `agent_broker` and purchases through `buy_item`. The Mac still checks each grant.
-The terminal returns evidence to the supervisor and must never perform these actions directly.
+The terminal returns evidence to the supervisor for these actions.
+[Live App Payments](#live-app-payments) use a separate owner decision for the agent's own browser checkout.
 A send or submission can request stricter review. The agent cannot approve its own request.
 Purchase proposals go to Money for review. **Allow automatic checkout within Money rules** permits checkout
 when the brief and the owner's current Money rules allow it.
