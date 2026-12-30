@@ -22,7 +22,7 @@ export const SETTINGS_PAGES = {
     label: 'Writing Style',
     href: '/settings/me/writing-style',
     group: 'Me',
-    description: 'Help Sky write in your voice, with your preferences and examples it can learn from.',
+    description: 'How Ghostwriter writes in your voice across Chat, Today, and Outbox.',
   },
   'spelling-grammar': {
     label: 'Spelling & Grammar',
@@ -170,7 +170,8 @@ export function settingsSectionOf(path: string): SettingsSection | null {
         id === 'connections' ||
         id === 'payments' ||
         id === 'browser-automation' ||
-        id === 'extensions') &&
+        id === 'extensions' ||
+        id === 'writing-voice') &&
         clean.startsWith(`${page.href}/`))
     )
       return id as SettingsSection

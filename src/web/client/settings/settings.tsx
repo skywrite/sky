@@ -19,7 +19,7 @@ import type { PhotosConfig } from '#shared/config/types.ts'
 import type { Effort } from '#universal/ai/effort.ts'
 import type { PodcastSettings } from '#universal/ai/podcastVoices.ts'
 import type { TaskAssignments } from '#universal/ai/tasks.ts'
-import type { ToolAssignments } from '#universal/ai/toolAssignments.ts'
+import type { ToolAssignment, ToolAssignments } from '#universal/ai/toolAssignments.ts'
 import type { AboutBuild } from '../../../service/handler/settings/build.ts'
 import { portrait } from '../agents/pictures.ts'
 import { ExtensionsPane, extensionSettingsTitle } from '../extensions/extensions.tsx'
@@ -597,13 +597,28 @@ export function SettingsMain({
               <AppearancePane data={data} change={change} />
             ) : section === 'writing-voice' ? (
               <WritingVoicePane
+                path={path}
+                navigate={navigate}
                 model={data.writingVoice}
+                chatModel={data.toolAssignments?.me_voice}
                 onModelChange={(profile) =>
                   change('ai.writingVoiceProfile', profile, (current) => ({
                     ...current,
                     writingVoice: { ...current.writingVoice, profile },
                   }))
                 }
+                onChatModelChange={async (assignment: ToolAssignment) => {
+                  const res = await fetch('/settings/_api/tools/me_voice', {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify(assignment),
+                  })
+                  if (!res.ok) {
+                    const body = (await res.json().catch(() => ({}))) as { message?: string }
+                    throw new Error(body.message ?? `Sky answered ${res.status}.`)
+                  }
+                  await reload()
+                }}
               />
             ) : section === 'extensions' ? (
               <ExtensionsPane path={path} navigate={navigate} />

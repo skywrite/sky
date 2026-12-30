@@ -119,6 +119,7 @@ import { isWhiteboardPath } from './whiteboard/routes.ts'
 import { WhiteboardMain } from './whiteboard/WhiteboardMain.tsx'
 import { legacyProjectHref } from './workstreams/routes.ts'
 import { WorkstreamsMain } from './workstreams/WorkstreamsMain.tsx'
+import { writingStyleRoute } from './writing/routes.ts'
 
 /**
  * The web app's client: React and Mantine on the sky theme, bundled by Bun on
@@ -455,6 +456,7 @@ function Canvas() {
     explorerFile === null
   const destinationTitle = currentDestination?.label
   const extensionSettings = settingsSection === 'extensions' ? extensionSettingsTitle(path) : undefined
+  const writingStyleTitle = settingsSection === 'writing-voice' ? writingStyleRoute(path).title : undefined
   useEffect(() => {
     // These screens set their own titles from the content they display.
     if (
@@ -503,7 +505,7 @@ function Canvas() {
           : settingsSection === 'connections'
             ? `sky · ${connectionPage ? CONNECTION_PAGE_LABEL[connectionPage] : 'Connections'}`
             : settingsSection
-              ? `sky · ${extensionSettings ?? speechTitle ?? SETTINGS_PAGES[settingsSection].label}`
+              ? `sky · ${extensionSettings ?? speechTitle ?? writingStyleTitle ?? SETTINGS_PAGES[settingsSection].label}`
               : isClock
                 ? 'sky · Clock'
                 : destinationTitle
@@ -557,6 +559,7 @@ function Canvas() {
     isWeek,
     settingsSection,
     speechTitle,
+    writingStyleTitle,
   ])
   // Today's page at its own date is today too: its rail shows the imports in hand.
   const isToday = dayYmd === null || dayYmd === day?.today.ymd

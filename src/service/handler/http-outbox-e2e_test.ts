@@ -1107,6 +1107,7 @@ test(
     const app = new Hono()
     app.route('/settings/_api/writing-voice', createWritingVoiceRoutes(drafts))
     let writingProfile = 'default-fable-5.2-high'
+    let meVoiceAssignment: { kind: string; value?: string } = { kind: 'parent' }
     app.get('/settings/_api/settings', (c) =>
       c.json({
         theme: 'light',
@@ -1118,8 +1119,16 @@ test(
             { value: 'sample-writer', label: 'Sample writer' },
           ],
         },
+        toolAssignments: {
+          me_voice: meVoiceAssignment,
+        },
       }),
     )
+    app.put('/settings/_api/tools/me_voice', async (c) => {
+      const body = (await c.req.json()) as { kind: string; value?: string }
+      meVoiceAssignment = body
+      return c.json({ ok: true })
+    })
     app.post('/settings/_api/set', async (c) => {
       const { key, value } = await c.req.json()
       if (key !== 'ai.writingVoiceProfile' || !['default-fable-5.2-high', 'sample-writer'].includes(value))
@@ -1182,7 +1191,46 @@ test(
         })
 
         await page.getByRole('button', { name: 'Your voice', exact: true }).click()
-        await page.locator('summary').filter({ hasText: 'Writing Model' }).click()
+        await page.waitForURL((url) => url.pathname === '/settings/me/writing-style')
+        assert({
+          given: 'navigating from Outbox to Writing Style settings',
+          should: 'normalize the retired URL and show the Writing Style title',
+          actual: [new URL(page.url()).pathname, await page.title()],
+          expected: ['/settings/me/writing-style', 'sky · Writing Style'],
+        })
+
+        // Cold-start seeding appears on default rules; pasting a sample proposes rules and adds them cleanly.
+        await page.getByRole('heading', { name: 'Start from your real writing', exact: true }).waitFor()
+        await page.getByRole('button', { name: 'Paste samples', exact: true }).click()
+        await page
+          .getByLabel('Paste 2–3 messages you’ve written', { exact: true })
+          .fill('Hi Maya, can we move Thursday’s Atlas review to Tuesday at 2pm? Thanks, Alex')
+        await page.getByRole('button', { name: 'Suggest rules', exact: true }).click()
+        await page.getByText('1 starter rule suggested', { exact: true }).waitFor()
+        await page.getByRole('button', { name: 'Add to Style Guide', exact: true }).click()
+        await page.getByText('Added 1 starter rule to your Style Guide.', { exact: true }).waitFor()
+        await page.getByRole('button', { name: 'Markdown', exact: true }).click()
+        const rawGuide = await page.getByRole('textbox', { name: 'Your writing rules', exact: true }).inputValue()
+        await page.getByRole('button', { name: 'Rich text', exact: true }).click()
+        assert({
+          given: 'a starter rule seeded from a pasted writing sample',
+          should: 'append the rule to rules.md, hide the cold-start card, and round-trip cleanly with Markdown mode',
+          actual: [
+            rawGuide.includes('Keep message messages direct and concise.'),
+            await page.getByRole('heading', { name: 'Start from your real writing', exact: true }).count(),
+          ],
+          expected: [true, 0],
+        })
+
+        // Both In Chat and Outbox models live directly on the Style Guide tab.
+        await page.getByRole('combobox', { name: 'In Chat model', exact: true }).click()
+        const savedChatModel = page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/settings/_api/tools/me_voice') && response.request().method() === 'PUT',
+        )
+        await page.getByRole('option', { name: 'Sample writer', exact: true }).click()
+        await savedChatModel
+
         await page.getByRole('combobox', { name: 'Model configuration', exact: true }).click()
         const savedModel = page.waitForResponse(
           (response) => response.url().endsWith('/settings/_api/set') && response.request().method() === 'POST',
@@ -1190,21 +1238,33 @@ test(
         await page.getByRole('option', { name: 'Sample writer', exact: true }).click()
         await savedModel
         await page.reload()
-        await page.locator('summary').filter({ hasText: 'Writing Model' }).click()
         assert({
-          given: 'a model chosen in Writing Style settings',
-          should: 'write the dedicated setting and retain the selection after reload',
+          given: 'models chosen in Writing Style settings',
+          should: 'write both settings and retain both selections after reload',
           actual: [
             writingProfile,
+            meVoiceAssignment,
+            await page.getByRole('combobox', { name: 'In Chat model', exact: true }).inputValue(),
             await page.getByRole('combobox', { name: 'Model configuration', exact: true }).inputValue(),
           ],
-          expected: ['sample-writer', 'Sample writer'],
+          expected: ['sample-writer', { kind: 'preset', value: 'sample-writer' }, 'Sample writer', 'Sample writer'],
+        })
+
+        // Switch to Try It tab: draft, edit inline, test cancel mid-draft preserving edits, and answer inline.
+        await page.getByRole('link', { name: 'Try It', exact: true }).click()
+        await page.waitForURL((url) => url.pathname === '/settings/me/writing-style/try')
+        assert({
+          given: 'switching to the Try It tab',
+          should: 'update the path and browser tab title',
+          actual: await page.title(),
+          expected: 'sky · Writing Style · Try It',
         })
         await page.getByLabel('What do you want to say?', { exact: true }).fill(SAMPLE.original)
-        await page.getByRole('button', { name: 'Draft in my voice', exact: true }).click()
+        await page.getByRole('button', { name: 'Draft with Ghostwriter', exact: true }).click()
+        await page.getByRole('button', { name: 'Edit to teach', exact: true }).click()
         await page.getByLabel('Revise the draft', { exact: true }).fill(`${SAMPLE.revised} Thank you.`)
         delayDraft = true
-        await page.getByRole('button', { name: 'Draft in my voice', exact: true }).click()
+        await page.getByRole('button', { name: 'Draft with Ghostwriter', exact: true }).click()
         await started.promise
         await page.getByRole('button', { name: 'Stop drafting', exact: true }).click()
         await stopped.promise
@@ -1216,7 +1276,7 @@ test(
           expected: `${SAMPLE.revised} Thank you.`,
         })
         delayDraft = false
-        await page.getByRole('button', { name: 'Learn from this revision', exact: true }).click()
+        await page.getByRole('button', { name: 'Save edit', exact: true }).click()
         await page.getByRole('button', { name: 'Write my own', exact: true }).click()
         await page
           .getByLabel('What would you like Sky to learn?', { exact: true })
@@ -1225,7 +1285,16 @@ test(
         await page
           .getByText('Use direct openings for short updates; keep introductions in letters.', { exact: true })
           .waitFor()
-        // Edit the learned Settings lesson inline, then forget + undo before folding into rules
+
+        // Switch to Learning tab: edit lesson inline, forget + undo, preview merge, and add to Style Guide.
+        await page.getByRole('link', { name: /^Learning/ }).click()
+        await page.waitForURL((url) => url.pathname === '/settings/me/writing-style/learning')
+        assert({
+          given: 'switching to the Learning tab',
+          should: 'update the path and browser tab title',
+          actual: await page.title(),
+          expected: 'sky · Writing Style · Learning',
+        })
         const settingsLessonCard = page
           .locator('.sky-writing-example')
           .filter({ hasText: 'Use direct openings for short updates; keep introductions in letters.' })
@@ -1245,16 +1314,22 @@ test(
         await page.getByRole('button', { name: 'Undo', exact: true }).click()
         await editedLessonCard.waitFor()
         await maybeScreenshot(page, 'writing-voice.png', { envVar: 'SKY_BROWSER_SCREENSHOT', fullPage: true })
-        await page.getByRole('button', { name: 'Fold lessons into my rules', exact: true }).click()
-        await page.getByText('2 lessons folded into your writing rules.', { exact: true }).waitFor()
+        await page.getByRole('button', { name: 'Merge into Style Guide', exact: true }).click()
+        await page.getByText('Additions to your Style Guide', { exact: true }).waitFor()
+        await page.getByRole('button', { name: 'Add to Style Guide', exact: true }).click()
+        await page.getByText('2 lessons merged into your Style Guide.', { exact: true }).waitFor()
+
+        // Return to Style Guide, reload, and verify both merged lessons render in the WYSIWYG guide.
+        await page.getByRole('link', { name: 'Style Guide', exact: true }).click()
+        await page.waitForURL((url) => url.pathname === '/settings/me/writing-style')
         await page.reload()
-        // The rules box stays empty and disabled until the page has read the saved rules.
-        const rulesBox = page.getByLabel('Your writing rules', { exact: true })
-        await rulesBox.and(page.locator(':enabled')).waitFor()
-        const rulesText = await rulesBox.inputValue()
+        const rulesBox = page.getByRole('textbox', { name: 'Your writing rules', exact: true })
+        await rulesBox.waitFor()
+        const rulesText = (await rulesBox.textContent()) ?? ''
         assert({
-          given: 'lessons taught from two surfaces, edited inline, and folded in by hand',
-          should: 'hold both scoped lessons in the rules after reload, read none from the drafts, and keep both drafts',
+          given: 'lessons taught from two surfaces, edited inline, previewed, and merged into the Style Guide',
+          should:
+            'hold both scoped lessons in the WYSIWYG guide after reload, read none from the drafts, and keep both drafts',
           actual: [
             (await drafts.learning.edits()).length,
             rulesText.includes(FIRST_REASON),

@@ -1,13 +1,18 @@
-import { Button, Select, Textarea, TextInput } from '@mantine/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { VoiceDraft, VoiceEditRecord, VoiceRules } from '#lib/writingVoice/types.ts'
-import { toolHref } from '../settings/models/routes.ts'
-import { Block } from '../settings/settingsBlocks.tsx'
+import type { VoiceEditRecord, VoiceRules } from '#lib/writingVoice/types.ts'
+import type { ToolAssignment } from '#universal/ai/toolAssignments.ts'
+import { inPlace } from '../shell/inPlace.ts'
+import { LearningTab } from './LearningTab.tsx'
+import { WRITING_STYLE_BASE, WRITING_STYLE_VIEWS, writingStyleRoute } from './routes.ts'
+import { StyleGuideTab } from './StyleGuideTab.tsx'
+import { TryGhostwriterTab } from './TryGhostwriterTab.tsx'
 import { writingVoiceRequest } from './voiceApi.ts'
 import { VoiceEditCard, type DismissedEditKind } from './VoiceEditCard.tsx'
 import './writingVoice.css'
 
 export { writingVoiceRequest }
+
+const normalizeRules = (text: string) => text.replace(/\n+$/, '')
 
 /** One unresolved question (or recent confirmation / undo strip) at a time, shared by Chat, Today and Outbox. */
 export function WritingVoiceQuestions({
@@ -100,305 +105,187 @@ export function WritingVoiceQuestions({
   )
 }
 
-type VoiceStatus = {
+export type VoiceStatus = {
   rules: VoiceRules
+  isDefaultRules?: boolean
   edits: VoiceEditRecord[]
   compacting: boolean
   compactionError: string | null
 }
 
 export function WritingVoicePane({
+  path = WRITING_STYLE_BASE,
+  navigate,
   model,
+  chatModel,
   onModelChange,
+  onChatModelChange,
 }: {
+  path?: string
+  navigate?: (path: string, replace?: boolean) => void
   model: { profile: string; choices: Array<{ value: string; label: string }> }
+  chatModel?: ToolAssignment
   onModelChange: (profile: string) => void
+  onChatModelChange?: (assignment: ToolAssignment) => Promise<void>
 }) {
+  const route = writingStyleRoute(path)
   const [status, setStatus] = useState<VoiceStatus | null>(null)
-  const [dismissed, setDismissed] = useState<Record<string, { edit: VoiceEditRecord; kind: DismissedEditKind }>>({})
+  const [loadError, setLoadError] = useState('')
   const [rules, setRules] = useState('')
   const [rulesRevision, setRulesRevision] = useState('')
-  const [error, setError] = useState('')
-  const [note, setNote] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [meaning, setMeaning] = useState('')
-  const [drafting, setDrafting] = useState<AbortController | null>(null)
-  const [medium, setMedium] = useState('Email')
-  const [original, setOriginal] = useState('')
-  const [revised, setRevised] = useState('')
-  const initialized = useRef(false)
+  const [editorKey, setEditorKey] = useState(0)
+  const [rawMarkdown, setRawMarkdown] = useState(false)
+  const [dismissed, setDismissed] = useState<Record<string, { edit: VoiceEditRecord; kind: DismissedEditKind }>>({})
 
-  const reload = useCallback(async () => {
+  const initialized = useRef(false)
+  const rulesRef = useRef(rules)
+  rulesRef.current = rules
+  const savedTextRef = useRef('')
+
+  useEffect(() => {
+    if (route.canonical && navigate) navigate(route.canonical, true)
+  }, [route.canonical, navigate])
+
+  const reload = useCallback(async (syncRulesIfClean = false) => {
     const data = await writingVoiceRequest<VoiceStatus>('')
+    const prevSaved = savedTextRef.current
+    savedTextRef.current = data.rules.text
     setStatus(data)
-    if (!initialized.current) {
+    setLoadError('')
+    const clean = normalizeRules(rulesRef.current) === normalizeRules(prevSaved)
+    if (!initialized.current || (syncRulesIfClean && clean && data.rules.text !== rulesRef.current)) {
+      initialized.current = true
       setRules(data.rules.text)
       setRulesRevision(data.rules.revision)
-      initialized.current = true
+      setEditorKey((key) => key + 1)
+    } else if (syncRulesIfClean && clean) {
+      setRulesRevision(data.rules.revision)
     }
   }, [])
 
   useEffect(() => {
     void reload().catch((problem: unknown) =>
-      setError(problem instanceof Error ? problem.message : 'Writing voice could not be loaded.'),
+      setLoadError(problem instanceof Error ? problem.message : 'Writing Style could not be loaded.'),
     )
   }, [reload])
 
+  const awaiting = Boolean(
+    status?.compacting || status?.edits.some((edit) => !edit.lesson && !edit.error && (!edit.question || edit.answer)),
+  )
+
   useEffect(() => {
-    if (!status?.compacting) return
-    const timer = setInterval(() => void reload().catch(() => {}), 2500)
+    if (!awaiting) return
+    const timer = setInterval(() => void reload(true).catch(() => {}), 2500)
     return () => clearInterval(timer)
-  }, [status?.compacting, reload])
+  }, [awaiting, reload])
 
-  useEffect(() => () => drafting?.abort(), [drafting])
-
-  const act = async (work: () => Promise<void>) => {
-    if (busy) return
-    setBusy(true)
-    setError('')
-    setNote('')
-    try {
-      await work()
-      await reload()
-    } catch (problem) {
-      setError(problem instanceof Error ? problem.message : 'Sky could not complete this step.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const write = () =>
-    act(async () => {
-      const stop = new AbortController()
-      setDrafting(stop)
-      try {
-        const result = await writingVoiceRequest<VoiceDraft>('/draft', 'POST', { meaning, medium }, stop.signal)
-        setOriginal(result.draft)
-        setRevised(result.draft)
-      } catch (problem) {
-        if (!stop.signal.aborted) throw problem
-        setNote('Draft canceled.')
-      } finally {
-        setDrafting(null)
-      }
-    })
-
-  const activeIds = new Set(status?.edits.map((edit) => edit.id) ?? [])
-  const dismissedList = Object.values(dismissed).filter((entry) => !activeIds.has(entry.edit.id))
-  const hasEdits = Boolean((status?.edits.length ?? 0) > 0 || dismissedList.length > 0)
+  const pendingCount = status?.edits.filter((edit) => !edit.lesson).length ?? 0
 
   return (
     <div className="sky-writing-settings">
-      {error && (
+      <nav className="sky-writing-tabs" aria-label="Writing Style views">
+        {WRITING_STYLE_VIEWS.map((tab) => (
+          <a
+            key={tab.id}
+            href={tab.href}
+            aria-current={route.view === tab.id ? 'page' : undefined}
+            onClick={(event) => {
+              if (navigate) inPlace(event, () => navigate(tab.href))
+            }}
+          >
+            <span>{tab.label}</span>
+            {tab.id === 'learning' && pendingCount > 0 && (
+              <span className="sky-writing-tab-badge" aria-label={`${pendingCount} pending`}>
+                {pendingCount}
+              </span>
+            )}
+          </a>
+        ))}
+      </nav>
+
+      {loadError && (
         <p role="alert" className="sky-writing-error">
-          {error}
+          {loadError}
         </p>
       )}
-      {note && <p role="status">{note}</p>}
 
-      <Block
-        head="Writing Rules"
-        note="Prose, words, punctuation, characters, and formatting. Add context when a preference applies only to certain messages."
-      >
-        <Textarea
-          label="Your writing rules"
-          value={rules}
-          onChange={(event) => setRules(event.currentTarget.value)}
-          autosize
-          minRows={8}
-          maxRows={24}
-          maxLength={80_000}
-          disabled={!status || busy}
+      {route.view === 'guide' && (
+        <StyleGuideTab
+          status={status}
+          rules={rules}
+          rulesRevision={rulesRevision}
+          editorKey={editorKey}
+          rawMarkdown={rawMarkdown}
+          pendingCount={pendingCount}
+          model={model}
+          chatModel={chatModel}
+          navigate={navigate}
+          onRulesChange={setRules}
+          onToggleRaw={() => {
+            setRawMarkdown((current) => {
+              if (current) setEditorKey((key) => key + 1)
+              return !current
+            })
+          }}
+          onReloadRules={() => {
+            if (!status) return
+            setRules(status.rules.text)
+            setRulesRevision(status.rules.revision)
+            setEditorKey((key) => key + 1)
+          }}
+          onRulesSaved={async (saved: VoiceRules) => {
+            const changed = saved.text !== rulesRef.current
+            savedTextRef.current = saved.text
+            setRules(saved.text)
+            setRulesRevision(saved.revision)
+            if (changed) setEditorKey((key) => key + 1)
+            await reload()
+          }}
+          onModelChange={onModelChange}
+          onChatModelChange={onChatModelChange}
         />
-        <div className="sky-writing-actions">
-          <Button
-            variant="primary"
-            disabled={!status || busy || rules === status.rules.text}
-            onClick={() =>
-              void act(async () => {
-                const saved = await writingVoiceRequest<VoiceRules>('/rules', 'PUT', {
-                  text: rules,
-                  revision: rulesRevision,
-                })
-                setRules(saved.text)
-                setRulesRevision(saved.revision)
-                setNote('Writing rules saved.')
-              })
-            }
-          >
-            Save rules
-          </Button>
-          {status && status.rules.revision !== rulesRevision && (
-            <Button
-              disabled={busy}
-              onClick={() => {
-                setRules(status.rules.text)
-                setRulesRevision(status.rules.revision)
-              }}
-            >
-              Load updated rules
-            </Button>
-          )}
-        </div>
-      </Block>
-      <Block
-        head="Try your voice"
-        note="Give Sky the meaning, then revise its draft. Sky will ask one question to understand your edit."
-      >
-        <TextInput
-          label="Medium"
-          value={medium}
-          onChange={(event) => setMedium(event.currentTarget.value)}
-          maxLength={80}
+      )}
+
+      {route.view === 'learning' && (
+        <LearningTab
+          status={status}
+          dismissed={dismissed}
+          navigate={navigate}
+          onEditChange={(next) => {
+            setStatus((current) =>
+              current
+                ? { ...current, edits: current.edits.map((entry) => (entry.id === next.id ? next : entry)) }
+                : current,
+            )
+            void reload().catch(() => {})
+          }}
+          onEditDismiss={(next, kind) => {
+            setStatus((current) =>
+              current ? { ...current, edits: current.edits.filter((entry) => entry.id !== next.id) } : current,
+            )
+            setDismissed((current) => ({ ...current, [next.id]: { edit: next, kind } }))
+          }}
+          onEditRestore={(restored) => {
+            setDismissed((current) => {
+              const next = { ...current }
+              delete next[restored.id]
+              return next
+            })
+            setStatus((current) =>
+              current
+                ? {
+                    ...current,
+                    edits: [restored, ...current.edits.filter((entry) => entry.id !== restored.id)],
+                  }
+                : current,
+            )
+            void reload().catch(() => {})
+          }}
+          onRulesMerged={() => reload(true)}
         />
-        <Textarea
-          label="What do you want to say?"
-          value={meaning}
-          onChange={(event) => setMeaning(event.currentTarget.value)}
-          autosize
-          minRows={3}
-          maxLength={40_000}
-        />
-        <div className="sky-writing-actions">
-          {drafting ? (
-            <Button onClick={() => drafting.abort()}>Stop drafting</Button>
-          ) : (
-            <Button disabled={busy || !meaning.trim() || !medium.trim()} onClick={() => void write()}>
-              Draft in my voice
-            </Button>
-          )}
-        </div>
-        {original && (
-          <>
-            <Textarea
-              label="Revise the draft"
-              value={revised}
-              onChange={(event) => setRevised(event.currentTarget.value)}
-              autosize
-              minRows={3}
-              maxLength={40_000}
-            />
-            <div className="sky-writing-actions">
-              <Button
-                variant="primary"
-                disabled={busy || !revised.trim() || original === revised}
-                onClick={() =>
-                  void act(async () => {
-                    await writingVoiceRequest('/edits', 'POST', {
-                      original,
-                      revised,
-                      medium,
-                      context: meaning.slice(0, 8000),
-                    })
-                    setOriginal('')
-                    setRevised('')
-                    setNote('Your edit is saved as a draft. Answer the question below to teach Sky why you changed it.')
-                  })
-                }
-              >
-                Learn from this revision
-              </Button>
-            </div>
-          </>
-        )}
-      </Block>
-      <Block
-        head="Learning From Your Revisions"
-        note="Sky learns from your drafts: each edit keeps your wording, your reason, and the lesson. After eight lessons, Sky folds them into your rules. The drafts keep their history."
-      >
-        {status?.compactionError && (
-          <p role="alert">Folding lessons into your rules paused: {status.compactionError} Your drafts keep them.</p>
-        )}
-        <div className="sky-writing-actions">
-          <Button
-            disabled={busy || status?.compacting || !status?.edits.some((edit) => edit.lesson)}
-            onClick={() =>
-              void act(async () => {
-                const result = await writingVoiceRequest<{ compacted: number }>('/compact', 'POST', {})
-                setNote(`${result.compacted} lessons folded into your writing rules.`)
-              })
-            }
-          >
-            {status?.compacting ? 'Folding lessons into your rules…' : 'Fold lessons into my rules'}
-          </Button>
-        </div>
-        {status && !hasEdits && <p className="sky-set-note">Your edits will appear here as Sky learns your voice.</p>}
-        <div className="sky-writing-queue">
-          {status?.edits.map((edit) => (
-            <VoiceEditCard
-              key={edit.id}
-              edit={edit}
-              showFullContext
-              onChange={(next) => {
-                setStatus((current) =>
-                  current
-                    ? { ...current, edits: current.edits.map((entry) => (entry.id === next.id ? next : entry)) }
-                    : current,
-                )
-                void reload().catch(() => {})
-              }}
-              onDismiss={(next, kind) => {
-                setStatus((current) =>
-                  current ? { ...current, edits: current.edits.filter((entry) => entry.id !== next.id) } : current,
-                )
-                setDismissed((current) => ({ ...current, [next.id]: { edit: next, kind } }))
-              }}
-            />
-          ))}
-          {dismissedList.map(({ edit, kind }) => (
-            <VoiceEditCard
-              key={edit.id}
-              edit={edit}
-              dismissedKind={kind}
-              onChange={() => {}}
-              onRestore={(restored) => {
-                setDismissed((current) => {
-                  const next = { ...current }
-                  delete next[restored.id]
-                  return next
-                })
-                setStatus((current) =>
-                  current
-                    ? {
-                        ...current,
-                        edits: [restored, ...current.edits.filter((entry) => entry.id !== restored.id)],
-                      }
-                    : current,
-                )
-                void reload().catch(() => {})
-              }}
-            />
-          ))}
-        </div>
-      </Block>
-      <details className="sky-set-disclosure">
-        <summary>Writing Model</summary>
-        <Block
-          head="Writing Model"
-          note="Used for writing outside chat, including Outbox drafts and background learning from your edits."
-        >
-          <Select
-            label="Model configuration"
-            searchable
-            allowDeselect={false}
-            value={model.profile}
-            data={
-              model.choices.some((choice) => choice.value === model.profile)
-                ? model.choices
-                : [
-                    { value: model.profile, label: `Unavailable configuration: ${model.profile}`, disabled: true },
-                    ...model.choices,
-                  ]
-            }
-            onChange={(value) => value && onModelChange(value)}
-            disabled={busy}
-            nothingFoundMessage="No matching model configurations"
-          />
-          <p className="sky-set-note">
-            Choose the model for <a href={toolHref('me_voice')}>Ghostwriter in chat</a> under AI → Models → By Tool.
-          </p>
-        </Block>
-      </details>
+      )}
+
+      {route.view === 'try' && <TryGhostwriterTab onStatusChange={() => reload(true)} />}
     </div>
   )
 }

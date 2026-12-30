@@ -1,21 +1,593 @@
+.sky-col.sky-set[data-section='writing-voice'] {
+  gap: 0;
+}
+
 .sky-writing-settings,
 .sky-writing-questions {
   font-size: var(--sky-content-font-size, 19px);
   line-height: 1.55;
 }
 
-.sky-writing-settings .mantine-Textarea-root,
-.sky-writing-settings .mantine-TextInput-root {
-  margin-bottom: 16px;
+.sky-writing-settings .sky-set-ctl .mantine-Select-root {
+  width: min(260px, 100%);
 }
 
-.sky-writing-actions {
+/* ── Settings underline tab bar (matches Settings → AI → Models) ── */
+.sky-writing-tabs {
+  display: flex;
+  gap: 26px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  margin: 19px 0 24px;
+}
+
+.sky-writing-tabs a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 2px 12px;
+  color: color-mix(in srgb, var(--sky-dim) 68%, var(--sky-text-2));
+  text-decoration: none;
+  font-size: 15.5px;
+  font-weight: 520;
+  white-space: nowrap;
+}
+
+.sky-writing-tabs a:hover {
+  color: var(--sky-text);
+}
+
+.sky-writing-tabs a:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.sky-writing-tabs a[aria-current='page'] {
+  color: var(--sky-text);
+  font-weight: 620;
+}
+
+.sky-writing-tabs a[aria-current='page']::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  inset-inline: 0;
+  height: 2.5px;
+  background: var(--sky-action-primary);
+  border-radius: 3px 3px 0 0;
+}
+
+.sky-writing-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+/* ── Shared tab layout & notices ── */
+.sky-writing-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.sky-writing-notice {
+  margin: 0;
+  font-size: 14.5px;
+  color: var(--sky-text-2);
+}
+
+.sky-writing-inline-link {
+  color: var(--sky-accent);
+  font-weight: 540;
+  text-decoration: none;
+}
+
+.sky-writing-inline-link:hover {
+  text-decoration: underline;
+}
+
+/* ── Quiet 1-line nudge banner when questions wait ── */
+.sky-writing-nudge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 11px 16px;
+  border-radius: 13px;
+  background: var(--sky-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--sky-accent) 26%, var(--sky-border-soft));
+  font-size: 14.5px;
+  color: var(--sky-text);
+}
+
+.sky-writing-nudge-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.sky-writing-nudge-left svg {
+  color: var(--sky-accent);
+  flex-shrink: 0;
+}
+
+.sky-writing-nudge-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  color: var(--sky-action-primary);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.sky-writing-nudge-link:hover {
+  background: color-mix(in srgb, var(--sky-accent) 12%, transparent);
+  color: var(--sky-accent);
+}
+
+/* ── Cold-start onboarding card (shown while on default rules) ── */
+.sky-writing-cold {
+  padding: 20px 24px;
+  border-radius: var(--sky-card-radius);
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+[data-mantine-color-scheme='dark'] .sky-writing-cold {
+  background: var(--mantine-color-dark-6);
+}
+
+.sky-writing-cold-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+.sky-writing-cold-title {
+  margin: 0 0 3px;
+  font-size: 16.5px;
+  font-weight: 600;
+  color: var(--sky-text);
+}
+
+.sky-writing-cold-sub {
+  margin: 0;
+  font-size: 14.5px;
+  color: var(--sky-text-2);
+  max-width: 58ch;
+}
+
+.sky-writing-cold-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sky-writing-cold-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.sky-writing-cold-paste {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sky-writing-cold-paste .mantine-Textarea-root {
+  margin-bottom: 0;
+}
+
+.sky-writing-cold-extract {
+  padding: 16px 18px;
+  border-radius: 13px;
+  background: var(--sky-bg);
+  border: 1px solid color-mix(in srgb, var(--sky-green) 36%, var(--sky-border-soft));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sky-writing-cold-extract-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--sky-green);
+}
+
+.sky-writing-cold-extract-sub {
+  font-weight: 450;
+  color: var(--sky-text-2);
+  font-size: 13.5px;
+}
+
+.sky-writing-cold-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sky-writing-cold-checks .mantine-Checkbox-label {
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--sky-text);
+}
+
+/* ── True WYSIWYG Style Guide document card ── */
+.sky-writing-guide-card {
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--sky-card-radius);
+  background: var(--sky-bg);
+  box-shadow: var(--sky-card-shadow);
+  overflow: hidden;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.sky-writing-guide-card:focus-within {
+  border-color: color-mix(in srgb, var(--sky-action-primary) 52%, var(--sky-border-soft));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sky-action-primary) 10%, transparent);
+}
+
+.sky-writing-guide-loading {
+  padding: 28px 30px;
+  min-height: 220px;
+  font-size: 15px;
+  color: var(--sky-dim);
+}
+
+.sky-writing-guide-editor.sky-journal-writer {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.sky-writing-guide-editor.sky-journal-writer .sky-journal-editor-tools {
+  padding: 8px 16px;
+  background: color-mix(in srgb, var(--sky-side) 60%, var(--sky-bg));
+  border-bottom: 1px solid var(--sky-border-soft);
+}
+
+.sky-writing-guide-editor.sky-journal-writer .sky-wysiwyg {
+  min-height: 240px;
+  padding: 24px 30px 28px;
+  font-size: 17px;
+  line-height: 1.68;
+}
+
+.sky-writing-guide-raw {
+  margin-bottom: 0;
+}
+
+.sky-writing-guide-raw .mantine-Textarea-input {
+  border: 0;
+  border-radius: 0;
+  padding: 22px 26px;
+  min-height: 240px;
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 14px;
+  line-height: 1.65;
+  background: transparent;
+}
+
+.sky-writing-guide-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 18px 10px 24px;
+  border-top: 1px solid var(--sky-border-soft);
+  background: var(--sky-side);
+  font-size: 13.5px;
+  color: var(--sky-dim);
+}
+
+[data-mantine-color-scheme='dark'] .sky-writing-guide-footer {
+  background: var(--mantine-color-dark-6);
+}
+
+.sky-writing-guide-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sky-writing-guide-footer-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ── Learning tab sections & inline merge preview ── */
+.sky-writing-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sky-writing-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.sky-writing-section-title {
+  margin: 0;
+  font-size: 17.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--sky-text);
+}
+
+.sky-writing-section-sub {
+  margin: 3px 0 0;
+  font-size: 14.5px;
+  color: var(--sky-text-2);
+  max-width: 60ch;
+}
+
+.sky-writing-merge-preview {
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sky-green) 5%, var(--sky-bg));
+  border: 1px solid color-mix(in srgb, var(--sky-green) 36%, var(--sky-border-soft));
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.sky-writing-merge-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--sky-green);
+}
+
+.sky-writing-merge-adds {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sky-writing-merge-add {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--sky-green) 11%, var(--sky-bg));
+  font-size: 14.5px;
+  line-height: 1.48;
+  color: var(--sky-text);
+}
+
+.sky-writing-merge-plus {
+  color: var(--sky-green);
+  font-weight: 700;
+  text-align: center;
+}
+
+.sky-writing-merge-note {
+  margin: 0;
+  font-size: 14.5px;
+  color: var(--sky-text-2);
+}
+
+.sky-writing-merge-covered {
+  font-size: 13.5px;
+  color: var(--sky-text-2);
+}
+
+.sky-writing-empty {
+  padding: 36px 24px;
+  border-radius: var(--sky-card-radius);
+  border: 1px dashed var(--sky-border-soft);
+  background: var(--sky-side);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+[data-mantine-color-scheme='dark'] .sky-writing-empty {
+  background: var(--mantine-color-dark-6);
+}
+
+.sky-writing-empty h2 {
+  margin: 0;
+  font-size: 17.5px;
+  font-weight: 600;
+  color: var(--sky-text);
+}
+
+.sky-writing-empty p {
+  margin: 0;
+  max-width: 44ch;
+  font-size: 14.5px;
+  color: var(--sky-text-2);
+}
+
+.sky-writing-empty-link {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 13px;
+  border-radius: 999px;
+  color: var(--sky-action-primary);
+  font-size: 14.5px;
+  font-weight: 560;
+  text-decoration: none;
+}
+
+.sky-writing-empty-link:hover {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+
+/* ── Try It sandbox tab ── */
+.sky-writing-try-lead {
+  margin: 0;
+  font-size: 15px;
+  color: var(--sky-text-2);
+  max-width: 62ch;
+}
+
+.sky-writing-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sky-writing-preset {
+  height: 33px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  color: var(--sky-text-2);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.sky-writing-preset:hover:not(:disabled) {
+  background: var(--sky-hover);
+  color: var(--sky-text);
+}
+
+.sky-writing-preset[aria-pressed='true'] {
+  border-color: var(--sky-action-primary);
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+  font-weight: 560;
+}
+
+.sky-writing-preset:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sky-writing-try-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sky-writing-try-grid {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.sky-writing-try-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin: 18px 0;
 }
 
+.sky-writing-try-card {
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--sky-card-radius);
+  background: var(--sky-bg);
+  box-shadow: var(--sky-card-shadow);
+  overflow: hidden;
+  container: writing-draft / inline-size;
+}
+
+.sky-writing-try-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 18px;
+  background: var(--sky-side);
+  border-bottom: 1px solid var(--sky-border-soft);
+  font-size: 14px;
+  color: var(--sky-text-2);
+}
+
+[data-mantine-color-scheme='dark'] .sky-writing-try-card-head {
+  background: var(--mantine-color-dark-6);
+}
+
+.sky-writing-try-body {
+  padding: 20px 24px;
+  font-size: 17px;
+  line-height: 1.62;
+  color: var(--sky-text);
+}
+
+.sky-writing-try-body p {
+  margin: 0 0 11px;
+}
+
+.sky-writing-try-body p:last-child {
+  margin-bottom: 0;
+}
+
+.sky-writing-try-editor {
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sky-writing-try-card-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px 12px;
+}
+
+.sky-writing-try-bar-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sky-writing-try-sandbox-note {
+  font-size: 13px;
+  color: var(--sky-dim);
+}
+
+/* ── Voice learning cards (shared by Settings Learning, Try It, Chat, Today & Outbox) ── */
 .sky-writing-questions {
   margin: 0;
 }
@@ -30,6 +602,7 @@
 .sky-writing-queue > .sky-writing-example {
   border: 1px solid var(--sky-border-soft);
   border-radius: var(--mantine-radius-lg);
+  overflow: hidden;
 }
 
 /* Embedded strip/panel inside a draft card */
@@ -438,7 +1011,42 @@
 }
 
 @media (max-width: 650px) {
+  .sky-writing-tabs {
+    gap: 18px;
+    margin: 14px 0 18px;
+  }
+
+  .sky-writing-tabs a {
+    min-height: 44px;
+    font-size: 14.5px;
+  }
+
+  .sky-writing-guide-editor.sky-journal-writer .sky-wysiwyg {
+    padding: 18px 18px 24px;
+  }
+
+  .sky-writing-guide-footer {
+    padding: 10px 14px;
+  }
+
+  .sky-writing-cold {
+    padding: 16px 18px;
+  }
+
+  .sky-writing-try-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .sky-writing-pair-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sky-writing-settings .sky-set-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sky-writing-settings .sky-set-ctl .mantine-Select-root {
+    width: 100%;
   }
 }
