@@ -3,7 +3,7 @@ import type { SlackRoot } from '#commands/all/slack/lib/dmReplies.ts'
 import type { SlackSuggestion } from '#commands/all/slack/read/lib/targets.ts'
 import type { BeeperRecipient, BeeperReply } from '#lib/beeper/destinations.ts'
 import { addressLabel, emailDraftParts, sameRecipients } from '#lib/messaging/email.ts'
-import type { EmailDownload } from '#lib/messaging/emailFiles.ts'
+import type { EmailFileRef } from '#lib/messaging/emailFiles.ts'
 import type { Destination, Review } from '#lib/messaging/send.ts'
 import { currentDraftVersion, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import type { EmailForm } from './emailRecipients.ts'
@@ -14,7 +14,7 @@ type Preview = { approvalId: string; review: Review; action: Action; updated?: b
 export type DeliveryChoice = {
   recipient?: Recipient
   beeper?: { account: BeeperAccountChoice; chat: BeeperRecipient; reply?: BeeperReply; file?: File }
-  emailFiles?: (File | EmailDownload)[]
+  emailFiles?: (File | EmailFileRef)[]
   destination: Destination
   saveDraft: boolean
   sender: string
@@ -63,20 +63,35 @@ function matchesSlack(recipient: Recipient | undefined, review: Extract<Review, 
 export function useMessageDelivery(
   chatId: string,
   initialEmail: (draft: WritingDraftView) => EmailForm,
-  downloads: EmailDownload[],
+  downloads: EmailFileRef[],
 ) {
   const [state, setState] = useState<Delivery>()
   // An explicit choice belongs to the draft, even when a new version moves its editor to another reply.
   const [services, setServices] = useState(() => new Map<string, string>())
+  // Per-draft email attachment overrides; falls back to draft.input.attachments until edited by the owner.
+  const [emailFilesByDraft, setEmailFilesByDraft] = useState(() => new Map<string, (File | EmailFileRef)[]>())
   const active = useRef<AbortController | null>(null)
   useEffect(() => {
     setState(undefined)
     setServices(new Map())
+    setEmailFilesByDraft(new Map())
     return () => {
       active.current?.abort()
       active.current = null
     }
   }, [chatId])
+
+  const buildForm = (input: unknown, files: (File | EmailFileRef)[], isEmail: boolean) => {
+    if (!files.length) return undefined
+    const form = new FormData()
+    form.set('input', JSON.stringify(input))
+    for (const file of files) {
+      if (!(file instanceof File)) form.append('file', file.key)
+      // FormData escapes quotes as %22. Encode the complete name so literal percent sequences survive too.
+      else form.append('file', file, isEmail ? encodeURIComponent(file.name) : file.name)
+    }
+    return form
+  }
 
   async function run(draft: WritingDraftView, choice?: { index: number; personId: string } | DeliveryChoice) {
     if (active.current) return
@@ -87,17 +102,9 @@ export function useMessageDelivery(
     const update = (change: Partial<Delivery>) => {
       if (!controller.signal.aborted) setState({ ...base, ...change })
     }
-    const post = async (input: unknown, files: (File | EmailDownload)[] = []) => {
-      const form = files.length ? new FormData() : undefined
-      if (form) {
-        form.set('input', JSON.stringify(input))
-        const email = choice && 'destination' in choice && choice.destination.kind === 'gmail'
-        for (const file of files) {
-          if (!(file instanceof File)) form.append('file', file.key)
-          // FormData escapes quotes as %22. Encode the complete name so literal percent sequences survive too.
-          else form.append('file', file, email ? encodeURIComponent(file.name) : file.name)
-        }
-      }
+    const post = async (input: unknown, files: (File | EmailFileRef)[] = []) => {
+      const email = Boolean(choice && 'destination' in choice && choice.destination.kind === 'gmail')
+      const form = buildForm(input, files, email)
       const response = await fetch(`${draftPath(chatId, base.savedId ?? draft.id)}/send`, {
         method: 'POST',
         headers: form ? undefined : { 'Content-Type': 'application/json' },
@@ -288,15 +295,7 @@ export function useMessageDelivery(
       revision: updated.revision,
       destination,
     }
-    const form = files.length ? new FormData() : undefined
-    if (form) {
-      form.set('input', JSON.stringify(input))
-      const isEmail = destination.kind === 'gmail'
-      for (const file of files) {
-        if (!(file instanceof File)) form.append('file', file.key)
-        else form.append('file', file, isEmail ? encodeURIComponent(file.name) : file.name)
-      }
-    }
+    const form = buildForm(input, files, destination.kind === 'gmail')
     const response = await fetch(`${draftPath(chatId, updated.id)}/send`, {
       method: 'POST',
       headers: form ? undefined : { 'Content-Type': 'application/json' },
@@ -324,11 +323,76 @@ export function useMessageDelivery(
     onSaved(updated)
   }
 
+  const setEmailFiles = (id: string, files: (File | EmailFileRef)[]) => {
+    setEmailFilesByDraft((current) => new Map(current).set(id, files))
+  }
+
+  async function updateAttachmentsAndReview(
+    draft: WritingDraftView,
+    nextFiles: (File | EmailFileRef)[],
+  ): Promise<void> {
+    if (active.current) return
+    const prior = state?.draftId === draft.id || state?.savedId === draft.id ? state : undefined
+    const choice = prior?.choice
+    if (!choice || choice.destination.kind !== 'gmail' || prior?.revision !== draft.revision) {
+      setEmailFiles(draft.id, nextFiles)
+      return
+    }
+    const nextChoice: DeliveryChoice = { ...choice, emailFiles: nextFiles }
+    const input = {
+      action: nextChoice.saveDraft ? 'review-gmail-draft' : 'review',
+      revision: draft.revision,
+      destination: nextChoice.destination,
+    }
+    const form = buildForm(input, nextFiles, true)
+    const response = await fetch(`${draftPath(chatId, prior.savedId ?? draft.id)}/send`, {
+      method: 'POST',
+      headers: form ? undefined : { 'Content-Type': 'application/json' },
+      body: form ?? JSON.stringify(input),
+    })
+    const data = (await response.json().catch(() => ({}))) as {
+      approvalId?: string
+      review?: Review
+      message?: string
+    }
+    if (!response.ok || !data.review || !data.approvalId) {
+      throw new Error(data.message ?? 'Sky could not update the attachments for this review.')
+    }
+    setEmailFilesByDraft((current) => {
+      const next = new Map(current)
+      next.set(draft.id, nextFiles)
+      if (prior.savedId && prior.savedId !== draft.id) next.set(prior.savedId, nextFiles)
+      return next
+    })
+    setState({
+      ...prior,
+      preview: {
+        approvalId: data.approvalId,
+        review: data.review,
+        action: nextChoice.saveDraft ? 'save-gmail-draft' : 'send',
+        updated: prior.preview?.updated,
+      },
+      choice: nextChoice,
+    })
+  }
+
+  const emailFilesFor = (draft: WritingDraftView): (File | EmailFileRef)[] =>
+    emailFilesByDraft.get(draft.id) ?? draft.input.attachments ?? []
+
   return {
     initialEmail,
     downloads,
     serviceFor: (id: string) => services.get(id),
     chooseService: (id: string, service: string) => setServices((current) => new Map(current).set(id, service)),
+    emailFilesFor,
+    setEmailFiles,
+    carryDraftState: (fromId: string, toId: string) => {
+      if (fromId === toId) return
+      const service = services.get(fromId)
+      if (service) setServices((current) => new Map(current).set(toId, service))
+      const files = emailFilesByDraft.get(fromId)
+      if (files) setEmailFilesByDraft((current) => new Map(current).set(toId, files))
+    },
     forDraft: (draft: WritingDraftView) =>
       (state?.draftId === draft.id || state?.savedId === draft.id) && state.revision === draft.revision
         ? state
@@ -336,6 +400,7 @@ export function useMessageDelivery(
     busy: !!state?.pending,
     run,
     reviseAndReview,
+    updateAttachmentsAndReview,
     dismiss: () => {
       if (!active.current)
         setState((current) =>

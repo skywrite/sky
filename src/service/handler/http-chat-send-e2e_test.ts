@@ -1,4 +1,6 @@
 import { Buffer } from 'node:buffer'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import * as path from 'node:path'
 import { digest } from '#lib/computerUse/files.ts'
 import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { assert, test } from '#test'
@@ -1940,6 +1942,148 @@ test(
               },
               { action: 'send', approvalId: 'mock' },
             ],
+            [],
+          ],
+        })
+      },
+    )
+  },
+)
+
+test(
+  {
+    name: 'Ghostwriter displays draft PDF attachments on the card and in review, with missing-PDF safeguards and inline re-attach',
+    timeout: 45000,
+  },
+  async (t) => {
+    const account = 'owner@atlas.example'
+    const to = 'maya@atlas.example'
+    const subject = 'Re: Atlas Q1 load test numbers'
+    const replyTo = { threadId: 'atlas-pdf', messageId: 'msg-1' }
+    const bodyText = 'Here you go — I put the Q1 load test results in one PDF.'
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: '# Mock notebook\n',
+        tempPrefix: 'sky-gmail-pdf-attach-',
+        day: true,
+        chat: (root) => {
+          const attachmentsRoot = path.join(root, 'attachments')
+          const dayFolder = path.join(attachmentsRoot, '2030', '04', '01')
+          mkdirSync(dayFolder, { recursive: true })
+          const pdfPath = path.join(dayFolder, 'Atlas-Report.pdf')
+          writeFileSync(pdfPath, '%PDF-1.4 synthetic load test report')
+          return writingDraftTestHost(root, {
+            medium: 'Gmail reply',
+            recipient: 'Maya Lin',
+            gmailReplyTo: { account, ...replyTo },
+            attachments: [pdfPath],
+            attachmentsRoot,
+            draft: () => bodyText,
+          })
+        },
+      },
+      async ({ page, origin, errors }) => {
+        page.setDefaultTimeout(6000)
+        await page.route('**/settings/_api/connections**', (route) =>
+          route.fulfill({ json: { google: { accounts: [{ email: account, sending: true }] } } }),
+        )
+        await page.route('**/chat/*/drafts/*/email-account', (route) =>
+          route.fulfill({ json: { account, reply: { account, to, subject, ...replyTo } } }),
+        )
+        const reviewedFiles: string[][] = []
+        let sent = 0
+        await page.route('**/chat/*/drafts/*/send', async (route) => {
+          const request = route.request()
+          const type = request.headers()['content-type']!
+          const form = type.startsWith('multipart/form-data')
+            ? await new Response(new Uint8Array(request.postDataBuffer()!), {
+                headers: { 'content-type': type },
+              }).formData()
+            : undefined
+          const body = form ? JSON.parse(String(form.get('input'))) : request.postDataJSON()
+          if (body.action === 'send') {
+            sent++
+            return route.fulfill({
+              json: {
+                url: `https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#all/${replyTo.threadId}`,
+              },
+            })
+          }
+          const keys = form ? form.getAll('file').map((part) => String(part)) : []
+          const attachments = keys.length
+            ? [
+                {
+                  name: 'Atlas-Report.pdf',
+                  size: 35,
+                  url: '/day/2030-04-01/files/Atlas-Report.pdf',
+                },
+              ]
+            : undefined
+          reviewedFiles.push(attachments?.map((a) => a.name) ?? [])
+          return route.fulfill({
+            json: {
+              approvalId: `preview-${reviewedFiles.length}`,
+              review: {
+                provider: 'gmail',
+                account,
+                to,
+                subject,
+                replyTo,
+                text: bodyText,
+                ...(attachments ? { attachments } : {}),
+              },
+            },
+          })
+        })
+
+        const created = await page.request.post(`${origin}/chat/main/messages`, {
+          data: {
+            message: 'Draft a reply to Maya with the report PDF attached.',
+            profile: 'test-thread-model',
+            saves: true,
+          },
+        })
+        if (!created.ok() || (await created.text()).includes('event: error')) throw new Error('Draft turn failed')
+
+        await page.goto(`${origin}/thread/main`)
+        const card = page.locator('.sky-split-main .sky-writing-draft').first()
+        const strip = card.getByRole('region', { name: 'Email attachments' })
+        await strip.waitFor()
+        const previewHref = await strip.getByRole('link', { name: /Atlas-Report\.pdf/ }).getAttribute('href')
+        const splitBtn = card.getByRole('button', { name: /Reply to Maya Lin/ })
+        const initialBadge = await splitBtn.getByLabel('1 attachment').isVisible()
+
+        // Removing the PDF from the card triggers the amber missing-PDF safeguard.
+        await strip.getByRole('button', { name: 'Remove Atlas-Report.pdf' }).click()
+        const missingStrip = card.getByRole('region', { name: 'Missing attachment' })
+        await missingStrip.getByText(/Draft mentions a PDF/).waitFor()
+        await missingStrip.getByRole('button', { name: 'Attach Atlas-Report.pdf' }).waitFor()
+
+        // Opening review with 0 files shows explicit "None" + amber safeguard with one-click re-attach.
+        await splitBtn.click()
+        const modal = page.locator('.mantine-Modal-content')
+        await modal.getByText('None', { exact: true }).waitFor()
+        await modal.getByText('No file attached.', { exact: true }).waitFor()
+        await modal.getByRole('button', { name: 'Attach Atlas-Report.pdf' }).click()
+
+        // Re-attaching inside review refreshes the approval, shows the PDF in the header, and updates CTA.
+        await modal.getByText('1 file attached', { exact: true }).waitFor()
+        const reviewHref = await modal.getByRole('link', { name: /Atlas-Report\.pdf/ }).getAttribute('href')
+        await modal.getByRole('button', { name: 'Reply in thread (1 file)', exact: true }).click()
+        await card.getByRole('link', { name: /Sent to/ }).waitFor()
+
+        assert({
+          given: 'a Ghostwriter reply with a PDF attachment removed on the card and re-attached inside SendReview',
+          should:
+            'show the PDF chip with preview link, warn when missing, re-verify on inline attach, and send cleanly',
+          actual: [previewHref, initialBadge, reviewHref, reviewedFiles, sent, errors],
+          expected: [
+            '/day/2030-04-01/files/Atlas-Report.pdf',
+            true,
+            '/day/2030-04-01/files/Atlas-Report.pdf',
+            [[], ['Atlas-Report.pdf']],
+            1,
             [],
           ],
         })

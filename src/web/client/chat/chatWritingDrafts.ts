@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { EmailFileRef } from '#lib/messaging/emailFiles.ts'
 import type { DraftVersion, WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import { splitChatImages } from '#universal/ai/chatImages.ts'
 import type { Node } from '../editor/wysiwyg/model.ts'
@@ -125,6 +126,7 @@ export async function writingDraftRequest(
 
 export function useWritingDrafts(chatId: string, refreshKey: string) {
   const [drafts, setDrafts] = useState<WritingDraftView[]>([])
+  const [chatFiles, setChatFiles] = useState<EmailFileRef[]>([])
   const [error, setError] = useState('')
   const generation = useRef(0)
   // A saved record takes the place of the unsaved frame it came from, whose id differs.
@@ -140,6 +142,7 @@ export function useWritingDrafts(chatId: string, refreshKey: string) {
   useEffect(() => {
     generation.current++
     setDrafts([])
+    setChatFiles([])
     setError('')
   }, [chatId])
   useEffect(() => {
@@ -153,11 +156,18 @@ export function useWritingDrafts(chatId: string, refreshKey: string) {
       try {
         const response = await fetch(`/chat/${encodeURIComponent(chatId)}/drafts`)
         if (response.status === 404) return
-        const data = (await response.json()) as { drafts?: WritingDraftView[]; message?: string }
+        const data = (await response.json()) as {
+          drafts?: WritingDraftView[]
+          chatFiles?: EmailFileRef[]
+          message?: string
+        }
         if (!response.ok) throw new Error(data.message ?? 'Drafts could not be refreshed.')
         if (alive && at === generation.current) {
           setDrafts((prior) =>
             JSON.stringify(prior) === JSON.stringify(data.drafts ?? []) ? prior : (data.drafts ?? []),
+          )
+          setChatFiles((prior) =>
+            JSON.stringify(prior) === JSON.stringify(data.chatFiles ?? []) ? prior : (data.chatFiles ?? []),
           )
           setError('')
         }
@@ -174,7 +184,7 @@ export function useWritingDrafts(chatId: string, refreshKey: string) {
       clearInterval(timer)
     }
   }, [chatId, refreshKey])
-  return { drafts, update, error }
+  return { drafts, chatFiles, update, error }
 }
 
 export { writingDraftDiffHtml } from '../writing/writingDraftDiff.ts'

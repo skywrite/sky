@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { emailDownloads } from '#lib/messaging/emailFiles.ts'
+import { emailDownloads, type EmailFileRef } from '#lib/messaging/emailFiles.ts'
 import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import type { BranchPoint } from '../../../service/handler/chat/branchPoint.ts'
 import { objectTimeline, type ObjectVersion, type ReplyPart } from '../conversation/objects.ts'
@@ -17,12 +17,25 @@ export function useWritingObjects(
 ) {
   const { id: chatId, turns, runs, inherited, phase } = state
   const busy = phase !== 'idle'
-  const { drafts, update, error } = useWritingDrafts(chatId, turns.length + ':' + phase)
+  const { drafts, chatFiles, update, error } = useWritingDrafts(chatId, turns.length + ':' + phase)
   const { positions, quotes } = useMemo(
     () => writingDraftReplies(drafts, turns, runs, busy, replyMode ? inherited - 1 : undefined),
     [drafts, turns, runs, busy, replyMode, inherited],
   )
-  const downloads = useMemo(() => emailDownloads(runs), [runs])
+  const downloads = useMemo(() => {
+    const merged = new Map<string, EmailFileRef>()
+    for (const file of emailDownloads(runs)) merged.set(file.key, file)
+    for (const file of chatFiles) {
+      const prior = merged.get(file.key)
+      merged.set(file.key, prior ? { ...prior, ...file, url: file.url ?? prior.url } : file)
+    }
+    for (const draft of drafts) {
+      for (const file of draft.input.attachments ?? []) {
+        if (!merged.has(file.key)) merged.set(file.key, file)
+      }
+    }
+    return [...merged.values()]
+  }, [runs, chatFiles, drafts])
   const delivery = useMessageDelivery(chatId, (draft) => initialEmail(draft, turns, positions, drafts), downloads)
   async function ask(draft: WritingDraftView) {
     const point = turns[positions.get(draft.id)!]?.branchPoint

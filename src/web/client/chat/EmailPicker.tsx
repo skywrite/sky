@@ -8,7 +8,7 @@ import {
   type GmailReplySource,
   type RecipientField,
 } from '#lib/messaging/email.ts'
-import { emailFileError, type EmailDownload } from '#lib/messaging/emailFiles.ts'
+import { emailFileError, type EmailFileRef } from '#lib/messaging/emailFiles.ts'
 import { FileClips, Paperclip } from './chatFiles.tsx'
 import { addAddresses, fieldLabels, parseAddresses, type EmailForm } from './emailRecipients.ts'
 import { useRecipientSearch } from './useRecipientSearch.ts'
@@ -17,9 +17,9 @@ import './EmailPicker.css'
 const empty = { to: '', cc: '', bcc: '' }
 
 type Fields = {
-  files: (File | EmailDownload)[]
-  onFiles: (files: (File | EmailDownload)[]) => void
-  downloads: EmailDownload[]
+  files: (File | EmailFileRef)[]
+  onFiles: (files: (File | EmailFileRef)[]) => void
+  downloads: EmailFileRef[]
   form: EmailForm
   onChange: (form: EmailForm) => void
   onSubmit: (form: EmailForm, saveDraft: boolean) => void
@@ -96,7 +96,7 @@ function EmailFields({
   const [problem, setProblem] = useState('')
   const [fromChat, setFromChat] = useState(false)
   const remaining = downloads.filter((download) => !files.some((file) => 'key' in file && file.key === download.key))
-  const changeFiles = (next: (File | EmailDownload)[]) => {
+  const changeFiles = (next: (File | EmailFileRef)[]) => {
     const error = emailFileError(next)
     setProblem(error ?? '')
     if (!error) {
@@ -361,7 +361,7 @@ function EmailFields({
               <UnstyledButton
                 key={file.key}
                 className="sky-send-row"
-                title={file.path}
+                title={file.path ?? file.name}
                 onClick={() => changeFiles([...files, file])}
               >
                 <span>{file.name}</span>

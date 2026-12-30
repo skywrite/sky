@@ -2,7 +2,7 @@ import { Loader, Menu, Popover, UnstyledButton } from '@mantine/core'
 import { useEffect, useRef, useState } from 'react'
 import type { BeeperRecipient, BeeperReply } from '#lib/beeper/destinations.ts'
 import { combineEmailDraft, emailDraftParts, emailLists } from '#lib/messaging/email.ts'
-import type { EmailDownload } from '#lib/messaging/emailFiles.ts'
+import type { EmailFileRef } from '#lib/messaging/emailFiles.ts'
 import { currentDraftVersion, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import { ServiceLogo } from '../day/ServiceLogo.tsx'
 import { BeeperReceipt } from '../writing/BeeperReceipt.tsx'
@@ -50,6 +50,22 @@ const checkIcon = (
   </svg>
 )
 
+const clipIcon = (
+  <svg
+    aria-hidden="true"
+    width="13"
+    height="13"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.9"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="m21 11-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8L15 6" />
+  </svg>
+)
+
 function readPreferThread(workspace: string | null | undefined, sender: string, kind: Recipient['kind']): boolean {
   try {
     const key = `sky-slack-reply-in-thread:${workspace}:${sender}${kind === 'dm' ? '' : `:${kind}`}`
@@ -82,7 +98,8 @@ export function SendMessage({
   const [separateEmail, setSeparateEmail] = useState(false)
   const source = draft.input.gmailReplyTo
   const [file, setFile] = useState<File>()
-  const [emailFiles, setEmailFiles] = useState<(File | EmailDownload)[]>([])
+  const emailFiles = delivery.emailFilesFor(draft)
+  const setEmailFiles = (next: (File | EmailFileRef)[]) => delivery.setEmailFiles(draft.id, next)
   const medium = draft.input.medium
   const network = medium.match(
     /\b(Beeper|Signal|iMessage|SMS|WhatsApp|Telegram|Discord|Messenger|Instagram|LinkedIn|Google Messages|Google Voice|Google Chat|Viber|WeChat|LINE|Tumblr|X DM)\b/i,
@@ -196,7 +213,7 @@ export function SendMessage({
       setQuery('')
       setSelectedThread(undefined)
       setFile(undefined)
-      setEmailFiles([])
+      if (value === 'slack' || value.startsWith('beeper:')) setEmailFiles([])
     }
     delivery.chooseService(draft.id, value)
     setDrafting(false)
@@ -598,6 +615,15 @@ export function SendMessage({
               >
                 {state?.pending && <Loader className="sky-send-loading" size={16} color="currentColor" />}
                 <span className="sky-send-split-label">{direct.label}</span>
+                {directGmail && emailFiles.length > 0 && (
+                  <span
+                    className="sky-attach-count-pill"
+                    aria-label={`${emailFiles.length} ${emailFiles.length === 1 ? 'attachment' : 'attachments'}`}
+                  >
+                    {clipIcon}
+                    {emailFiles.length}
+                  </span>
+                )}
               </UnstyledButton>
               <Popover.Target>
                 <UnstyledButton
@@ -648,6 +674,11 @@ export function SendMessage({
           review={review}
           saveDraft={preview.action === 'save-slack-draft'}
           updated={preview.updated}
+          emailFiles={review.provider === 'gmail' ? (state?.choice?.emailFiles ?? emailFiles) : undefined}
+          chatFiles={review.provider === 'gmail' ? delivery.downloads : undefined}
+          onChangeAttachments={
+            review.provider === 'gmail' ? (next) => delivery.updateAttachmentsAndReview(draft, next) : undefined
+          }
           chooseMention={(index, personId) => void delivery.run(draft, { index, personId })}
           onEditWording={
             onDraftChange

@@ -81,6 +81,7 @@ export function WritingDraftEditor<T extends WritingDraft>({
   onStopRewrite,
   rewriteChips,
   editableSubject = false,
+  attachmentsBar,
   sendControls,
 }: {
   anchor?: string
@@ -100,6 +101,8 @@ export function WritingDraftEditor<T extends WritingDraft>({
   rewriteChips?: readonly ReviseChip[]
   /** Show a first-class Subject header row synced with a new email draft's leading Subject line. */
   editableSubject?: boolean
+  /** Optional attachments strip rendered directly above the toolbar for email drafts. */
+  attachmentsBar?: ReactNode
   sendControls?: (disabled: boolean) => ReactNode
 }) {
   const current = currentDraftVersion(draft)
@@ -809,6 +812,7 @@ export function WritingDraftEditor<T extends WritingDraft>({
               )}
             </div>
           )}
+          {attachmentsBar}
           <div className={withDelivery ? 'sky-writing-toolbar' : 'sky-writing-draft-actions'}>
             <div className="sky-writing-tools">
               <Button
