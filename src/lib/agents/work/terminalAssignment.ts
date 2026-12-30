@@ -10,9 +10,11 @@ import {
   type TerminalMission,
   type TerminalProgress,
 } from '#lib/agents/terminal/mod.ts'
-import { incomplete, terminalResult } from '#lib/agents/terminal/outcome.ts'
+import { checked, incomplete, terminalResult } from '#lib/agents/terminal/outcome.ts'
 import { atomicWrite, hash, readOptional } from '#lib/jobs/files.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
+import type { AssignmentWorkspace } from './assignmentWorkspace.ts'
+import { appBuild, readPreview, type AppBuild } from './serverBuild.ts'
 import type { AssignmentStore } from './store.ts'
 const attempt = z.number().int().nonnegative()
 const receipt = z.strictObject({
@@ -20,6 +22,8 @@ const receipt = z.strictObject({
   missions: z.array(
     z.strictObject({
       mission: terminalMission,
+      app: appBuild.optional(),
+      duplicateBuild: z.literal(true).optional(),
       verificationOf: z.enum(['diagnosis', 'repair']).optional(),
       attempt,
       revision: z.string().optional(),
@@ -89,6 +93,7 @@ const normalize = (text: string) =>
     .replace(/[.!?]+$/, '')
 
 export type AssignmentTerminal = ReturnType<typeof assignmentTerminal>
+export type AppAttempt = { app: AppBuild; workspace: AssignmentWorkspace }
 
 /** The assignment lock serializes this journal. New attempts renew the mission budget,
  * but only a new brief resets the record of what happened.
@@ -219,6 +224,10 @@ function missionJournal({
         if (journal) Object.assign(data, journal)
       }
       const last = data.missions.at(-1)
+      if (last?.app && !last.result && last.revision !== revision)
+        last.result = incomplete(
+          'The brief changed during this app build. Check the current request before continuing.',
+        )
       start = last && !last.result ? data.missions.length - 1 : data.missions.length
       loaded = true
     }
@@ -255,6 +264,30 @@ function missionJournal({
       const last = data.missions.at(-1)
       if (last && !last.result) return last.mission
     },
+    // A publication can outlive the eight missions shown in the model's context.
+    currentMissions() {
+      return data.missions.filter((entry) => entry.revision === revision)
+    },
+    async supersedeBuild(mission: TerminalMission, reason: string, recoveredVersion?: string) {
+      const last = data.missions.at(-1)
+      if (!last || last.mission !== mission || last.result || busy) return
+      await check()
+      if (recoveredVersion) {
+        // The original job supplies the review evidence. Record the reconciliation so Work
+        // doesn't demand another mission to resolve an already satisfied request.
+        last.duplicateBuild = true
+        last.result = {
+          outcome: 'completed',
+          report: reason,
+          checks: ['Matched the request, current inputs and preview files to the original checked build.'],
+          evidence: ['Recovered preview ' + recoveredVersion],
+          changes: [],
+          outstanding: [],
+        }
+      } else last.result = incomplete(reason)
+      await save()
+      await closeJob(data.key + '-' + (data.missions.length - 1)).catch(() => {})
+    },
     blockedByPending(mission: TerminalMission) {
       const last = data.missions.at(-1)
       return !!last && !last.result && normalize(last.mission.objective) !== normalize(mission.objective)
@@ -290,7 +323,7 @@ function missionJournal({
         ]
       })
     },
-    async delegate(mission: TerminalMission, signal: AbortSignal, verificationOf?: 'diagnosis' | 'repair') {
+    async delegate(mission: TerminalMission, signal: AbortSignal, purpose?: 'diagnosis' | 'repair' | AppAttempt) {
       if (busy) throw new WorkstreamError('One mission is already running.')
       busy = true
       const revoked = new AbortController()
@@ -305,15 +338,19 @@ function missionJournal({
           (m) => normalize(m.mission.objective) === normalize(mission.objective) && m.revision === revision,
         )
         if (existing?.result) return existing.result
+        const build = typeof purpose === 'object' ? purpose : undefined
         const reason = pauseReason()
         if (reason) throw new WorkstreamError(reason)
         if (last && !last.result && normalize(last.mission.objective) !== normalize(mission.objective))
           throw new WorkstreamError(unfinishedMission)
+        if (last?.app && !last.result && (!build || build.app.key !== last.app.key || last.revision !== revision))
+          throw new WorkstreamError('Check the original app request and use resume_terminal_mission.')
         if (last && !last.result) missions.pop() // cut off, or retried by the owner
         const job = data.key + '-' + missions.length // the same place in the journal, so this continues its work
         const entry: Receipt['missions'][number] = {
           mission: terminalMission.parse(mission),
-          verificationOf,
+          verificationOf: typeof purpose === 'string' ? purpose : undefined,
+          app: build?.app,
           attempt: retries,
           revision,
         }
@@ -344,6 +381,12 @@ function missionJournal({
         )
         active.throwIfAborted()
         await check()
+        // Pin the exact preview in the same durable receipt as the harness result. A later
+        // preview, even with a matching new stamp, cannot replace the code that passed here.
+        if (build && checked(result)) {
+          const preview = await readPreview(build.workspace, build.app).catch(() => undefined)
+          if (preview) entry.app = { ...build.app, version: preview.version }
+        }
         entry.result = result
         await save()
         await closeJob(job).catch(() => {}) // openJob clears what is left

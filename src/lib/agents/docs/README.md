@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # Agent setup
@@ -1040,6 +1040,12 @@ Its default export is an async function receiving `{ frame, page, viewport, work
 Use the Playwright frame locator to exercise the main interaction and check persistence and live updates.
 The [preview command](../work/previewServer.ts) runs both desktop and phone against one disposable copy through
 the same sandbox and gateways used by the owner. The harness and server still run as the guest user.
+
+The terminal journal records the tested preview version with the harness result, including on resume.
+Later turns find unpublished previews in `reviewableApps` and inspect their checks with `read_app`.
+A new upgrade review alone can retry blocked work but does not invalidate a successful preview.
+Reuse requires the same brief, checks, owner, workspace, prior release and decisions.
+Sky rechecks the files and tests against the recorded version before publishing.
 After checking the results, the agent calls `save_app` to register the tested code at the original slug.
 Only the manifest switches releases. Preview data stays behind.
 Check `read_app` for the matching release's server status and examine the actual data before reporting success.

@@ -36,7 +36,7 @@ import { actionJournal } from './work/assignmentActions.ts'
 import { agentWorkspace, noteInput, workspaceInput } from './work/assignmentWorkspace.ts'
 import { agentProfile, type AssignmentHost } from './work/handoff.ts'
 import type { AssignmentStore } from './work/store.ts'
-import { agentTerminal, recentAgentMissions } from './work/terminalAssignment.ts'
+import { agentTerminal, recentAgentMissions, type AppAttempt } from './work/terminalAssignment.ts'
 
 // App receipts are deliberately absent from the visible chat. Both are events for the same agent.
 // An interrupted handoff is not a decision until the chat writer commits it.
@@ -262,6 +262,8 @@ export async function runAgentTurn({
   }
   const terminal = agentTerminal(local, duty, check, limits.missions)
   await terminal.recover()
+  const delegate = (mission: z.infer<typeof terminalMission>, build?: AppAttempt) =>
+    terminal.delegate(mission, active, build)
   const chat = event === 'chat'
   let acted = false
   let handedOff = false
@@ -362,7 +364,8 @@ export async function runAgentTurn({
       execute: () =>
         once(async () => {
           const pending = terminal.pending()
-          return pending ? terminal.delegate(pending, active) : { error: 'There is no interrupted mission.' }
+          if (!pending) return { error: 'There is no interrupted mission.' }
+          return builder ? builder.resume(pending, delegate) : delegate(pending)
         }),
     }),
     finish_turn: tool({
@@ -390,19 +393,17 @@ export async function runAgentTurn({
   const reviewOnly = workPolicy(store.agentConfigFile).checkFirst
   const builder =
     !reviewOnly && runtime.apps && runtime.owner
-      ? appBuilder(runtime.apps, runtime.owner, undefined, workspace, undefined, context.upgradeReview)
+      ? appBuilder(runtime.apps, runtime.owner, undefined, workspace, undefined, context.upgradeReview, terminal)
       : undefined
   if (builder) {
     Object.assign(
       tools,
-      builder.tools(
-        (action, readOnly) => once(action, !readOnly),
-        (mission) => terminal.delegate(mission, active),
-      ),
+      builder.tools((action, readOnly) => once(action, !readOnly), delegate),
     )
   }
   const reference = {
     ...context,
+    reviewableApps: await builder?.reviewableApps(),
     publishedApps: builder ? (await builder.list()).filter((app) => !app.workId) : undefined,
     workspace: { directory: workspace.directory, ...(await workspace.recall()) },
     receipts: actions.receipts().slice(-24),

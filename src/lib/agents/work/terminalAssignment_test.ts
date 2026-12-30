@@ -32,7 +32,7 @@ import { assignmentWorkspace, assignmentWorkspaceKey } from './assignmentWorkspa
 import { runAssignment } from './runner.ts'
 import { readServerBuild } from './serverBuild.ts'
 import type { AssignmentStore } from './store.ts'
-import { assignmentTerminal, unfinishedMission } from './terminalAssignment.ts'
+import { assignmentTerminal, unfinishedMission, type AppAttempt } from './terminalAssignment.ts'
 import type { AssignmentRun } from './types.ts'
 
 const mission = {
@@ -2095,6 +2095,269 @@ test('A refused model input stops that mission and leaves unrelated items action
     lock.mockRestore()
     guest.mockRestore()
   }
+})
+
+const gallery = { slug: 'gallery', brief: 'Review the new proofs.', checks: 'Skip a proof and reload.' }
+
+async function previewGallery(mission: terminal.TerminalMission, source = 'export const proof = 1') {
+  const { workspace, output } = JSON.parse(mission.context!)
+  const dir = join(workspace, output)
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'app.json'), JSON.stringify({ title: 'Gallery', files: ['server.ts'] }))
+  await writeFile(join(dir, 'server.ts'), source)
+  await writeFile(join(dir, 'test.ts'), 'export default async function check() {}')
+  const { version } = await readServerBuild((name) => readFile(join(dir, name), 'utf8'))
+  await writeFile(dir + '.preview', version)
+  return { ...done, evidence: ['Preview ' + version], checks: ['Skipped a proof and reloaded.'] }
+}
+
+test('Resuming an interrupted app build through Work makes the verified preview publishable after another upgrade', async () => {
+  await fixture(async (store, work, grant) => {
+    const apps = createAppsStore(join(store.stateDir, 'apps'))
+    const owner = { key: 'atlas', name: 'Atlas' }
+    const workspace = assignmentWorkspace(dirname(store.agentConfigFile!), work.id, work.assignment!.requestHash)
+    const review = (sha: string) => ({
+      target: sha.repeat(40),
+      app: gallery.slug,
+      opportunity: 'Review proofs.',
+      evidence: 'A preview is available.',
+    })
+    const jobsSeen: string[] = []
+    const start = assignmentTerminal(store, work, grant, async (_mission, _signal, _report, job) => {
+      jobsSeen.push(job!)
+      throw new Error('Lost connection.')
+    })
+    const signal = AbortSignal.timeout(5000)
+    const builder = appBuilder(apps, owner, work.id, workspace, undefined, [review('a')], start)
+    await builder.build(gallery, (request, attempt) => start.delegate(request, signal, attempt)).catch(() => undefined)
+    await store.putRun({
+      id: 'interruption',
+      workstreamId: work.id,
+      status: 'interrupted',
+      trigger: 'scheduled',
+      started: now,
+      sequence: 1,
+      summary: 'Connection interrupted.',
+      grantRevision: grant,
+      artifactIds: [],
+    })
+    const managed = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    const run = spyOn(terminal, 'delegateToTerminalAgent').mockImplementation(
+      async (request, _signal, _report, job) => {
+        jobsSeen.push(job!)
+        return previewGallery(request)
+      },
+    )
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step('resume', 'resume_terminal_mission', {}),
+        step('later', 'save_progress', {
+          summary: 'Verified a preview.',
+          notes: 'Review the checks before publishing.',
+        }),
+        step('inspect', 'read_app', { slug: gallery.slug }),
+        step('retry', 'build_app', gallery),
+        step('publish', 'save_app', { slug: gallery.slug }),
+        step('finish', 'save_progress', { summary: 'Published.', notes: 'Check the live gallery.' }),
+      ],
+    })
+    const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    try {
+      await runAssignment({ store, id: work.id, now, trigger: 'manual' })
+      const before = await builder.list()
+      store.upgradeWakes = async () => [
+        {
+          slug: gallery.slug,
+          workId: work.id,
+          workspace: assignmentWorkspaceKey(work.id, work.assignment!.requestHash),
+          improvement: review('b'),
+          token: 'next',
+          file: join(store.stateDir, 'upgrade'),
+        },
+      ]
+      await runAssignment({ store, id: work.id, now: '2025-06-01 12:05', trigger: 'manual' })
+      const journal = assignmentTerminal(store, (await store.get(work.id))!, grant)
+      await journal.recover()
+      const after = appBuilder(apps, owner, work.id, workspace, undefined, undefined, journal)
+      const prompt = (index: number) =>
+        JSON.stringify(model.doStreamCalls[index]?.prompt.filter((m) => m.role !== 'system'))
+      assert({
+        given: 'an interrupted build, a resumed mission and a fresh turn with new upgrade evidence',
+        should: 'offer the preview, reuse the exact checked job, and publish only once on request',
+        actual: [
+          jobsSeen.length,
+          !!jobsSeen[0] && jobsSeen[0] === jobsSeen[1],
+          before.length,
+          prompt(1).includes('readyForReview'),
+          prompt(2).includes('reviewableApps') && prompt(2).includes(review('b').target),
+          prompt(3).includes('readyForReview'),
+          (await after.list()).map((app) => app.slug),
+          await after.reviewableApps(),
+          'error' in (await after.publish(gallery.slug)),
+        ],
+        expected: [2, true, 0, true, true, true, [gallery.slug], undefined, true],
+      })
+    } finally {
+      managed.mockRestore()
+      run.mockRestore()
+      select.mockRestore()
+    }
+  })
+})
+
+test('A checked preview from before the upgrade survives an interrupted duplicate already in the journal', async () => {
+  for (const tool of ['resume_terminal_mission', 'build_app']) {
+    await fixture(async (store, work, grant) => {
+      const apps = createAppsStore(join(store.stateDir, 'apps'))
+      const owner = { key: 'atlas', name: 'Atlas' }
+      const workspace = assignmentWorkspace(dirname(store.agentConfigFile!), work.id, work.assignment!.requestHash)
+      const signal = AbortSignal.timeout(5000)
+      const original = appBuilder(apps, owner, work.id, workspace)
+      const journal = assignmentTerminal(store, work, grant, async (request) => {
+        if (JSON.parse(request.context!).upgradeReview) throw new Error('Interrupted duplicate')
+        return previewGallery(request)
+      })
+      // The earlier builder stored only the original mission, preview and terminal report.
+      const oldBuild = (upgrade?: { target: string }) =>
+        original.build(gallery, async (request) => {
+          const { slug, brief, checks } = gallery
+          const base = hash(JSON.stringify([null, undefined, []]))
+          const key = hash(JSON.stringify(['server', slug, brief, checks, base, ...(upgrade ? [upgrade] : [])])).slice(
+            0,
+            16,
+          )
+          const context = JSON.parse(request.context!)
+          const output = 'app-' + slug + '-' + key
+          return journal.delegate(
+            {
+              ...request,
+              objective: 'Build and test Sky server app ' + slug + ' (' + key + '). ' + brief,
+              context: JSON.stringify({
+                ...context,
+                output,
+                upgradeReview: upgrade,
+                preview: context.preview.replace(context.output, output),
+              }),
+            },
+            signal,
+          )
+        })
+      await oldBuild()
+      await oldBuild({ target: 'b'.repeat(40) }).catch(() => undefined)
+      const restored = assignmentTerminal(store, work, grant, undefined, true)
+      await restored.recover()
+      const fresh = appBuilder(apps, owner, work.id, workspace, undefined, undefined, restored)
+      const unexpected = async () => {
+        throw new Error('Unexpected extra build')
+      }
+      const recovered =
+        tool === 'build_app'
+          ? await fresh.build(gallery, unexpected)
+          : await fresh.resume(restored.pending()!, unexpected)
+      const reopened = assignmentTerminal(store, work, grant)
+      await reopened.recover()
+      const after = appBuilder(apps, owner, work.id, workspace, undefined, undefined, reopened)
+      assert({
+        given: tool + ' with two identical briefs and different upgrade keys',
+        should: 'retire only the unfinished duplicate and carry the original verified preview to the next turn',
+        actual: [
+          'readyForReview' in recovered,
+          reopened.pending(),
+          reopened.coverage().map((entry) => entry.outcome),
+          (await after.list()).length,
+          'ok' in (await after.publish(gallery.slug)),
+        ],
+        expected: [true, undefined, ['completed', 'completed'], 0, true],
+      })
+    })
+  }
+})
+
+test('An upgrade can unblock an app build and a changed request still gets a fresh preview', async () => {
+  await fixture(async (store, work, grant) => {
+    const apps = createAppsStore(join(store.stateDir, 'apps'))
+    const owner = { key: 'atlas', name: 'Atlas' }
+    const workspace = assignmentWorkspace(dirname(store.agentConfigFile!), work.id, work.assignment!.requestHash)
+    const targets: string[] = []
+    async function launch(target: string, input = gallery) {
+      const journal = assignmentTerminal(store, work, grant, async (mission) => {
+        targets.push(JSON.parse(mission.context!).upgradeReview.target[0])
+        if (targets.length === 1) return { ...done, outcome: 'blocked', outstanding: ['Missing preview support.'] }
+        return previewGallery(mission)
+      })
+      await journal.recover()
+      const review = {
+        app: gallery.slug,
+        target: target.repeat(40),
+        opportunity: 'Review proofs.',
+        evidence: 'Preview support changed.',
+      }
+      const builder = appBuilder(apps, owner, work.id, workspace, undefined, [review], journal)
+      return builder.build(input, (request, attempt) => journal.delegate(request, AbortSignal.timeout(5000), attempt))
+    }
+    const blocked = await launch('a')
+    const retry = await launch('b')
+    const reuse = await launch('c')
+    const revised = await launch('d', { ...gallery, checks: 'Restore a skipped proof and reload.' })
+    assert({
+      given: 'new upgrade findings before and after a successful build, then new acceptance checks',
+      should: 'retry blocked work and verify revised checks, reusing only the unchanged successful build',
+      actual: [
+        'readyForReview' in blocked,
+        'readyForReview' in retry,
+        'readyForReview' in reuse,
+        'readyForReview' in revised,
+        targets,
+      ],
+      expected: [false, true, true, true, ['a', 'b', 'd']],
+    })
+  })
+})
+
+test('An app receipt pins the preview, current inputs and owning work across fresh builders', async () => {
+  await fixture(async (store, work, grant) => {
+    const apps = createAppsStore(join(store.stateDir, 'apps'))
+    const owner = { key: 'atlas', name: 'Atlas' }
+    const workspace = assignmentWorkspace(dirname(store.agentConfigFile!), work.id, work.assignment!.requestHash)
+    const choices = [{ id: 'proof', title: 'Proof', value: 'Skip' }]
+    let issued: terminal.TerminalMission
+    const harness = async (request: terminal.TerminalMission) => {
+      issued = request
+      return previewGallery(request)
+    }
+    const journal = assignmentTerminal(store, work, grant, harness)
+    const builder = appBuilder(apps, owner, work.id, workspace, () => choices, undefined, journal)
+    const build = (request: terminal.TerminalMission, attempt?: AppAttempt) =>
+      journal.delegate(request, AbortSignal.timeout(5000), attempt)
+    const result = await builder.build(gallery, build)
+    const next = assignmentTerminal(store, work, grant)
+    await next.recover()
+    const recover = (id = work.id, key = owner.key) =>
+      appBuilder(apps, { ...owner, key }, id, workspace, () => choices, undefined, next)
+    const ready = await recover().reviewableApps()
+    const wrongOwner = await recover('other').publish(gallery.slug)
+    const wrongAgent = await recover(work.id, 'other').publish(gallery.slug)
+    choices[0].value = 'Keep'
+    const changed = await recover().publish(gallery.slug)
+    choices[0].value = 'Skip'
+    await previewGallery(issued!, 'export const proof = 2')
+    const modified = await recover().publish(gallery.slug)
+    assert({
+      given: 'a tested build with changed ownership, input decisions, or modified files and a replacement stamp',
+      should: 'publish none of the stale or substituted builds',
+      actual: [
+        'readyForReview' in result,
+        ready,
+        'error' in wrongOwner,
+        'error' in wrongAgent,
+        'error' in changed,
+        'error' in modified,
+        await recover().reviewableApps(),
+        await builder.list(),
+      ],
+      expected: [true, [{ slug: gallery.slug, title: 'Gallery' }], true, true, true, true, undefined, []],
+    })
+  })
 })
 
 test('The app builder preserves the last publication when evidence is missing or the candidate changes', async () => {

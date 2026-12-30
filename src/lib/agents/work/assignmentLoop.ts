@@ -28,6 +28,7 @@ import type { AssignmentChecks } from './assignmentChecks.ts'
 import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
 import { noteInput, workspaceInput } from './assignmentWorkspace.ts'
 import { AssignmentResource } from './schema.ts'
+import type { AppAttempt } from './terminalAssignment.ts'
 import { AssignmentPreview } from './types.ts'
 
 const draft = z.string().trim().min(1).max(24000)
@@ -325,7 +326,15 @@ export async function superviseAssignment(
   }
   const builder =
     workspace && checks.apps && checks.agentOwner && terminal && memory
-      ? appBuilder(checks.apps, checks.agentOwner, checks.workId, workspace, checks.appChoices, context.upgradeReview)
+      ? appBuilder(
+          checks.apps,
+          checks.agentOwner,
+          checks.workId,
+          workspace,
+          checks.appChoices,
+          context.upgradeReview,
+          terminal,
+        )
       : undefined
   if (workspace) {
     tools.save_note = tool({
@@ -400,7 +409,7 @@ export async function superviseAssignment(
         inputSchema: installRequest,
         execute: (input) => once(() => installPackages(input, active)),
       })
-    const delegate = async (mission: z.infer<typeof terminalMission>) => {
+    const delegate = async (mission: z.infer<typeof terminalMission>, build?: AppAttempt) => {
       if (rejectedMission)
         return { success: false, diagnostic: rejectedMission.problem, error: rejectedMission.message }
       // A changed objective has made no external call. Return the pending job to the
@@ -415,7 +424,7 @@ export async function superviseAssignment(
       const reason = terminal.pauseReason()
       if (reason) return { success: false, error: reason }
       try {
-        const result = await terminal.delegate(mission, active)
+        const result = await terminal.delegate(mission, active, build)
         return {
           ...result,
           success: result.outcome === 'completed',
@@ -450,7 +459,7 @@ export async function superviseAssignment(
           once(async () => {
             const pending = terminal.pending()
             if (!pending) return { success: false, error: 'No resumable mission.' }
-            return delegate(pending)
+            return builder ? builder.resume(pending, delegate) : delegate(pending)
           }),
       })
     }
@@ -468,6 +477,7 @@ export async function superviseAssignment(
   engine.appendUserMessage(
     JSON.stringify({
       ...context,
+      reviewableApps: await builder?.reviewableApps(),
       publishedApps: builder
         ? (await builder.list())
             .filter((app) => app.workId === checks.workId)

@@ -3,6 +3,29 @@ import { z } from 'zod'
 import { appManifest } from '#lib/agents/appRegistry.ts'
 import { atomicWrite, hash } from '#lib/jobs/files.ts'
 import { AppSlug } from '#lib/views/schema.ts'
+import type { AssignmentWorkspace } from './assignmentWorkspace.ts'
+
+// Only the builder supplies this binding. The public terminal tool accepts no app metadata.
+const digest = z.string().regex(/^[a-f0-9]{64}$/)
+export const appBuild = z.strictObject({
+  slug: AppSlug,
+  key: z.string().regex(/^[a-f0-9]{16}$/),
+  base: digest,
+  request: digest,
+  version: digest.optional(),
+})
+export type AppBuild = z.infer<typeof appBuild>
+
+export const buildDirectory = ({ slug, key }: AppBuild) => 'app-' + slug + '-' + key
+
+export async function readPreview(workspace: AssignmentWorkspace, app: AppBuild) {
+  const file = buildDirectory(app)
+  const stamp = await workspace.appFile(file + '.preview')
+  const build = await readServerBuild((name) => workspace.appFile(file + '/' + name))
+  if (stamp !== build.version || (app.version && app.version !== build.version))
+    throw new Error('The app changed after testing. Preview the final files and interactions again.')
+  return build
+}
 
 const bundle = appManifest.pick({ title: true, summary: true }).extend({
   files: z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/)).min(1),

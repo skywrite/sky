@@ -25,6 +25,7 @@ import { acceptAssignment } from '#lib/agents/work/handoff.ts'
 import * as modelCheck from '#lib/agents/work/modelCheck.ts'
 import { runAssignment } from '#lib/agents/work/runner.ts'
 import { createAssignmentRuntime } from '#lib/agents/work/runtime.ts'
+import { readServerBuild } from '#lib/agents/work/serverBuild.ts'
 import { commandOutcome } from '#lib/automations/commandOutcome.ts'
 import { invokeAutomation } from '#lib/automations/invoke.ts'
 import runDueAutomations from '#lib/automations/runDue.ts'
@@ -3391,6 +3392,74 @@ test('An independent turn can commission a live app without creating tracked wor
   } finally {
     run.mockRestore()
     cleanup.mockRestore()
+    await f.close()
+  }
+})
+
+test('A direct Chat build resumes on Heartbeat and a later turn can publish the saved preview', async () => {
+  const slug = 'proofs'
+  const f = await directFixture(
+    { name: 'build_app', input: { slug, brief: 'Review proofs.', checks: 'Skip and reload.' } },
+    finishTurn('I will resume the interrupted preview.', true),
+    { name: 'resume_terminal_mission', input: {} },
+    finishTurn('The preview is tested. Review the checks next.', true),
+    { name: 'read_app', input: { slug } },
+    { name: 'save_app', input: { slug } },
+    finishTurn('Saved the proofs app.'),
+  )
+  const cleanup = spyOn(jobs, 'closeJob').mockResolvedValue()
+  const run = spyOn(terminal, 'delegateToTerminalAgent')
+    .mockRejectedValueOnce(new Error('Interrupted.'))
+    .mockImplementation(async (mission) => {
+      const { workspace, output } = JSON.parse(mission.context!)
+      const dir = path.join(workspace, output)
+      await mkdir(dir)
+      await writeFile(path.join(dir, 'app.json'), JSON.stringify({ title: 'Proofs', files: ['server.ts'] }))
+      await writeFile(path.join(dir, 'server.ts'), 'export const title = "Proofs"')
+      await writeFile(path.join(dir, 'test.ts'), 'export default async function check() {}')
+      const stamp = await readServerBuild((name) => readFile(path.join(dir, name), 'utf8'))
+      await writeFile(dir + '.preview', stamp.version)
+      return {
+        outcome: 'completed',
+        report: 'Tested the app.',
+        checks: ['Skipped and reloaded.'],
+        evidence: ['Proof removed.'],
+        changes: [],
+        outstanding: [],
+      }
+    })
+  try {
+    const chat = guestChat({
+      store: f.store,
+      heartbeat: () => readHeartbeat(f.local),
+      wakeAgent: async () => {},
+      now: () => day + ' 10:00',
+      planDay: async () => {
+        throw new Error('No tracked work')
+      },
+    })
+    const file = path.join(f.local.DIR_SKY_LOCAL, 'app-servers', slug + '.json')
+    await chat.send('atlas', { requestId: crypto.randomUUID(), text: 'Build an app for reviewing proofs.' })
+    await f.tick('10:05')
+    const before = await readOptional(file)
+    await f.tick('10:10')
+    const saved = JSON.parse((await readOptional(file)) ?? '{}')
+    assert({
+      given: 'a Chat interruption before the harness reported and another turn after the preview passed',
+      should: 'resume the same job, keep it private until save_app and publish without creating Work',
+      actual: [
+        run.mock.calls.length,
+        run.mock.calls[0]?.[3] === run.mock.calls[1]?.[3],
+        before,
+        saved.title,
+        saved.workId,
+        (await f.store.list()).length,
+      ],
+      expected: [2, true, undefined, 'Proofs', undefined, 0],
+    })
+  } finally {
+    cleanup.mockRestore()
+    run.mockRestore()
     await f.close()
   }
 })
