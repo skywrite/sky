@@ -1,7 +1,7 @@
 .sky-writing-settings,
 .sky-writing-questions {
   font-size: var(--sky-content-font-size, 19px);
-  line-height: 1.6;
+  line-height: 1.55;
 }
 
 .sky-writing-settings .mantine-Textarea-root,
@@ -16,85 +16,212 @@
   margin: 18px 0;
 }
 
-.sky-writing-example {
-  padding: 24px 0;
+.sky-writing-questions {
+  margin: 0;
+}
+
+.sky-writing-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Standalone card treatment in Settings */
+.sky-writing-queue > .sky-writing-example {
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--mantine-radius-lg);
+}
+
+/* Embedded strip/panel inside a draft card */
+.sky-writing-questions > .sky-writing-example {
   border-top: 1px solid var(--sky-border-soft);
 }
 
-.sky-writing-questions {
-  margin: 20px 0;
-}
-
-.sky-writing-label,
-.sky-writing-scope,
-.sky-writing-change span {
+/* Quiet single-line strip (collapsed question, preparing state, or one-off/forgotten Undo strip) */
+.sky-writing-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 10px 16px 10px 22px;
+  background: color-mix(in srgb, var(--sky-side) 80%, var(--sky-bg));
+  font-size: 14.5px;
   color: var(--sky-text-2);
-  font-size: 0.85em;
 }
 
-.sky-writing-question {
-  font-size: 1.15em;
-  line-height: 1.4;
-  font-weight: 600;
-  margin: 12px 0 20px;
+.sky-writing-strip-muted {
+  color: var(--sky-dim);
+  font-size: 14px;
 }
 
-.sky-writing-change {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+.sky-writing-strip-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.sky-writing-strip-icon {
+  display: inline-flex;
+  color: var(--sky-accent);
+  flex-shrink: 0;
+}
+
+.sky-writing-strip-question {
+  color: var(--sky-text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-writing-strip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.sky-writing-strip-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* Compact open question panel */
+.sky-writing-panel {
+  background: color-mix(in srgb, var(--sky-side) 65%, var(--sky-bg));
+  padding: 16px 22px 18px;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
 }
 
-.sky-writing-change p {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 6px 0 12px;
+.sky-writing-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-size: 13.5px;
+  color: var(--sky-dim);
 }
 
-.sky-writing-excerpt {
-  padding: 16px 20px;
-  border-radius: var(--mantine-radius-lg);
-  background: var(--sky-side);
+.sky-writing-panel-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 550;
+  color: var(--sky-text-2);
 }
 
-.sky-writing-excerpt-revised {
-  background: color-mix(in srgb, var(--sky-accent) 5%, var(--sky-bg));
-}
-
-.sky-writing-excerpt-revised > span {
+.sky-writing-panel-kicker svg {
   color: var(--sky-accent);
 }
 
-.sky-writing-excerpt p {
-  margin-bottom: 0;
+.sky-writing-panel-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
 }
 
-.sky-writing-answer-hint {
-  margin: 24px 0 12px;
+.sky-writing-hide-btn {
+  color: var(--sky-dim);
+}
+
+.sky-writing-question {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--sky-text);
+  max-width: 64ch;
+}
+
+/* Compact aligned - / + diff box */
+.sky-writing-change {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--sky-bg);
+  border: 1px solid var(--sky-border-soft);
+  font-size: 14.5px;
+  line-height: 1.46;
+}
+
+.sky-writing-diff-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+
+.sky-writing-diff-after {
+  background: color-mix(in srgb, var(--sky-green) 11%, var(--sky-bg));
+}
+
+.sky-writing-diff-mark {
+  font-weight: 700;
+  font-size: 14px;
+  text-align: center;
+  user-select: none;
+}
+
+.sky-writing-diff-before .sky-writing-diff-mark {
+  color: var(--sky-action-danger);
+}
+
+.sky-writing-diff-after .sky-writing-diff-mark {
+  color: var(--sky-green);
+}
+
+.sky-writing-change p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sky-writing-diff-before p {
   color: var(--sky-text-2);
-  font-size: 0.9em;
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--sky-action-danger) 65%, transparent);
 }
 
+.sky-writing-diff-after p {
+  color: var(--sky-text);
+  font-weight: 500;
+}
+
+/* Tighter hypothesis choices */
 .sky-writing-choices {
   display: grid;
-  gap: 12px;
+  gap: 8px;
 }
 
 .sky-writing-choices .sky-writing-choice {
   width: 100%;
   height: auto;
-  min-height: 64px;
-  padding: 16px 18px;
+  min-height: 48px;
+  padding: 11px 14px;
   border: 1px solid var(--sky-border-soft);
-  border-radius: var(--mantine-radius-lg);
+  border-radius: 13px;
   background: var(--sky-bg);
   color: var(--sky-text);
-  font: inherit;
-  font-weight: 400;
+  font-size: 15.5px;
+  font-weight: 450;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
 }
 
 .sky-writing-choices .sky-writing-choice:not(:disabled):is(:hover, :focus-visible) {
-  border-color: var(--sky-accent);
+  border-color: color-mix(in srgb, var(--sky-accent) 52%, var(--sky-border-soft));
   background: color-mix(in srgb, var(--sky-accent) 5%, var(--sky-bg));
 }
 
@@ -108,9 +235,9 @@
 
 .sky-writing-choice .mantine-Button-label {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) 20px;
-  align-items: start;
-  gap: 14px;
+  grid-template-columns: 26px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 12px;
   width: 100%;
   white-space: normal;
   text-align: left;
@@ -119,23 +246,22 @@
 .sky-writing-choice-number {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   background: var(--sky-side);
   color: var(--sky-text-2);
-  font-size: 0.8em;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .sky-writing-choice-text {
-  padding-top: 2px;
-  line-height: 1.5;
+  line-height: 1.42;
   overflow-wrap: anywhere;
 }
 
 .sky-writing-choice-arrow {
-  margin-top: 6px;
+  display: inline-flex;
   color: var(--sky-dim);
 }
 
@@ -144,48 +270,175 @@
   color: var(--sky-accent);
 }
 
-.sky-writing-own-toggle {
-  margin: 10px 0 0;
+.sky-writing-panel-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .sky-writing-own {
-  display: grid;
-  justify-items: start;
-  gap: 12px;
-  margin-top: 12px;
-  padding: 18px;
-  border-radius: var(--mantine-radius-lg);
-  background: var(--sky-side);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 13px;
+  background: var(--sky-bg);
+  border: 1px solid var(--sky-border-soft);
 }
 
-.sky-writing-own .mantine-Textarea-root {
+.sky-writing-own .mantine-Textarea-root,
+.sky-writing-edit-grid .mantine-Textarea-root,
+.sky-writing-edit-grid .mantine-TextInput-root {
+  margin-bottom: 0;
   width: 100%;
 }
 
+.sky-writing-inline-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Learned confirmation + inline edit */
+.sky-writing-learned {
+  background: color-mix(in srgb, var(--sky-green) 4.5%, var(--sky-bg));
+  padding: 15px 22px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sky-writing-learned-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.sky-writing-learned-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sky-green);
+}
+
+.sky-writing-learned-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.sky-writing-lesson {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--sky-text);
+  max-width: 64ch;
+  overflow-wrap: anywhere;
+}
+
+.sky-writing-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--sky-dim);
+}
+
+.sky-writing-scope-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--sky-s2);
+  color: var(--sky-text-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.sky-writing-edit-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sky-writing-status {
+  margin: 0;
+  font-size: 14px;
+  color: var(--sky-text-2);
+}
+
 .sky-writing-error {
+  margin: 0;
+  font-size: 14px;
   color: var(--mantine-color-error);
+}
+
+/* Full draft context disclosure (shown in Settings) */
+.sky-writing-pair {
+  font-size: 14.5px;
+  color: var(--sky-text-2);
+  margin-top: 4px;
 }
 
 .sky-writing-pair summary {
   cursor: pointer;
-  color: var(--sky-text-2);
-  margin-top: 18px;
+  color: var(--sky-dim);
 }
 
-@media (max-width: 650px) {
-  .sky-writing-change {
-    grid-template-columns: minmax(0, 1fr);
+.sky-writing-pair-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.sky-writing-pair-grid span {
+  display: block;
+  font-size: 13px;
+  color: var(--sky-dim);
+  margin-bottom: 4px;
+}
+
+.sky-writing-pair-grid p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--sky-text);
+}
+
+.sky-writing-pair-answer {
+  margin: 10px 0 0;
+  color: var(--sky-text-2);
+}
+
+@container writing-draft (max-width: 580px) {
+  .sky-writing-strip {
+    padding: 10px 14px;
   }
 
-  .sky-writing-excerpt {
-    padding: 14px 16px;
+  .sky-writing-panel,
+  .sky-writing-learned {
+    padding: 14px 16px 16px;
   }
 
   .sky-writing-choices .sky-writing-choice {
-    padding: 14px;
+    padding: 10px 12px;
   }
 
   .sky-writing-choice .mantine-Button-label {
     gap: 10px;
+  }
+}
+
+@media (max-width: 650px) {
+  .sky-writing-pair-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

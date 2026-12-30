@@ -1157,8 +1157,16 @@ test(
         await reply.getByRole('button', { name: 'Edit', exact: true }).click()
         await retype(reply.getByLabel('Edit draft text', { exact: true }), SAMPLE.original, SAMPLE.revised)
         await reply.getByRole('button', { name: 'Save edit', exact: true }).click()
-        await page.getByRole('button', { name: FIRST_REASON, exact: true }).click()
-        await page.getByText(`Learned: ${FIRST_REASON}`, { exact: true }).waitFor()
+        // Test one-off skip + undo + temporary hide before answering
+        await reply.getByRole('button', { name: 'One-off / Skip', exact: true }).click()
+        const skippedStrip = reply.getByRole('region', { name: 'Voice learning' })
+        await skippedStrip.getByText('Marked as a one-off change', { exact: false }).waitFor()
+        await skippedStrip.getByRole('button', { name: 'Undo', exact: true }).click()
+        await reply.getByRole('button', { name: 'Hide', exact: true }).click()
+        await reply.getByRole('button', { name: 'Answer', exact: true }).click()
+        await reply.getByRole('button', { name: FIRST_REASON, exact: true }).click()
+        await reply.getByText('Learned for Ghostwriter', { exact: true }).waitFor()
+        await reply.getByText(FIRST_REASON, { exact: true }).waitFor()
         await drafts.idle()
         const outboxDraft = await drafts.require((await store.get(item.id))!.draftId!)
         assert({
@@ -1215,8 +1223,27 @@ test(
           .fill('Use direct openings for short updates; keep introductions in letters.')
         await page.getByRole('button', { name: 'Save answer', exact: true }).click()
         await page
-          .getByText('Learned: Use direct openings for short updates; keep introductions in letters.', { exact: true })
+          .getByText('Use direct openings for short updates; keep introductions in letters.', { exact: true })
           .waitFor()
+        // Edit the learned Settings lesson inline, then forget + undo before folding into rules
+        const settingsLessonCard = page
+          .locator('.sky-writing-example')
+          .filter({ hasText: 'Use direct openings for short updates; keep introductions in letters.' })
+        await settingsLessonCard.getByRole('button', { name: 'Edit lesson', exact: true }).click()
+        await page
+          .getByLabel('What Ghostwriter should remember', { exact: true })
+          .fill('Use direct openings for short updates; keep warm introductions in letters.')
+        await page.getByLabel('Applies to', { exact: true }).fill('Short updates & letters')
+        await page.getByRole('button', { name: 'Save lesson', exact: true }).click()
+        const editedLessonCard = page
+          .locator('.sky-writing-example')
+          .filter({ hasText: 'Use direct openings for short updates; keep warm introductions in letters.' })
+        await editedLessonCard.waitFor()
+        await editedLessonCard.getByText('Short updates & letters', { exact: true }).waitFor()
+        await editedLessonCard.getByRole('button', { name: 'Forget', exact: true }).click()
+        await page.getByText('Lesson forgotten', { exact: false }).waitFor()
+        await page.getByRole('button', { name: 'Undo', exact: true }).click()
+        await editedLessonCard.waitFor()
         await maybeScreenshot(page, 'writing-voice.png', { envVar: 'SKY_BROWSER_SCREENSHOT', fullPage: true })
         await page.getByRole('button', { name: 'Fold lessons into my rules', exact: true }).click()
         await page.getByText('2 lessons folded into your writing rules.', { exact: true }).waitFor()
@@ -1226,12 +1253,12 @@ test(
         await rulesBox.and(page.locator(':enabled')).waitFor()
         const rulesText = await rulesBox.inputValue()
         assert({
-          given: 'lessons taught from two surfaces and folded in by hand',
+          given: 'lessons taught from two surfaces, edited inline, and folded in by hand',
           should: 'hold both scoped lessons in the rules after reload, read none from the drafts, and keep both drafts',
           actual: [
             (await drafts.learning.edits()).length,
             rulesText.includes(FIRST_REASON),
-            rulesText.includes('keep introductions in letters.'),
+            rulesText.includes('keep warm introductions in letters.'),
             (await drafts.ids()).length,
             (await drafts.require(outboxDraft.id)).versions[1]!.folded,
           ],
@@ -1268,7 +1295,8 @@ test(
         await page.setViewportSize({ width: 390, height: 844 })
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
         await page.getByRole('button', { name: SECOND_REASON, exact: true }).click()
-        await page.getByText(`Learned: ${SECOND_REASON}`, { exact: true }).waitFor()
+        await page.getByText('Learned for Ghostwriter', { exact: true }).waitFor()
+        await page.getByText(SECOND_REASON, { exact: true }).waitFor()
         await drafts.idle()
         assert({
           given: 'the question under a chat draft’s frame on a phone-sized screen',

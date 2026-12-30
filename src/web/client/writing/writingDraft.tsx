@@ -182,7 +182,7 @@ export function WritingDraftEditor<T extends WritingDraft>({
       !v.learningError &&
       !(v.question && !v.answer),
   )
-  const learningError = draft.versions.find((v) => v.learningError)?.learningError
+  const learningError = draft.versions.find((v) => !v.learningDone && !v.folded && v.learningError)?.learningError
   // The editor reads its body once per mount: a body edit from another frame or tab remounts it.
   const written = useRef(edit?.text)
   const bodyOf = (text: string | undefined) =>
@@ -959,7 +959,14 @@ export function WritingDraftEditor<T extends WritingDraft>({
         <WritingVoiceQuestions
           source={`draft:${draft.id}`}
           refreshKey={JSON.stringify(
-            draft.versions.map((v) => [v.version, v.accepted, Boolean(v.question), v.answer, Boolean(v.lesson)]),
+            draft.versions.map((v) => [
+              v.version,
+              v.accepted,
+              Boolean(v.question),
+              v.answer,
+              Boolean(v.lesson),
+              Boolean(v.learningDone),
+            ]),
           )}
           polling={learning}
         />

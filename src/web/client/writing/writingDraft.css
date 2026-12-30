@@ -687,7 +687,11 @@
 }
 
 .sky-writing-draft .sky-writing-questions {
-  padding: 0 20px 18px;
+  padding: 0;
+}
+
+.sky-writing-draft .sky-writing-questions > :last-child {
+  border-radius: 0 0 calc(var(--sky-card-radius) - 1px) calc(var(--sky-card-radius) - 1px);
 }
 
 .sky-writing-draft-reference {
