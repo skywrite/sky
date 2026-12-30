@@ -41,6 +41,7 @@ export const EditSchema = EditInputSchema.extend({
   question: QuestionSchema.optional(),
   answer: Text.max(4000).optional(),
   lesson: LessonSchema.optional(),
+  dismissed: z.boolean().optional(),
   error: z.string().optional(),
 })
 

@@ -89,3 +89,70 @@ test('Writing voice HTTP rejects cross-origin writes and ambiguous answers', asy
     await f.dispose()
   }
 })
+
+test('Writing voice HTTP supports skipping, restoring, and editing lessons with revision checks', async () => {
+  const f = await voiceFixture()
+  try {
+    const app = createWritingVoiceRoutes(f.drafts)
+    const example = await f.edited()
+    const dismissRes = await app.request(`/edits/${encodeURIComponent(example.id)}/dismiss`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: example.revision }),
+    })
+    const { edit: skipped } = await dismissRes.json()
+    const restoreRes = await app.request(`/edits/${encodeURIComponent(example.id)}/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: skipped.revision }),
+    })
+    const { edit: restored } = await restoreRes.json()
+    const answered = await f.learning.answer(example.id, restored.revision, { option: 0 })
+    const invalidLesson = await app.request(`/edits/${encodeURIComponent(example.id)}/lesson`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: answered.revision, text: '   ', scope: 'Email' }),
+    })
+    const updatedRes = await app.request(`/edits/${encodeURIComponent(example.id)}/lesson`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        revision: answered.revision,
+        text: 'Lead with the request in short status emails.',
+        scope: 'Status emails',
+      }),
+    })
+    const { edit: updated } = await updatedRes.json()
+    const staleDismiss = await app.request(`/edits/${encodeURIComponent(example.id)}/dismiss`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: answered.revision }),
+    })
+    assert({
+      given: 'dismiss, restore, invalid lesson, valid lesson edit, and stale dismiss requests',
+      should: 'update learning state cleanly and reject invalid or stale mutations',
+      actual: [
+        dismissRes.status,
+        skipped.dismissed,
+        restoreRes.status,
+        restored.dismissed,
+        invalidLesson.status,
+        updatedRes.status,
+        updated.lesson,
+        staleDismiss.status,
+      ],
+      expected: [
+        200,
+        true,
+        200,
+        undefined,
+        400,
+        200,
+        { text: 'Lead with the request in short status emails.', scope: 'Status emails' },
+        409,
+      ],
+    })
+  } finally {
+    await f.dispose()
+  }
+})

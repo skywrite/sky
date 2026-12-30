@@ -388,3 +388,66 @@ test('words given to revise reach the writer in chat and in a terminal, with the
     await f.dispose()
   }
 })
+
+test('dismissing, restoring, and editing lessons keeps draft history intact and blocks stale or folded updates', async () => {
+  const f = await voiceFixture()
+  try {
+    const example = await f.edited()
+    const skipped = await f.learning.dismiss(example.id, example.revision)
+    const afterSkip = [skipped.dismissed, (await f.learning.edits()).length, await f.drafts.learningIds()]
+    const restored = await f.learning.restore(example.id, skipped.revision)
+    const afterRestore = [
+      restored.dismissed,
+      Boolean(restored.question),
+      (await f.learning.edits()).length,
+      (await f.drafts.learningIds()).length,
+    ]
+    const answered = await f.learning.answer(example.id, restored.revision, { option: 0 })
+    const edited = await f.learning.updateLesson(example.id, answered.revision, {
+      text: 'Keep scheduling notes crisp and direct.',
+      scope: 'Scheduling emails',
+    })
+    const staleEdit = await failure(
+      f.learning.updateLesson(example.id, answered.revision, { text: 'Stale', scope: 'Email' }),
+    )
+    const forgotten = await f.learning.dismiss(example.id, edited.revision)
+    const compactWhileForgotten = await f.voice.compact()
+    const unforgotten = await f.learning.restore(example.id, forgotten.revision)
+    await f.voice.compact()
+    const foldedEdit = await failure(
+      f.learning.updateLesson(example.id, unforgotten.revision, { text: 'Too late', scope: 'Email' }),
+    )
+    const foldedDismiss = await failure(f.learning.dismiss(example.id, unforgotten.revision))
+    const rules = await f.store.rules()
+    assert({
+      given: 'an edit skipped, restored, answered, edited inline, forgotten, restored, and finally folded',
+      should: 'toggle learning marks cleanly, keep edited wording through compaction, and refuse folded updates',
+      actual: [
+        afterSkip,
+        afterRestore,
+        edited.lesson,
+        staleEdit.includes('changed'),
+        [forgotten.dismissed, compactWhileForgotten.compacted],
+        unforgotten.lesson,
+        rules.text.includes('Keep scheduling notes crisp and direct.'),
+        rules.text.includes('Scheduling emails'),
+        foldedEdit.includes('writing rules'),
+        foldedDismiss.includes('writing rules'),
+      ],
+      expected: [
+        [true, 0, []],
+        [undefined, true, 1, 1],
+        { text: 'Keep scheduling notes crisp and direct.', scope: 'Scheduling emails' },
+        true,
+        [true, 0],
+        { text: 'Keep scheduling notes crisp and direct.', scope: 'Scheduling emails' },
+        true,
+        true,
+        true,
+        true,
+      ],
+    })
+  } finally {
+    await f.dispose()
+  }
+})

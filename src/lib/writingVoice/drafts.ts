@@ -222,14 +222,14 @@ export class WritingDraftStore {
     id: string,
     version: number,
     patch: Partial<DraftVersion>,
-    still: (current: DraftVersion) => boolean = () => true,
+    still: (current: DraftVersion, draft: WritingDraft) => boolean | Promise<boolean> = () => true,
   ): Promise<WritingDraft | null> {
     // The rules lock comes first everywhere, so folding lessons in never meets a half-saved answer.
     return this.voice.store.lock(() =>
       this.lock(id, async () => {
         const draft = await this.get(id)
         const current = draft?.versions[version - 1]
-        if (!draft || !current || !still(current)) return null
+        if (!draft || !current || !(await still(current, draft))) return null
         Object.assign(current, patch)
         await this.write(draft)
         return draft
@@ -301,6 +301,7 @@ export class WritingDraftStore {
         (version.answer || version.explanation || version.direction) &&
           `Why / direction: ${version.answer || version.explanation || version.direction}`,
         version.lesson &&
+          (!version.learningDone || version.folded) &&
           `What Sky learned: ${version.lesson.text}\n\nApplies to: ${version.lesson.scope}${version.folded ? '\n\nNow part of your writing rules.' : ''}`,
       ]
         .filter(Boolean)

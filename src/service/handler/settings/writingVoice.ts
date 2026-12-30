@@ -62,6 +62,26 @@ export function createWritingVoiceRoutes(drafts: WritingDraftStore): Hono {
       edit: await runWithUsageSource('me:voice:learn', () => learning.answer(c.req.param('id'), input.revision, input)),
     })
   })
+  app.post('/edits/:id/dismiss', async (c) => {
+    const input = z.object({ revision: z.string() }).parse(await c.req.json())
+    return c.json({ edit: await learning.dismiss(c.req.param('id'), input.revision) })
+  })
+  app.post('/edits/:id/restore', async (c) => {
+    const input = z.object({ revision: z.string() }).parse(await c.req.json())
+    return c.json({ edit: await learning.restore(c.req.param('id'), input.revision) })
+  })
+  app.put('/edits/:id/lesson', async (c) => {
+    const input = z
+      .object({
+        revision: z.string(),
+        text: z.string().trim().min(1).max(1600),
+        scope: z.string().trim().min(1).max(300),
+      })
+      .parse(await c.req.json())
+    return c.json({
+      edit: await learning.updateLesson(c.req.param('id'), input.revision, { text: input.text, scope: input.scope }),
+    })
+  })
   app.post('/compact', async (c) => c.json(await runWithUsageSource('me:voice:compact', () => voice.compact())))
   return app
 }

@@ -10,6 +10,7 @@ import {
   WritingVoiceError,
   type VoiceEditInput,
   type VoiceEditRecord,
+  type VoiceLesson,
 } from './types.ts'
 
 /**
@@ -45,16 +46,22 @@ export class DraftLearning {
     const waiting = version.question && !version.answer && !version.explanation?.trim()
     if (!edit || !teaches(version)) return
     if (version.lesson || waiting || (version.learningError && !retry)) return
-    const save = (patch: Partial<DraftVersion>, still?: (current: DraftVersion) => boolean) =>
-      this.drafts.patchLearning(draft.id, version.version, patch, still)
+    const save = (
+      patch: Partial<DraftVersion>,
+      still?: (current: DraftVersion, currentDraft: WritingDraft) => boolean | Promise<boolean>,
+    ) => this.drafts.patchLearning(draft.id, version.version, patch, still)
     try {
       // A reason given with the edit is the owner's answer. Their exact words are saved before any model runs.
       const answer = version.answer ?? (version.explanation?.trim() || undefined)
-      if (answer && !version.answer) await save({ answer, learningError: undefined })
+      if (answer && !version.answer)
+        await save({ answer, learningError: undefined }, (current) => !current.folded && !current.learningDone)
       if (answer) {
         const lesson = LessonSchema.parse(await this.drafts.voice.intelligence.learn({ ...edit, answer }))
-        // A later answer supersedes the one this lesson was drawn from.
-        await save({ lesson, learningError: undefined }, (current) => current.answer === answer && !current.folded)
+        // A later answer or dismissal supersedes the one this lesson was drawn from.
+        await save(
+          { lesson, learningError: undefined },
+          (current) => current.answer === answer && !current.folded && !current.learningDone,
+        )
         this.drafts.voice.scheduleCompaction()
         return
       }
@@ -67,11 +74,17 @@ export class DraftLearning {
         question.options[0].toLowerCase() === question.options[1].toLowerCase()
       )
         throw new WritingVoiceError('The learning question did not match your revision. Try again.')
-      await save({ question, learningError: undefined }, (current) => !current.answer)
+      await save(
+        { question, learningError: undefined },
+        (current) => !current.answer && !current.folded && !current.learningDone,
+      )
     } catch (error) {
-      await save({
-        learningError: error instanceof Error ? apiErrorMessage(error) : 'Sky could not learn from this edit.',
-      })
+      await save(
+        {
+          learningError: error instanceof Error ? apiErrorMessage(error) : 'Sky could not learn from this edit.',
+        },
+        (current) => !current.folded && !current.learningDone,
+      )
     }
   }
 
@@ -120,15 +133,116 @@ export class DraftLearning {
     const text = answer.option === undefined ? answer.text!.trim() : edit.question.options[answer.option]
     if (!text || text.length > 4000) throw new WritingVoiceError('Keep your answer between 1 and 4,000 characters.')
     const { draftId, version } = parseEditId(id)
+    let conflict: WritingVoiceError | null = null
     // The owner's exact answer survives even if lesson extraction fails.
     const saved = await this.drafts.patchLearning(
       draftId,
       version,
       { answer: text, lesson: undefined, learningError: undefined },
-      (current) => !current.folded,
+      async (current, currentDraft) => {
+        if (current.folded || (await this.drafts.voice.store.rules()).folding.includes(id)) {
+          conflict = new WritingVoiceError('This lesson is already part of your writing rules.', 409)
+          return false
+        }
+        if (current.learningDone || editOf(currentDraft, current)?.revision !== revision) {
+          conflict = new WritingVoiceError('This edit changed. Reload before answering.', 409)
+          return false
+        }
+        return true
+      },
     )
-    if (!saved) throw new WritingVoiceError('This lesson is already part of your writing rules.', 409)
+    if (conflict) throw conflict
+    if (!saved) throw new WritingVoiceError('This edit is no longer available.', 404)
     return this.prepare(id)
+  }
+
+  /** Skip a one-off edit or forget a learned lesson so it never enters the writing rules. */
+  async dismiss(id: string, revision: string): Promise<VoiceEditRecord> {
+    await this.get(id)
+    const { draftId, version } = parseEditId(id)
+    let conflict: WritingVoiceError | null = null
+    const saved = await this.drafts.patchLearning(
+      draftId,
+      version,
+      { learningDone: true, learningError: undefined },
+      async (current, currentDraft) => {
+        if (current.folded || (await this.drafts.voice.store.rules()).folding.includes(id)) {
+          conflict = new WritingVoiceError('This lesson is already part of your writing rules.', 409)
+          return false
+        }
+        if (editOf(currentDraft, current)?.revision !== revision) {
+          conflict = new WritingVoiceError('This edit changed. Reload before dismissing.', 409)
+          return false
+        }
+        return true
+      },
+    )
+    if (conflict) throw conflict
+    if (!saved) throw new WritingVoiceError('This edit is no longer available.', 404)
+    return this.get(id)
+  }
+
+  /** Bring back a skipped edit or forgotten lesson before it leaves the page. */
+  async restore(id: string, revision: string): Promise<VoiceEditRecord> {
+    await this.get(id)
+    const { draftId, version } = parseEditId(id)
+    let conflict: WritingVoiceError | null = null
+    const saved = await this.drafts.patchLearning(
+      draftId,
+      version,
+      { learningDone: undefined, learningError: undefined },
+      async (current, currentDraft) => {
+        if (!current.accepted || !current.learnFrom) {
+          conflict = new WritingVoiceError('This edit is no longer available.', 404)
+          return false
+        }
+        if (current.folded || (await this.drafts.voice.store.rules()).folding.includes(id)) {
+          conflict = new WritingVoiceError('This lesson is already part of your writing rules.', 409)
+          return false
+        }
+        if (!current.learningDone || editOf(currentDraft, current)?.revision !== revision) {
+          conflict = new WritingVoiceError('This edit changed. Reload before restoring.', 409)
+          return false
+        }
+        return true
+      },
+    )
+    if (conflict) throw conflict
+    if (!saved) throw new WritingVoiceError('This edit is no longer available.', 404)
+    const restored = await this.get(id)
+    if (!restored.lesson && (!restored.question || restored.answer)) this.start(draftId)
+    return restored
+  }
+
+  /** Refine the wording or scope of a learned lesson before it folds into the writing rules. */
+  async updateLesson(id: string, revision: string, lesson: VoiceLesson): Promise<VoiceEditRecord> {
+    const parsed = LessonSchema.parse(lesson)
+    await this.get(id)
+    const { draftId, version } = parseEditId(id)
+    let conflict: WritingVoiceError | null = null
+    const saved = await this.drafts.patchLearning(
+      draftId,
+      version,
+      { lesson: parsed, learningError: undefined },
+      async (current, currentDraft) => {
+        if (current.folded || (await this.drafts.voice.store.rules()).folding.includes(id)) {
+          conflict = new WritingVoiceError('This lesson is already part of your writing rules.', 409)
+          return false
+        }
+        if (current.learningDone || !current.lesson) {
+          conflict = new WritingVoiceError('This lesson is no longer active. Reload before saving.', 409)
+          return false
+        }
+        if (editOf(currentDraft, current)?.revision !== revision) {
+          conflict = new WritingVoiceError('This edit changed. Reload before saving.', 409)
+          return false
+        }
+        return true
+      },
+    )
+    if (conflict) throw conflict
+    if (!saved) throw new WritingVoiceError('This edit is no longer available.', 404)
+    return this.get(id)
   }
 
   /**

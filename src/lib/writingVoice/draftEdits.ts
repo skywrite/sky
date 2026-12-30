@@ -37,10 +37,18 @@ export function editOf(draft: WritingDraft, version: DraftVersion): VoiceEditRec
     question: version.question,
     answer: version.answer,
     lesson: version.lesson,
+    ...(version.learningDone ? { dismissed: true } : {}),
     error: version.learningError,
     // Learning never changes the draft's words, so its own state is what an answer must be current with.
     revision: hash(
-      JSON.stringify([draft.revision, version.question, version.answer, version.lesson, version.learningError]),
+      JSON.stringify([
+        draft.revision,
+        version.question,
+        version.answer,
+        version.lesson,
+        version.learningError,
+        Boolean(version.learningDone),
+      ]),
     ).slice(0, 16),
   }
 }
