@@ -1082,6 +1082,8 @@ For example, `/agents/atlas/apps/proofs?focus=cover` opens the app with `#focus=
 The app reads `new URLSearchParams(location.hash.slice(1)).get('focus')` on load and on `hashchange`.
 Treat it as an untrusted navigation hint. Show a useful fallback if the item has gone away.
 Questions, app items and approvals have separate lifetimes.
+After checking current state, the agent can use `withdraw_request` for an obsolete question from `openRequests`.
+This records the reason at handoff and preserves the report and item feedback. It cannot release a blocked action.
 
 Old snapshots are private migration inputs.
 When converting one, the harness receives the saved content and prior decisions.

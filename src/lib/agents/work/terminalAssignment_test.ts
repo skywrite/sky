@@ -24,6 +24,7 @@ import { archivedAgentApp } from '#test/archivedAgentApp.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { now, withAssignment } from '../../../test/assignmentTrial.ts'
 import { appBrief, appBuilder } from './appBuilder.ts'
+import { openPreviews } from './assignment.ts'
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
 import { updateAssignmentTodos } from './assignmentProgress.ts'
@@ -2311,6 +2312,61 @@ test('A new attempt can read and republish the same assignment app', async () =>
       delegate.mockRestore()
       managed.mockRestore()
       select.mockRestore()
+    }
+  })
+})
+
+test('The agent can retire one obsolete invitation while keeping its research and other requests', async () => {
+  await fixture(async (store, work) => {
+    const preview = {
+      summary: 'First proof ready.',
+      question: 'Which version?',
+      category: 'decision' as const,
+      report: 'Earlier proof.',
+    }
+    const other = { summary: 'Second proof ready.', question: 'Keep the logo?', category: 'question' as const }
+    const problem = { summary: 'Access missing.', question: 'Reconnect the source?', category: 'problem' as const }
+    const prior: AssignmentRun = {
+      id: 'earlier',
+      workstreamId: work.id,
+      status: 'completed',
+      trigger: 'scheduled',
+      started: '2025-06-01 11:55',
+      summary: 'Shared proofs.',
+      artifactIds: [],
+      samples: [{ preview }, { preview: other }, { preview: problem }],
+    }
+    await store.putRun(prior)
+    const open = openPreviews(work, [prior])
+    const idFor = (question: string) => open.find((item) => item.preview.question === question)!.revision
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step('protected', 'withdraw_request', { id: idFor(problem.question), reason: 'Try to remove a problem.' }),
+        step('closed', 'withdraw_request', { id: idFor(preview.question), reason: 'The first proof was superseded.' }),
+        step('handoff', 'save_progress', { summary: 'Second proof is ready.', notes: 'Check the remaining files.' }),
+      ],
+    })
+    const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    try {
+      await runAssignment({ store, id: work.id, now, trigger: 'scheduled' })
+      const state = (await store.get(work.id))!
+      const remains = openPreviews(state, await store.runs(state))
+      assert({
+        given: 'two nonblocking questions, a problem and a successful handoff',
+        should: 'record a single withdrawal without inventing an owner answer or deleting the report',
+        actual: [
+          remains.flatMap((item) => (item.preview.question ? [item.preview.question] : [])).sort(),
+          remains.some((item) => item.preview.report === preview.report),
+          state.history
+            .filter((entry) => entry.requestChange)
+            .map((entry) => [entry.actor, entry.requestChange?.action, entry.requestChange?.id]),
+        ],
+        expected: [[other.question, problem.question].sort(), true, [['sky', 'withdraw', idFor(preview.question)]]],
+      })
+    } finally {
+      select.mockRestore()
+      guest.mockRestore()
     }
   })
 })

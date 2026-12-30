@@ -258,6 +258,25 @@ export async function superviseAssignment(
     }),
   }
   if (context.initiativeSource !== 'health') {
+    const withdraw = checks.withdraw
+    const openRequests = checks.openRequests
+    if (withdraw && openRequests?.length) {
+      tools.withdraw_request = tool({
+        description:
+          'Withdraw one of your obsolete nonblocking questions from openRequests on successful handoff. Give the verified reason. Leaves the report and all decisions untouched. Never use this to infer an answer.',
+        inputSchema: z.strictObject({
+          id: z.string().regex(/^[a-f0-9]{64}$/),
+          reason: z.string().trim().min(1).max(500),
+        }),
+        execute: ({ id, reason }) =>
+          once(async () => {
+            if (!openRequests.some((request) => request.id === id))
+              return { error: 'Choose an exact ID from openRequests.' }
+            withdraw(id, reason)
+            return { pending: true, continuing: true }
+          }),
+      })
+    }
     const share = checks.share
     if (share) {
       const shared = new Set<string>()
@@ -456,6 +475,7 @@ export async function superviseAssignment(
             }))
         : undefined,
       lastSharedResult: checks.preview,
+      openRequests: tools.withdraw_request ? checks.openRequests : undefined,
       successCriteria: checks.criteria,
       artifactIds: checks.artifacts,
       projectReferences: checks.references,

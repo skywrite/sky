@@ -805,3 +805,36 @@ test('A saved output log question can reach verified completion without another 
     guest.mockRestore()
   }
 })
+
+test('Review sees the latest archived choices, including undo, without answering other questions', async () => {
+  await withAssignment('Check the fixtures.', async (store, id) => {
+    await sample(store, id, 'Use the first proof?', 'decision')
+    const work = (await store.get(id))!
+    for (const [index, value] of ['Keep', null].entries())
+      work.history.push({
+        id: 'event-' + index,
+        at: now,
+        actor: 'human',
+        kind: 'steer',
+        summary: 'Prior item feedback',
+        appDecision: { slug: 'proofs', id: 'one', title: 'First proof', value },
+        feedback: { scope: 'item', next: 'Recheck this item.', answered: false },
+      })
+    await store.put(work, work.revision)
+    const session = reviewer(store, () => ({ ...keep, action: 'withdraw', source: 'event-1', quote: 'First proof' }))
+    const review = session.driver.review
+    let evidence: unknown
+    session.driver.review = async (context, signal) => {
+      evidence = context.evidence
+      return review(context, signal)
+    }
+    await session.check()
+    const choices = (evidence as { id: string; selection: boolean; text: string }[]).filter((item) => item.selection)
+    assert({
+      given: 'an older saved choice followed by an undo',
+      should: 'include only the current item evidence and never infer a complete answer from a selection',
+      actual: [choices.map((item) => [item.id, JSON.parse(item.text).value]), (await open(store, id)).length],
+      expected: [[['event-1', null]], 1],
+    })
+  })
+})

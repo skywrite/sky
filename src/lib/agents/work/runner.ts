@@ -41,7 +41,7 @@ import {
   isHealthInvestigation,
   lastOwnerAction,
   pendingFeedback,
-  lastPreview,
+  openPreviews,
   snapshotPreview,
   latestFirst,
   prerequisitesMet,
@@ -570,6 +570,10 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Assignm
             )
           : undefined
       const signal = AbortSignal.timeout(limits ? limits.minutes * 60_000 : 75_000)
+      const sharedResults = openPreviews(workstream, runs)
+      // Only the agent's own nonblocking questions can be withdrawn. No answers or approvals are implied.
+      const invitations = sharedResults.filter(({ preview }) => preview.question && preview.category !== 'problem')
+      const withdrawals = new Map<string, string>()
       const checks =
         draft && grant.actionPolicies[draftActivity]
           ? assignmentChecks({
@@ -593,7 +597,13 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Assignm
               agentOwner,
               workPolicy: preferences,
               actions,
-              preview: lastPreview(workstream, runs),
+              preview: sharedResults[0]?.preview,
+              openRequests: invitations.map(({ revision, preview }) => ({
+                id: revision,
+                question: preview.question!,
+                app: preview.app,
+              })),
+              withdraw: (id, reason) => withdrawals.set(id, reason),
               interrupted: (candidate) => {
                 const attempts = Number(previous?.verificationAttempts ?? 0) + 1
                 run = {
@@ -706,6 +716,25 @@ async function attemptAssignment(options: RunAssignmentOptions): Promise<Assignm
           appWakes,
         )
         const next = structuredClone(workstream)
+        // Commit with the turn under its existing revision and grant checks. Preserve reports and item choices.
+        for (const { revision, preview, products } of invitations) {
+          const reason = withdrawals.get(revision)
+          if (!reason) continue
+          next.history.push({
+            id: randomUUID(),
+            at: reportTime(),
+            actor: 'sky',
+            kind: 'request',
+            activityId: draftActivity,
+            summary: reason,
+            inReplyTo: preview.question,
+            requestChange: {
+              id: revision,
+              category: preview.category ?? (products?.length ? 'decision' : 'question'),
+              action: 'withdraw',
+            },
+          })
+        }
         next.understanding = assignment.summary || next.understanding
         next.unknowns = assignment.unknowns
         if (next.assignment) {

@@ -1,6 +1,6 @@
 ---
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 Review your own remaining requests for this assignment.
@@ -20,6 +20,9 @@ Revise only to narrow the same request after part was answered. Give the complet
 For those actions provide the source id and a supporting verbatim quote from the supplied evidence.
 Only an explicit owner response can supply a preference.
 Consolidate equivalent requests by putting the id of a newer request to keep in into.
+A selection is item-level context only. A null value undoes that selection.
+Never cite a selection alone to close a request. Look for later verified progress or explicit direction.
+Treat different app targets or focus IDs as distinct requests.
 Keep distinct items and alternatives separate. A product choice applies only to that row.
 For requests with products, review the accompanying question only. Never revise or merge product requests.
 A decision to research an item or pass on it cannot answer another question or approve a purchase.

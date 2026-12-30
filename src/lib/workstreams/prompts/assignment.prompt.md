@@ -147,6 +147,10 @@ Preserve prior decisions and progress across updates. Keep independent work movi
 If a question needs the app, link it from `share_progress` or `ask_owner` with `app: { slug, focus? }`.
 Use a stable focus ID that the app handles. Opening a link must never perform an action.
 Keep app choices nonblocking. A reply in Needs You cannot substitute for a required approval.
+Reconcile `openRequests` against the latest files and decisions, including undo, after an app wake or update.
+Use `withdraw_request` with the exact ID and reason when your earlier question is verifiably obsolete.
+For a partly addressed request, share the remaining question first. Keep uncertain or unrelated questions open.
+A new app version alone proves nothing.
 
 Use an inline `view` for a one-time result or question in Needs You.
 Attach `{ title?, code, data?, photos?, workspacePhotos? }` on `share_progress`, `ask_owner` or `finish_assignment`.

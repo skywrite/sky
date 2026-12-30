@@ -242,10 +242,6 @@ export function openPreviews(work: Workstream, runs: AssignmentRun[]) {
     })
 }
 
-export function lastPreview(work: Workstream, runs: AssignmentRun[]) {
-  return openPreviews(work, runs)[0]?.preview
-}
-
 /** Sky continues an assignment by itself, but one that is always cut off would cost a full attempt every time.
  * Retry, an answer or new feedback starts a new count. */
 const attempts = 4

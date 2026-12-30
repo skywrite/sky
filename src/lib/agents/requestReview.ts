@@ -18,7 +18,8 @@ import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import type { AssignmentRecord, AssignmentRun } from '#lib/agents/work/types.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
-import type { RequestApp } from '#lib/views/schema.ts'
+import { ItemDecision } from '#lib/views/decisions.ts'
+import { AppSlug, type RequestApp } from '#lib/views/schema.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
@@ -108,18 +109,30 @@ function evidenceFor(work: WorkstreamRecord, runs: AssignmentRun[]) {
   const progress = new Set(
     runs.filter((r) => r.status === 'completed' && (r.workProgress || r.terminalVerified)).map((r) => r.id),
   )
+  // Only the latest recorded choice per item is useful, including an undo. Live app state stays in the VM.
+  const receipts = new Map<string, { index: number; text: string }>()
+  const item = ItemDecision.extend({ slug: AppSlug })
+  for (const [index, h] of work.history.entries()) {
+    if (!h.appDecision || h.actor !== 'human' || h.kind !== 'steer' || h.proposalOnly) continue
+    const result = item.safeParse(h.appDecision)
+    if (result.success)
+      receipts.set(JSON.stringify([result.data.slug, result.data.id]), { index, text: JSON.stringify(result.data) })
+  }
+  const selections = new Map([...receipts.values()].map(({ index, text }) => [index, text]))
   return work.history
     .flatMap((h, index) => {
+      const choice = selections.get(index)
+      if (h.appDecision && !choice) return []
       const owner =
         h.actor === 'human' && ['revise', 'steer', 'choose'].includes(h.kind) && !h.proposalOnly && answersRequest(h)
-      if (!owner && !(h.actor === 'sky' && h.operationId && progress.has(h.operationId))) return []
+      if (!owner && !choice && !(h.actor === 'sky' && h.operationId && progress.has(h.operationId))) return []
       return [
         {
           id: h.id,
           index,
           owner,
-          selection: !!h.selection,
-          text: h.summary.slice(0, 2000),
+          selection: !!h.selection || !!choice,
+          text: choice ?? h.summary.slice(0, 2000),
           about: h.inReplyTo?.slice(0, 1000),
         },
       ]

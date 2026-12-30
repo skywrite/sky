@@ -42,6 +42,8 @@ export function assignmentChecks(options: {
   workPolicy?: WorkPolicy
   steps?: number
   preview?: AssignmentPreview
+  openRequests?: { id: string; question: string; app?: AssignmentPreview['app'] }[]
+  withdraw?: (id: string, reason: string) => void
   share?: (preview: AssignmentPreview) => Promise<void>
   checkCurrent?: () => Promise<void>
   interrupted?: (answer: Pick<AssignmentAnswer, 'summary' | 'draft' | 'todos'>) => void
@@ -111,6 +113,8 @@ export function assignmentChecks(options: {
     workPolicy: options.workPolicy,
     actions: options.actions,
     preview: options.preview,
+    openRequests: options.openRequests,
+    withdraw: options.withdraw,
     share: options.share,
     checkCurrent: options.checkCurrent,
     hasReady: (todos?: Todos) =>
