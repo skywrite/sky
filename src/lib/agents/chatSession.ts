@@ -103,6 +103,7 @@ export async function runAgentSession(
     observe?.({ type: 'activity', activity })
   const tools: ToolSet = {}
   let prepared: z.infer<typeof action> | undefined
+  let missedHandoff = false
   const listed = new Map<string, NonNullable<OwnerReply['updateApp']>>()
   let renderedView: AssignmentView | undefined
   let invalid = false
@@ -175,7 +176,10 @@ export async function runAgentSession(
         'Prepare one requested action for validation after this reply. No action is taken by the tool. Never use for a question, approval or status check.',
       inputSchema: action,
       execute: async (command) => {
-        if (execution?.hasActed()) return { error: 'Finish this turn using your existing progress and receipts.' }
+        if (execution?.hasActed()) {
+          if (['assign', 'steer', 'revise'].includes(command.intent)) missedHandoff = true
+          return { error: 'Finish this turn using your existing progress and receipts.' }
+        }
         if (command.intent === 'broker' && execution)
           return { error: 'Use agent_broker with the exact request in this message instead.' }
         if (command.intent === 'broker' && managedGuest() && !execution)
@@ -184,8 +188,10 @@ export async function runAgentSession(
           invalid = true
           return { error: 'Invalid or multiple actions. No action will be taken.' }
         }
-        if (command.appSlug && (command.intent !== 'steer' || !listed.has(command.appSlug)))
+        if (command.appSlug && (command.intent !== 'steer' || !listed.has(command.appSlug))) {
+          if (command.intent === 'steer') missedHandoff = true
           return { error: 'Use list_apps first. Only steer a published app with an owning assignment.' }
+        }
         activity('preparing')
         execution?.handoff()
         prepared = command
@@ -346,6 +352,8 @@ export async function runAgentSession(
     .parse(execution?.summary() ?? result.text)
   return {
     intent: prepared?.intent ?? ('reply' as const),
+    // Preserve the request for reconciliation, never replay a failed command or duplicate a corrected handoff.
+    ...(missedHandoff && !prepared ? { followUp: true } : {}),
     reply,
     title: prepared?.title ?? '',
     due: prepared?.due ?? '',

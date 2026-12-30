@@ -447,7 +447,7 @@ export async function runAgentTurn({
         actions
           .receipts()
           .some(({ state, reference }) => state === 'unconfirmed' || (reference && actions.pending(reference)))
-      const resume = !!result?.resume || waiting
+      const resume = !!response.followUp || !!result?.resume || waiting
       return { summary: response.reply, resume, response: { ...response, followUp: resume } }
     }
     if (result) return result

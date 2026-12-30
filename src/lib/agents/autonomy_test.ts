@@ -4062,6 +4062,47 @@ test('A burst of decisions survives answered Chat messages and an edited brief',
   }
 })
 
+test('A failed Chat handoff survives a reply and reaches Heartbeat for reconciliation', async () => {
+  const f = await directFixture(
+    { name: 'prepare_action', input: { intent: 'steer', appSlug: 'proofs' } },
+    'The change did not go through.',
+    finishTurn('I checked the outstanding change.'),
+  )
+  try {
+    let wakes = 0
+    const chat = guestChat({
+      store: f.store,
+      heartbeat: () => readHeartbeat(f.local),
+      now: () => day + ' 09:00',
+      planDay: async (id) => (await f.store.get(id))!,
+      wakeAgent: async () => {
+        wakes++
+      },
+    })
+    const request = { requestId: crypto.randomUUID(), text: 'Add a crop tool to Proofs.' }
+    await chat.send('atlas', request)
+    await chat.send('atlas', request)
+    const [entry] = JSON.parse(await readFile(path.join(f.store.stateDir, 'agent-chat.json'), 'utf8'))
+    await f.tick('09:05')
+    const prompt = JSON.stringify(f.model.doStreamCalls[2]?.prompt)
+    assert({
+      given: 'an app could not be identified before the agent replied',
+      should: 'retain the request once without inventing a work record or replaying an action',
+      actual: [
+        wakes,
+        entry.followUp,
+        entry.answered,
+        prompt.includes(request.text),
+        prompt.includes('followUp'),
+        (await f.store.list()).length,
+      ],
+      expected: [1, true, undefined, true, true, 0],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
 test('A read-only Money check leaves Chat free to hand an app change to its owning assignment', async () => {
   const f = await directFixture(
     { name: 'list_apps', input: {} },
