@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { createSecret, updateEntry } from '#lib/secrets/marshal.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { instantNow } from '#universal/dates/nbdt/mod.ts'
@@ -23,7 +22,7 @@ export interface PrivacyStatus {
   checkedAt?: string
 }
 
-/** Transient in-memory card credentials — NEVER persisted to disk, logged, or sent to any model/agent. */
+/** Transient in-memory credentials. Only the authorized checkout helper receives them, never storage, logs or models. */
 export interface IssuedCardSecret {
   pan: string
   cvv: string
@@ -39,7 +38,7 @@ export interface IssuedCardResult {
   cardLast4?: string
   cardState?: 'open' | 'closed' | 'paused'
   cardLimitMinor?: number
-  /** Sensitive card details held strictly in host memory for private checkout injection only. */
+  /** For private checkout injection only. Never include this object in a public result. */
   secret?: IssuedCardSecret
   message: string
 }
@@ -50,6 +49,7 @@ export interface PrivacyCardSummary {
   lastFour: string
   state: 'open' | 'closed' | 'paused'
   spendLimitMinor: number
+  singleUseLifetime?: boolean
   secret?: IssuedCardSecret
 }
 
@@ -83,8 +83,7 @@ function tailOfKey(key: string): string | undefined {
 function normalizeCardState(state: string | undefined): 'open' | 'closed' | 'paused' {
   const up = (state ?? '').toUpperCase()
   if (up === 'CLOSED') return 'closed'
-  if (up === 'PAUSED') return 'paused'
-  return 'open'
+  return up === 'OPEN' ? 'open' : 'paused'
 }
 
 export interface PrivacyApiClient {
@@ -232,6 +231,7 @@ export function createPrivacyApiClient(
         if (!res.ok) {
           return {
             ok: false,
+            unconfirmed: res.status >= 500 || res.status === 408,
             message:
               res.status === 401 || res.status === 403
                 ? 'Privacy declined card issuance. Reconnect Privacy in Money → Profiles or Settings → Connections.'
@@ -247,6 +247,12 @@ export function createPrivacyApiClient(
           exp_month?: string
           exp_year?: string
         }
+        if (!data.token)
+          return {
+            ok: false,
+            unconfirmed: true,
+            message: 'Privacy did not confirm the card reference. Check issuance before retrying.',
+          }
         const secret: IssuedCardSecret | undefined =
           data.pan && data.cvv && data.exp_month && data.exp_year
             ? {
@@ -263,7 +269,7 @@ export function createPrivacyApiClient(
             : ''
         return {
           ok: true,
-          providerRef: data.token ?? `priv_${randomUUID().slice(0, 8)}`,
+          providerRef: data.token,
           cardLast4: last4,
           cardState: normalizeCardState(data.state),
           cardLimitMinor,
@@ -293,6 +299,8 @@ export function createPrivacyApiClient(
           memo?: string
           last_four?: string
           state?: string
+          type?: string
+          spend_limit_duration?: string
           spend_limit?: number
           pan?: string
           cvv?: string
@@ -315,6 +323,7 @@ export function createPrivacyApiClient(
             memo: String(data.memo ?? ''),
             lastFour: String(data.last_four ?? (secret ? secret.pan.slice(-4) : '0000')),
             state: normalizeCardState(data.state),
+            singleUseLifetime: data.type === 'SINGLE_USE' && data.spend_limit_duration === 'FOREVER',
             spendLimitMinor: typeof data.spend_limit === 'number' ? data.spend_limit : 0,
             secret,
           },

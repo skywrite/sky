@@ -10,6 +10,32 @@ export async function moneyRows(store: MoneyStore, now = ZonedDateTime.now()): P
   const rows: Need[] = []
   const state = await store.read((s) => s)
 
+  for (const card of state.agentCards ?? []) {
+    if (card.status !== 'pending' && card.status !== 'uncertain') continue
+    const total = formatMinor({ currency: 'USD', minor: card.amountMinor })
+    const href =
+      '/agents/' + encodeURIComponent(card.agentKey) + '/apps/' + card.slug + '?focus=' + encodeURIComponent(card.focus)
+    const uncertain = card.status === 'uncertain'
+    rows.push({
+      id: 'money:card:' + card.id,
+      version: card.updatedAt + ':' + card.status,
+      kind: uncertain ? 'direction' : 'review',
+      via: 'Money',
+      time: requestTime('Requested', card.createdAt, now),
+      agent: card.agentKey,
+      requestState: 'blocked',
+      requestCategory: uncertain ? 'problem' : 'approval',
+      urgent: uncertain,
+      line: sentence(
+        uncertain
+          ? 'Check the single-use card for {amount} with {agent}.'
+          : '{agent} is requesting {amount} on a single-use card.',
+        { fill: { agent: card.agentName, amount: total }, linkOf: () => href },
+      ),
+      type: 'page',
+      href,
+    })
+  }
   for (const order of state.orders) {
     const isAgentProposal = order.state === 'proposed' && order.source.kind === 'agent'
     if (

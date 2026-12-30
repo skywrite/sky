@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { instantNow } from '#universal/dates/nbdt/mod.ts'
+import { agentCards } from './agentCards.ts'
 import {
   defaultGrant,
   evaluateAgentPurchase,
@@ -3207,6 +3208,7 @@ export function createMoneyStore(options: MoneyStoreOptions) {
     saveAgentGrant,
     previewAgentPause,
     simulateAgentRules,
+    cards: agentCards(read, mutate, nowIso, options.privacy),
     proposePurchase,
     quoteOrder,
     submitPurchase,

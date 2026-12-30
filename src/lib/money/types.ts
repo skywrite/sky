@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { CardSummary } from './cardProtocol.ts'
 
 /** Exact integer minor-unit monetary value (never floating point). */
 export const minorAmountSchema = z.strictObject({
@@ -548,6 +549,29 @@ export interface RequestKeyEntry {
   createdAt: string
 }
 
+/** A delegated spending authorization is separate from an owner-browser purchase order. */
+export interface AgentCard extends CardSummary {
+  agentKey: string
+  agentName: string
+  registration: string
+  slug: string
+  reference: string
+  checkoutOrigin?: string
+  grantRevision: number
+  profileId?: string
+  profileRevision?: number
+  walletId: string
+  funding: string
+  createdAt: string
+  updatedAt: string
+  attempt?: string
+  providerRef?: string
+  lastFour?: string
+  closeAt?: string
+  chargedMinor?: number
+  error?: string
+}
+
 export interface MoneyState {
   version: 1
   globalPaused: boolean
@@ -559,6 +583,7 @@ export interface MoneyState {
   sellerProfiles: SellerProfile[]
   agentGrants: AgentMoneyGrant[]
   orders: PurchaseOrder[]
+  agentCards: AgentCard[]
   payments: PaymentRecord[]
   listings: SaleListing[]
   saleOrders: SaleOrder[]
@@ -580,6 +605,7 @@ export function emptyMoneyState(): MoneyState {
     sellerProfiles: [],
     agentGrants: [],
     orders: [],
+    agentCards: [],
     payments: [],
     listings: [],
     saleOrders: [],

@@ -1,4 +1,5 @@
 import { instantNow } from '#universal/dates/nbdt/mod.ts'
+import { cardHoldsFunds } from './cardProtocol.ts'
 import { formatMinor, periodMonthOf } from './format.ts'
 import type {
   AgentMoneyGrant,
@@ -57,6 +58,7 @@ export function periodUsage(
     timezone: string
     month: string
     refundRestoresBudget: boolean
+    cards?: MoneyState['agentCards']
   },
 ): { spentMinor: number; reservedMinor: number } {
   let spentMinor = 0
@@ -76,6 +78,20 @@ export function periodUsage(
     if (orderMonth !== options.month) continue
     const refunded = options.refundRestoresBudget ? order.returns.receivedRefundMinor : 0
     spentMinor += Math.max(0, order.pricing.totalMinor - refunded)
+  }
+  for (const card of options.cards ?? []) {
+    if (
+      cur !== 'USD' ||
+      (options.agentKey && card.agentKey !== options.agentKey) ||
+      (options.profileId && card.profileId !== options.profileId)
+    )
+      continue
+    if (card.status === 'charged') {
+      if (periodMonthOf(card.updatedAt, options.timezone) === options.month)
+        spentMinor += card.chargedMinor ?? card.ceilingMinor
+    } else if (cardHoldsFunds(card)) {
+      reservedMinor += card.ceilingMinor
+    }
   }
   return { spentMinor, reservedMinor }
 }
@@ -100,6 +116,7 @@ export function resolveEffectiveAuthority(
 
   const profileUsage = profile
     ? periodUsage(state.orders, {
+        cards: state.agentCards,
         profileId: profile.id,
         currency,
         timezone,
@@ -109,6 +126,7 @@ export function resolveEffectiveAuthority(
     : { spentMinor: 0, reservedMinor: 0 }
 
   const agentUsage = periodUsage(state.orders, {
+    cards: state.agentCards,
     agentKey,
     profileId: profile?.id,
     currency,
