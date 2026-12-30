@@ -1,13 +1,12 @@
 ---
 created: 2026-09-12
-updated: 2026-09-13
+updated: 2026-12-29
 ---
 
 # Saved Slack conversations
 
 `parseSlackConversation` owns message boundaries in Sky's saved Slack bodies.
-Participant detection, Outbox timestamp indexing, and follow consolidation use
-it. Other message media keep their existing readers. Slack API fetching, file
+Participant detection and follow consolidation use it. Other message media keep their existing readers. Slack API fetching, file
 storage, and transcription are outside this parser.
 
 Legacy messages are timestamp-and-author H2s. The new layout puts the same

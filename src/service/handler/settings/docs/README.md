@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-12-26
+updated: 2026-12-29
 ---
 
 # Settings — the web's settings section
@@ -38,7 +38,7 @@ Pages:
 - **Me → About Me** — `/settings/me`: a name, freeform profile, and optional
   website/profile links. Saves use the existing `me/about.md`, preserving
   frontmatter and legacy sections; `name` and `sites` live in frontmatter. No
-  separate profile store: voice, Outbox, prompt templates, and new text chat
+  separate profile store: voice, prompt templates, and new text chat
   sessions consume this same document. Freeform profiles remain readable through
   `AboutMeDocument.bio`. Revision checks prevent stale editor saves. Drafts survive
   app navigation and warn before leaving the tab.
@@ -221,10 +221,6 @@ Pages:
   on, a web chat turn asks TypeSafe's Jev before reading the notebook and
   skips the reading when the message needs none. See the
   [chat note](../../chat/docs/2026-09-17-ask-first-whether-a-message-needs-the-notebook.md).
-  "Outbox" — `experimental.outbox`, off by default — shows the
-  Outbox sidebar entry on desktop and mobile. A successful save updates
-  navigation immediately; the saved choice is loaded again when the app opens.
-  This controls navigation visibility, leaving Outbox data and direct links intact.
   "Jev drives the browser" — `experimental.jevBrowser`, off by default (it defaulted on until 2026-10-22) —
   `sky browser:task` lets Jev pick each move from a table of the page,
   with the reasoning model reading when Jev is stuck, typing, checking

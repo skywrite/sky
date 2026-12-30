@@ -1,6 +1,6 @@
 ---
 created: 2026-09-04
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 # Projects and workstreams
@@ -21,11 +21,9 @@ Suppose the owner wants a partner to agree to the scope of the Atlas pilot.
 1. The owner links the partner's request and adds a decision about what the pilot will cover.
    An agent can prepare an outline if the owner delegates that action.
 2. The owner plans that decision for Today. Recording the choice there updates the project.
-3. Outbox uses the decision in a reply on the original thread. Reviewing the wording and placing a draft in the
-   messaging app leave the activity open.
-4. A saved sent message or the owner's report establishes when the request went out.
-   The project can now wait for a reply while independent preparation continues.
-5. The partner might accept the scope or propose a change.
+3. The owner sends a reply on the original thread using the recorded decision, and the project waits for a response
+   while independent preparation continues.
+4. The partner might accept the scope or propose a change.
    The first is evidence for closing the project. The second calls for another decision.
 
 ## Projects in the notebook
@@ -59,7 +57,7 @@ Related projects and children survive. A prerequisite that depends on deleted wo
 **Hide** dismisses the notice for that deletion in this browser. **Deleted Work** still lists recoverable items.
 
 **Delete permanently…** requires confirmation and has no Undo.
-It removes the brief and files owned solely by that work, preserving shared files and Today and Outbox records.
+It removes the brief and files owned solely by that work, preserving shared files and Today records.
 Deletion and restoration check the revision. A minimal receipt prevents a stale retry from recreating purged work.
 
 ## Creating a project
@@ -134,7 +132,7 @@ New cards use open space near related work. Clear filters that would hide a newl
 An empty filter result offers a way to clear the filters.
 Reveal work once on entry if the saved viewport is empty. Polling, resizing and background updates preserve the camera.
 Opening a project hides the mounted canvas and disables its input. Escape returns unless an editor is open or the
-composer contains unsent text. Returning from Today, Outbox or an artifact restores the selection and position.
+composer contains unsent text. Returning from Today or an artifact restores the selection and position.
 
 The same menu is available on the card, lane, detail header and Browse entry.
 Right-click, Shift-F10 or the three-dot button opens it. Phones use a bottom sheet.
@@ -216,31 +214,6 @@ The open day shows current work. Past and reviewed days retain the title, partic
 A later edit to the project cannot rewrite that history.
 [Ordinary day items](../../../../src/service/handler/day/docs/README.md) still use their list and text.
 
-### Outbox
-
-[Outbox](../../../../src/lib/outbox/docs/README.md) owns the pending reply, reviewed wording and native
-draft reference. The project supplies the intended result, selected evidence and links to decisions.
-A decision made in Today, Projects or Outbox is the same decision everywhere.
-Approving wording grants no authority to make a business commitment.
-
-[The integration](../../../../src/lib/workstreams/outbox.ts) reuses a pending reply for a captured conversation,
-even when several projects refer to it. A new request gets a stable intent ID.
-Without a verified conversation, it stays local for review and manual handoff.
-Approval rechecks the source and project revisions and preserves human edits if the context changed.
-
-| Observed state | What the project can conclude |
-| --- | --- |
-| `needs_review` | The proposal needs review or a linked decision. |
-| `placing` | Native draft placement is in progress. Wait for the result. |
-| `ready` | The messaging app confirmed a draft. Sending remains unconfirmed. |
-| `placement_unknown` | Reconcile the attempted placement before any retry. |
-| `dismissed` | Review ended. The project activity retains its own status. |
-| Sent message or explicit owner report | Record the evidence and begin waiting for a response if needed. |
-| Identified response | Check whether it supplies the requested result, changes the scope or raises another decision. |
-
-Sky can only reason from the sources and messages it has seen.
-A missing capture leaves the reply status unknown. Archiving a draft proves nothing about delivery.
-
 ## Delegating an action
 
 Projects organize work. The agent owns execution, limits and retries.
@@ -264,7 +237,7 @@ for prose and saved drafts so updates preserve text selection.
 
 Run the project browser tests from `src/` with Playwright Chromium installed.
 Set `SKY_BROWSER_EXECUTABLE` to use a compatible local browser.
-The tests exercise the real routes, store, Today and Outbox with an isolated synthetic notebook.
+The tests exercise the real routes, store, and Today with an isolated synthetic notebook.
 
 ```bash
 SKY_BROWSER_TESTS=1 bun test service/handler/http-workstreams*-e2e_test.ts

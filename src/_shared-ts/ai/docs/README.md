@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # Model registry — roles, profiles, providers
@@ -242,8 +242,7 @@ keychain fetch as Cerebras. Every request records usage under provider
 `typesafe`. Every built-in profile pins an explicit release rather than a
 moving vendor alias (`jev-latest`, `jev-preview`), because Sky's gates were
 measured on the pinned release; move the pin on purpose after replaying
-recorded verdicts. See the [2026-09-17](2026-09-17-typesafe-jev.md) note and
-[Outbox conversation screen](../../../lib/outbox/docs/README.md#finding-responses-and-decisions).
+recorded verdicts. See the [2026-09-17](2026-09-17-typesafe-jev.md) note.
 
 ## Catalog policy
 

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-25
+updated: 2026-12-29
 ---
 
 # Chat model — the pieces under every chat host
@@ -23,7 +23,7 @@ are defined in the [chat host's design](../../../../service/handler/chat/docs/RE
 
 Agreement-review context and continuation links follow the [legal review design](../../../../commands/all/legal/docs/README.md).
 
-Draft continuation links and version ownership follow the [writing voice design](../../../../lib/writingVoice/docs/README.md#shared-drafts-in-chat-and-outbox).
+Draft continuation links and version ownership follow the [writing voice design](../../../../lib/writingVoice/docs/README.md#shared-drafts).
 
 ## The transcript file
 

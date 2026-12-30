@@ -1,6 +1,6 @@
 ---
 created: 2026-11-04
-updated: 2026-12-28
+updated: 2026-12-29
 status: proposed
 ---
 
@@ -39,7 +39,7 @@ The missing connection is between an external conversation and the work the agen
 
 ## Ask a contributor and follow up
 
-- [ ] Draft a request for a missing quote in [Outbox](../../../src/lib/outbox/docs/README.md).
+- [ ] Draft a request for a missing quote for review.
   Let the owner delegate routine questions and updates for this assignment in a specific thread.
   Keep the agent's identity, destination and revocation controls visible.
   A report grant or approval of the final wording cannot authorize the question.

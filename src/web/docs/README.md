@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-24
+updated: 2026-12-29
 ---
 
 # The web app's shell and client
@@ -34,7 +34,7 @@ tests beside them; this folder holds everything that runs in the browser.
   rail's fold, the service's restart notice. `client/editor/` is the one Markdown editor every page mounts,
   with the `wysiwyg/` engine under it and `proofread/` marking spelling and grammar in every input
   ([design](../../lib/proofread/docs/README.md)); `client/frontmatter/` is the
-  properties panel; `client/writing/` the drafts chat and outbox share;
+  properties panel; `client/writing/` the shared draft editor and voice learning UI;
   `client/lib/` the few pieces more than one feature uses, such as
   `renderedHtml.tsx` and the effort control.
 - `src/service/handler/http.ts` mounts the shell at `/`, at a day's date,
@@ -44,7 +44,7 @@ A new file goes in the folder of the feature it serves. A piece two
 features share goes in `client/lib/`; a piece every page shows goes in
 `client/shell/`.
 
-The Map/Timeline surface and its persistent work, Sky, Today, and Outbox contracts
+The Map/Timeline surface and its persistent work, Sky, and Today contracts
 are described in the [workstream design](../../../docs/public/topics/workstreams/README.md).
 
 ## Stylesheet ownership
@@ -120,7 +120,7 @@ Use Mantine's `Button` and `ActionIcon` with an action role:
 | `primary-quiet` | A quiet text action that picks up the accent on hover |
 | `danger` / `danger-quiet` | Destructive actions, or a quiet stop action |
 | `warning` | Proceeding with a known issue, such as a scheduling conflict |
-| `delivery` | Outbox's deliberate, filled delivery action |
+| `delivery` | Deliberate, filled send/delivery action |
 
 Choose the role at the call site, without a `color` prop. The theme's
 `actionColors` resolves ordinary actions through shared CSS tokens. Primary
@@ -177,41 +177,9 @@ A builder can fold previous versions with `ObjectHistory` or leave earlier excha
 Sharing these components and ChatEngine does not register builder tools in ordinary Chat.
 Keep editing, sending, approving and granting access with the feature that validates the operation.
 
-## Outbox
-
-`/outbox` is the list and `/outbox/<id>` is an item's page. The id is the
-item's file name, readable or legacy hash; `client/outbox/outboxRoutes.ts` reads
-and writes both. A row is a link to its page, so any item can be shared and
-returned to. The retired `/outbox?item=<id>` link still opens its item.
-Unknown `/outbox/_api/*` paths answer a JSON 404, never the app shell.
-
-The client is split by job in `client/outbox/`. `outbox.tsx` loads the
-report and routes. `outboxList.tsx` is the list. `outboxItem.tsx` is an
-item's page. `outboxConversation.tsx` is the saved conversation under the
-reply. `outboxRail.tsx` is the shared Details rail. `outboxCheck.tsx` is the
-check line. `outboxPresentation.ts` names the state token, who, and where.
-`outboxTime.ts` turns the notebook's `YYYY-MM-DD HH:MM` stamps into the
-asked and waiting labels by calendar arithmetic, never the clock.
-
-The list starts with a quiet check line: how far Sky has read, Check again,
-and Change range for the From and Through fields. Tabs are Needs Review,
-Ready, and Done, plus Awaiting Check while there is one. Rows sit longest
-waiting first. A row is a glyph, a facts line, one state token, a heading,
-and a two-line summary. Dismiss appears on hover or keyboard focus.
-
-An item's page opens with the facts line and token, then the heading, then
-one banner at a time: a conflict, a context error, new messages, or Sky
-revising. A draft being placed and a failed follow-up keep their own notice,
-since each carries something the person must do. The brief follows. A decision shows its
-questions, the ways to reply, Sky's suggestion, and a line for direction. A
-prepared reply shows the words with Shorter, Warmer, and revision. The
-actions come next, then the conversation in full: every saved message, with
-a link to the app and to the saved file. The rail holds why this needs you,
-the ask, every request, linked work, and voice questions.
-
 ## Today and date navigation
 
-Today is a primary sidebar destination above Future, Chat, Outbox (when enabled), Projects, and Agents.
+Today is a primary sidebar destination above Future, Chat, Projects, and Agents.
 It always opens the notebook's current day at `/`. Needs You sits beneath it on every page that shows these
 destinations, with how many things are on it; see the [Needs You design](../../service/handler/needsYou/docs/README.md).
 Waiting On follows, with how many are off track; see the [Waiting On design](../../lib/waitingOn/docs/README.md).
@@ -234,8 +202,8 @@ see the [Sky Made design](../../service/handler/made/docs/README.md).
 A podcast Sky made plays through the app's one player, which sits above the pages so the sound carries on across them;
 see [Podcasts and the player](../../service/handler/made/docs/README.md#podcasts-and-the-player).
 
-The primary rows (Today, Future, Chat, Outbox when enabled, Projects, and Agents) pair their labels with 22px outline
-icons from `client/shell/sidebarIcon.tsx`: a sun, sunrise, speech bubble, outgoing tray, briefcase, and agent badge.
+The primary rows (Today, Future, Chat, Projects, and Agents) pair their labels with 22px outline
+icons from `client/shell/sidebarIcon.tsx`: a sun, sunrise, speech bubble, briefcase, and agent badge.
 Their rounded 1.6px strokes match the footer; inactive icons use the secondary text color and the selected icon uses the
 primary accent in both themes.
 The nested dates align with the primary labels.

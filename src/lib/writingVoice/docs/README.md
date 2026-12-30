@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # Writing voice
@@ -17,12 +17,11 @@ For a direct recipient who resolves to one notebook profile, each draft reads th
 The lookup runs again on revision. These priorities belong to the recipient and stay out of the owner's voice rules.
 The writer owns expression and preserves facts, uncertainty, links, and intended
 commitments. Its model has no tools or delivery authority. Chat exposes it as
-`me_voice`; Outbox triage, composition, follow-ups, and Sky-authored workstream
-communications call the same writer. Chat's shared system prompt routes personal
+`me_voice`; Today replies and writing practice call the same writer. Chat's shared system prompt routes personal
 drafting and accepted revisions to this tool, including when a built-in prompt is customized.
 
 Settings → AI → Models → By Tool selects the [chat tool model](../../../_shared-ts/ai/docs/README.md) for Ghostwriter.
-The draft store serves many conversations and Outbox at once.
+The draft store serves concurrent conversations and background replies at once.
 `runGhostwriter` scopes the calling model to a single tool invocation or retry so simultaneous chats can inherit
 different models without changing the shared writer.
 The writer reports the resolved model and effort to the running tool call and returns them alongside the text.
@@ -34,7 +33,7 @@ When no continuation token is available, it opts into one fresh attempt at the n
 The draft records the effort that worked. A failed chat call retains the last effort attempted.
 Only a complete, validated response can become a saved draft.
 
-Settings → Me → Writing Style selects `ai.writingVoiceProfile` for other calls, including Outbox and writing practice.
+Settings → Me → Writing Style selects `ai.writingVoiceProfile` for other calls, including Today replies and writing practice.
 It defaults to `default-fable-5.2-high`.
 `model.ts` reads the selection and custom profile definition on every call.
 An unavailable selection reports the setting to repair.
@@ -56,10 +55,7 @@ version, and what Sky learned from each change. The rules receive those lessons
 when they are folded in. See
 [Sky learns from drafts alone](2026-09-20-sky-learns-from-drafts-alone.md).
 
-The rules body is the editable guide. The first draft initializes it
-from existing Outbox preferences, or the default guide. Preference seeding and
-linked draft checks support the [Outbox storage migration](../../outbox/docs/README.md#files-and-concurrency).
-Production Outbox preference reads and writes use this same file. Reads do not cache its contents;
+The rules body is the editable guide, initialized from the default guide on first use. Reads do not cache its contents;
 a change applies to the next draft in an existing session.
 
 ### Reviewed sending
@@ -123,27 +119,22 @@ A merged conversation can route to a different network after review, so Sky addr
 The host rechecks the account, recipient and any quoted message before sending.
 Beeper first returns a pending ID. Sky looks that ID up to confirm the send, keeping the reservation if the result is
 uncertain. Receipts open the conversation through Beeper Desktop.
-Private drafts go into an empty main composer. Outbox keeps its separate handoff.
+Private drafts go into an empty main composer.
 
 `delivery.ts` reserves a chat draft version and target under the draft lock before dispatch.
 A receipt links to the sent message. A definite refusal releases the reservation.
 After a lost response or interruption the reservation remains, so a reload or another tab cannot repeat that send.
-Outbox replies retain their source-specific review and handoff.
 
-### Shared drafts in chat and Outbox
+### Shared drafts
 
-Chat and Outbox use the same draft record, mutations, editor, and learning path.
-`drafts/` owns the current wording and append-only text history. Outbox items link
-to the record through `draftId`; their own files retain source snapshots, review,
-dismissal, and native handoff state. Draft acceptance or editing never establishes
-that a message was sent. A new request after dismissal gets a separate draft,
-preserving the old history.
+Chat and Today use the same draft record, mutations, editor, and learning path.
+`drafts/` owns the current wording and append-only text history. Draft acceptance or editing never establishes
+that a message was sent.
 
 A record exists only for a draft the owner has used: edited, asked Sky to revise,
-accepted or restored a version of, approved into its app, or recorded as sent.
+accepted or restored a version of, or sent.
 Until then the words stay where Sky wrote them, a chat turn's recorded `me_voice`
-result or the Outbox item's own state file, and both surfaces show them in the
-shared editor as an unsaved draft under a provisional id. In chat, `me_voice`
+result, shown in the shared editor as an unsaved draft under a provisional id. In chat, `me_voice`
 returns the draft ID and version. A revision loads the current words by ID and applies the editing instruction.
 A new message needs `meaning`. Pasted words can supply `original` instead.
 Sky presents a successful version unless it identifies a specific unmet instruction for another pass in that turn.
@@ -185,18 +176,6 @@ The drafts list reaches the model with the owner's message, and only when it
 has changed since the conversation last carried it. It is never part of the
 system prompt, where every edit would bill the whole conversation again; see
 [data that changes rides with the message](../../../_shared-ts/models/Chat/docs/2026-11-21-data-that-changes-rides-the-message.md).
-Outbox's Ask Sky action opens a persistent draft discussion referencing this same
-record. Linked source and workstream context is checked before and after an AI
-revision, using the same follow directories as Outbox. A context-only update also
-invalidates an in-flight proposal, even when its text revision has not changed.
-
-Outbox's content revision includes the shared draft's text revision, so a chat
-edit invalidates obsolete approval and save requests. Outbox writes acquire its
-metadata lock before the draft lock and hold the draft lock through metadata
-replacement. Direct draft mutations inspect linked Outbox state while holding
-the draft lock; an in-progress or unconfirmed native handoff freezes its wording.
-Later edits preserve the approved snapshot and require review before updating the
-native draft. Learning metadata does not create spurious text conflicts.
 
 Saving an owner edit captures its original, revised text and optional explanation.
 An explicit explanation goes straight to learning without generating a redundant
@@ -219,8 +198,8 @@ version. `draftEdits.ts` reads an edit from a draft; nothing stores one separate
 Its ID is `<draft id>:<version>`. Names and other source data belong only in the
 personal notebook; repository fixtures must stay synthetic.
 
-Chat learns from an owner-supplied edit or an explicitly accepted revision. Outbox
-learns from saved edits and accepted revisions, preserving the owner's direction.
+Chat and Today learn from an owner-supplied edit or an explicitly accepted revision,
+preserving the owner's direction.
 Sky's own wording is never evidence: a version only Sky wrote teaches nothing, and
 an untouched draft has no record at all. An edit from a place that kept no draft,
 the Settings page or a terminal chat, becomes a draft at that moment; saving the
@@ -265,8 +244,8 @@ is saved under the rules lock first, then the draft's lock, so a fold-in never
 meets a half-saved answer. Nothing is deleted; the draft keeps the lesson as
 history. A second process uses the same per-notebook machine-state locks.
 
-Settings → Writing Voice edits rules, exercises the writer, shows open edits and
-their answers, and offers the fold-in. Chat and Outbox share the same question
+Settings → Writing Style edits rules, exercises the writer, shows open edits and
+their answers, and offers the fold-in. Chat and Today share the same question
 component. Text stays selectable across refreshes, and a question remains separate
 from permission to place or send a draft. The ordinary cross-origin and revision
 checks apply to these local writes.

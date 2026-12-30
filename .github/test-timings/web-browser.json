@@ -27,7 +27,6 @@
     "service/handler/http-offline-open-e2e_test.ts": 7249,
     "service/handler/http-offline-screens-e2e_test.ts": 2510,
     "service/handler/http-offline-update-e2e_test.ts": 3366,
-    "service/handler/http-outbox-e2e_test.ts": 10532,
     "service/handler/http-people-e2e_test.ts": 15999,
     "service/handler/http-phone-nav-e2e_test.ts": 3554,
     "service/handler/http-places-e2e_test.ts": 16585,

@@ -1,6 +1,6 @@
 ---
 created: 2026-12-18
-updated: 2026-12-25
+updated: 2026-12-29
 ---
 
 # Computer use in Sky
@@ -220,7 +220,7 @@ The Mac helper excludes browsers, password managers, system authentication and S
 
 [Scheduled automations](../../../../src/service/handler/automations/docs/README.md) decide when work is due.
 A [project](../workstreams/README.md#skys-execution-and-recovery) can cite a verified result.
-Neither grants desktop access. [Outbox](../../../../src/lib/outbox/docs/README.md) owns its review and delivery records.
+Neither grants desktop access.
 A [managed agent](../../../../src/lib/agents/docs/README.md#ownership-and-recovery) needs its own authorized tools.
 A plan visible on another device grants no control over the Mac.
 

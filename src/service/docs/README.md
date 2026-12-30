@@ -39,7 +39,7 @@ does the person, from the shell, which is the one way to cut a wait short.
 
 What holds the process (`activity.ts`): boot itself, a chat turn, a chat
 being filed, an import running, a heartbeat tick with its follow checks,
-an Outbox check starting its worker, a [Most Important creation flow](../../lib/mostImportant/docs/README.md), and a voice conversation for two minutes past
+a [Most Important creation flow](../../lib/mostImportant/docs/README.md), and a voice conversation for two minutes past
 its last request. A hold is taken where the work starts and released where it
 ends; its label can follow the current step without releasing the hold.
 The heartbeat names its Slack, email, Beeper, and automation checks as it moves
@@ -108,10 +108,6 @@ still use service activity holds.
 
 [Chat recovery](../handler/chat/docs/2026-09-10-chat-recovery-blocked-server.md)
 parses saved state in bounded workers so one file cannot block HTTP startup.
-
-Manual [Outbox checks](../../lib/outbox/docs/2026-09-08-checks-survive-restarts.md)
-also run in a detached worker, with a short activity hold protecting the HTTP
-startup request until that worker is registered.
 
 ## Notebook changes in open pages
 

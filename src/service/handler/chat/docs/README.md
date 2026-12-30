@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-26
+updated: 2026-12-29
 ---
 
 # Chat over HTTP — a thread, its tuning, and the story of its context
@@ -353,7 +353,7 @@ a person can see and touch:
   restyles the quote or leaves it out.
   Thread revisions update that current frame in place; the transcript keeps its original text.
   Storage, learning, and conflict behavior belong to
-  [writing voice](../../../../lib/writingVoice/docs/README.md#shared-drafts-in-chat-and-outbox).
+  [writing voice](../../../../lib/writingVoice/docs/README.md#shared-drafts).
   The shared chat prompt puts each
   message draft in one Markdown blockquote during review and revision,
   including drafts destined for Slack. Introductions and editing notes stay

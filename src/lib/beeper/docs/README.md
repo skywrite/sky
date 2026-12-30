@@ -1,15 +1,14 @@
 ---
 created: 2026-09-16
-updated: 2026-12-15
+updated: 2026-12-29
 ---
 
 # Beeper — every chat on this Mac, saved as messages
 
 Beeper Desktop keeps WhatsApp, iMessage, Signal, Telegram, Instagram,
 LinkedIn and the rest behind one local API on this Mac. `lib/beeper/`
-connects Sky to that app, saves its chats into the notebook the way Slack
-and Gmail captures are saved, and lets Outbox place a reply into a chat's
-composer. Ghostwriter can also [send a reviewed message](../../writingVoice/docs/README.md#reviewed-sending).
+connects Sky to that app and saves its chats into the notebook the way Slack
+and Gmail captures are saved. Ghostwriter can also [send a reviewed message](../../writingVoice/docs/README.md#reviewed-sending).
 The desktop app answers on `127.0.0.1:23373` only while it is running.
 Optional pitch screening sends conversation evidence to TypeSafe's Jev before capture.
 
@@ -55,13 +54,13 @@ the notebook:
   `previous:` pointing at the last one.
 - Frontmatter: `from`, `to`, `when`, `medium` (the network's name, so a
   card reads WhatsApp, not Beeper), `summary`, `chat` and `account` (Beeper's
-  ids, which Outbox keys on), `group: true` for group chats, `attachments`.
+  ids), `group: true` for group chats, `attachments`.
   `from` and `to` follow the day's first message.
   A one-to-one chat you open reads you → them; one they open reads them → you.
   A group's `from` is its first sender and its `to` the group.
-- Your own messages are saved with the rest, so Outbox can see when you answered.
+- Your own messages are saved with the rest, so Sky can see when you answered.
   On every network they carry the full name from `me/about.md`, never the network's profile name,
-  because the day page and Outbox know you by that name.
+  because the day page and Needs Response know you by that name.
   The profile name stands in only when `me/about.md` has none.
 - Photos, files and voice notes are copied into the day's attachments
   folder and listed in the file.
@@ -259,26 +258,12 @@ The heartbeat keeps the latest notice in memory for `/service/status`, so after 
 within a minute.
 Before the first finished sync there is no gap to measure, and a Beeper never connected says nothing.
 
-## Outbox
-
-Discovery admits a saved message when it carries `chat` and `account`,
-whatever its `medium`, joins a chat's files across days by the chat id, and
-names the desktop app as the destination: `target = { medium: 'Beeper',
-account, chat, group? }`. Placement writes the approved reply into the
-chat's composer through Beeper's draft endpoint. Beeper fills only an empty
-composer, which is the safety Outbox wants: a draft the person typed there
-is never replaced, and a draft Sky placed earlier is replaced only when its
-words are still Sky's. Sending stays with the person in Beeper. Open in
-Beeper brings the app forward on the chat.
-
 ## Verification
 
 - Unit: `bun test lib/beeper/` (text, client, sign-in with a real loopback,
   the capture against a scripted Beeper and a temporary notebook, the
-  rules, the hold, the preview and the restart); `lib/outbox/sources_test.ts` for
-  admission and joining; `service/handler/outbox/beeper_test.ts` for
-  placement rules; `service/handler/settings/connections_test.ts` for the
-  routes.
+  rules, the hold, the preview and the restart); `service/handler/day/needsResponse_test.ts`
+  and `service/handler/settings/connections_test.ts` for the routes.
 - `bun test service/handler/http-chat-send-e2e_test.ts` exercises the Beeper account switch and Ghostwriter picker
   with simulated accounts.
 - Live: `sky beeper:auth --status` lists the networks; `sky beeper:inbox:sync
