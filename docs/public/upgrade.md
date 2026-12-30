@@ -98,6 +98,8 @@ The selected providers may receive this content and charge for usage, including 
 Sky verifies the proposed edits before applying them. Ambiguous changes and collisions require owner review.
 
 An incomplete review or unavailable model leaves the notebook checkpoint unchanged.
+An agent retries automatically while the Mac reconnects after startup.
+If the connection stays down, check **AI & Shared Models** in the agent's settings on the Mac.
 Run `sky upgrade:plan` to retry manually.
 
 ## Check, preview and approve a specific update

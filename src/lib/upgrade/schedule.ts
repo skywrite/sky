@@ -89,6 +89,7 @@ interface Pending {
   retryAt?: number
   reviewHold?: 'incomplete' | 'missing-key'
   reviewKey?: string
+  connectionChecks?: number
   waitingForCI?: number
   scope: 'app' | 'notebook'
   gate?: CIGate
@@ -200,6 +201,7 @@ async function runStageTwoMigration(
   const { target } = range
   const [{ createPlan, readPlan }, review] = await Promise.all([import('./plan.ts'), import('./review.ts')])
   const { IncompleteReview, MissingReviewKey } = review
+  const guest = tools.migrator ? undefined : await review.guestReviewHarness(install)
   let pending: Pending = {
     target,
     range,
@@ -219,10 +221,26 @@ async function runStageTwoMigration(
     pending.plan = undefined
   }
   let runUrl: string | undefined
+  const checks = sameRange(saved?.range, range) ? (saved?.connectionChecks ?? 0) : 0
+  const waitForConnection = async () => {
+    // Count actual checks, not time spent asleep. A later build can still install on the next poll.
+    await writeJson(file, { ...pending, connectionChecks: checks + 1 })
+    const persistent = checks >= 15
+    await tell(
+      persistent ? 'blocked' : 'deferred',
+      persistent
+        ? 'The app is installed. Notebook review is waiting for model access. Check the agent’s AI & Shared Models settings on the Mac. Sky will retry automatically.'
+        : 'The app is installed. Waiting for the agent’s model connection to review the notebook.',
+      target,
+      undefined,
+      { gate, runUrl, failure: 'review-connection' },
+    )
+  }
   for (let attempt = 0; ; attempt++) {
     try {
       if (!plan) {
         await authorize()
+        if (guest && !(await review.guestReviewConnected(install, guest))) return waitForConnection()
         await tell('checking', `Checking CI gate ${gate} in GitHub Actions.`, target, undefined, {
           gate,
           runUrl: undefined,
@@ -230,11 +248,18 @@ async function runStageTwoMigration(
         const ci = await green(install, target, tools, gate, signal)
         runUrl = ci.runUrl
         if (!tools.migrator) pending.reviewKey = await review.reviewKey(install)
+        if (checks)
+          await tell('checked', 'The agent’s model connection is available again.', target, undefined, { gate })
         await tell('planning', 'Reviewing source changes and preparing any notebook migrations.', target, undefined, {
           gate,
           runUrl: ci.runUrl,
         })
-        plan = await createPlan(install, range, tools.migrator, signal)
+        try {
+          plan = await createPlan(install, range, tools.migrator, signal)
+        } catch (error) {
+          if (guest && !signal.aborted && (await review.connectionInterrupted(error))) return waitForConnection()
+          throw error
+        }
         pending.plan = plan.id
         await writeJson(file, pending)
       }

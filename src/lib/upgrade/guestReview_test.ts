@@ -8,12 +8,16 @@ import * as guest from '#lib/agents/managedGuest.ts'
 import { CodexUnavailable } from '#lib/agents/terminal/fallback.ts'
 import * as coding from '#lib/coding/harness.ts'
 import * as keys from '#shared/ai/keychainAuthFetch.ts'
+import * as shared from '#shared/ai/sharedInference.ts'
 import * as config from '#shared/config/loader.ts'
 import { assert, test } from '#test'
+import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { fixture, note } from './fixtures.ts'
 import { createPlan } from './plan.ts'
 import { reviewKey } from './review.ts'
-import { checkpoint } from './state.ts'
+import { clock, migrateInstalled, schedulerTools, tick, type SchedulerTools } from './schedule.ts'
+import { checkpoint, setPolicy } from './state.ts'
+import { notice, status, updateProblem } from './status.ts'
 
 const report = { complete: true, summary: 'Verified the staging copy.' }
 const page = 'notes/Atlas.md'
@@ -37,16 +41,20 @@ function guestSettings() {
     })
   choose('codex')
   const access = spyOn(keys, 'hasKey').mockResolvedValue(false)
+  const channel = spyOn(shared, 'modelsConnected').mockResolvedValue(false)
+  const sharing = spyOn(shared, 'sharingModels').mockReturnValue(false)
   const harness = spyOn(coding, 'migrationHarness')
   const brokerCall = spyOn(broker, 'requestBroker').mockResolvedValue({ ok: true, message: 'Reported.' })
   return {
     choose,
     managed,
     access,
+    channel,
+    sharing,
     harness,
     brokerCall,
     restore() {
-      for (const spy of [brokerCall, harness, access, settings, managed]) spy.mockRestore()
+      for (const spy of [brokerCall, harness, sharing, channel, access, settings, managed]) spy.mockRestore()
     },
   }
 }
@@ -144,3 +152,80 @@ test('A managed migration selects its own harness and retries an outage on a cle
     { headless: true },
   )
 })
+
+test(
+  'A boot before model sharing reconnects defers only migration and recovers without a key prompt',
+  { timeout: 30000 },
+  async () => {
+    await fixture(
+      async ({ install, base }) => {
+        await note(install.notebook, page, 'Original')
+        await setPolicy(install, { mode: 'autonomous', migrate: true })
+        const f = guestSettings()
+        let minute = 0
+        let checks = 0
+        const tools: SchedulerTools = {
+          ...schedulerTools,
+          time: {
+            ...clock,
+            now: () =>
+              new ZonedDateTime({ date: '2030-01-02', time: '10:' + String(minute).padStart(2, '0'), timezone: 'UTC' }),
+          },
+          ci: async (_code, target, options) => {
+            checks++
+            return { target, gate: options!.gate!, status: 'passed', reason: 'Synthetic CI' }
+          },
+        }
+        try {
+          f.sharing.mockReturnValue(true)
+          let during: unknown
+          f.harness.mockImplementation(() => async ({ resultPath }) => {
+            during = [await notice(install), await updateProblem(install)]
+            await writeFile(resultPath, JSON.stringify({ ...report, decisions: ['Choose which draft to keep.'] }))
+          })
+          await migrateInstalled(install, tools)
+          const initial = await status(install)
+          for (minute = 1; minute <= 15; minute++) await tick(install, tools)
+          const persistent = await status(install)
+          assert({
+            given: 'neither relay is listening despite a stale socket',
+            should: 'defer without a warning, skip CI and inference, then identify a persistent connection problem',
+            actual: [
+              initial.event?.phase,
+              initial.notice,
+              persistent.notice?.failure,
+              persistent.notice?.target,
+              checks,
+              f.harness.mock.calls.length,
+              await checkpoint(install),
+            ],
+            expected: ['deferred', null, 'review-connection', base, 0, 0, null],
+          })
+          f.channel.mockImplementation(async (socket) => !!socket?.endsWith('/codex.sock'))
+          await tick(install, tools)
+          assert({
+            given: 'only the selected Codex channel comes back',
+            should: 'clear the stale notice before review and still surface an actual owner decision',
+            actual: [during, f.harness.mock.calls, (await notice(install))?.message, await checkpoint(install)],
+            expected: [[null, null], [['codex']], 'Choose which draft to keep.', null],
+          })
+          f.choose('pi')
+          f.channel.mockResolvedValue(true)
+          f.access.mockResolvedValue(true)
+          minute++
+          await tick(install, tools)
+          assert({
+            given: 'the owner switches harness while a cached plan is on hold',
+            should: 'recheck using Pi without applying the old plan or dropping the decision',
+            actual: [f.harness.mock.calls, (await notice(install))?.message, await checkpoint(install)],
+            expected: [[['codex'], ['pi']], 'Choose which draft to keep.', null],
+          })
+        } finally {
+          f.restore()
+        }
+      },
+      undefined,
+      { headless: true },
+    )
+  },
+)

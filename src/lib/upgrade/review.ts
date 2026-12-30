@@ -158,6 +158,23 @@ export async function reviewKey(install: Installation) {
   return digest(JSON.stringify([harness, presets, PROMPT_VERSION]))
 }
 
+/** The VM can boot before the Mac reopens its channels. Probe locally, without a model call or a key read. */
+export async function guestReviewConnected(install: Installation, harness: ReviewHarness) {
+  const { modelsConnected, sharingModels } = await import('#shared/ai/sharedInference.ts')
+  if (harness === 'codex' && (await modelsConnected(path.join(skyLocalDir(install.home), 'codex.sock')))) return true
+  const profile = await reviewProfile('pi')
+  if (sharingModels(profile.provider)) return modelsConnected()
+  return (await missingReviewKey(profile)) === null
+}
+
+/** The relay can disappear between the free probe and the request. A policy rejection still takes precedence. */
+export async function connectionInterrupted(error: unknown) {
+  if (error instanceof MissingReviewKey) return true
+  const { rejectionFrom } = await import('#lib/agents/inference/rejection.ts')
+  const failure = rejectionFrom(error)
+  return failure ? failure.retryable : error instanceof Error && 'isRetryable' in error && error.isRetryable === true
+}
+
 /** Check the local key index, environment, and shared VM inference without reading a key value. */
 export async function missingReviewKey(profile?: ModelProfile) {
   const { provider } = profile ?? (await reviewProfile('pi'))

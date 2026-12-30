@@ -206,7 +206,9 @@ A successful check can clear a connection warning while a build is still waiting
 Only a verified current build may report `current`.
 A cached target can wait for CI or a safe point between assignments.
 Temporary failures back off from the end of the attempt without delaying discovery of a different SHA.
-An incomplete autonomous review waits for new source. A missing provider key triggers local presence checks until
-the connection is available. Manual planning can retry either case immediately.
+An incomplete autonomous review waits for new source. A missing provider key triggers local presence checks.
+After boot the agent can start before the Mac reconnects. While model access is unavailable the scheduler defers
+migration, keeps checking for new code and warns only after 15 unsuccessful polls.
+It clears that connection warning when review resumes. Manual planning can retry immediately.
 The scheduler retries one stale review against the same commit.
 Status, recent results and dismissible notices are local, so checking progress never triggers a fetch.

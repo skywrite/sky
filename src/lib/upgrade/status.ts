@@ -30,7 +30,7 @@ export type Phase =
 export interface UpdateEventMeta {
   gate?: CIGate
   runUrl?: string
-  failure?: 'remote-head'
+  failure?: 'remote-head' | 'review-connection'
   /** The build a finished update replaced. */
   from?: string
   /** True when a Stage 1 code switch finished with notebook migrations enabled and awaiting Stage 2. */
@@ -148,7 +148,8 @@ export async function report(
   if (phase === 'current' || phase === 'checked') {
     // Repeated failures share one notice, whose ID can differ from the latest event.
     const warning = await notice(install)
-    if (phase === 'checked' && !remoteCheckFailed(warning)) return
+    const reconnected = warning?.failure === 'review-connection' && warning.target === target
+    if (phase === 'checked' && !remoteCheckFailed(warning) && !reconnected) return
     if (warning?.phase === 'failed' || warning?.phase === 'blocked') await dismiss(install, warning.id)
   } else if (['updated', 'restored', 'blocked', 'failed'].includes(phase)) {
     await withProcessLock(path.join(install.state, 'notice-lock'), () => writeJson(noticeFile(install), event))
