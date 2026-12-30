@@ -4,10 +4,11 @@ import { z } from 'zod'
 import type { CodingHarness } from '#lib/coding/desktop.ts'
 import { DEFAULT_MIGRATION_HARNESS, migrationHarness } from '#lib/coding/harness.ts'
 import type { ModelProfile } from '#shared/ai/models.ts'
+import { skyLocalDir } from '#shared/config/roots.ts'
 import type { Range } from './discovery.ts'
 import { gitText } from './git.ts'
 import type { NotebookFile } from './notebook.ts'
-import { digest } from './state.ts'
+import { digest, type Installation } from './state.ts'
 
 const label = z.string().trim().min(1).max(500)
 const proposal = z.object({
@@ -127,19 +128,39 @@ export function migrationPrompt(ws: MigrationWorkspace): string {
   ].join('\n')
 }
 
-async function reviewProfile(): Promise<ModelProfile> {
-  const { getProfile, taskProfile } = await import('#shared/ai/models.ts')
-  return getProfile(taskProfile('migration-review'))
+export type ReviewHarness = 'pi' | 'codex'
+
+/** The desktop's interactive harness setting cannot grant a migration a guest Codex channel. */
+export async function guestReviewHarness(install: Installation): Promise<ReviewHarness | undefined> {
+  if (!install.headless || !(await import('#lib/agents/managedGuest.ts')).managedGuest()) return
+  const { readSkyConfigFile } = await import('#shared/config/loader.ts')
+  const agent = readSkyConfigFile(path.join(skyLocalDir(install.home), 'config.jsonc'))?.parsed.agent
+  return agent?.harness === 'codex' ? 'codex' : 'pi'
 }
 
-export async function reviewKey() {
-  const profile = await reviewProfile()
-  return digest(JSON.stringify([DEFAULT_MIGRATION_HARNESS, profile, PROMPT_VERSION]))
+const reviewTask = (harness: ReviewHarness) => (harness === 'codex' ? 'agent-codex' : 'migration-review')
+
+async function reviewProfile(harness: ReviewHarness): Promise<ModelProfile> {
+  const { getProfile, taskProfile } = await import('#shared/ai/models.ts')
+  return getProfile(taskProfile(reviewTask(harness)))
+}
+
+export async function reviewKey(install: Installation) {
+  const harness = (await guestReviewHarness(install)) ?? DEFAULT_MIGRATION_HARNESS
+  const { getAllProfiles, taskProfile } = await import('#shared/ai/models.ts')
+  const profiles = getAllProfiles()
+  // A fallback setting invalidates a cached plan but must never be required to start Codex.
+  const choices: ReviewHarness[] = harness === 'codex' ? ['codex', 'pi'] : ['pi']
+  const presets = choices.map((name) => {
+    const id = taskProfile(reviewTask(name))
+    return [id, profiles[id]]
+  })
+  return digest(JSON.stringify([harness, presets, PROMPT_VERSION]))
 }
 
 /** Check the local key index, environment, and shared VM inference without reading a key value. */
 export async function missingReviewKey(profile?: ModelProfile) {
-  const { provider } = profile ?? (await reviewProfile())
+  const { provider } = profile ?? (await reviewProfile('pi'))
   const { PROVIDER_KEYS, PROVIDER_KEY_IDS } = await import('#shared/ai/llm/providerKeys.ts')
   const id = PROVIDER_KEY_IDS.find((entry) => entry === provider)
   if (!id) return null
@@ -152,22 +173,34 @@ export async function missingReviewKey(profile?: ModelProfile) {
   return `Sky needs access to ${label} to review this update. Connect ${label} in Settings → Connections on this installation.`
 }
 
-const defaultMigrator: Migrator = async (workspace, signal) => {
-  const profile = await reviewProfile()
-  const problem = await missingReviewKey(profile)
-  if (problem) throw new MissingReviewKey(problem)
-  const run = migrationHarness(DEFAULT_MIGRATION_HARNESS)
+async function defaultMigrator(workspace: MigrationWorkspace, harness: ReviewHarness, signal?: AbortSignal) {
+  const profile = await reviewProfile(harness)
+  if (harness === 'pi') {
+    const problem = await missingReviewKey(profile)
+    if (problem) throw new MissingReviewKey(problem)
+  }
+  const run = migrationHarness(harness)
   if (!run) throw new Error('The configured coding harness does not support notebook migrations.')
   const deadline = AbortSignal.any([AbortSignal.timeout(600_000), ...(signal ? [signal] : [])])
-  await run(
-    {
-      cwd: workspace.scratch,
-      prompt: migrationPrompt(workspace),
-      resultPath: workspace.resultPath,
-      profile,
-    },
-    deadline,
-  )
+  try {
+    await run(
+      {
+        cwd: workspace.scratch,
+        prompt: migrationPrompt(workspace),
+        resultPath: workspace.resultPath,
+        profile,
+      },
+      deadline,
+    )
+    deadline.throwIfAborted()
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (harness === 'codex' && deadline.aborted) {
+      const { CodexUnavailable } = await import('#lib/agents/terminal/fallback.ts')
+      throw new CodexUnavailable('connection', 'The Codex migration session timed out.')
+    }
+    throw error
+  }
 }
 
 export interface Review {
@@ -203,6 +236,7 @@ export async function review(
   files: NotebookFile[],
   migrator?: Migrator,
   signal?: AbortSignal,
+  inspector: ReviewHarness = DEFAULT_MIGRATION_HARNESS,
 ): Promise<Review> {
   const { target, lastMigratedHead, buildHead } = range
   const base = lastMigratedHead ?? range.reviewFrom ?? buildHead
@@ -223,7 +257,8 @@ export async function review(
   const commits = Number(await gitText(code, 'rev-list', '--count', `${base}..${target}`))
   const resultPath = path.join(workspace.scratch, 'result.json')
   const fullWorkspace: MigrationWorkspace = { ...workspace, resultPath, range, base, commits }
-  await (migrator ?? defaultMigrator)(fullWorkspace, signal)
+  if (migrator) await migrator(fullWorkspace, signal)
+  else await defaultMigrator(fullWorkspace, inspector, signal)
   signal?.throwIfAborted()
   let parsed: ReturnType<typeof assessment.safeParse>
   let improvements: UpgradeOpportunity[]
@@ -250,7 +285,7 @@ export async function review(
   return {
     assessment: parsed.data,
     ...(improvements.length && { improvements }),
-    inspector: DEFAULT_MIGRATION_HARNESS,
+    inspector,
     commits,
   }
 }

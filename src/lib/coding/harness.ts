@@ -14,7 +14,7 @@ export interface MigrationTask {
 
 export type MigrationHarness = (task: MigrationTask, signal: AbortSignal) => Promise<void>
 
-export const DEFAULT_MIGRATION_HARNESS: CodingHarness = 'pi'
+export const DEFAULT_MIGRATION_HARNESS = 'pi'
 
 interface Capabilities {
   reviewArgs: string[]
@@ -28,6 +28,7 @@ const adapters: Record<CodingHarness, Capabilities> = {
   codex: {
     reviewArgs: ['--sandbox', 'read-only'],
     delegate: async (...args) => (await import('#lib/agents/terminal/codex.ts')).runCodex(...args),
+    migrate: async (...args) => (await import('#lib/agents/terminal/codex.ts')).runCodexMigration(...args),
   },
   claude: { reviewArgs: ['--permission-mode', 'plan'] },
   pi: {

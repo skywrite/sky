@@ -29,17 +29,28 @@ async function report(reason: FallbackReason, phase: HarnessFallback['phase'], p
   await requestBroker(notice, AbortSignal.timeout(2000)).catch(() => {})
 }
 
-export async function withPiFallback(
+export function withPiFallback(
   folder: string,
   signal: AbortSignal,
   progress: TerminalProgress | undefined,
   codex: () => Promise<TerminalResult>,
   pi: () => Promise<TerminalResult>,
 ): Promise<TerminalResult> {
+  return recoverWithPi(signal, codex, pi, (result) => result.outcome, { folder, progress })
+}
+
+/** A migration always restages from scratch. Only resumable terminal jobs persist their choice of harness. */
+export async function recoverWithPi<T>(
+  signal: AbortSignal,
+  codex: () => Promise<T>,
+  pi: () => Promise<T>,
+  outcome: (result: T) => HarnessFallback['phase'],
+  job?: { folder: string; progress?: TerminalProgress },
+): Promise<T> {
   signal.throwIfAborted()
   // An interrupted Pi takeover resumes its own session. New jobs still start with Codex.
-  const file = join(folder, 'fallback.json')
-  let reason = fallbackReason.nullable().parse(await readJson(file))
+  const file = job && join(job.folder, 'fallback.json')
+  let reason = file ? fallbackReason.nullable().parse(await readJson(file)) : null
   signal.throwIfAborted()
   if (!reason) {
     try {
@@ -49,19 +60,19 @@ export async function withPiFallback(
       if (error instanceof CodexUnavailable) reason = error.reason
       else if (error instanceof CodexInstallError || error instanceof CodexServerClosed) reason = 'cli'
       else throw error
-      await writeJson(file, reason, undefined, { sync: true })
+      if (file) await writeJson(file, reason, undefined, { sync: true })
     }
   }
   signal.throwIfAborted()
-  await report(reason, 'started', progress)
+  await report(reason, 'started', job?.progress)
   let phase: HarnessFallback['phase'] = 'failed'
   try {
     signal.throwIfAborted()
     const result = await pi()
     signal.throwIfAborted()
-    phase = result.outcome
+    phase = outcome(result)
     return result
   } finally {
-    await report(reason, signal.aborted ? 'interrupted' : phase, progress)
+    await report(reason, signal.aborted ? 'interrupted' : phase, job?.progress)
   }
 }

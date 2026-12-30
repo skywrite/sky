@@ -179,6 +179,12 @@ export const schedulerTools: SchedulerTools = {
   check: discover,
 }
 
+async function currentReview(install: Installation, saved: Pending | null, tools: SchedulerTools) {
+  if (tools.migrator || (!saved?.plan && !saved?.reviewHold)) return saved
+  const { reviewKey } = await import('./review.ts')
+  return saved.reviewKey === (await reviewKey(install)) ? saved : null
+}
+
 async function runStageTwoMigration(
   install: Installation,
   settings: UpdatePolicy,
@@ -192,10 +198,8 @@ async function runStageTwoMigration(
 ) {
   const file = pendingPath(install)
   const { target } = range
-  const [{ createPlan, readPlan }, { IncompleteReview, MissingReviewKey, reviewKey }] = await Promise.all([
-    import('./plan.ts'),
-    import('./review.ts'),
-  ])
+  const [{ createPlan, readPlan }, review] = await Promise.all([import('./plan.ts'), import('./review.ts')])
+  const { IncompleteReview, MissingReviewKey } = review
   let pending: Pending = {
     target,
     range,
@@ -225,7 +229,7 @@ async function runStageTwoMigration(
         })
         const ci = await green(install, target, tools, gate, signal)
         runUrl = ci.runUrl
-        if (!tools.migrator) pending.reviewKey = await reviewKey()
+        if (!tools.migrator) pending.reviewKey = await review.reviewKey(install)
         await tell('planning', 'Reviewing source changes and preparing any notebook migrations.', target, undefined, {
           gate,
           runUrl: ci.runUrl,
@@ -305,10 +309,7 @@ async function pendingAttempt(
   const scope = settings.migrate ? 'notebook' : 'app'
   const previous = await readJson<Pending>(file)
   let saved = previous?.scope === scope ? previous : null
-  if (settings.migrate && !tools.migrator && (saved?.plan || saved?.reviewHold)) {
-    const { reviewKey } = await import('./review.ts')
-    if (saved.reviewKey !== (await reviewKey())) saved = null
-  }
+  if (settings.migrate && (!remote || saved?.target === remote)) saved = await currentReview(install, saved, tools)
   let pending = saved && saved.target === remote ? saved : null
   if (pending && pending.gate !== gate) {
     pending = {
@@ -508,7 +509,10 @@ export async function migrateInstalled(install: Installation, tools: SchedulerTo
         const range: Range = { buildHead: head, lastMigratedHead: cp, target: head }
         await recheck(install, range)
         const previous = await readJson<Pending>(pendingPath(install))
-        const saved = previous?.scope === 'notebook' && previous.target === head ? previous : null
+        const saved =
+          previous?.scope === 'notebook' && previous.target === head
+            ? await currentReview(install, previous, tools)
+            : null
         await runStageTwoMigration(install, settings, gate, range, saved, tools, authorize, signal, tell)
       } catch (error) {
         const reason = signal.aborted ? signal.reason : error

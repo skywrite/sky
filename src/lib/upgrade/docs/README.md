@@ -77,8 +77,15 @@ delivery:
 
 ## What the coding harness does
 
-`review.ts` delegates migration end-to-end to the configured coding harness (`pi` via `src/lib/coding/harness.ts`),
-using the model assigned to **Settings → AI → Models → By Task → Migration review** (defaulting to **Reasoning**).
+Managed guests use the agent's selected harness. Other installations use Pi.
+Codex uses **Agent coding with Codex** over the guest's subscription channel.
+Pi uses **Settings → AI → Models → By Task → Migration review** (defaulting to **Reasoning**).
+Only the harness making a request needs a working connection.
+If Codex becomes unavailable, `plan.ts` discards the entire attempt before Pi starts.
+Reusing the staging directory could mix an interrupted edit or an old report into Pi's plan.
+The [terminal fallback rules](../../agents/docs/README.md#codex-in-the-vm) also apply to migrations.
+The plan records the harness that produced the verified report.
+
 Sky creates a disposable scratch workspace containing a detached Git worktree of the target commit (`candidate/`) and a
 staging copy of the notebook (`book/`), then gives the harness one open-ended session with its full native tools.
 The harness inspects `base..target`, checks `book/`, migrates files directly in `book/` if needed, and writes a JSON

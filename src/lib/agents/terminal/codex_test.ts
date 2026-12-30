@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
+import * as shared from '#shared/ai/sharedInference.ts'
 import { sharedFetch } from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
 import { piCall } from '#test/pi.ts'
@@ -11,9 +12,11 @@ import * as broker from '../broker/client.ts'
 import { serveChannel } from '../inference/channel.ts'
 import { forwardCodex } from '../inference/codex.ts'
 import { failure, rejected } from '../inference/rejection.ts'
-import { codexModel, codexSession } from './codex.ts'
+import * as guest from '../managedGuest.ts'
+import { codexModel, codexSession, runCodexMigration } from './codex.ts'
+import * as installer from './codexInstall.ts'
 import { codexBinary } from './codexInstall.ts'
-import { withPiFallback } from './fallback.ts'
+import { CodexUnavailable, withPiFallback } from './fallback.ts'
 import { openJob, closeJob } from './jobs.ts'
 import { piSession } from './pi.ts'
 
@@ -41,10 +44,11 @@ function stream(item: object) {
     { type: 'response.output_item.done', item },
     { type: 'response.completed', response: { id: 'resp_1', status: 'completed', output: [item] } },
   ]
+  // Bun.serve requires a native response even when the service tests have installed Hono's wrapper.
   return new Response(
     events.map((event) => 'event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n').join(''),
     { headers: { 'content-type': 'text/event-stream' } },
-  )
+  ).clone()
 }
 
 // Opt in with an installed CLI. Both the workspace and CODEX_HOME are synthetic. No provider connection.
@@ -139,6 +143,74 @@ test(
       await closeJob('test', jobs)
     } finally {
       channel.stop()
+      await rm(cwd, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  'Native Codex migrations run an ephemeral review in scratch with no assignment tools or mission schema',
+  { ignore: !process.env.SKY_TEST_CODEX_BINARY, timeout: 15000 },
+  async () => {
+    const cwd = await mkdtemp('/tmp/sky-codex-migration-')
+    const resultPath = join(cwd, 'result.json')
+    const prompt = 'Review this staged notebook and write result.json.'
+    const managed = spyOn(guest, 'managedGuest').mockReturnValue(true)
+    const binary = spyOn(installer, 'codexBinary').mockResolvedValue(process.env.SKY_TEST_CODEX_BINARY!)
+    const calls: string[] = []
+    const network = spyOn(shared, 'sharedFetch').mockReturnValue((async (_url, options) => {
+      calls.push(String(options?.body))
+      if (calls.length > 1) return stream(final)
+      return stream({
+        type: 'function_call',
+        name: 'exec_command',
+        arguments: JSON.stringify({ cmd: `printf '%s' '{"complete":true}' > result.json` }),
+        call_id: 'call_1',
+        id: 'fc_1',
+      })
+    }) as typeof fetch)
+    try {
+      const review = () =>
+        runCodexMigration(
+          {
+            cwd,
+            resultPath,
+            prompt,
+            profile: { provider: 'openai', model: 'gpt-6.3-astra', options: { reasoningEffort: 'high' } },
+          },
+          AbortSignal.timeout(10000),
+        )
+      await review()
+      const body = JSON.parse(calls[0])
+      assert({
+        given: 'a migration using the native CLI and a synthetic model reply',
+        should: 'use the subscription relay and write the report in the staged workspace',
+        actual: [
+          network.mock.calls[0][0].endsWith('/codex.sock'),
+          calls.length,
+          body.model,
+          body.reasoning.effort,
+          calls[0].includes(prompt),
+          calls[0].includes('buy_item'),
+          body.text?.format?.type === 'json_schema',
+          JSON.parse(await readFile(resultPath, 'utf8')),
+        ],
+        expected: [true, 2, 'gpt-6.3-astra', 'high', true, false, false, { complete: true }],
+      })
+      network.mockReturnValue((async () => {
+        throw new Error('Test relay closed')
+      }) as unknown as typeof fetch)
+      const failure = await review().catch((error: unknown) => error)
+      assert({
+        given: 'the subscription relay disappears after the connection check',
+        should: 'return a typed availability failure so the updater can switch to Pi',
+        actual: failure instanceof CodexUnavailable && failure.reason,
+        expected: 'connection',
+      })
+    } finally {
+      network.mockRestore()
+      binary.mockRestore()
+      managed.mockRestore()
       await rm(cwd, { recursive: true, force: true })
     }
   },

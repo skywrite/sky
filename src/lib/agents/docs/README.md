@@ -108,8 +108,8 @@ Connect dedicated accounts in the owner's **Agents → Profile** before trying t
 [press release workflow](../../../../docs/public/todo/roles-and-agents.md#first-trial-in-smolvm).
 
 New guests check for [automatic updates](../../../../docs/public/upgrade.md#turn-on-automatic-updates) every minute.
-During [migration review](../../upgrade/docs/README.md#what-the-coding-harness-does), the coding harness inspects
-committed source and migrates a staging copy of the notebook using **Migration review**.
+During [migration review](../../upgrade/docs/README.md#what-the-coding-harness-does), the agent's selected
+coding harness inspects committed source and migrates a staging copy of the notebook.
 Each update also migrates the agent's notebook, starting from the build that created it.
 The same [review](../../upgrade/docs/README.md#what-the-coding-harness-does) can identify unfinished requests
 and improvements to existing apps for the agent to pursue after verification.

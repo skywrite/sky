@@ -16,7 +16,7 @@ import {
   type NotebookFile,
 } from './notebook.ts'
 import { verifyRecords, type ReadRecord } from './probe.ts'
-import { review, type Migrator, type Review } from './review.ts'
+import { guestReviewHarness, review, type Migrator, type Review, type ReviewHarness } from './review.ts'
 import { digest, type Installation } from './state.ts'
 import { temporary } from './workspace.ts'
 
@@ -90,6 +90,26 @@ export async function createPlan(
   migrator?: Migrator,
   signal?: AbortSignal,
 ): Promise<UpgradePlan> {
+  const stage = (harness: ReviewHarness) => stagePlan(install, range, harness, migrator, signal)
+  if (migrator || (await guestReviewHarness(install)) !== 'codex') return stage('pi')
+  const { recoverWithPi } = await import('#lib/agents/terminal/fallback.ts')
+  // Restart the entire review. A failed turn can leave both a plausible report and partial edits in scratch.
+  return recoverWithPi(
+    signal ?? new AbortController().signal,
+    () => stage('codex'),
+    () => stage('pi'),
+    (plan) => (plan.assessment.decisions.length ? 'blocked' : 'completed'),
+  )
+}
+
+async function stagePlan(
+  install: Installation,
+  range: Range,
+  harness: ReviewHarness,
+  migrator?: Migrator,
+  signal?: AbortSignal,
+): Promise<UpgradePlan> {
+  signal?.throwIfAborted()
   await recheck(install, range)
   return temporary(install, async (dir) => {
     const book = path.join(dir, 'book')
@@ -110,7 +130,7 @@ export async function createPlan(
           const { stageAgentContext } = await import('#lib/agents/upgradeContext.ts')
           agentContext = await stageAgentContext(install, dir, await import('#config'))
         }
-        return review(install.code, range, { ...workspace, prepared, agentContext }, files, migrator, signal)
+        return review(install.code, range, { ...workspace, prepared, agentContext }, files, migrator, signal, harness)
       },
       signal,
     )

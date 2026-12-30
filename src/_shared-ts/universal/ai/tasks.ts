@@ -237,7 +237,7 @@ export const TASK_GROUPS = [
       {
         id: 'agent-codex',
         label: 'Agent coding with Codex',
-        description: 'Native Codex in an agent’s Linux VM',
+        description: 'Coding and migration reviews when the agent uses Codex',
         instructions:
           'Choose a standard OpenAI preset available on your Codex plan. The default is GPT-6.3 Astra at High effort. Enable Codex in the agent’s AI & Shared Models settings on the Mac.',
         role: 'reasoning',
@@ -262,9 +262,9 @@ export const TASK_GROUPS = [
       {
         id: 'migration-review',
         label: 'Migration review',
-        description: 'Inspect Sky updates and migrate notebook files during upgrades',
+        description: 'Pi’s model for notebook migrations, including when Codex is unavailable',
         instructions:
-          'Use the coding harness to compare Sky builds and migrate a staging copy of the notebook. Choose a supported Anthropic, OpenAI, Gemini or OpenRouter preset.',
+          'Choose a Pi-compatible preset for reviewing a copy of the notebook. Agents using Codex start with their Agent coding with Codex model.',
         role: 'reasoning',
       },
       {

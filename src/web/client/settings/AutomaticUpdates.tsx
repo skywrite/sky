@@ -159,7 +159,7 @@ export function AutomaticUpdates({ settings, change, error, disabled }: ReturnTy
         {enabled && (
           <Row
             label="Allow notebook changes"
-            sub="Leave off to update only the app. Sky uses the coding harness with your Migration review model on a staging copy of the notebook and backs up affected files."
+            sub="Leave off to update only the app. The coding harness reviews a copy of the notebook. Sky backs up affected files before applying changes."
           >
             <OnOff
               label="Allow notebook changes"
