@@ -34,26 +34,37 @@ export function AgentApp({ agent, slug, search, navigate }: Props) {
 
   useEffect(() => {
     const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout>
+    let timer: ReturnType<typeof setTimeout> | undefined
     let frame: string | undefined
+    let checking = false
+    let visible = !document.hidden
+    const pulse = (path: string, signal: AbortSignal, keepalive = false) =>
+      fetch(path.slice(0, -1), { method: 'HEAD', headers: { 'X-Sky-App-Viewing': '1' }, signal, keepalive })
+
     async function check() {
+      if (checking || !visible || controller.signal.aborted) return
+      checking = true
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)])
       try {
-        const response = frame
-          ? await fetch(frame.slice(0, -1), { method: 'HEAD', signal })
-          : await fetch(url, { signal })
-        if (controller.signal.aborted) return
-        if (!frame && response.status === 404) {
-          setConnection(undefined)
-          setMissing(true)
-          return
-        }
-        if (!response.ok) throw new Error()
-        if (!frame) {
+        if (frame) {
+          if (!(await pulse(frame, signal)).ok) throw new Error()
+        } else {
+          const response = await fetch(url, { signal })
+          if (controller.signal.aborted) return
+          if (response.status === 404) {
+            setConnection(undefined)
+            setMissing(true)
+            return
+          }
+          if (!response.ok) throw new Error()
           const result: Connection = await response.json()
+          if (controller.signal.aborted || !visible) return
+          // Protect both services and this server generation before opening the frame.
+          if (result.frame && !(await pulse(result.frame, signal)).ok) throw new Error()
           if (controller.signal.aborted) return
           frame = result.frame
           setConnection(result)
+          setMissing(false)
           setUnavailable(false)
         }
       } catch {
@@ -61,14 +72,36 @@ export function AgentApp({ agent, slug, search, navigate }: Props) {
         frame = undefined
         setUnavailable(true)
         setConnection((previous) => previous && { app: previous.app })
+      } finally {
+        checking = false
       }
-      if (!controller.signal.aborted) timer = setTimeout(check, frame ? 5000 : 2000)
+      if (!controller.signal.aborted && visible) timer = setTimeout(check, frame ? 5000 : 2000)
+    }
+    function leave() {
+      clearTimeout(timer)
+      if (visible && frame) {
+        // Start the full grace period here. A crashed tab simply stops renewing it.
+        void pulse(frame, AbortSignal.timeout(6000), true).catch(() => {})
+      }
+      visible = false
+    }
+    function visibility() {
+      if (document.hidden) return leave()
+      if (visible) return
+      visible = true
+      void check()
     }
     setMissing(false)
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('pagehide', leave)
+    window.addEventListener('pageshow', visibility)
     void check()
     return () => {
       controller.abort()
-      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('pagehide', leave)
+      window.removeEventListener('pageshow', visibility)
+      leave()
     }
   }, [url, attempt])
 

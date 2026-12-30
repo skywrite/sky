@@ -49,6 +49,8 @@ Agent creation holds the owner's service from registration through the first boo
 Those workers survive a service restart, but the page still needs the owner's HTTP service to show their progress.
 The hold follows the jobs even after the creation request returns or the page closes.
 
+A visible [agent app](../../lib/agents/docs/README.md#agent-hosted-apps) holds both the owner and guest services.
+
 The log (`/tmp/sky/logs/service.<date>.jsonl`) carries `reload-pending`
 when a change lands, `reload-deferred` with what it waits on,
 `reload-waiting` every half hour it goes on waiting, and `reload` as it

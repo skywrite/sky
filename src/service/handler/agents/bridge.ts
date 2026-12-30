@@ -281,6 +281,18 @@ export async function agentApps(host: AgentsHost, key: string, registration?: st
   return readReport(response, key, serverList, 256_000)
 }
 
+/** Read only the app title delaying an update. Settings must still open if an older guest is unreachable. */
+export async function waitingForApp(host: AgentsHost, key: string, registration: string) {
+  const port = await host.assignmentPort(key, registration)
+  const response = await fetch('http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/app-update', {
+    redirect: 'error',
+    signal: AbortSignal.timeout(1200),
+  })
+  if (!response.ok) return
+  const schema = z.strictObject({ agent: z.string().max(40), title: SkyAppSummary.shape.title.optional() })
+  return (await readReport(response, key, schema, 2048)).title
+}
+
 /** Fetch a server description. The application itself never enters the parent renderer. */
 export async function agentApp(host: AgentsHost, key: string, slug: string, registration?: string) {
   const port = await host.assignmentPort(key, registration)

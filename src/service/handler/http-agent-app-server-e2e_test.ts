@@ -196,14 +196,18 @@ test(
     const workspace = agentWorkspace(root).directory
     const complete = Promise.withResolvers<void>()
     const deliveries: string[] = []
-    const servers = guestAppServers(root, async () => {
-      const pending = await pendingAppWakes(root)
-      if (!pending.length) return
-      deliveries.push(await readFile(join(workspace, 'counter-pending.md'), 'utf8'))
-      await complete.promise
-      await acknowledgeAppWakes(pending)
-      await writeFile(join(workspace, 'result'), 'Total checked')
-    })
+    const servers = guestAppServers(
+      root,
+      async () => {
+        const pending = await pendingAppWakes(root)
+        if (!pending.length) return
+        deliveries.push(await readFile(join(workspace, 'counter-pending.md'), 'utf8'))
+        await complete.promise
+        await acknowledgeAppWakes(pending)
+        await writeFile(join(workspace, 'result'), 'Total checked')
+      },
+      { graceMs: 6500 },
+    )
     await servers.start()
     const guestHost = { identity: () => ({ folder: 'atlas', name: 'Atlas' }) } as unknown as AgentsHost
     const bridge = createAppGateway(guestHost, servers)
@@ -262,6 +266,14 @@ test(
         return port
       },
       portrait: async () => null,
+      software: {
+        profile: async () => ({
+          registration: agent.registration,
+          connected: true,
+          settings: { install: 'ask', maintenance: true },
+          history: [],
+        }),
+      },
     } as unknown as AgentsHost
     const gateway = createAppGateway(host)
     const app = createTestHttpApp([notes], { agents: host, appGateway: gateway })
@@ -298,6 +310,15 @@ test(
           (await fetch(frame, { headers: { Origin: 'https://example.com' } })).status,
         ],
         expected: ['running', undefined, undefined, undefined, null, null, 'null', 502, 503],
+      })
+      const probeUrl = frame.slice(0, -1)
+      const health = await fetch(probeUrl, { method: 'HEAD' })
+      const forged = await fetch(probeUrl, { method: 'HEAD', headers: { Origin: 'null', 'X-Sky-App-Viewing': '1' } })
+      assert({
+        given: 'a shelf lookup, background traffic, a health probe and an opaque frame',
+        should: 'leave updates eligible until the owner actually opens the app',
+        actual: [health.status, forged.status, servers.activity.active('counter')],
+        expected: [204, 503, false],
       })
       browser = await launchSharedBrowser()
       const page = await browser.newPage()
@@ -404,10 +425,65 @@ test(
         JSON.stringify({ title: 'Scoreboard', version: '2', command: [process.execPath, 'server.ts'] }),
       )
       await servers.get('counter')
+      // Wait beyond the test grace. The normal five-second visible-page check must renew it.
+      await delay(6900)
+      const software = async () => (await (await fetch(origin + '/agents/_api/atlas/software')).json()).waitingForApp
+      const during = await servers.get('counter')
+      const settings = await browser.newPage()
+      settings.setDefaultTimeout(8000)
+      await settings.goto(origin + '/agents/atlas/settings/software')
+      await settings.getByText('Update ready. Waiting until you finish using Counter.').waitFor()
+      const settingsTitle = await settings.title()
+      await settings.close()
+      assert({
+        given: 'a replacement built while the owner is reading without clicking',
+        should: 'keep the current frame running and explain the delay in the agent software status',
+        actual: [
+          settingsTitle,
+          during?.title,
+          during?.revision === summary.app.revision,
+          await software(),
+          await page.title(),
+          (await fetch(probeUrl, { method: 'HEAD' })).status,
+        ],
+        expected: [
+          'sky · Software & Updates · Atlas · Agents',
+          'Counter',
+          true,
+          'Counter',
+          'sky · Counter · Atlas · Agents',
+          204,
+        ],
+      })
+      await view.getByRole('button', { name: 'Add' }).click()
+      await view.getByText('a/b 2').waitFor()
+      const other = await browser.newPage()
+      other.setDefaultTimeout(8000)
+      await other.goto(url)
+      await other.frameLocator('.sky-hosted-app').getByText('connected').waitFor()
+      await page.locator('.sky-app-back').click()
+      await page.getByText('Counter', { exact: true }).waitFor()
+      await delay(6900)
+      assert({
+        given: 'one viewer returns to the app list while another is still reading',
+        should: 'keep the same app running past the first viewer’s grace period',
+        actual: [(await servers.get('counter'))?.revision === summary.app.revision, await software()],
+        expected: [true, 'Counter'],
+      })
+      await other.close()
+      const grace = servers.pending('counter')
+      for (let i = 0; i < 200 && servers.pending('counter'); i++) await delay(50)
+      assert({
+        given: 'the last viewer has left the app',
+        should: 'honor the grace period and switch automatically without waiting for another visit',
+        actual: [!!grace, !!servers.pending('counter'), await software()],
+        expected: [true, false, undefined],
+      })
+      await page.goto(url)
       await page.getByRole('heading', { name: 'Scoreboard' }).waitFor()
       await view.getByText('connected').waitFor()
       await view.getByRole('button', { name: 'Add' }).click()
-      await view.getByText('a/b 2').waitFor()
+      await view.getByText('a/b 3').waitFor()
       const next = await (await fetch(api)).json()
       assert({
         given: 'a replacement server at the same app URL',
@@ -418,7 +494,7 @@ test(
           await page.title(),
           await readFile(join(dir, 'count'), 'utf8'),
         ],
-        expected: [204, 503, 'sky · Scoreboard · Atlas · Agents', '2'],
+        expected: [204, 503, 'sky · Scoreboard · Atlas · Agents', '3'],
       })
       agent.registration = 'atlas-v2'
       assert({

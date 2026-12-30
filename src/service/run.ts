@@ -42,6 +42,7 @@ import { tailnetIdentity } from '#lib/tailscale/identity.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 import { startScheduler } from '#lib/upgrade/launch.ts'
 import { interaction } from '#lib/upgrade/schedule.ts'
+import { history as updateHistory } from '#lib/upgrade/status.ts'
 import { describeUpdates } from '#lib/upgrade/updateLog.ts'
 import { routeAISDKWarningsToLog } from '#shared/ai/errorLog.ts'
 import * as config from '#shared/config.ts'
@@ -305,7 +306,10 @@ const server = createServer({
   meetings: createMeetingsHost(config, () => server.markdownStore, store),
   agents,
   appServers: guestMonitor
-    ? guestAppServers(config.DIR_SKY_LOCAL, (signal) => dispatchAppWake(config, signal))
+    ? guestAppServers(config.DIR_SKY_LOCAL, (signal) => dispatchAppWake(config, signal), {
+        updatePending: async () =>
+          !!reload.status().pending || !!(await updateHistory(currentInstallation()))[0]?.waitingForApp,
+      })
     : undefined,
   money,
   automations: createAutomationsHost(config, env.toObject(), {

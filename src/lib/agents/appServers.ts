@@ -9,6 +9,7 @@ import type { z } from 'zod'
 import { hash } from '#lib/outbox/files.ts'
 import type { HostedApp } from '#lib/views/apps.ts'
 import { AppSlug } from '#lib/views/schema.ts'
+import { appActivity } from './appActivity.ts'
 import { type appManifest, readRegistration } from './appRegistry.ts'
 import { appWakeFile, appWorkspaceKey } from './appWake.ts'
 
@@ -19,6 +20,7 @@ type Entry = {
   port?: number
   retry?: ReturnType<typeof setTimeout>
   failures: number
+  pending?: string
 }
 const host = '127.0.0.1'
 
@@ -50,9 +52,17 @@ function listening(port: number) {
 }
 
 // Only the managed guest's unprivileged service starts these processes. There is no remote registration API.
-export function guestAppServers(local: string, onWake?: (signal: AbortSignal) => Promise<void>) {
+export function guestAppServers(
+  local: string,
+  onWake?: (signal: AbortSignal) => Promise<void>,
+  options: { graceMs?: number; updatePending?: () => Promise<boolean> } = {},
+) {
   const root = join(local, 'app-servers')
   const entries = new Map<string, Entry>()
+  const activity = appActivity((slug) => {
+    // Reread the manifest at release. Later builds and cancellations supersede a queued version.
+    if (entries.get(slug)?.pending) void refresh().catch(() => {})
+  }, options.graceMs)
   let watcher: FSWatcher | undefined
   let closed = false
   let scanning = Promise.resolve()
@@ -168,7 +178,17 @@ export function guestAppServers(local: string, onWake?: (signal: AbortSignal) =>
           const old = entries.get(slug)
           const registration = await readRegistration(local, slug).catch(() => undefined)
           // A partial edit must not bring down a working app.
-          if (!registration || closed || registration.revision === old?.description.serverRevision) continue
+          if (closed) return
+          if (!registration || registration.revision === old?.description.serverRevision) {
+            if (old) old.pending = undefined
+            continue
+          }
+          // An explicit removal above still revokes access. A healthy release can keep serving its
+          // existing files while a replacement waits. A dead process must be allowed to recover.
+          if (old?.child && activity.active(slug)) {
+            old.pending = registration.revision
+            continue
+          }
           const { spec, updatedAt: stamp } = registration
           const entry: Entry = {
             spec,
@@ -212,8 +232,15 @@ export function guestAppServers(local: string, onWake?: (signal: AbortSignal) =>
     return { ...entry.description }
   }
 
+  function current(slug: string, revision: string) {
+    const entry = entries.get(slug)
+    if (entry?.description.revision === revision && entry.description.server === 'running' && entry.port)
+      return { port: entry.port, title: entry.description.title }
+  }
+
   function close() {
     closed = true
+    activity.close()
     shutdown.abort()
     clearTimeout(wakeTimer)
     clearTimeout(debounce)
@@ -224,6 +251,14 @@ export function guestAppServers(local: string, onWake?: (signal: AbortSignal) =>
   }
 
   return {
+    activity,
+    pending: (slug: string) => entries.get(slug)?.pending,
+    async waitingForUpdate() {
+      const active = [...entries.values()].filter((entry) => activity.active(entry.description.slug))
+      const pending = active.find((entry) => entry.pending)
+      if (pending) return pending.description.title
+      if (active.length && (await options.updatePending?.())) return active[0].description.title
+    },
     async start() {
       await mkdir(root, { recursive: true, mode: 0o700 })
       if (closed || watcher) return
@@ -246,10 +281,8 @@ export function guestAppServers(local: string, onWake?: (signal: AbortSignal) =>
       await refresh()
       return (await Promise.all([...entries.keys()].map(get))).filter((item) => item !== undefined)
     },
-    port(slug: string, revision: string) {
-      const entry = entries.get(slug)
-      if (entry?.description.revision === revision && entry.description.server === 'running') return entry.port
-    },
+    current,
+    port: (slug: string, revision: string) => current(slug, revision)?.port,
     close,
   }
 }

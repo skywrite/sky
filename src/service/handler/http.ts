@@ -603,7 +603,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         () => (markdownStore ? notebookIdeas(entriesOf(markdownStore, path.resolve(markdownBaseDir))) : []),
         dictation,
         automations,
-        gateway?.guest,
+        gateway,
       ),
     )
 

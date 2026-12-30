@@ -61,6 +61,7 @@ export interface SoftwareReport {
   daily?: number
   weekly?: number
   running?: string
+  waitingForApp?: string
   connected: boolean
 }
 export interface Receipt {

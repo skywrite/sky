@@ -43,7 +43,7 @@ import { trashFile } from '../attachments/keep.ts'
 import type { AutomationsRoutesOptions } from '../automations/mod.ts'
 import { createDictationRoutes } from '../day/dictation.ts'
 import { guestAssignments } from './assignments.ts'
-import { agentRequest, chatRequest, chatImage, chatView, updateRequest } from './bridge.ts'
+import { agentRequest, chatRequest, chatImage, chatView, updateRequest, waitingForApp } from './bridge.ts'
 import { guestChat } from './chat.ts'
 import { streamReply } from './chatStream.ts'
 import { codexRoutes, ownerJson } from './codex.ts'
@@ -186,8 +186,9 @@ export function createAgentRoutes(
   ideas: () => Idea[] = () => [],
   dictation?: DictationNames,
   automations?: AutomationsRoutesOptions,
-  servers?: import('#lib/agents/appServers.ts').GuestAppServers,
+  gateway?: import('../views/appGateway.ts').AppGateway,
 ) {
+  const servers = gateway?.guest
   const app = new Hono()
   app.onError((error, c) => {
     if (error instanceof HTTPException) return c.json({ message: error.message }, error.status)
@@ -416,7 +417,12 @@ export function createAgentRoutes(
     if (!host.software) return c.json({ message: 'Software management needs the owner’s Sky on macOS.' }, 503)
     const key = c.req.param('key')
     c.header('Cache-Control', 'private, no-store')
-    if (c.req.method === 'GET') return c.json(await host.software.profile(key))
+    if (c.req.method === 'GET') {
+      const report = await host.software.profile(key)
+      if (gateway?.using(key, report.registration))
+        report.waitingForApp = await waitingForApp(host, key, report.registration).catch(() => undefined)
+      return c.json(report)
+    }
     const parsed = softwareCommand.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ message: 'Invalid software request. Refresh the profile and retry.' }, 400)
     return c.json(await host.software.profile(key, parsed.data))
@@ -551,6 +557,12 @@ export function createAgentRoutes(
     const agent = identity.folder ?? agentKey(identity.name)
     return c.json(AgentAppsReport.parse({ protocol: 1, agent, apps: (await servers?.list()) ?? [] }))
   })
+  app.get('/_self/app-update', async (c) => {
+    const identity = host.identity()
+    if (!identity || !servers) return c.notFound()
+    c.header('Cache-Control', 'no-store')
+    return c.json({ agent: identity.folder ?? agentKey(identity.name), title: await servers.waitingForUpdate() })
+  })
   app.get('/_self/apps/:slug', async (c) => {
     const identity = host.identity()
     if (!identity || !assignments) return c.notFound()
@@ -560,6 +572,8 @@ export function createAgentRoutes(
     const agent = identity.folder ?? agentKey(identity.name)
     const server = await servers?.get(slug.data)
     if (!server) return c.notFound()
+    const pending = servers?.pending(slug.data)
+    if (pending) c.header('X-Sky-Pending-Release', pending)
     return c.json(AgentAppDetail.parse({ protocol: 1, agent, app: server }))
   })
   app.get('/_self/maintenance', async (c) => {

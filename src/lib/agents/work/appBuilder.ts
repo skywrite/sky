@@ -108,7 +108,11 @@ export function appBuilder(
         },
       )
       const { agent, app } = AgentAppDetail.parse(await response.json())
-      if (agent === owner.key && app.slug === slug && app.serverRevision === revision) return app.server
+      if (agent === owner.key && app.slug === slug) {
+        if (app.serverRevision === revision) return app.server
+        if (response.headers.get('X-Sky-Pending-Release') === revision)
+          return 'Update ready. Sky will activate it when the owner finishes using the app. Do not restart or republish it.'
+      }
     } catch {
       // A registration on disk cannot establish that the guest service picked up the release.
     }

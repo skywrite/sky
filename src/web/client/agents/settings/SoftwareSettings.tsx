@@ -232,6 +232,11 @@ export function SoftwareSettings({
               <div className="sky-as-set-row">
                 <div className="sky-as-set-txt">
                   <div className="sky-as-set-label">Sky App Updates</div>
+                  {status.waitingForApp && (
+                    <div className="sky-as-set-sub" role="status">
+                      Update ready. Waiting until you finish using {status.waitingForApp}.
+                    </div>
+                  )}
                   <div className="sky-as-set-sub">
                     {inventory
                       ? `Linux ${inventory.kernel} · ${(inventory.freeKiB / 1048576).toFixed(1)} GiB free` +

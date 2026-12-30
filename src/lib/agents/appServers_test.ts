@@ -101,6 +101,7 @@ test(
       await servers.start()
       const first = await ready()
       const listed = await servers.list()
+      await servers.activity.viewing(first.entry.slug, first.entry.title)
       const start = await (await fetch(first.url, { method: 'POST' })).text()
       const second = await ready(first.entry.revision)
       const retry = await (await fetch(second.url)).text()
@@ -113,10 +114,11 @@ test(
       await servers.start()
       const third = await ready()
       const boot = await (await fetch(third.url)).text()
+      await servers.activity.viewing(third.entry.slug, third.entry.title)
       await rename(file, file + '.disabled')
       const after = await servers.list()
       assert({
-        given: 'a registered command, an unexpected exit, an incomplete edit, a service restart and removal',
+        given: 'a crash and removal during active viewing, an incomplete edit and a service restart',
         should:
           'supervise only the valid app, preserve its state, and never reuse an old lease or publish a command or port',
         actual: [
@@ -139,3 +141,44 @@ test(
     }
   },
 )
+
+test('A save holds just its own app and the latest release wins when it finishes', async () => {
+  const local = await mkdtemp(join(tmpdir(), 'sky-app-save-'))
+  const root = join(local, 'app-servers')
+  const servers = guestAppServers(local)
+  const publish = (slug: string, title: string) =>
+    writeFile(join(root, slug + '.json'), JSON.stringify({ title, command: [process.execPath, 'server.ts'] }))
+  try {
+    for (const slug of ['proofs', 'counter']) {
+      await mkdir(join(root, slug), { recursive: true })
+      await writeFile(join(root, slug, 'server.ts'), sample)
+      await publish(slug, slug)
+    }
+    await servers.start()
+    const finish = await servers.activity.writing('proofs', 'proofs')
+    await publish('proofs', 'Draft')
+    await publish('counter', 'Tally')
+    const independent = await servers.get('counter')
+    const pending = await servers.waitingForUpdate()
+    await publish('proofs', 'proofs')
+    await servers.list()
+    const withdrawn = servers.pending('proofs')
+    await publish('proofs', 'Revised')
+    await servers.list()
+    await publish('proofs', 'Final')
+    const during = await servers.get('proofs')
+    finish()
+    for (let i = 0; i < 100 && servers.pending('proofs'); i++) await delay(20)
+    const applied = !servers.pending('proofs')
+    const after = await servers.get('proofs')
+    assert({
+      given: 'an in-flight save, a separate app and a series of new builds including a rollback',
+      should: 'leave the saving app alone, update its peer immediately and activate only its latest build on release',
+      actual: [independent?.title, pending, withdrawn, during?.title, applied, after?.title],
+      expected: ['Tally', 'proofs', undefined, 'proofs', true, 'Final'],
+    })
+  } finally {
+    servers.close()
+    await rm(local, { recursive: true, force: true })
+  }
+})

@@ -1070,6 +1070,15 @@ Each URL is specific to the owner's origin, registration and running instance.
 Sky strips credentials, cookies and redirects, and limits the sandbox to the scoped app URL.
 It caches the listing for offline display. A new process gets a new frame when the page reconnects.
 
+The visible owner page renews a [hold](../appActivity.ts) on both Sky services and their automatic upgrades.
+The guest also keeps the current app process running until 60 seconds after the last visible viewer leaves
+and all in-flight HTTP writes have finished.
+Health probes, open sockets and background reads cannot extend that window.
+The agent can keep working, update shared data and publish builds throughout.
+At release, the guest reads the manifest again so the latest valid build takes effect.
+Keep each build's files separate to avoid changing a running app in place.
+Manual restarts, explicit removal and recovery from a crash still work.
+
 ### Reviews in Apps
 
 An app handles interaction, persistence and live updates in the guest.
