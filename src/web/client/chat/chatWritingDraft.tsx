@@ -32,22 +32,35 @@ export function ChatWritingDraft({
   delivery: MessageDelivery
 }) {
   if (snapshot) return <WritingDraftSnapshot draft={draft} snapshot={snapshot} />
+  const selectedService = delivery.serviceFor(draft.id)
+  const editableSubject =
+    /mail/i.test(draft.input.medium) &&
+    !draft.input.gmailReplyTo &&
+    (!selectedService || (selectedService !== 'slack' && !selectedService.startsWith('beeper:')))
+  const applyChange = (next: WritingDraftView) => {
+    const selected = delivery.serviceFor(draft.id)
+    if (selected && next.id !== draft.id) delivery.chooseService(next.id, selected)
+    onChange(next, draft.id)
+  }
   return (
     <WritingDraftEditor
       {...props}
       draft={draft}
       disabled={props.disabled || delivery.busy}
+      editableSubject={editableSubject}
       sendControls={(disabled) => (
-        <SendMessage key={draft.revision} chatId={chatId} draft={draft} delivery={delivery} disabled={disabled} />
+        <SendMessage
+          chatId={chatId}
+          draft={draft}
+          delivery={delivery}
+          disabled={disabled}
+          onDraftChange={applyChange}
+        />
       )}
       unsaved={draft.unsaved}
       failedEdit={draft.failedEdit}
       anchor={writingDraftAnchor(chatId, draft.id)}
-      onChange={(next) => {
-        const selected = delivery.serviceFor(draft.id)
-        if (selected && next.id !== draft.id) delivery.chooseService(next.id, selected)
-        onChange(next, draft.id)
-      }}
+      onChange={applyChange}
       onRewrite={(instruction, selection, signal) =>
         writingDraftRequest(
           chatId,

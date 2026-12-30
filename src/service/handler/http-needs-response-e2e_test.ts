@@ -107,13 +107,19 @@ test(
             actual: [(await page.locator('.sky-send-message').innerText()).trim(), f.sent.length],
             expected: [revised, 0],
           })
+          // Inline Edit wording right inside SendReview refreshes the approval without leaving the modal.
+          const polished = 'What are the two questions? Happy to answer here.'
+          await button('Edit wording').click()
+          await page.getByRole('textbox', { name: 'Edit message before sending', exact: true }).fill(polished)
+          await button('Save & re-review').click()
+          await page.getByText('Updated · Ready to send', { exact: true }).waitFor()
           await button('Reply in thread').click()
           await page.getByText('Replied to Jane Doe').waitFor()
           await button('Sky handled 0 of 2 today · 0%').click()
           await page.getByText('1 reviewed').waitFor()
           await button('All 2').click()
           await page.locator('.sky-response-event').filter({ hasText: 'Jane Doe' }).click()
-          await page.locator('.sky-response-detail').getByText(revised).waitFor()
+          await page.locator('.sky-response-detail').getByText(polished).waitFor()
           await page.keyboard.press('Escape')
           await button('Manage delegation').click()
           await page.getByRole('switch', { name: 'Ask for missing details' }).check()
@@ -144,7 +150,7 @@ test(
             given: 'a confirmed reply, opt-in and a second request at phone width',
             should: 'send once, save the chosen rule and fit the drawer without horizontal scrolling',
             actual: [f.sent, (await f.service.settings()).categories, fits, errors],
-            expected: [[revised], ['clarify'], true, []],
+            expected: [[polished], ['clarify'], true, []],
           })
         },
       )

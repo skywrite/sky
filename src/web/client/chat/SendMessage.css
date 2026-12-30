@@ -64,6 +64,130 @@
 .sky-send-target[aria-expanded='true'] {
   background: var(--sky-action-primary-hover);
 }
+
+/* Resolved split CTA ("Reply to Maya Lin" | ▾) */
+.sky-send-split {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: var(--sky-action-radius);
+  background: var(--sky-action-primary);
+  color: var(--sky-action-primary-text);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.sky-send-split-main,
+.sky-send-split-more {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  font: inherit;
+  color: inherit;
+  white-space: nowrap;
+  transition: background-color 150ms ease;
+}
+
+.sky-send-split-main {
+  padding: 0 12px 0 16px;
+  min-width: 0;
+}
+
+.sky-send-split-main[aria-busy='true'] > :not(.sky-send-loading) {
+  visibility: hidden;
+}
+
+.sky-send-split-label {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sky-send-split-more {
+  padding: 0 11px 0 9px;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+}
+
+.sky-send-split-main:hover:not(:disabled),
+.sky-send-split-more:hover:not(:disabled),
+.sky-send-split-more[aria-expanded='true'] {
+  background: var(--sky-action-primary-hover);
+}
+
+/* Calm Sent closure controls */
+.sky-writing-draft[data-sent] .sky-writing-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sky-send-sent {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 6px;
+}
+
+.sky-sent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 13px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sky-green) 11%, var(--sky-bg));
+  color: var(--sky-green);
+  font-size: 14.5px;
+  font-weight: 560;
+  text-decoration: none;
+  max-width: 100%;
+  transition: background-color 150ms ease;
+}
+
+.sky-sent-pill:hover {
+  background: color-mix(in srgb, var(--sky-green) 17%, var(--sky-bg));
+  text-decoration: none;
+}
+
+.sky-sent-open {
+  font-weight: 500;
+  opacity: 0.9;
+}
+
+.sky-send-service-compact {
+  height: 34px;
+  padding-inline: 8px;
+  gap: 4px;
+}
+
+.sky-sent-again {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  padding-inline: 10px;
+  border-radius: var(--sky-action-radius);
+  color: var(--sky-dim);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.sky-sent-again:hover:not(:disabled),
+.sky-sent-again[aria-expanded='true'] {
+  background: var(--sky-s2);
+  color: var(--sky-text);
+}
+
+.sky-sent-again[aria-busy='true'] > :not(.sky-send-loading) {
+  visibility: hidden;
+}
 .sky-send :disabled,
 .sky-send-row:disabled {
   opacity: 0.6;
@@ -246,6 +370,43 @@
 .sky-send-address small {
   color: var(--sky-text-2);
 }
+.sky-send-subject-edit {
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--sky-accent) 45%, var(--sky-border-soft));
+  border-radius: 9px;
+  background: var(--sky-side);
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 550;
+  color: var(--sky-text);
+}
+.sky-send-subject-edit:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 1px;
+}
+.sky-send-updated {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 14px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sky-green) 11%, var(--sky-bg));
+  color: var(--sky-green);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+.sky-send-editor-note {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  color: var(--sky-dim);
+}
+.sky-send-editor-error {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: var(--sky-action-danger);
+}
 .sky-send-source {
   font-size: 15px;
   line-height: 1.5;
@@ -269,7 +430,8 @@
   overflow-wrap: anywhere;
 }
 .sky-send-review .sky-send-footer,
-.sky-send-footer > div {
+.sky-send-footer-left,
+.sky-send-footer-right {
   display: flex;
   align-items: center;
   flex-direction: row;
@@ -278,19 +440,20 @@
 .sky-send-footer {
   flex-wrap: wrap;
 }
-.sky-send-footer > div {
+.sky-send-footer-right {
   margin-inline-start: auto;
 }
-.sky-send-footer > .sky-button {
-  padding-inline: 0;
-  color: var(--sky-text-2);
+.sky-send-footer-left > .sky-button {
+  padding-inline: 8px;
 }
 @container writing-draft (max-width: 580px) {
   .sky-send-name {
     display: none;
   }
   .sky-send-service,
-  .sky-send-target {
+  .sky-send-target,
+  .sky-send-split-main,
+  .sky-send-split-more {
     min-height: 38px;
     padding-inline: 10px;
   }
@@ -298,20 +461,30 @@
     padding-inline: 8px;
     gap: 4px;
   }
+  .sky-send-split-label {
+    max-width: 118px;
+  }
 }
 @container writing-draft (max-width: 420px) {
   .sky-send-service,
-  .sky-send-target {
+  .sky-send-target,
+  .sky-send-split-main {
     padding-inline: 8px;
     gap: 4px;
     font-size: 14px;
+  }
+  .sky-send-split-more {
+    padding-inline: 7px;
+  }
+  .sky-send-split-label {
+    max-width: 82px;
   }
   .sky-send-service {
     padding-inline: 6px;
   }
 }
 @media (max-width: 600px) {
-  .sky-send-footer > div .sky-button {
+  .sky-send-footer-right .sky-button {
     padding-inline: 12px;
     min-height: 44px;
   }

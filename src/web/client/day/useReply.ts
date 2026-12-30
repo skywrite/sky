@@ -139,6 +139,28 @@ export function useReply(
       const edit = { action: 'edit' as const, revision: draft.revision, text, explanation: '' }
       void process({ action: 'change', ...ref, change: edit }, true)
     },
+    /** Saves a final tweak from SendReview and refreshes the verified approval, throwing on refusal. */
+    editAndReview: async (text: string) => {
+      if (!draft || !ref) throw new Error('Close and reopen this reply to edit it.')
+      setBusy('change')
+      setProblem('')
+      try {
+        const edit = { action: 'edit' as const, revision: draft.revision, text, explanation: '' }
+        const changed = await request({ action: 'change', ...ref, change: edit })
+        if (!changed.draft) throw new Error('The draft is unavailable. Reopen this reply.')
+        setView(changed)
+        setBusy('review')
+        const reviewed = await request({
+          action: 'review',
+          draftId: changed.draft.id,
+          revision: changed.draft.revision,
+        })
+        if (!reviewed.approval) throw new Error('Sky could not refresh the review for your edited wording.')
+        setApproval(reviewed.approval)
+      } finally {
+        setBusy(undefined)
+      }
+    },
     dismiss: () => setApproval(undefined),
     choose: (index: number, personId: string) => {
       if (approval) void process({ action: 'mention', approvalId: approval.approvalId, index, personId })

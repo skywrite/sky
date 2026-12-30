@@ -18,8 +18,13 @@ type BeeperStatus = {
   accounts: BeeperAccountChoice[]
 }
 
-// Only the open picker should check Slack. Loading a transcript can mount many drafts at once.
-export function useMessageConnections(menu: 'service' | 'target' | undefined, email: boolean, viaBeeper: boolean) {
+// Check connections when the picker opens, or when a known reply is visible so its direct CTA can resolve.
+export function useMessageConnections(
+  menu: 'service' | 'target' | undefined,
+  email: boolean,
+  viaBeeper: boolean,
+  prefetch = false,
+) {
   const [accounts, setAccounts] = useState<Account[]>()
   const [beeper, setBeeper] = useState<BeeperAccountChoice[]>()
   const [beeperError, setBeeperError] = useState('')
@@ -28,8 +33,8 @@ export function useMessageConnections(menu: 'service' | 'target' | undefined, em
   const [slackError, setSlackError] = useState('')
   const [reload, setReload] = useState(0)
   const open = !!menu
-  const checkMail = menu === 'service' || (menu === 'target' && email)
-  const checkSlack = menu === 'target' && !email && !viaBeeper
+  const checkMail = menu === 'service' || ((menu === 'target' || prefetch) && email)
+  const checkSlack = (menu === 'target' || prefetch) && !email && !viaBeeper
   const checkBeeper = menu === 'service' || (menu === 'target' && viaBeeper)
 
   useEffect(() => {
@@ -63,7 +68,6 @@ export function useMessageConnections(menu: 'service' | 'target' | undefined, em
     const controller = new AbortController()
     const { signal } = controller
     setSlackError('')
-    setSlack(undefined)
     void fetch('/settings/_api/connections/slack', { signal })
       .then(async (response) => {
         if (!response.ok) throw new Error()
@@ -71,7 +75,10 @@ export function useMessageConnections(menu: 'service' | 'target' | undefined, em
         if (!signal.aborted) setSlack(status)
       })
       .catch(() => {
-        if (!signal.aborted) setSlackError('Could not check Slack.')
+        if (!signal.aborted) {
+          setSlack(undefined)
+          setSlackError('Could not check Slack.')
+        }
       })
     return () => controller.abort()
   }, [checkSlack, reload])

@@ -10,7 +10,16 @@ import type { EmailForm } from './emailRecipients.ts'
 import type { BeeperAccountChoice } from './useMessageConnections.ts'
 
 type Action = 'send' | 'save-slack-draft' | 'save-gmail-draft' | 'save-beeper-draft'
-type Preview = { approvalId: string; review: Review; action: Action }
+type Preview = { approvalId: string; review: Review; action: Action; updated?: boolean }
+export type DeliveryChoice = {
+  recipient?: Recipient
+  beeper?: { account: BeeperAccountChoice; chat: BeeperRecipient; reply?: BeeperReply; file?: File }
+  emailFiles?: (File | EmailDownload)[]
+  destination: Destination
+  saveDraft: boolean
+  sender: string
+  workspace?: string | null
+}
 export type Recipient = Omit<SlackSuggestion, 'kind'> & {
   kind: Exclude<Destination['kind'], 'beeper'>
   lookup?: boolean
@@ -18,13 +27,20 @@ export type Recipient = Omit<SlackSuggestion, 'kind'> & {
   peerId?: string
   memberIds?: string[]
 }
-type Result = { message: string; url?: string; beeperChat?: string; error?: boolean }
+type Result = {
+  message: string
+  url?: string
+  beeperChat?: string
+  error?: boolean
+  sent?: { provider: 'gmail' | 'slack' | 'beeper'; label: string; url?: string; beeperChat?: string }
+}
 type Delivery = {
   draftId: string
   savedId?: string
   revision: number
   pending?: string
   preview?: Preview
+  choice?: DeliveryChoice
   result?: Result
 }
 
@@ -62,20 +78,7 @@ export function useMessageDelivery(
     }
   }, [chatId])
 
-  async function run(
-    draft: WritingDraftView,
-    choice?:
-      | { index: number; personId: string }
-      | {
-          recipient?: Recipient
-          beeper?: { account: BeeperAccountChoice; chat: BeeperRecipient; reply?: BeeperReply; file?: File }
-          emailFiles?: (File | EmailDownload)[]
-          destination: Destination
-          saveDraft: boolean
-          sender: string
-          workspace?: string | null
-        },
-  ) {
+  async function run(draft: WritingDraftView, choice?: { index: number; personId: string } | DeliveryChoice) {
     if (active.current) return
     const prior = state?.draftId === draft.id || state?.savedId === draft.id ? state : undefined
     const base = { draftId: draft.id, revision: draft.revision, savedId: prior?.savedId }
@@ -120,9 +123,13 @@ export function useMessageDelivery(
       let preview = prior?.preview
       if (choice && 'personId' in choice) {
         if (preview?.review.provider !== 'slack' || prior?.revision !== draft.revision) return
-        update({ preview, pending: 'Updating mention…' })
+        update({ preview, choice: prior?.choice, pending: 'Updating mention…' })
         const data = await post({ action: 'choose-slack-mention', approvalId: preview.approvalId, ...choice })
-        if (data) update({ preview: { action: preview.action, approvalId: data.approvalId, review: data.review } })
+        if (data)
+          update({
+            preview: { action: preview.action, approvalId: data.approvalId, review: data.review },
+            choice: prior?.choice,
+          })
         return
       }
       if (choice) {
@@ -207,7 +214,7 @@ export function useMessageDelivery(
           !saveDraft ||
           (review.provider === 'slack' && (review.mentions?.length || !matchesSlack(recipient, review)))
         ) {
-          update({ preview })
+          update({ preview, choice })
           return
         }
       }
@@ -215,7 +222,11 @@ export function useMessageDelivery(
       const { action, approvalId, review } = preview
       if (review.provider === 'slack' && review.mentions?.some((mention) => !mention.selected)) return
       writing = action
-      update({ pending: action === 'send' ? 'Sending…' : 'Creating draft…', preview: choice ? undefined : preview })
+      update({
+        pending: action === 'send' ? 'Sending…' : 'Creating draft…',
+        preview: choice ? undefined : preview,
+        choice: choice ?? prior?.choice,
+      })
       const receipt = await post({ action, approvalId })
       if (!receipt) return
       const label =
@@ -230,6 +241,15 @@ export function useMessageDelivery(
           url: receipt.url,
           beeperChat: review.provider === 'beeper' ? review.targetId : undefined,
           message: action === 'send' ? `Sent to ${label} · Open in ${app}` : `Draft for ${label} · Open in ${app}`,
+          ...(action === 'send' &&
+            (receipt.url || review.provider === 'beeper') && {
+              sent: {
+                provider: review.provider,
+                label,
+                url: receipt.url,
+                beeperChat: review.provider === 'beeper' ? review.targetId : undefined,
+              },
+            }),
         },
       })
     } catch {
@@ -244,6 +264,66 @@ export function useMessageDelivery(
     }
   }
 
+  async function reviseAndReview(
+    draft: WritingDraftView,
+    saveEdit: (draft: WritingDraftView) => Promise<WritingDraftView>,
+    onSaved: (draft: WritingDraftView) => void,
+    nextSubject?: string,
+  ): Promise<void> {
+    if (active.current) return
+    const prior = state?.draftId === draft.id || state?.savedId === draft.id ? state : undefined
+    const choice = prior?.choice
+    if (!choice || prior?.revision !== draft.revision)
+      throw new Error('This review expired. Close and review the latest draft.')
+    const updated = await saveEdit(draft)
+    const nextChoice: DeliveryChoice =
+      choice.destination.kind === 'gmail' && nextSubject !== undefined
+        ? { ...choice, destination: { ...choice.destination, subject: nextSubject } }
+        : choice
+    const { destination, saveDraft, emailFiles = [], beeper } = nextChoice
+    const provider = destination.kind === 'gmail' || destination.kind === 'beeper' ? destination.kind : 'slack'
+    const files = beeper?.file ? [beeper.file] : emailFiles
+    const input = {
+      action: saveDraft ? `review-${provider}-draft` : 'review',
+      revision: updated.revision,
+      destination,
+    }
+    const form = files.length ? new FormData() : undefined
+    if (form) {
+      form.set('input', JSON.stringify(input))
+      const isEmail = destination.kind === 'gmail'
+      for (const file of files) {
+        if (!(file instanceof File)) form.append('file', file.key)
+        else form.append('file', file, isEmail ? encodeURIComponent(file.name) : file.name)
+      }
+    }
+    const response = await fetch(`${draftPath(chatId, updated.id)}/send`, {
+      method: 'POST',
+      headers: form ? undefined : { 'Content-Type': 'application/json' },
+      body: form ?? JSON.stringify(input),
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok || !data?.review || !data?.approvalId) {
+      onSaved(updated)
+      throw new Error(data?.message ?? 'Your edit was saved, but Sky could not refresh the review.')
+    }
+    // Advance delivery state and draft record in the same render so SendReview stays seamless,
+    // and carry `updated` on the preview so adopting an unsaved draft id preserves the badge.
+    setState({
+      draftId: updated.id,
+      savedId: updated.id,
+      revision: updated.revision,
+      preview: {
+        approvalId: data.approvalId,
+        review: data.review,
+        action: saveDraft ? `save-${provider}-draft` : 'send',
+        updated: true,
+      },
+      choice: nextChoice,
+    })
+    onSaved(updated)
+  }
+
   return {
     initialEmail,
     downloads,
@@ -255,9 +335,12 @@ export function useMessageDelivery(
         : undefined,
     busy: !!state?.pending,
     run,
+    reviseAndReview,
     dismiss: () => {
       if (!active.current)
-        setState((current) => (current?.savedId ? { ...current, result: undefined, preview: undefined } : undefined))
+        setState((current) =>
+          current?.savedId ? { ...current, result: undefined, preview: undefined, choice: undefined } : undefined,
+        )
     },
   }
 }

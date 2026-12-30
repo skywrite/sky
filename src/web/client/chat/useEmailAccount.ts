@@ -59,6 +59,7 @@ export function useEmailAccount(
   }, [path, revision, request, key, mailbox, threadId, messageId])
   return {
     ref,
+    inViewport,
     account: current?.reply?.account ?? mailbox ?? account ?? onlyMailbox,
     pending: request,
     reply: current?.reply,

@@ -8,12 +8,15 @@ import { useDmRoots } from './useDmRoots.ts'
 import type { Recipient } from './useMessageDelivery.ts'
 import './SlackReplies.css'
 
+export type PrefetchedSlackReply = ReturnType<typeof useDmRoots>
+
 export function SlackReplies({
   path,
   sender,
   workspace,
   recipient: selected,
   source,
+  prefetched,
   choosing,
   onChoose,
   drafting,
@@ -24,6 +27,7 @@ export function SlackReplies({
   workspace?: string | null
   recipient?: Recipient
   source?: string
+  prefetched?: PrefetchedSlackReply
   choosing: boolean
   onChoose: (recipient?: Recipient) => void
   drafting: boolean
@@ -32,13 +36,16 @@ export function SlackReplies({
   const [pasted, setPasted] = useState('')
   const [lookup, setLookup] = useState<string>()
   const link = choosing ? lookup : source
-  const {
-    messages,
-    recipient: original,
-    loading,
-    error,
-    retry,
-  } = useDmRoots(path, sender, workspace, selected?.id, link, choosing || (!!source && source !== 'choose'))
+  const usePrefetched = Boolean(prefetched && !choosing && !selected && source && source !== 'choose')
+  const fetched = useDmRoots(
+    path,
+    sender,
+    workspace,
+    selected?.id,
+    link,
+    !usePrefetched && (choosing || (!!source && source !== 'choose')),
+  )
+  const { messages, recipient: original, loading, error, retry } = usePrefetched ? prefetched! : fetched
   const parent = link && messages.length === 1 ? messages[0] : undefined
   const recipient = selected ?? original
   if (!recipient) {

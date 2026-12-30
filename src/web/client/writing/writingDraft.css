@@ -15,6 +15,14 @@
   border-color: color-mix(in srgb, var(--sky-accent) 42%, var(--sky-border-soft));
 }
 
+.sky-writing-draft[data-sent] {
+  border-color: color-mix(in srgb, var(--sky-green) 32%, var(--sky-border-soft));
+}
+
+.sky-writing-draft[data-sent] .sky-writing-draft-head {
+  background: color-mix(in srgb, var(--sky-green) 5%, var(--sky-side));
+}
+
 .sky-writing-draft[data-editing] {
   border-color: color-mix(in srgb, var(--sky-action-primary) 55%, var(--sky-border-soft));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--sky-action-primary) 10%, transparent);
@@ -206,6 +214,57 @@
   align-items: center;
   gap: 4px;
   margin-left: auto;
+}
+
+/* First-class editable Subject header row for new email drafts */
+.sky-writing-subject-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 26px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  min-height: 44px;
+  transition: background-color 140ms ease;
+}
+
+.sky-writing-subject-row:hover {
+  background: color-mix(in srgb, var(--sky-side) 55%, var(--sky-bg));
+}
+
+.sky-writing-subject-row:focus-within {
+  background: color-mix(in srgb, var(--sky-accent) 4%, var(--sky-bg));
+}
+
+.sky-writing-subject-label {
+  flex: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--sky-dim);
+  user-select: none;
+}
+
+.sky-writing-subject-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  font: inherit;
+  font-size: 16.5px;
+  font-weight: 570;
+  color: var(--sky-text);
+  line-height: 1.4;
+}
+
+.sky-writing-subject-input:focus,
+.sky-writing-subject-input:focus-visible {
+  outline: none;
+}
+
+.sky-writing-subject-input::placeholder {
+  color: var(--sky-dim);
+  font-weight: 400;
 }
 
 .sky-writing-draft-body,
@@ -644,6 +703,9 @@
   .sky-writing-draft-edit,
   .sky-writing-draft-history {
     padding: 16px 16px 14px;
+  }
+  .sky-writing-subject-row {
+    padding: 9px 16px;
   }
   .sky-writing-diff-strip {
     padding: 9px 16px;

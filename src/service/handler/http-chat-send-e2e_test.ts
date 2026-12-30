@@ -97,7 +97,8 @@ test(
         const menu = page.getByRole('group', { name: 'Destination' })
         await lookup
         await card.getByRole('button', { name: 'Send via ' + account }).waitFor()
-        await card.getByRole('button', { name: 'Reply…', exact: true }).click()
+        await card.getByRole('button', { name: 'Reply to Jane Doe', exact: true }).waitFor()
+        await card.getByRole('button', { name: 'More delivery options', exact: true }).click()
         const field = menu.getByRole('textbox', { name: 'Subject' })
         await field.waitFor()
         await maybeScreenshot(menu, 'gmail-reply.png', { animations: 'disabled' })
@@ -1083,6 +1084,7 @@ test(
       async ({ page, origin, errors }) => {
         page.setDefaultTimeout(6000)
         const actions: unknown[] = []
+        let reviewedText = body
         await page.route('**/chat/*/drafts/*/email-account', (route) => route.fulfill({ json: { account: sender } }))
         await page.route('**/settings/_api/connections**', (route) =>
           route.fulfill({ json: { google: { accounts: [{ email: sender, grants: ['Mail'], sending: true }] } } }),
@@ -1094,7 +1096,10 @@ test(
           const input = route.request().postDataJSON()
           actions.push(input)
           return route.fulfill({
-            json: { approvalId: 'review-one', review: { ...input.destination, provider: 'gmail', text: body } },
+            json: {
+              approvalId: `review-${actions.length}`,
+              review: { ...input.destination, provider: 'gmail', text: reviewedText },
+            },
           })
         })
         const response = await page.request.post(origin + '/chat/main/messages', {
@@ -1108,6 +1113,17 @@ test(
         if (!response.ok() || (await response.text()).includes('event: error')) throw new Error(await response.text())
         await page.goto(origin + '/thread/main')
         const card = page.locator('.sky-split-main .sky-writing-draft').first()
+        const cardSubject = card.getByRole('textbox', { name: 'Email subject', exact: true })
+        await cardSubject.waitFor()
+        assert({
+          given: 'a new email draft with a leading Subject line',
+          should: 'display Subject in its own editable card row and keep it out of the rendered body',
+          actual: [
+            await cardSubject.inputValue(),
+            (await card.locator('.sky-writing-draft-body').innerText()).includes('Subject:'),
+          ],
+          expected: [subject, false],
+        })
         await card.getByRole('button', { name: 'Send to…' }).click()
         const picker = page.getByRole('group', { name: 'Destination' })
         const remove = (name: string, field = 'To') =>
@@ -1201,6 +1217,38 @@ test(
             body,
           ],
         })
+        // Inline Edit wording right inside SendReview saves v2 and refreshes the verified review.
+        reviewedText = 'Hi Jane and Alex,\n\nPlease review Atlas together by Friday.'
+        await dialog.getByRole('button', { name: 'Edit wording', exact: true }).click()
+        await dialog.getByRole('textbox', { name: 'Email subject', exact: true }).fill('Introduction · Atlas')
+        await dialog.getByRole('textbox', { name: 'Edit message before sending', exact: true }).fill(reviewedText)
+        await dialog.getByRole('button', { name: 'Save & re-review', exact: true }).click()
+        await dialog.getByText('Updated · Ready to send', { exact: true }).waitFor()
+        assert({
+          given: 'an inline wording and subject edit inside SendReview',
+          should: 'save a new draft revision and re-verify the review with the updated subject and body',
+          actual: [
+            actions.at(-1),
+            await dialog.locator('.sky-send-message').innerText(),
+            await cardSubject.inputValue(),
+          ],
+          expected: [
+            {
+              action: 'review',
+              revision: 2,
+              destination: {
+                kind: 'gmail',
+                account: sender,
+                to: [one, 'alex@atlas.example'],
+                cc: [copy],
+                bcc: [hidden],
+                subject: 'Introduction · Atlas',
+              },
+            },
+            reviewedText,
+            'Introduction · Atlas',
+          ],
+        })
         await dialog.getByRole('button', { name: 'Back' }).click()
         await remove(hidden, 'Bcc').waitFor()
         await page.setViewportSize({ width: 390, height: 800 })
@@ -1217,7 +1265,7 @@ test(
             actions.length,
             errors,
           ],
-          expected: [0, 1, 'Introduction', true, 1, []],
+          expected: [0, 1, 'Introduction · Atlas', true, 2, []],
         })
         await page.setViewportSize({ width: 320, height: 800 })
         await page.reload()
@@ -1340,7 +1388,7 @@ test(
           ],
         })
         await page.setViewportSize({ width: 360, height: 720 })
-        await card.getByRole('button', { name: 'Send to…' }).click()
+        await card.getByRole('button', { name: 'Send again', exact: true }).click()
         await picker.getByRole('button', { name: 'Create draft' }).click()
         await target.click()
         await missing.waitFor()
@@ -1439,10 +1487,12 @@ for (const kind of ['group', 'channel'] as const) {
           })
           if (!response.ok() || (await response.text()).includes('event: error')) throw new Error(await response.text())
           await page.goto(origin + '/thread/main')
-          const button = page
-            .locator('.sky-split-main .sky-writing-draft')
-            .first()
-            .getByRole('button', { name: 'Send to…' })
+          const card = page.locator('.sky-split-main .sky-writing-draft').first()
+          const directCta = card.getByRole('button', {
+            name: group ? `Reply to ${label}` : `Reply in ${label}`,
+            exact: true,
+          })
+          const more = card.getByRole('button', { name: 'More delivery options', exact: true })
           const picker = page.getByRole('group', { name: 'Destination' })
           const options = picker.getByRole('group', { name: `Reply options for ${label}` })
           const thread = options.getByRole('button', { name: 'Reply in thread', exact: true })
@@ -1451,7 +1501,8 @@ for (const kind of ['group', 'channel'] as const) {
             exact: true,
           })
           const review = page.locator('.mantine-Modal-content')
-          await button.click()
+          await directCta.waitFor()
+          await more.click()
           await thread.getByText(/Atlas launch plan/).waitFor()
           await maybeScreenshot(picker, `slack-${kind}-thread.png`, { animations: 'disabled' })
           assert({
@@ -1596,12 +1647,14 @@ test(
         await page.goto(origin + '/thread/main')
         const card = page.locator('.sky-split-main .sky-writing-draft').first()
         const button = card.getByRole('button', { name: 'Send to…' })
+        const more = card.getByRole('button', { name: 'More delivery options', exact: true })
         const picker = page.getByRole('group', { name: 'Destination' })
         const options = picker.getByRole('group', { name: 'Reply options for Jane Doe' })
         const thread = options.getByRole('button', { name: 'Reply in thread', exact: true })
         const dm = options.getByRole('button', { name: 'Send via DM', exact: true })
         const review = page.locator('.mantine-Modal-content')
-        await button.click()
+        await card.getByRole('button', { name: 'Reply to Jane Doe', exact: true }).waitFor()
+        await more.click()
         await thread.getByText(/two quotes/).waitFor()
         await maybeScreenshot(picker, 'dm-thread-default.png', { animations: 'disabled' })
         assert({
@@ -1619,7 +1672,8 @@ test(
         await options.getByRole('button', { name: /Make Send via DM/ }).click()
         await options.getByText('✓ Default').waitFor()
         await page.reload()
-        await button.click()
+        await card.getByRole('button', { name: 'Send to Jane Doe', exact: true }).waitFor()
+        await more.click()
         await thread.getByText(/two quotes/).waitFor()
         const preferred = await dm.getAttribute('aria-description')
         await dm.click()

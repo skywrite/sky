@@ -424,6 +424,7 @@ export function ReplyDialog({
           review={approval.review}
           saveDraft={false}
           chooseMention={reply.choose}
+          onEditWording={({ text }) => reply.editAndReview(text)}
           busy={!!busy}
           disabled={!!busy || outdated}
           cancel={reply.dismiss}

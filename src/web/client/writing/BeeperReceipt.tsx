@@ -1,7 +1,15 @@
 import { UnstyledButton } from '@mantine/core'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 
-export function BeeperReceipt({ chat, children }: { chat: string; children: string }) {
+export function BeeperReceipt({
+  chat,
+  className,
+  children,
+}: {
+  chat: string
+  className?: string
+  children: ReactNode
+}) {
   const [error, setError] = useState('')
   const open = async () => {
     setError('')
@@ -18,7 +26,7 @@ export function BeeperReceipt({ chat, children }: { chat: string; children: stri
   }
   return (
     <>
-      <UnstyledButton className="sky-beeper-receipt" onClick={() => void open()}>
+      <UnstyledButton className={className ?? 'sky-beeper-receipt'} onClick={() => void open()}>
         {children} ↗
       </UnstyledButton>
       {error && <span role="alert"> {error}</span>}

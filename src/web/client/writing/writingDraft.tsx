@@ -1,6 +1,6 @@
 import { Button, Select, Textarea, UnstyledButton } from '@mantine/core'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { addressLabel } from '#lib/messaging/email.ts'
+import { addressLabel, combineEmailDraft, emailDraftParts } from '#lib/messaging/email.ts'
 import {
   currentDraftVersion,
   supportsReviewedSend,
@@ -80,6 +80,7 @@ export function WritingDraftEditor<T extends WritingDraft>({
   rewriting = false,
   onStopRewrite,
   rewriteChips,
+  editableSubject = false,
   sendControls,
 }: {
   anchor?: string
@@ -97,6 +98,8 @@ export function WritingDraftEditor<T extends WritingDraft>({
   rewriting?: boolean
   onStopRewrite?: () => void
   rewriteChips?: readonly ReviseChip[]
+  /** Show a first-class Subject header row synced with a new email draft's leading Subject line. */
+  editableSubject?: boolean
   sendControls?: (disabled: boolean) => ReactNode
 }) {
   const current = currentDraftVersion(draft)
@@ -123,7 +126,15 @@ export function WritingDraftEditor<T extends WritingDraft>({
   const autoShowChanges = useRef(false)
   const lastRevision = useRef(draft.revision)
 
-  const html = useMemo(() => renderStatic(current.text), [current.text])
+  const emailParts = useMemo(
+    () => (editableSubject ? emailDraftParts(current.text) : { subject: '', body: current.text }),
+    [editableSubject, current.text],
+  )
+  const [subjectInput, setSubjectInput] = useState(emailParts.subject)
+  useEffect(() => {
+    setSubjectInput(emailParts.subject)
+  }, [emailParts.subject, draft.revision])
+  const html = useMemo(() => renderStatic(emailParts.body), [emailParts.body])
   const version = draft.versions.find((v) => v.version === selected) ?? current
   const versionHtml = useMemo(() => renderStatic(version.text), [version.text])
   const canCompare = Boolean(previous && previous.text !== current.text)
@@ -172,11 +183,15 @@ export function WritingDraftEditor<T extends WritingDraft>({
       !(v.question && !v.answer),
   )
   const learningError = draft.versions.find((v) => v.learningError)?.learningError
-  // The editor reads its text once per mount: an edit that arrives from another frame or tab remounts it.
+  // The editor reads its body once per mount: a body edit from another frame or tab remounts it.
   const written = useRef(edit?.text)
+  const bodyOf = (text: string | undefined) =>
+    text !== undefined && editableSubject ? emailDraftParts(text).body : text
+  const writtenBody = useRef(bodyOf(edit?.text))
   const [editorKey, setEditorKey] = useState(0)
   const remember = (value: Edit | null) => {
     written.current = value?.text
+    writtenBody.current = bodyOf(value?.text)
     setEdit(value)
     try {
       if (value) localStorage.setItem(key, JSON.stringify(value))
@@ -191,10 +206,12 @@ export function WritingDraftEditor<T extends WritingDraft>({
       const changed = event instanceof StorageEvent ? event.key : (event as CustomEvent<string>).detail
       if (changed !== key) return
       const next = savedEdit(key)
-      if (next?.text !== written.current) {
-        written.current = next?.text
+      const nextBody = bodyOf(next?.text)
+      if (nextBody !== writtenBody.current) {
+        writtenBody.current = nextBody
         setEditorKey((value) => value + 1)
       }
+      written.current = next?.text
       setEdit(next)
       if (next?.explanation) setNoteOpen(true)
     }
@@ -204,7 +221,7 @@ export function WritingDraftEditor<T extends WritingDraft>({
       window.removeEventListener('storage', sync)
       window.removeEventListener('sky-writing-edit', sync)
     }
-  }, [key])
+  }, [key, editableSubject])
   useEffect(() => {
     if (!edit) return
     const leaving = (event: BeforeUnloadEvent) => {
@@ -340,8 +357,29 @@ export function WritingDraftEditor<T extends WritingDraft>({
   // The editor can end the text with a newline; the edit keeps the ending its version had.
   const ending = edit ? (draft.versions.find((v) => v.version === edit.revision) ?? current).text.match(/\n*$/)![0] : ''
   const withDelivery = !!sendControls && supportsReviewedSend(draft)
+  const confirmedDeliveries = current.deliveries?.filter((d) => d.url || d.beeperMessageID) ?? []
+  const latestConfirmed = withDelivery ? confirmedDeliveries.at(-1) : undefined
+  const editParts = edit && editableSubject ? emailDraftParts(edit.text) : null
+  const commitSubject = () => {
+    const nextSubject = subjectInput.trim().replace(/[\r\n]+/g, ' ')
+    if (nextSubject === emailParts.subject || isBusy || disabled) {
+      setSubjectInput(emailParts.subject)
+      return
+    }
+    const combined = combineEmailDraft(nextSubject, emailParts.body)
+    if (combined.length > MAX_WRITING_CHARS) {
+      setError(`This draft is over ${MAX_WRITING_CHARS.toLocaleString('en-US')} characters. Shorten it to save.`)
+      return
+    }
+    void act({ action: 'edit', revision: draft.revision, text: combined, explanation: '' })
+  }
   const canSaveEdit = Boolean(
-    edit && !isBusy && !disabled && edit.text.trim() && !tooLong && edit.revision === draft.revision,
+    edit &&
+    !isBusy &&
+    !disabled &&
+    (editParts ? editParts.body.trim() : edit.text.trim()) &&
+    !tooLong &&
+    edit.revision === draft.revision,
   )
   const versionTooltip = [
     `Version ${draft.revision}`,
@@ -502,6 +540,7 @@ export function WritingDraftEditor<T extends WritingDraft>({
     <section
       className="sky-writing-draft"
       data-delivery={withDelivery || undefined}
+      data-sent={latestConfirmed ? true : undefined}
       data-editing={edit ? true : undefined}
       data-revising={revising && !edit ? true : undefined}
       data-generating={isRewriting || undefined}
@@ -556,6 +595,58 @@ export function WritingDraftEditor<T extends WritingDraft>({
           </div>
         </div>
       )}
+      {editableSubject && !showChanges && (
+        <div className="sky-writing-subject-row">
+          <label className="sky-writing-subject-label" htmlFor={`${anchor ?? `writing-draft-${draft.id}`}-subject`}>
+            Subject
+          </label>
+          <input
+            id={`${anchor ?? `writing-draft-${draft.id}`}-subject`}
+            className="sky-writing-subject-input"
+            type="text"
+            maxLength={300}
+            autoComplete="off"
+            aria-label="Email subject"
+            placeholder="Add a subject…"
+            disabled={isBusy || disabled}
+            value={editParts ? editParts.subject : subjectInput}
+            onChange={(event) => {
+              const value = event.currentTarget.value
+              if (edit && editParts) {
+                remember({ ...edit, text: combineEmailDraft(value, editParts.body) })
+              } else {
+                setSubjectInput(value)
+              }
+            }}
+            onBlur={() => {
+              if (!edit) commitSubject()
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return
+              if (edit) {
+                if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && canSaveEdit) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  save(edit.revision)
+                } else if (event.key === 'Escape' && !isBusy) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  cancelEdit()
+                }
+                return
+              }
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                event.currentTarget.blur()
+              } else if (event.key === 'Escape') {
+                event.preventDefault()
+                setSubjectInput(emailParts.subject)
+                event.currentTarget.blur()
+              }
+            }}
+          />
+        </div>
+      )}
       {edit ? (
         <div
           className="sky-writing-draft-edit"
@@ -575,10 +666,18 @@ export function WritingDraftEditor<T extends WritingDraft>({
           <MarkdownField
             key={editorKey}
             className="sky-writing-draft-editor"
-            initial={edit.text}
+            initial={editParts ? editParts.body : edit.text}
             label="Edit draft text"
             disabled={isBusy}
-            onChange={(text) => remember({ ...edit, text: text.replace(/\n*$/, ending) })}
+            onChange={(text) => {
+              const nextBody = text.replace(/\n*$/, ending)
+              if (editableSubject) {
+                const currentSubject = emailDraftParts(written.current ?? edit.text).subject
+                remember({ ...edit, text: combineEmailDraft(currentSubject, nextBody) })
+              } else {
+                remember({ ...edit, text: nextBody })
+              }
+            }}
           />
           {tooLong && (
             <p className="sky-writing-draft-conflict" role="status">
@@ -817,30 +916,32 @@ export function WritingDraftEditor<T extends WritingDraft>({
           <BeeperReceipt chat={copy.id}>{`Draft for ${copy.label} · Open in Beeper`}</BeeperReceipt>
         </div>
       ))}
-      {current.deliveries?.map((delivery) => (
-        <div
-          key={(delivery.workspace ?? delivery.provider) + delivery.sender + delivery.target}
-          className="sky-writing-draft-actions sky-writing-receipt"
-          role="status"
-        >
-          {delivery.provider === 'beeper' ? (
-            <BeeperReceipt chat={delivery.target}>
-              {delivery.beeperMessageID
-                ? `Sent to ${delivery.label} · Open in Beeper`
-                : `Delivery to ${delivery.label} is unconfirmed · Check Beeper`}
-            </BeeperReceipt>
-          ) : delivery.url ? (
-            <a href={delivery.url} target="_blank" rel="noopener noreferrer">
-              Sent to {delivery.label} · Open in {delivery.provider === 'gmail' ? 'Gmail' : 'Slack'} ↗
-            </a>
-          ) : (
-            <span>
-              Delivery to {delivery.label} is unconfirmed. Check {delivery.provider === 'gmail' ? 'Gmail' : 'Slack'}{' '}
-              before sending again.
-            </span>
-          )}
-        </div>
-      ))}
+      {current.deliveries
+        ?.filter((delivery) => delivery !== latestConfirmed)
+        .map((delivery) => (
+          <div
+            key={(delivery.workspace ?? delivery.provider) + delivery.sender + delivery.target}
+            className="sky-writing-draft-actions sky-writing-receipt"
+            role="status"
+          >
+            {delivery.provider === 'beeper' ? (
+              <BeeperReceipt chat={delivery.target}>
+                {delivery.beeperMessageID
+                  ? `Sent to ${delivery.label} · Open in Beeper`
+                  : `Delivery to ${delivery.label} is unconfirmed · Check Beeper`}
+              </BeeperReceipt>
+            ) : delivery.url ? (
+              <a href={delivery.url} target="_blank" rel="noopener noreferrer">
+                Sent to {delivery.label} · Open in {delivery.provider === 'gmail' ? 'Gmail' : 'Slack'} ↗
+              </a>
+            ) : (
+              <span>
+                Delivery to {delivery.label} is unconfirmed. Check {delivery.provider === 'gmail' ? 'Gmail' : 'Slack'}{' '}
+                before sending again.
+              </span>
+            )}
+          </div>
+        ))}
       {error && (
         <p className="sky-writing-draft-error" role="alert">
           {error}

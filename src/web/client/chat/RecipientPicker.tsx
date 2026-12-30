@@ -1,7 +1,7 @@
 import { Loader, TextInput, UnstyledButton } from '@mantine/core'
 import { useRef, useState, type KeyboardEvent } from 'react'
 import { RecipientIcon as Icon } from './RecipientIcon.tsx'
-import { SlackReplies } from './SlackReplies.tsx'
+import { SlackReplies, type PrefetchedSlackReply } from './SlackReplies.tsx'
 import type { Recipient } from './useMessageDelivery.ts'
 import { useRecipientSearch } from './useRecipientSearch.ts'
 
@@ -114,6 +114,7 @@ export function RecipientPicker({
   sender,
   workspace,
   replyTo,
+  prefetchedSlack,
   selectedThread,
   hint,
   canSend,
@@ -127,6 +128,7 @@ export function RecipientPicker({
   sender: string
   workspace?: string | null
   replyTo?: string
+  prefetchedSlack?: PrefetchedSlackReply
   selectedThread?: Recipient
   hint: string
   canSend: boolean
@@ -154,6 +156,7 @@ export function RecipientPicker({
       workspace={workspace}
       recipient={reply}
       source={source}
+      prefetched={original ? prefetchedSlack : undefined}
       choosing={!!choosing}
       onChoose={setChoosing}
       drafting={drafting}

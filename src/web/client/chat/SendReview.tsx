@@ -1,9 +1,10 @@
-import { Button, Modal } from '@mantine/core'
+import { Button, Modal, Textarea } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
-import { useState, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { addressLabel } from '#lib/messaging/email.ts'
 import type { Review } from '#lib/messaging/send.ts'
+import { MAX_WRITING_CHARS } from '#lib/writingVoice/types.ts'
 import { ServiceLogo } from '../day/ServiceLogo.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
@@ -13,10 +14,28 @@ import { chatLinkHref, onChatLinkClick } from './chatLinks.ts'
 import { SlackMentionPreview } from './SlackMentionPreview.tsx'
 import './SendMessage.css'
 
+const editIcon = (
+  <svg
+    width="15"
+    height="15"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.75"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="m15 5 4 4 M4 20l4.5-1L21 6.5a1.5 1.5 0 0 0 0-2L19.5 3a1.5 1.5 0 0 0-2 0L5 15.5Z" />
+  </svg>
+)
+
 export function SendReview({
   review,
   saveDraft,
+  updated: externallyUpdated = false,
   chooseMention,
+  onEditWording,
   busy,
   disabled,
   cancel,
@@ -25,7 +44,10 @@ export function SendReview({
 }: {
   review: Review
   saveDraft: boolean
+  updated?: boolean
   chooseMention: (index: number, personId: string) => void
+  /** Save edited wording (and optional subject) as a new draft version and re-verify the review. */
+  onEditWording?: (next: { text: string; subject?: string }) => Promise<void>
   busy: boolean
   disabled: boolean
   cancel: () => void
@@ -33,13 +55,77 @@ export function SendReview({
   confirm: () => void
 }) {
   const [raw, setRaw] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [editText, setEditText] = useState('')
+  const [editSubject, setEditSubject] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [editError, setEditError] = useState('')
+  const [updatedLocally, setUpdatedLocally] = useState(false)
+  const updated = externallyUpdated || updatedLocally
   const phone = useMediaQuery('(max-width: 600px)')
   const mentions = review.provider === 'slack' ? review.mentions : undefined
   const unresolved = mentions?.some((mention) => !mention.selected)
   const html = useMemo(() => (mentions?.length ? '' : renderStatic(review.text, chatLinkHref)), [review.text, mentions])
   const app = review.provider === 'gmail' ? 'Gmail' : review.provider === 'beeper' ? review.network : 'Slack'
   const recipient = review.provider === 'gmail' ? addressLabel(review.to) : review.label
-  useDialogTitle('sky · ' + (saveDraft ? 'Review draft' : 'Review message') + ' · ' + recipient + ' · ' + app)
+  const canEditSubject = review.provider === 'gmail' && !review.replyTo
+  const currentSubject = review.provider === 'gmail' ? review.subject : ''
+  const working = busy || saving
+
+  // Reset editor state if the review closes or switches provider.
+  useEffect(() => {
+    setEditError('')
+  }, [review])
+
+  useDialogTitle(
+    'sky · ' +
+      (editing ? 'Edit before sending' : saveDraft ? 'Review draft' : 'Review message') +
+      ' · ' +
+      recipient +
+      ' · ' +
+      app,
+  )
+
+  const startEditing = () => {
+    setEditText(review.text)
+    setEditSubject(currentSubject)
+    setEditError('')
+    setRaw(false)
+    setEditing(true)
+  }
+
+  const changed =
+    editText.trim() !== review.text.trim() || (canEditSubject && editSubject.trim() !== currentSubject.trim())
+  const canSaveEdit = Boolean(
+    onEditWording &&
+    !working &&
+    editText.trim() &&
+    editText.length <= MAX_WRITING_CHARS &&
+    (!canEditSubject || saveDraft || editSubject.trim()),
+  )
+
+  const saveWording = async () => {
+    if (!onEditWording || !canSaveEdit) return
+    if (!changed) {
+      setEditing(false)
+      return
+    }
+    setSaving(true)
+    setEditError('')
+    try {
+      await onEditWording({
+        text: editText.trim(),
+        ...(canEditSubject ? { subject: editSubject.trim() } : {}),
+      })
+      setEditing(false)
+      setUpdatedLocally(true)
+    } catch (problem) {
+      setEditError(problem instanceof Error ? problem.message : 'Sky could not update this draft.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <Modal
       opened
@@ -48,14 +134,19 @@ export function SendReview({
       size={680}
       fullScreen={phone}
       yOffset="4dvh"
-      withCloseButton={!busy}
+      withCloseButton={!working}
+      closeOnEscape={!working && !editing}
+      closeOnClickOutside={!working && !editing}
       classNames={{ content: 'sky-send-review', body: 'sky-send-review-body' }}
       title={
         <span className="sky-send-title">
-          <ServiceLogo service={app} /> {saveDraft ? 'Review Slack draft' : 'Review message'}
+          <ServiceLogo service={app} />{' '}
+          {editing ? 'Edit before sending' : saveDraft ? 'Review Slack draft' : 'Review message'}
         </span>
       }
-      onClose={cancel}
+      onClose={() => {
+        if (!working) cancel()
+      }}
     >
       <div className="sky-send-scroll" tabIndex={0} onClick={onChatLinkClick}>
         <div className="sky-send-address">
@@ -97,7 +188,20 @@ export function SendReview({
                 <span>From</span> {review.account}
               </div>
               <div>
-                <span>Subject</span> {review.subject}
+                <span>Subject</span>{' '}
+                {editing && canEditSubject ? (
+                  <input
+                    className="sky-send-subject-edit"
+                    type="text"
+                    aria-label="Email subject"
+                    maxLength={300}
+                    disabled={saving}
+                    value={editSubject}
+                    onChange={(event) => setEditSubject(event.currentTarget.value)}
+                  />
+                ) : (
+                  review.subject
+                )}
               </div>
               {review.replyTo && (
                 <div>
@@ -141,7 +245,61 @@ export function SendReview({
             </>
           )}
         </div>
-        {mentions?.length ? (
+        {updated && !editing && (
+          <div className="sky-send-updated" role="status">
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m5 12 4 4L19 6" />
+            </svg>
+            <span>Updated · Ready to send</span>
+          </div>
+        )}
+        {editing ? (
+          <div
+            className="sky-send-editor"
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return
+              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && canSaveEdit) {
+                event.preventDefault()
+                event.stopPropagation()
+                void saveWording()
+              } else if (event.key === 'Escape' && !saving) {
+                event.preventDefault()
+                event.stopPropagation()
+                setEditing(false)
+              }
+            }}
+          >
+            <Textarea
+              autoFocus
+              autosize
+              minRows={5}
+              maxRows={14}
+              maxLength={MAX_WRITING_CHARS}
+              aria-label="Edit message before sending"
+              disabled={saving}
+              value={editText}
+              onChange={(event) => setEditText(event.currentTarget.value)}
+            />
+            <p className="sky-send-editor-note">
+              Saving updates this draft and refreshes the verified preview before sending.
+            </p>
+            {editError && (
+              <p className="sky-send-editor-error" role="alert">
+                {editError}
+              </p>
+            )}
+          </div>
+        ) : mentions?.length ? (
           <SlackMentionPreview text={review.text} mentions={mentions} busy={busy} raw={raw} choose={chooseMention} />
         ) : raw ? (
           <pre className="sky-send-source">{review.text}</pre>
@@ -151,20 +309,48 @@ export function SendReview({
         {review.provider === 'gmail' && review.attachments && <FileClips files={review.attachments} />}
       </div>
       <div className="sky-dialog-footer sky-send-footer">
-        <Button size="sm" onClick={() => setRaw(!raw)}>
-          {raw ? 'Formatted' : 'View source'}
-        </Button>
-        <div>
-          <Button disabled={busy} onClick={back}>
-            Back
-          </Button>
-          <Button variant="delivery" disabled={disabled || unresolved} loading={busy} onClick={confirm}>
-            {saveDraft
-              ? 'Create draft'
-              : (review.provider === 'slack' && review.thread) || (review.provider === 'gmail' && review.replyTo)
-                ? 'Reply in thread'
-                : `Send via ${app}`}
-          </Button>
+        <div className="sky-send-footer-left">
+          {!editing && (
+            <Button size="sm" onClick={() => setRaw(!raw)}>
+              {raw ? 'Formatted' : 'View source'}
+            </Button>
+          )}
+          {onEditWording && !editing && (
+            <Button
+              size="sm"
+              variant="primary-quiet"
+              leftSection={editIcon}
+              disabled={busy || disabled}
+              onClick={startEditing}
+            >
+              Edit wording
+            </Button>
+          )}
+        </div>
+        <div className="sky-send-footer-right">
+          {editing ? (
+            <>
+              <Button disabled={saving} onClick={() => setEditing(false)}>
+                Cancel
+              </Button>
+              <Button variant="primary" disabled={!canSaveEdit} loading={saving} onClick={() => void saveWording()}>
+                Save &amp; re-review
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button disabled={busy} onClick={back}>
+                Back
+              </Button>
+              <Button variant="delivery" disabled={disabled || unresolved} loading={busy} onClick={confirm}>
+                {saveDraft
+                  ? 'Create draft'
+                  : (review.provider === 'slack' && review.thread) || (review.provider === 'gmail' && review.replyTo)
+                    ? 'Reply in thread'
+                    : `Send via ${app}`}
+              </Button>
+            </>
+          )}
         </div>
       </div>
     </Modal>
