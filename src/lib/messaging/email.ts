@@ -41,3 +41,10 @@ export function emailDraftParts(text: string) {
   }
   return { subject: '', body: text }
 }
+
+/** Combine an edited subject line and email body into the stored draft wording. */
+export function combineEmailDraft(subject: string, body: string): string {
+  const cleanSubject = subject.trim().replace(/[\r\n]+/g, ' ')
+  const cleanBody = emailDraftParts(body).body
+  return cleanSubject ? `Subject: ${cleanSubject}\n\n${cleanBody}` : cleanBody
+}
