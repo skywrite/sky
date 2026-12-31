@@ -307,7 +307,9 @@ async function approvedConversation(permissions: SendPermissions | 'draft', revi
       if (
         current.channel !== review.thread.channel ||
         current.ts !== review.thread.ts ||
-        current.excerpt !== review.thread.excerpt
+        current.excerpt !== review.thread.excerpt ||
+        current.title !== review.thread.title ||
+        current.body !== review.thread.body
       )
         throw new SendError('The original Slack message changed. Review the thread again before continuing.')
       channel = current.channel

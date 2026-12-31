@@ -83,3 +83,74 @@ test('Slack Enterprise replies keep the selected account when the source is a ve
     credentials.mockRestore()
   }
 })
+
+test('Slack thread previews clean mrkdwn headings, drop decorative rules, and fall back to attachments', async () => {
+  const workspace = 'https://atlas.slack.com'
+  const sender = 'U0SELF0001'
+  const peer = 'U0JANE0001'
+  const channel = 'D0JANE0001'
+  const ts = '1739447467.000123'
+  const link = `${workspace}/archives/${channel}/p1739447467000123`
+  let row: Record<string, unknown> = {
+    ts,
+    user: peer,
+    text: [
+      '*Quarterly Approvals*',
+      '*===================*',
+      'I will review <https://example.com/plan|all six items> &amp; share feedback by 18:00 UTC.',
+    ].join('\n'),
+  }
+  const credentials = spyOn(slackConnection, 'credentials').mockResolvedValue({ workspace, token: 'test' })
+  const requests = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown) => {
+    const { pathname } = new URL(String(input))
+    const ok = (body: object) => Response.json({ ok: true, ...body })
+    if (pathname === '/api/auth.test') return ok({ user_id: sender, user: 'alex', url: workspace })
+    if (pathname === '/api/conversations.info') return ok({ channel: { id: channel, is_im: true, user: peer } })
+    if (pathname === '/api/conversations.replies') return ok({ messages: [row] })
+    if (pathname === '/api/users.info') return ok({ user: { id: peer, real_name: 'Jane Doe' } })
+    throw new Error(`Unexpected Slack call: ${pathname}`)
+  }) as typeof fetch)
+  try {
+    const options = await slackReplyOptions(undefined, link)
+    const review = await reviewSlackMessage('draft', { kind: 'dm', to: channel, replyTo: link }, 'Sounds good.')
+    row = { ts, user: peer, text: '', attachments: [{ title: 'Atlas Deck', text: 'Updated _pricing_ slides.' }] }
+    const attached = await slackReplyOptions(undefined, link)
+    assert({
+      given: 'a formatted multi-line Slack root message and an attachment-only root message',
+      should: 'strip mrkdwn/dividers into structured title+body previews and fall back to attachment text',
+      actual: [options.messages[0], review.thread, attached.messages[0]],
+      expected: [
+        {
+          channel,
+          ts,
+          url: link,
+          title: 'Quarterly Approvals',
+          body: 'I will review all six items & share feedback by 18:00 UTC.',
+          excerpt: 'Quarterly Approvals — I will review all six items & share feedback by 18:00 UTC.',
+          fromSelf: false,
+        },
+        {
+          channel,
+          ts,
+          url: link,
+          title: 'Quarterly Approvals',
+          body: 'I will review all six items & share feedback by 18:00 UTC.',
+          excerpt: 'Quarterly Approvals — I will review all six items & share feedback by 18:00 UTC.',
+          fromSelf: false,
+        },
+        {
+          channel,
+          ts,
+          url: link,
+          title: 'Atlas Deck',
+          body: 'Updated pricing slides.',
+          excerpt: 'Atlas Deck — Updated pricing slides.',
+          fromSelf: false,
+        },
+      ],
+    })
+  } finally {
+    requests.mockRestore()
+    credentials.mockRestore()
+  }
+})

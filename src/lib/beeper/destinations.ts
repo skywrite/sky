@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { plainMessageExcerpt } from '#commands/all/slack/lib/excerpt.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
 import type { MessageHost } from '#lib/messaging/send.ts'
 import { chatLabel, isSlackAccount, networkOf } from './capture.ts'
@@ -102,12 +103,13 @@ export async function beeperChat(client: BeeperClient, account: BeeperAccount, i
 function source(msg: BeeperMessage, chat: BeeperChat) {
   if (msg.chatID !== chat.id || msg.accountID !== chat.accountID || !validId(msg.id) || msg.isDeleted || msg.isHidden)
     return
-  const text = (beeperText(msg.text) || msg.attachments?.[0]?.fileName || '').replace(/\s+/g, ' ').trim()
-  if (!text) return
+  const body = beeperText(msg.text)
+  const excerpt = body ? plainMessageExcerpt(body) : (msg.attachments?.[0]?.fileName ?? '').replace(/\s+/g, ' ').trim()
+  if (!excerpt) return
   return {
     id: msg.id,
     author: msg.isSender ? 'You' : msg.senderName || msg.senderID,
-    excerpt: text.length > 160 ? text.slice(0, 159) + '…' : text,
+    excerpt: excerpt.length > 160 ? excerpt.slice(0, 159) + '…' : excerpt,
   }
 }
 export type BeeperReply = NonNullable<ReturnType<typeof source>>

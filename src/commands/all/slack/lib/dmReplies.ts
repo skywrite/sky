@@ -4,6 +4,7 @@ import { slackMessageRowSchema, type SlackRawMessage } from '../read/lib/common.
 import { parseThreadTarget, replyParent, resolveDmTarget } from '../read/lib/targets.ts'
 import { slackConnection } from './agentSlack.ts'
 import { SlackConnectionError, type SlackCredentials } from './connection.ts'
+import { slackMessagePreview } from './excerpt.ts'
 import { requestSlackApi, SlackApiError } from './slack-api.ts'
 
 export type SlackRoot = {
@@ -11,6 +12,8 @@ export type SlackRoot = {
   ts: string
   url: string
   excerpt: string
+  title?: string
+  body?: string
   fromSelf: boolean
 }
 
@@ -19,14 +22,30 @@ const unavailable = () =>
 const mismatch = () =>
   new SendError('This message does not belong to the selected Slack conversation. Check the destination and workspace.')
 
+function attachmentFallback(row: SlackRawMessage): string | undefined {
+  const first = row.attachments?.find((item): item is Record<string, unknown> =>
+    Boolean(item && typeof item === 'object'),
+  )
+  if (!first) return undefined
+  const pretext = typeof first.pretext === 'string' ? first.pretext.trim() : ''
+  const title = typeof first.title === 'string' ? first.title.trim() : ''
+  const text = typeof first.text === 'string' ? first.text.trim() : ''
+  const parts = [pretext, title && text ? `# ${title}` : title, text].filter(Boolean)
+  if (parts.length > 0) return parts.join('\n\n')
+  return typeof first.fallback === 'string' && first.fallback.trim() ? first.fallback : undefined
+}
+
 function preview(workspace: string, channel: string, senderId: string, row: SlackRawMessage): SlackRoot {
-  const text = row.text || row.files?.[0]?.title || row.files?.[0]?.name || 'Attachment'
-  const compact = text.replace(/\s+/g, ' ').trim()
+  const fallback = row.files?.[0]?.title || row.files?.[0]?.name || 'Attachment'
+  const raw = row.text?.trim() ? row.text : (attachmentFallback(row) ?? '')
+  const formatted = raw ? slackMessagePreview(raw) : { excerpt: '' }
+  const excerpt = formatted.excerpt || fallback.replace(/\s+/g, ' ').trim() || 'Attachment'
   return {
     channel,
     ts: row.ts,
     url: messageLink(workspace, channel, row.ts),
-    excerpt: compact.length > 160 ? compact.slice(0, 159) + '…' : compact,
+    excerpt,
+    ...(formatted.title && formatted.body ? { title: formatted.title, body: formatted.body } : {}),
     fromSelf: row.user === senderId,
   }
 }
