@@ -85,7 +85,7 @@ const ROWS: readonly HubRow[] = [
     id: 'software',
     group: 'Security & System',
     title: 'Software & Updates',
-    description: 'Ubuntu package policy, pending reviews, and maintenance',
+    description: 'Portable tools, Ubuntu packages, pending reviews and maintenance',
     icon: 'box',
     tone: 'mint',
   },
@@ -293,7 +293,10 @@ export function SettingsHub({
         }
         if (!software) return { primary: softwareError ? 'Unavailable' : 'Loading…' }
         const install = { automatic: 'Automatic', ask: 'Ask first', off: 'Disabled' }[software.settings.install]
-        const pkgCount = software.inventory?.installed.length
+        const pkgCount =
+          software.inventory || software.tools
+            ? (software.inventory?.installed.length ?? 0) + (software.tools?.length ?? 0)
+            : undefined
         return {
           primary: install,
           secondary:
@@ -362,7 +365,7 @@ export function SettingsHub({
             </strong>
             <p>
               {pendingPkgCount > 0
-                ? 'Review the requested Ubuntu packages and dependencies before installation.'
+                ? 'Review the requested software changes before installation.'
                 : maintenanceAlert?.[0]?.message || 'Inspect the maintenance report in Software & Updates.'}
             </p>
           </div>

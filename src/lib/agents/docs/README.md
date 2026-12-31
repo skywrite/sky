@@ -633,30 +633,48 @@ names can still be sensitive.
 
 ## Software in an agent VM
 
-**Agents → Profile → Software** controls package installation and scheduled Ubuntu maintenance independently.
+**Agents → Settings → Software & Updates** controls installation and scheduled maintenance independently.
 Both default to automatic for new and existing Ubuntu 24.04 guests.
 The owner’s Mac attaches to a running VM through SmolVM and never needs to rebuild its disk or reset a browser profile.
 Update Sky inside older guests to get the `install_packages` tool and `sky software:install ffmpeg jq`.
 Keep the owner’s Sky running for both operations.
 The guest’s Sky application updater and its notebook migration permissions remain separate.
 
-The guest runs as `sky`. Its private `~/.sky/software.sock` accepts only a list of exact package names.
+The guest runs as `sky`. Its private `~/.sky/software.sock` accepts exact package names and an optional source.
 The Mac chooses the registration, checks the VM’s two mounts and forwarded port, and starts a Bun broker for that VM.
 The broker reads guest requests and reports connection and activity signals to the main service.
-A separate, detached worker runs the privileged package operation through SmolVM using a fixed program from the Mac.
+A detached worker runs fixed programs supplied by the Mac through SmolVM.
 Both processes receive a limited environment. They still run under the owner’s macOS account.
 Keep the privileged path independent of the guest’s writable checkout, shell startup files and home directory.
 
+New base images include a pinned Flox distribution and a multi-user Nix daemon.
+Existing guests get the same setup at idle maintenance or via **Check portable tools**.
+Setup preserves installed Ubuntu packages and stops if it finds an unrelated Nix or Flox installation.
+Only the dedicated `sky-flox` account and root can use the managed daemon.
+The agent gets executable links in `~/.bin` and cannot change the shared store or either environment.
+
+Tool requests default to Flox using the official Nixpkgs flake.
+The worker checks the version and locked revision for ARM64 and x86-64 Linux before activation.
+An approval covers the exact lock, including changes that keep the same version number.
+The worker builds in an inactive directory and switches `/var/lib/sky-flox/current` after local activation succeeds.
+The portable inputs are `.flox/env/manifest.toml` and `.flox/env/manifest.lock` under that directory.
+After activation, the owner keeps a copy in the agent’s local `software/flox/<lockDigest>/` directory.
+They describe managed tools only. They do not capture project files, local edits or Ubuntu packages.
+
+Request Ubuntu system dependencies with `source: "ubuntu"` or `sky software:install --source ubuntu libx11-6`.
+Legacy Debian-only names, protected system packages and old pending reviews retain their Ubuntu route.
+A failed Flox request never falls back to APT.
 APT resolves dependencies against signed Ubuntu repositories including Universe.
 The Mac checks the complete plan. **Ask before installing** and protected system changes require a one-time review.
 An APT hook checks the actual transaction under lock before dpkg runs. Changed versions need a fresh decision.
 The broker refuses removals, downgrades, custom repositories, local packages and arbitrary commands.
 Ubuntu package scripts run as root in the guest. Archive signatures establish provenance and cannot guarantee safe behavior.
-The policy covers system packages, leaving user-space software and other activity outside this history.
+Project-local dependencies and programs installed independently by the agent are outside this history.
 
 Scheduled maintenance catches up when the agent is running and idle.
 Daily checks cover free space, package consistency and security updates.
 Weekly checks include ordinary upgrades, APT cache cleanup and available SmolVM and bundled kernel versions.
+Portable tool updates and Nix garbage collection run in a separate weekly job with the same maintenance switch.
 The owner updates SmolVM on the Mac. Changing an Ubuntu kernel package cannot update the kernel SmolVM boots.
 Guest assignment attempts hold a shared lock across processes. Maintenance needs the exclusive lock.
 On-demand installs can run during an assignment. A disconnected client leaves the package job running.

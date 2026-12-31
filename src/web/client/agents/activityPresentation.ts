@@ -155,6 +155,7 @@ const work: Record<string, string> = {
 }
 const software: Record<string, string> = {
   install: 'Installation',
+  tools: 'Portable tools',
   weekly: 'Weekly update',
   security: 'Security update',
   approve: 'Package approval',
@@ -318,7 +319,7 @@ export function describe(e: Activity, missing = false, totals?: ActivityPage['co
   if (e.source === 'software' && e.status === 'complete')
     return simple(
       (subject ?? 'Maintenance') + ' reported complete',
-      e.packages?.join(', ') || 'Ubuntu',
+      e.packages?.join(', ') || (op === 'tools' ? 'Flox' : 'Ubuntu'),
       'software',
       'positive',
     )

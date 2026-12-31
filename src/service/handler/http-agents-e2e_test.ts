@@ -2412,6 +2412,7 @@ test(
       settings: { install: 'automatic', maintenance: true },
       daily: 1700000000000,
       versions: { smolvm: '1.0.0' },
+      tools: [{ name: 'ffmpeg', version: '7.1' }],
       inventory: {
         installed: [
           { name: 'jq', version: '1.7' },
@@ -2449,6 +2450,7 @@ test(
               message: 'Declined by the owner.',
             })
           if (command.action === 'check') report.running = 'Checking Ubuntu updates'
+          if (command.action === 'tools') report.toolsChecked = 1700000000000
         }
         return report
       },
@@ -2470,7 +2472,9 @@ test(
       await show.waitFor()
       await maybeScreenshot(section, 'software.png')
       await section.getByLabel('Filter packages').fill('ffm')
-      await section.getByText('6.1', { exact: true }).waitFor()
+      const packages = section.getByRole('listitem')
+      await packages.filter({ hasText: 'ffmpeg Ubuntu' }).getByText('6.1', { exact: true }).waitFor()
+      await packages.filter({ hasText: 'ffmpeg Flox' }).getByText('7.1', { exact: true }).waitFor()
       await section.getByRole('button', { name: 'Decline' }).click()
       await show.waitFor({ state: 'hidden' })
       await section.getByText('Declined by the owner.', { exact: false }).waitFor()
@@ -2483,6 +2487,8 @@ test(
         () =>
           !(document.querySelector('input[aria-label="Automatic maintenance"]') as HTMLInputElement | null)?.checked,
       )
+      await section.getByRole('button', { name: 'Check portable tools' }).click()
+      await section.getByText(/Last Flox check/).waitFor()
       await section.getByRole('button', { name: 'Check for updates now' }).click()
       await section.getByRole('status').waitFor()
       const title = await page.title()
@@ -2501,7 +2507,7 @@ test(
         expected: [
           'sky · Software & Updates · Atlas · Agents',
           'sky · Work · Atlas · Agents',
-          ['decline', 'settings', 'settings', 'check'],
+          ['decline', 'settings', 'settings', 'tools', 'check'],
           { install: 'ask', maintenance: false },
           true,
         ],

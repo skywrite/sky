@@ -22,9 +22,11 @@ const time = new Intl.DateTimeFormat('sv-SE', {
 const entryLabel = (item: Entry) =>
   item.kind === 'install'
     ? item.packages.join(', ') || 'Invalid request'
-    : item.kind === 'weekly'
-      ? 'System updates'
-      : 'Security updates'
+    : item.kind === 'tools'
+      ? 'Portable tools'
+      : item.kind === 'weekly'
+        ? 'System updates'
+        : 'Security updates'
 
 const INSTALL_CHOICES = [
   { value: 'automatic', label: 'Automatic' },
@@ -88,7 +90,12 @@ export function SoftwareSettings({
   const versions = status?.versions
   const pending = pendingReviews(status?.history ?? [])
   const latest = status?.history[0]
-  const filteredPackages = inventory?.installed.filter((pkg) => pkg.name.includes(query.toLowerCase().trim()))
+  const tools = status?.tools ?? []
+  const packages = [
+    ...tools.map((pkg) => ({ ...pkg, source: 'Flox' })),
+    ...(inventory?.installed ?? []).map((pkg) => ({ ...pkg, source: 'Ubuntu' })),
+  ]
+  const filteredPackages = packages.filter((pkg) => pkg.name.toLowerCase().includes(query.toLowerCase().trim()))
 
   const updatePolicy = (patch: Partial<SoftwarePolicy>, toastText: string) => {
     if (!status) return
@@ -100,7 +107,7 @@ export function SoftwareSettings({
       <div className="sky-as-pane-head">
         <div>
           <h2>Software &amp; Updates</h2>
-          <p>Control Ubuntu package installation, review protected changes, and manage VM maintenance.</p>
+          <p>Manage portable tools, Ubuntu packages and VM maintenance.</p>
         </div>
         {status && (
           <span className="sky-as-status">
@@ -129,6 +136,12 @@ export function SoftwareSettings({
           {pending.map((item) => (
             <div key={item.id} className="sky-as-review-card">
               <h3>Review · {entryLabel(item)}</h3>
+              <span className="sky-as-chip">{item.source === 'flox' ? 'Flox' : 'Ubuntu'}</span>
+              {item.lockDigest && (
+                <code className="sky-as-code" title={item.lockDigest}>
+                  Lock {item.lockDigest.slice(0, 12)}
+                </code>
+              )}
               <p>{item.message}</p>
               <Changes item={item} />
               <Group mt="md">
@@ -176,7 +189,7 @@ export function SoftwareSettings({
                 <p className="sky-as-set-sub" style={{ marginTop: 10 }}>
                   {status.settings.install === 'automatic'
                     ? agent.name +
-                      ' can install packages and dependencies from signed Ubuntu repositories. Changes to protected system components need review.'
+                      ' can install portable tools through Flox and system packages from Ubuntu. Protected changes need review.'
                     : status.settings.install === 'ask'
                       ? 'Review the packages and dependencies here before installation.'
                       : 'New package requests are blocked. Existing software stays installed.'}
@@ -188,7 +201,7 @@ export function SoftwareSettings({
                   <div className="sky-as-set-label">Automatic maintenance</div>
                   <div className="sky-as-set-sub">
                     {status.settings.maintenance
-                      ? 'Security updates run daily. Other Ubuntu updates and cache cleanup run weekly while the agent is idle.'
+                      ? 'Ubuntu security checks run daily. Other Ubuntu updates, Flox updates and cleanup run weekly while the agent is idle.'
                       : 'Automatic updates are paused.'}{' '}
                     A manual check also installs eligible updates.
                   </div>
@@ -229,6 +242,25 @@ export function SoftwareSettings({
                 </div>
               </div>
 
+              <div className="sky-as-set-row">
+                <div className="sky-as-set-txt">
+                  <div className="sky-as-set-label">Portable Tools</div>
+                  <div className="sky-as-set-sub">
+                    {status.toolsChecked
+                      ? 'Last Flox check · ' + time.format(status.toolsChecked)
+                      : 'Set up or check Flox while the agent is idle. Existing Ubuntu packages stay installed.'}
+                  </div>
+                </div>
+                <div className="sky-as-set-ctl">
+                  <Button
+                    size="sm"
+                    disabled={busy || !online}
+                    onClick={() => void send({ action: 'tools', registration })}
+                  >
+                    Check portable tools
+                  </Button>
+                </div>
+              </div>
               <div className="sky-as-set-row">
                 <div className="sky-as-set-txt">
                   <div className="sky-as-set-label">Sky App Updates</div>
@@ -293,12 +325,12 @@ export function SoftwareSettings({
               <span>Installed Packages</span>
               {inventory && (
                 <span className="sky-as-chip">
-                  {inventory.installed.length} · {(inventory.freeKiB / 1048576).toFixed(1)} GiB free
+                  {packages.length} · {(inventory.freeKiB / 1048576).toFixed(1)} GiB free
                 </span>
               )}
             </div>
             <div className="sky-as-block-pad">
-              {inventory ? (
+              {inventory || tools.length ? (
                 <>
                   <TextInput
                     aria-label="Filter packages"
@@ -309,8 +341,10 @@ export function SoftwareSettings({
                   {filteredPackages?.length ? (
                     <ul className="sky-as-pkg-list">
                       {filteredPackages.map((pkg) => (
-                        <li key={pkg.name}>
-                          <span>{pkg.name}</span>
+                        <li key={pkg.source + pkg.name}>
+                          <span>
+                            {pkg.name} <small>{pkg.source}</small>
+                          </span>
                           <code className="sky-as-code">{pkg.version}</code>
                         </li>
                       ))}
@@ -341,6 +375,7 @@ export function SoftwareSettings({
                   <div key={item.id} className="sky-as-set-row" data-stack="true">
                     <div className="sky-as-set-label">
                       <span>{entryLabel(item)}</span>
+                      <span className="sky-as-chip">{item.source === 'flox' ? 'Flox' : 'Ubuntu'}</span>
                       <span
                         className="sky-as-chip"
                         data-tone={
