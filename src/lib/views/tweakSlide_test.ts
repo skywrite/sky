@@ -1,7 +1,7 @@
 import { ROLES, taskProfile } from '#shared/ai/models.ts'
 import { assert, test } from '#test'
 import { MODEL_TASKS } from '#universal/ai/tasks.ts'
-import { tweakView } from './tweakSlide.ts'
+import { applyCodeEdits, tweakView } from './tweakSlide.ts'
 
 test('slide-tweak task assignment follows reasoning role by default, honors overrides, and resets cleanly', () => {
   const baseAi = { models: { strong: '', fast: '', transcription: '' } }
@@ -115,6 +115,93 @@ export default function View({ data }: { data: { subtitle: string } }) {
       promptMediaIds: ['hero'],
       badOk: false,
       badHasError: true,
+    },
+  })
+})
+
+test('applyCodeEdits patches literal text including dollar amounts and rejects missing or ambiguous targets', () => {
+  const source = `const a = "$1,250.00"\nconst b = "Hold"\nconst c = "Hold"`
+  const ok = applyCodeEdits(source, [{ target: 'const a = "$1,250.00"', replacement: 'const a = "$2,500.00 & $&"' }])
+  const missing = applyCodeEdits(source, [{ target: 'const missing = 1', replacement: 'const missing = 2' }])
+  const ambiguous = applyCodeEdits(source, [{ target: '"Hold"', replacement: '"Expand"' }])
+
+  assert({
+    given: 'unique, missing, and ambiguous code edit targets with dollar signs in the replacement',
+    should: 'replace literal strings without interpreting $ sequences and reject non-unique matches',
+    actual: {
+      ok: ok.ok,
+      patched: ok.ok ? ok.code : '',
+      missingOk: missing.ok,
+      missingMsg: !missing.ok && missing.error.includes('did not match'),
+      ambiguousOk: ambiguous.ok,
+      ambiguousMsg: !ambiguous.ok && ambiguous.error.includes('multiple places'),
+    },
+    expected: {
+      ok: true,
+      patched: `const a = "$2,500.00 & $&"\nconst b = "Hold"\nconst c = "Hold"`,
+      missingOk: false,
+      missingMsg: true,
+      ambiguousOk: false,
+      ambiguousMsg: true,
+    },
+  })
+})
+
+test('tweakView applies targeted edits to a large deck without rewriting untouched slides', async () => {
+  const fillerSlides = Array.from({ length: 30 }, (_, idx) => {
+    const rects = Array.from(
+      { length: 28 },
+      (_, r) => `<rect x="${r * 40}" y="20" width="32" height="120" rx="6" fill="#4F6BED" />`,
+    ).join('\n')
+    return `      <Slide layout="content" title="Atlas Slide ${idx + 1}">
+        <svg viewBox="0 0 1120 320" width="100%">
+          ${rects}
+          <text x="20" y="200">Slide ${idx + 1} figure: $1,250.00</text>
+        </svg>
+      </Slide>`
+  }).join('\n')
+  const largeDeck = `import { Slide, SlideDeck } from '@sky/view'
+export default function View() {
+  return (
+    <SlideDeck title="Atlas Annual Review">
+${fillerSlides}
+    </SlideDeck>
+  )
+}`
+
+  const res = await tweakView(
+    { title: 'Atlas Annual Review', kind: 'slides', code: largeDeck },
+    { instruction: 'Update slide 4 figure to $1,840.00', slideIndex: 3, sourceIndex: 3, slideTitle: 'Atlas Slide 4' },
+    async () =>
+      JSON.stringify({
+        edits: [
+          {
+            target: '<text x="20" y="200">Slide 4 figure: $1,250.00</text>',
+            replacement: '<text x="20" y="200">Slide 4 figure: $1,840.00</text>',
+          },
+        ],
+        summary: 'Updated Slide 4 figure to $1,840.00.',
+      }),
+  )
+
+  assert({
+    given: 'a > 40k-char 24-slide deck tweaked via a targeted single-slide edit patch',
+    should: 'compile cleanly, update only the target slide literally, and leave untouched slides identical',
+    actual: {
+      deckOver40k: largeDeck.length > 40_000,
+      ok: res.ok,
+      slide4Updated: res.ok && res.result.code.includes('Slide 4 figure: $1,840.00'),
+      slide3Intact: res.ok && res.result.code.includes('Slide 3 figure: $1,250.00'),
+      slide5Intact: res.ok && res.result.code.includes('Slide 5 figure: $1,250.00'),
+      summary: res.ok ? res.result.summary : null,
+    },
+    expected: {
+      deckOver40k: true,
+      ok: true,
+      slide4Updated: true,
+      slide3Intact: true,
+      slide5Intact: true,
+      summary: 'Updated Slide 4 figure to $1,840.00.',
     },
   })
 })
