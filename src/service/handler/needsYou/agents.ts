@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { AssignmentReport, type AssignmentSummary } from '#lib/agents/assignments.ts'
 import type { Report } from '#lib/agents/broker/protocol.ts'
+import type { BrowserHandoff } from '#lib/agents/browserHandoff.ts'
 import { describeChange } from '#lib/agents/folders/protocol.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { pendingReviews, type Entry as SoftwareEntry } from '#lib/agents/software/policy.ts'
@@ -12,6 +13,7 @@ import type { PendingRequest } from '#lib/involvement/protocol.ts'
 import { atomicWrite, hash, readOptional } from '#lib/jobs/files.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { agentRequest } from '../agents/bridge.ts'
+import { liveHandoffs } from '../agents/browserHandoff.ts'
 import { dueFields, pressing, sentence } from './rows.ts'
 import type { Need, NeedsYouReport } from './types.ts'
 import { requestTime, workCreated } from './when.ts'
@@ -185,8 +187,9 @@ export function createAgentWork(host: AgentsHost, ask: AgentAsk = createAgentAsk
           incomplete = true
           return []
         })
-        const [work, software] = await Promise.all([
+        const [work, handoffs, software] = await Promise.all([
           ask(agent),
+          liveHandoffs(agent),
           host.software
             ? Promise.race([
                 host.software.profile(agent.key).catch(() => null),
@@ -204,7 +207,7 @@ export function createAgentWork(host: AgentsHost, ask: AgentAsk = createAgentAsk
         const softwareReviews = software ? pendingReviews(software.history) : []
         const actions = continuingActions(work)
         continuing?.set(agent.key, actions)
-        return agentRows(agent, work, now, requests, softwareReviews, actions)
+        return agentRows(agent, work, now, requests, softwareReviews, actions, handoffs)
       }),
     )
     return rows.flat()
@@ -243,6 +246,7 @@ export function agentRows(
   requests: PendingRequest[] = [],
   softwareReviews: SoftwareEntry[] = [],
   continuing = continuingActions(work),
+  handoffs: BrowserHandoff[] = [],
 ): Need[] {
   const { key, name, registration } = agent
   const line = (template: string) =>
@@ -260,6 +264,20 @@ export function agentRows(
     }
   }
   const rows: Need[] = []
+  for (const handoff of handoffs) {
+    rows.push({
+      ...own,
+      id: 'browser:' + key + ':' + handoff.id,
+      version: handoff.id,
+      kind: 'direction',
+      type: 'browser',
+      time: requestTime('Requested', handoff.at, now),
+      requestState: 'blocked',
+      urgent: true,
+      line: line('{agent} needs you to verify on ' + (handoff.field?.origin ?? handoff.origin) + '.'),
+      handoff,
+    })
+  }
   for (const request of requests) {
     const label =
       request.stage === 'final' && request.recommendation

@@ -1,4 +1,5 @@
 import type { AssignmentSummary, RequestRecord } from '#lib/agents/assignments.ts'
+import type { BrowserHandoff } from '#lib/agents/browserHandoff.ts'
 import type { FolderChange } from '#lib/agents/folders/protocol.ts'
 import type { ReviewStage } from '#lib/involvement/discussion.ts'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
@@ -53,6 +54,7 @@ export interface Piece {
 
 /** Where the work is, and what the page needs to open it. */
 export type NeedWork =
+  | { type: 'browser'; agent: string; name: string; registration: string; handoff: BrowserHandoff }
   | {
       type: 'message'
       message: NeedsResponseItem

@@ -1,6 +1,7 @@
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
 import type { Need } from '../../../service/handler/needsYou/types.ts'
 import { AssignmentDialog } from './AssignmentDialog.tsx'
+import { BrowserHandoffDialog } from './BrowserHandoffDialog.tsx'
 import { CodeReviewDialog } from './CodeReviewDialog.tsx'
 import { DecisionDialog } from './DecisionDialog.tsx'
 import type { DialogProps } from './dialog.ts'
@@ -22,6 +23,8 @@ export function NeedDialog({
   select: (message: NeedsResponseItem) => void
 }) {
   switch (need.type) {
+    case 'browser':
+      return <BrowserHandoffDialog key={need.id} need={need} {...rest} />
     case 'message':
       return (
         <MessageDialog

@@ -33,7 +33,7 @@ export function AgentRequests({
     live: requests.filter((item) => item.type !== 'page'),
     list,
     hrefOf: (id) => list + '?request=' + encodeURIComponent(id),
-    keep: () => true,
+    keep: (need) => need.type !== 'browser' || requests.some((row) => row.id === need.id),
     navigate,
   })
   const online = agent.status === 'running' || agent.status === 'degraded'

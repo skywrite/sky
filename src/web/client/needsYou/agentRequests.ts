@@ -18,6 +18,7 @@ export function groupOf(need: Need) {
 }
 
 function priority(need: Need) {
+  if (need.type === 'browser') return -1
   if (waitingOnOwner(need)) return need.urgent ? 0 : need.limit ? 0.5 : 1
   if (need.urgent) return 2
   return need.requestState === 'continuing' ? 4 : 3
@@ -41,9 +42,17 @@ export function interactiveReview(need: Need): need is Extract<Need, { type: 'as
   return need.type === 'assignment' && !need.requestApp && !!need.hasView && need.status !== 'failed'
 }
 
-const sectionNames = ['Ready for Review', 'Approvals', 'Questions', 'Problems', 'Improvements'] as const
+const sectionNames = [
+  'Browser Verification',
+  'Ready for Review',
+  'Approvals',
+  'Questions',
+  'Problems',
+  'Improvements',
+] as const
 
 function sectionOf(need: Need): (typeof sectionNames)[number] {
+  if (need.type === 'browser') return 'Browser Verification'
   if (need.type === 'code-review' || need.requestCategory === 'improvement') return 'Improvements'
   if (need.requestCategory === 'problem' || (need.type === 'assignment' && need.status === 'failed')) return 'Problems'
   if (interactiveReview(need) || (need.type === 'assignment' && need.requestApp)) return 'Ready for Review'

@@ -88,7 +88,7 @@ export function NeedsList({
     live,
     list: NEEDS_YOU_HREF,
     hrefOf: needHref,
-    keep: (need) => saving || !marks[need.id],
+    keep: (need) => (need.type === 'browser' ? live.some((row) => row.id === need.id) : saving || !marks[need.id]),
     navigate,
   })
   const openNeed = useCallback(

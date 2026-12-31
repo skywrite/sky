@@ -61,13 +61,14 @@ export function useNeedsYou(enabled: boolean, look: boolean, onAgents = false): 
     }
     refresh()
     document.addEventListener('visibilitychange', refresh)
-    const timer = setInterval(refresh, onAgents ? 15_000 : EVERY_MS)
+    const timer = setInterval(refresh, onAgents || look ? 15_000 : EVERY_MS)
     return () => {
       document.removeEventListener('visibilitychange', refresh)
       clearInterval(timer)
     }
   }, [enabled, look, onAgents, load])
-  const soon = enabled && Boolean(report?.reading || report?.looking)
+  const soon =
+    enabled && Boolean(report?.reading || report?.looking || report?.items.some((row) => row.type === 'browser'))
   useEffect(() => {
     if (!soon) return
     const timer = setInterval(() => {
