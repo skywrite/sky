@@ -2926,6 +2926,8 @@ export function ChatMain({
   const [endRequested, setEndRequested] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const empty = state.turns.length === 0 && !state.interrupted && !state.gather && !call.visible
+  // Showing Live Chats before the thread arrives gives useFollow the list's scroll height on a phone.
+  const loading = empty && !state.loaded
   // An empty chat shows its hint or the live chats, which stay at the top; only a conversation is followed.
   const pauseFollow = useFollow(
     scrollRef,
@@ -3186,7 +3188,7 @@ export function ChatMain({
                   <div className="sky-blank" role="alert">
                     {state.replyError}
                   </div>
-                ) : empty && !state.replySource ? (
+                ) : loading ? null : empty && !state.replySource ? (
                   (liveChats ?? (
                     <div className="sky-blank">
                       <p>

@@ -418,10 +418,24 @@ test(
           })
         },
         routes: (app) => {
+          // On a phone the new-chat screen would be taller than the viewport.
+          app.get('/chat', (c) =>
+            c.json({
+              threads: Array.from({ length: 18 }, (_, index) => ({
+                id: `atlas-${index}`,
+                title: `Atlas notes ${index}`,
+                day: '2026-12-06',
+                state: 'idle',
+              })),
+            }),
+          )
           const chatOf = (call: string, busy = false) => ({
             turns: [
               { role: 'user', content: 'make me a podcast about my week' },
-              { role: 'assistant', content: 'Done. It runs twelve seconds, with two hosts.' },
+              {
+                role: 'assistant',
+                content: 'Done. It runs twelve seconds, with two hosts.\n\n' + 'Notes from the week.\n\n'.repeat(12),
+              },
             ].slice(0, busy ? 1 : 2),
             documents: 0,
             kept: 0,
@@ -655,6 +669,39 @@ test(
           expected: [true, null, 1],
         })
 
+        await page.goBack()
+        await play.waitFor()
+        await page.waitForFunction(() => document.title === 'sky:chat - make me a podcast about my week')
+        await page.goForward()
+        await page.waitForFunction((title) => document.title === `sky · Sky Made · ${title}`, PODCAST_TITLE)
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.goBack()
+        await play.waitFor()
+        const inView = () =>
+          card.evaluate(async (element) => {
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            const bounds = element.getBoundingClientRect()
+            const view = element.closest('.sky-scroll')!.getBoundingClientRect()
+            return bounds.top >= view.top && bounds.bottom <= view.bottom
+          })
+        const returned = await inView()
+        await page.reload()
+        await play.waitFor()
+        assert({
+          given: 'a return to the thread and a refresh on a phone',
+          should: 'bring the episode, timeline and clock into view with the tools still closed',
+          actual: [
+            returned,
+            await inView(),
+            await page.title(),
+            await tools.getAttribute('aria-expanded'),
+            await position.isVisible(),
+            await card.locator('.sky-player-time').isVisible(),
+            await card.evaluate((element) => element.scrollWidth <= element.clientWidth),
+          ],
+          expected: [true, true, 'sky:chat - make me a podcast about my week', 'false', true, true, true],
+        })
+
         // An episode Sky has no file for: the player says so instead of sitting silent.
         await page.goto(`${base}/thread/podcast-lost`)
         await card.getByRole('button', { name: `Play ${PODCAST_TITLE}` }).click()
@@ -671,7 +718,6 @@ test(
         })
 
         // On a phone the player sits just above the bar and keeps to the essentials.
-        await page.setViewportSize({ width: 390, height: 844 })
         await page.goto(`${base}/made`)
         await row.getByRole('button', { name: `Play ${PODCAST_TITLE}` }).click()
         await bar.waitFor()
