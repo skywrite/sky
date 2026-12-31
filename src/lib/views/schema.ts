@@ -2,10 +2,7 @@ import { z } from 'zod'
 import { photoPath } from '#lib/agents/folders/protocol.ts'
 import { AssetFilename } from './themeTypes.ts'
 
-export const VIEW_MAX_CODE_CHARS = 32_000
-export const VIEW_MAX_DATA_CHARS = 64_000
 export const VIEW_MAX_PHOTOS = 24
-export const VIEW_MAX_COMPILED_BYTES = 128_000
 
 export const AppSlug = z
   .string()
@@ -101,8 +98,8 @@ export const photoRule = 'Use distinct photo IDs and at most 24 photos across li
 export const AssignmentView = z
   .strictObject({
     title: z.string().trim().min(1).max(160).optional(),
-    code: z.string().trim().min(1).max(VIEW_MAX_CODE_CHARS),
-    data: z.string().max(VIEW_MAX_DATA_CHARS).refine(isValidJson, 'View data must be valid JSON.').optional(),
+    code: z.string().trim().min(1),
+    data: z.string().refine(isValidJson, 'View data must be valid JSON.').optional(),
     photos: z.array(ViewPhotoRef).max(VIEW_MAX_PHOTOS).optional(),
     workspacePhotos,
   })

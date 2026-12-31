@@ -178,8 +178,8 @@ export function createViewsRoutes({
   app.post(
     '/kept',
     bodyLimit({
-      maxSize: 128 * 1024,
-      onError: (c) => c.json({ message: 'App payload exceeds 128 KB.' }, 413),
+      maxSize: 10 * 1024 * 1024,
+      onError: (c) => c.json({ message: 'App payload exceeds 10 MB.' }, 413),
     }),
     async (c) => {
       c.header('Cache-Control', 'private, no-store')
@@ -259,7 +259,7 @@ export function createViewsRoutes({
     return c.json(compiled.payload)
   })
 
-  app.patch('/kept/:slug/deck-edits', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
+  app.patch('/kept/:slug/deck-edits', bodyLimit({ maxSize: 1024 * 1024 }), async (c) => {
     c.header('Cache-Control', 'private, no-store')
     if (agents?.identity()) return c.json({ message: 'Only the owner’s Sky can edit slides.' }, 403)
     if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))
@@ -418,8 +418,8 @@ export function createViewsRoutes({
   app.post(
     '/compile',
     bodyLimit({
-      maxSize: 128 * 1024,
-      onError: (c) => c.json({ message: 'View payload exceeds 128 KB.' }, 413),
+      maxSize: 10 * 1024 * 1024,
+      onError: (c) => c.json({ message: 'View payload exceeds 10 MB.' }, 413),
     }),
     async (c) => {
       c.header('Cache-Control', 'private, no-store')
@@ -498,7 +498,7 @@ export function createViewsRoutes({
 
   app.post(
     '/compile/pdf',
-    bodyLimit({ maxSize: 128 * 1024, onError: (c) => c.json({ message: 'View payload exceeds 128 KB.' }, 413) }),
+    bodyLimit({ maxSize: 10 * 1024 * 1024, onError: (c) => c.json({ message: 'View payload exceeds 10 MB.' }, 413) }),
     async (c) => {
       c.header('Cache-Control', 'private, no-store')
       if (!sameOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site')))

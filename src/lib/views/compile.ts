@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { BunPlugin } from 'bun'
 import { REACT_NAMED_EXPORTS, SKY_VIEW_EXPORTS } from './exports.ts'
-import { VIEW_MAX_CODE_CHARS, VIEW_MAX_COMPILED_BYTES } from './schema.ts'
 
 export type CompileViewResult = { ok: true; compiled: string; hash: string } | { ok: false; error: string }
 
@@ -35,14 +34,31 @@ globalThis.__SKY_MOUNT_VIEW__(View)
 `
 
 const MAX_CACHE_ENTRIES = 128
-const cache = new Map<string, CompileViewResult>()
+const MAX_CACHE_BYTES = 32 * 1024 * 1024
+const cache = new Map<string, { result: CompileViewResult; bytes: number }>()
+let cachedBytes = 0
+
+function resultBytes(result: CompileViewResult): number {
+  return Buffer.byteLength(result.ok ? result.compiled : result.error, 'utf8')
+}
 
 function remember(key: string, result: CompileViewResult): CompileViewResult {
-  if (cache.size >= MAX_CACHE_ENTRIES) {
-    const oldest = cache.keys().next().value
-    if (oldest) cache.delete(oldest)
+  const bytes = resultBytes(result)
+  if (bytes > MAX_CACHE_BYTES) return result
+  const existing = cache.get(key)
+  if (existing) {
+    cachedBytes -= existing.bytes
+    cache.delete(key)
   }
-  cache.set(key, result)
+  while (cache.size >= MAX_CACHE_ENTRIES || (cachedBytes + bytes > MAX_CACHE_BYTES && cache.size > 0)) {
+    const oldestKey = cache.keys().next().value
+    if (!oldestKey) break
+    const oldest = cache.get(oldestKey)
+    cache.delete(oldestKey)
+    if (oldest) cachedBytes -= oldest.bytes
+  }
+  cache.set(key, { result, bytes })
+  cachedBytes += bytes
   return result
 }
 
@@ -65,13 +81,10 @@ function formatBuildFailure(error: unknown): string {
 export async function compileView(code: string): Promise<CompileViewResult> {
   const trimmed = code.trim()
   if (!trimmed) return { ok: false, error: 'View code cannot be empty.' }
-  if (trimmed.length > VIEW_MAX_CODE_CHARS) {
-    return { ok: false, error: `View code exceeds the ${VIEW_MAX_CODE_CHARS.toLocaleString('en-US')} character limit.` }
-  }
 
   const digest = createHash('sha256').update(trimmed).digest('hex')
   const cached = cache.get(digest)
-  if (cached) return cached
+  if (cached) return cached.result
 
   let disallowedImport: string | null = null
 
@@ -127,12 +140,6 @@ export async function compileView(code: string): Promise<CompileViewResult> {
     const compiled = (await result.outputs[0]?.text()) ?? ''
     if (!compiled.trim()) {
       return remember(digest, { ok: false, error: 'Compiled view output was empty.' })
-    }
-    if (Buffer.byteLength(compiled, 'utf8') > VIEW_MAX_COMPILED_BYTES) {
-      return remember(digest, {
-        ok: false,
-        error: `Compiled view exceeds the ${VIEW_MAX_COMPILED_BYTES.toLocaleString('en-US')} byte limit.`,
-      })
     }
     return remember(digest, { ok: true, compiled, hash: digest })
   } catch (error) {

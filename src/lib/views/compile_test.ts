@@ -167,3 +167,54 @@ test({ name: 'every TSX example in CHAT_VIEW_INSTRUCTIONS compiles cleanly with 
     },
   })
 })
+
+test(
+  { name: 'AssignmentView and compileView accept large multi-slide decks without artificial size ceilings' },
+  async () => {
+    const slides = Array.from({ length: 50 }, (_, index) => {
+      const paths = Array.from(
+        { length: 40 },
+        (_, line) =>
+          `<path d="M ${line * 20} 10 L ${line * 20 + 180} 260" stroke="#4F6BED" strokeWidth="2" opacity="0.65" />`,
+      ).join('\n')
+      return `      <Slide layout="content" kicker="Section ${index + 1}" title="Atlas Visual Slide ${index + 1}">
+        <svg viewBox="0 0 1120 360" width="100%" role="img" aria-label="Atlas diagram ${index + 1}">
+          ${paths}
+          <text x="40" y="60">Atlas slide ${index + 1} metric summary</text>
+        </svg>
+      </Slide>`
+    }).join('\n')
+    const largeCode = `import { Slide, SlideDeck } from '@sky/view'
+export default function View({ data }: { data: { notes: string[] } }) {
+  return (
+    <SlideDeck title="Atlas Large Deck">
+${slides}
+    </SlideDeck>
+  )
+}`
+    const largeData = JSON.stringify({
+      notes: Array.from({ length: 1200 }, (_, i) => `Atlas note row ${i}: ${'x'.repeat(80)}`),
+    })
+    const parsed = AssignmentView.safeParse({ title: 'Atlas Large Deck', code: largeCode, data: largeData })
+    const compiled = await compileView(largeCode)
+
+    assert({
+      given: 'a 50-slide deck with > 150k chars of TSX, > 100k chars of JSON data, and > 128 KB compiled output',
+      should: 'pass schema validation and compile cleanly without hitting legacy 32k/64k/128k caps',
+      actual: {
+        codeOver60k: largeCode.length > 60_000,
+        dataOver100k: largeData.length > 100_000,
+        schemaOk: parsed.success,
+        compileOk: compiled.ok,
+        compiledOver128k: compiled.ok && Buffer.byteLength(compiled.compiled, 'utf8') > 128_000,
+      },
+      expected: {
+        codeOver60k: true,
+        dataOver100k: true,
+        schemaOk: true,
+        compileOk: true,
+        compiledOver128k: true,
+      },
+    })
+  },
+)
