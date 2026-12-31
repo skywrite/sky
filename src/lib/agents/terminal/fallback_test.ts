@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from '#test'
 import * as broker from '../broker/client.ts'
+import { diagnosticHeader } from '../inference/codexDiagnostic.ts'
 import { failure, ModelRejection, rejected } from '../inference/rejection.ts'
 import { codexRelayProblem, codexTurnProblem } from './codex.ts'
 import { CodexUnavailable, withPiFallback } from './fallback.ts'
@@ -46,6 +47,59 @@ test('Only a Codex availability failure can switch coding harnesses', () => {
       null,
     ],
   })
+})
+
+test('A relay diagnostic explains the Pi handoff without controlling it', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'sky-diagnostic-'))
+  const notify = spyOn(broker, 'requestBroker').mockResolvedValue({ ok: true, message: 'Reported.' })
+  const issue = { kind: 'response', status: 200, format: 'html' }
+  const problem = (value: string, rule: 'provider' | 'daily_requests' = 'provider') =>
+    codexRelayProblem(rejected(failure(rule, 'request', 502), undefined, new Headers({ [diagnosticHeader]: value })))
+  const progress: string[] = []
+  const run = (error: unknown) =>
+    withPiFallback(
+      folder,
+      AbortSignal.timeout(3000),
+      (text) => progress.push(text),
+      async () => {
+        throw error
+      },
+      async () => incomplete('Verified.'),
+    )
+  try {
+    await run(problem(JSON.stringify(issue)))
+    await run(new Error('Must resume on Pi.'))
+    const malicious = [
+      '{',
+      'x'.repeat(513),
+      JSON.stringify({ ...issue, code: 'private-text' }),
+      JSON.stringify({ ...issue, message: 'private-text' }),
+    ]
+    assert({
+      given: 'a provider failure, a resumed job, a policy refusal and invalid diagnostic headers',
+      should: 'keep the safe reason through resume and ignore untrusted codes or text',
+      actual: [
+        notify.mock.calls.map(([request]) => request),
+        progress[0],
+        problem(JSON.stringify(issue), 'daily_requests') instanceof ModelRejection,
+        malicious.map((value) => problem(value)).every((e) => e instanceof CodexUnavailable && !e.relay),
+      ],
+      expected: [
+        ['started', 'partial', 'started', 'partial'].map((phase) => ({
+          op: 'harness.fallback',
+          reason: 'provider',
+          relay: issue,
+          phase,
+        })),
+        'Codex returned HTTP 200 (HTML). Sky expected an event stream. Starting Pi for this step.',
+        true,
+        true,
+      ],
+    })
+  } finally {
+    notify.mockRestore()
+    await rm(folder, { recursive: true, force: true })
+  }
 })
 
 test('A stopped, blocked or disallowed job never triggers another execution', async () => {

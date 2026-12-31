@@ -2,7 +2,13 @@ import { join } from 'node:path'
 import { CodexServerClosed } from '#lib/coding/codexServer.ts'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { requestBroker } from '../broker/client.ts'
-import { fallbackDetail, fallbackReason, type FallbackReason, type HarnessFallback } from '../broker/protocol.ts'
+import {
+  fallbackDetail,
+  fallbackReason,
+  harnessFallback,
+  type FallbackReason,
+  type HarnessFallback,
+} from '../broker/protocol.ts'
 import { CodexInstallError } from './codexInstall.ts'
 import type { TerminalProgress } from './mod.ts'
 import type { TerminalResult } from './outcome.ts'
@@ -13,13 +19,19 @@ export class CodexUnavailable extends Error {
   constructor(
     readonly reason: FallbackReason,
     message: string,
+    readonly relay?: HarnessFallback['relay'],
   ) {
     super(message)
   }
 }
 
-async function report(reason: FallbackReason, phase: HarnessFallback['phase'], progress?: TerminalProgress) {
-  const notice: HarnessFallback = { op: 'harness.fallback', reason, phase }
+type Cause = Pick<HarnessFallback, 'reason' | 'relay'>
+const savedCause = harnessFallback
+  .pick({ reason: true, relay: true })
+  .or(fallbackReason.transform((reason) => ({ reason })))
+
+async function report(cause: Cause, phase: HarnessFallback['phase'], progress?: TerminalProgress) {
+  const notice: HarnessFallback = { op: 'harness.fallback', ...cause, phase }
   try {
     progress?.(fallbackDetail(notice))
   } catch {
@@ -50,21 +62,22 @@ export async function recoverWithPi<T>(
   signal.throwIfAborted()
   // An interrupted Pi takeover resumes its own session. New jobs still start with Codex.
   const file = job && join(job.folder, 'fallback.json')
-  let reason = file ? fallbackReason.nullable().parse(await readJson(file)) : null
+  let cause: Cause | null = file ? savedCause.nullable().parse(await readJson(file)) : null
   signal.throwIfAborted()
-  if (!reason) {
+  if (!cause) {
     try {
       return await codex()
     } catch (error) {
       signal.throwIfAborted()
-      if (error instanceof CodexUnavailable) reason = error.reason
-      else if (error instanceof CodexInstallError || error instanceof CodexServerClosed) reason = 'cli'
+      if (error instanceof CodexUnavailable)
+        cause = { reason: error.reason, ...(error.relay && { relay: error.relay }) }
+      else if (error instanceof CodexInstallError || error instanceof CodexServerClosed) cause = { reason: 'cli' }
       else throw error
-      if (file) await writeJson(file, reason, undefined, { sync: true })
+      if (file) await writeJson(file, cause.relay ? cause : cause.reason, undefined, { sync: true })
     }
   }
   signal.throwIfAborted()
-  await report(reason, 'started', job?.progress)
+  await report(cause, 'started', job?.progress)
   let phase: HarnessFallback['phase'] = 'failed'
   try {
     signal.throwIfAborted()
@@ -73,6 +86,6 @@ export async function recoverWithPi<T>(
     phase = outcome(result)
     return result
   } finally {
-    await report(reason, signal.aborted ? 'interrupted' : phase, job?.progress)
+    await report(cause, signal.aborted ? 'interrupted' : phase, job?.progress)
   }
 }

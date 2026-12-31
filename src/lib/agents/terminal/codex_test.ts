@@ -65,7 +65,9 @@ test(
     })
     const seen: string[] = []
     const progress: string[] = []
+    let challenge = false
     const network = (async (_url: string, init: RequestInit) => {
+      if (challenge) return new Response('private page', { headers: { 'content-type': 'text/html' } })
       const body = JSON.parse(String(init.body))
       seen.push(body.model + '/' + body.reasoning.effort)
       if (seen.length === 1)
@@ -139,6 +141,14 @@ test(
         should: 'start a fresh thread and require new evidence',
         actual: [restored.outcome, (await saved()).includes('11111111-1111-4111-8111-111111111111')],
         expected: ['partial', false],
+      })
+      challenge = true
+      const failed = await run().catch((error) => error)
+      assert({
+        given: 'a 200 HTML page from the provider on the same native relay',
+        should: 'carry the original reply type across the guest socket without exposing page contents',
+        actual: failed instanceof CodexUnavailable && [failed.reason, failed.relay],
+        expected: ['provider', { kind: 'response', status: 200, format: 'html' }],
       })
       await closeJob('test', jobs)
     } finally {

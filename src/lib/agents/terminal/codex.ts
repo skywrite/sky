@@ -13,6 +13,7 @@ import { sharedFetch } from '#shared/ai/sharedInference.ts'
 import { codexPreset } from '#universal/ai/codex.ts'
 import { presetEffort } from '#universal/ai/effort.ts'
 import { withAgentAutonomy } from '../autonomyPrompt.ts'
+import { describeCodexDiagnostic, readCodexDiagnostic, type CodexDiagnostic } from '../inference/codexDiagnostic.ts'
 import { ModelRejection, readFailure } from '../inference/rejection.ts'
 import { instructions, interrupted } from './brief.ts'
 import { codexBinary } from './codexInstall.ts'
@@ -91,12 +92,16 @@ export const runCodexMigration: MigrationHarness = async (task, signal) => {
   })
 }
 
-function unavailable(status: number) {
+function unavailable(status: number, relay?: CodexDiagnostic) {
   if (status === 401)
-    return new CodexUnavailable('sign_in', 'Reconnect Codex in the agent’s AI & Shared Models settings on the Mac.')
-  if (status === 429) return new CodexUnavailable('rate_limit', 'Codex reached a rate limit.')
+    return new CodexUnavailable(
+      'sign_in',
+      'Reconnect Codex in the agent’s AI & Shared Models settings on the Mac.',
+      relay,
+    )
+  if (status === 429) return new CodexUnavailable('rate_limit', 'Codex reached a rate limit.', relay)
   if (status === 408 || (status >= 500 && status < 600))
-    return new CodexUnavailable('provider', 'The Codex service was unavailable.')
+    return new CodexUnavailable('provider', 'The Codex service was unavailable.', relay)
 }
 
 export function codexRelayProblem(response: Response) {
@@ -105,12 +110,15 @@ export function codexRelayProblem(response: Response) {
   if (failure && !['provider', 'disconnected', 'unavailable', 'busy'].includes(failure.rule))
     return new ModelRejection(failure)
   if (failure?.rule === 'busy') return new CodexUnavailable('connection', 'The Codex connection is busy.')
+  const relay = failure && readCodexDiagnostic(response.headers)
   return (
-    unavailable(response.status) ??
+    unavailable(response.status, relay) ??
     new Error(
-      'Codex refused the request (HTTP ' +
-        response.status +
-        '). Check your plan and the Agent coding with Codex preset.',
+      relay
+        ? describeCodexDiagnostic(relay)
+        : 'Codex refused the request (HTTP ' +
+            response.status +
+            '). Check your plan and the Agent coding with Codex preset.',
     )
   )
 }
