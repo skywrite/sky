@@ -1,9 +1,12 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { createSlackEmojiStore, emojiVersionOf } from '#lib/emoji/mod.ts'
+import { notebookPaths } from '#shared/config/notebookRoots.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
+import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { assert, test } from '#test'
-import { createExplorerRoutes, type ExplorerDoc, type ExplorerListing } from './mod.ts'
+import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { createExplorerRoutes, type ExplorerDoc, type ExplorerListing, type ExplorerOverview } from './mod.ts'
 
 const ROADMAP_MD = `---
 title: Roadmap
@@ -222,3 +225,167 @@ test({ name: 'explorer - renders Slack emoji shortcodes and serves cached custom
     },
   })
 })
+
+test(
+  { name: 'explorer - overview and meta=1 enrich folders, titles, tags, and recent files from the store' },
+  async () => {
+    const base = await makeTempDir({ prefix: 'sky-explorer-overview-' })
+    await mkdir(path.join(base, 'projects', 'open', 'Atlas'), { recursive: true })
+    await mkdir(path.join(base, 'people'), { recursive: true })
+    await mkdir(path.join(base, 'library'), { recursive: true })
+    await writeFile(
+      path.join(base, 'projects', 'open', 'Atlas', 'overview.md'),
+      '---\ntitle: Atlas Brief\ntags: atlas; launch\nupdated: 2026-08-05\n---\n\n# Atlas Brief\n',
+    )
+    await writeFile(
+      path.join(base, 'people', 'Jane-Doe.md'),
+      '---\nname: Jane Doe\nrole: Design Lead\norg: Acme Labs\n---\n\nPartner.\n',
+    )
+    await writeFile(path.join(base, 'library', 'Calm-Tools.md'), '# Designing Calm Tools\n')
+
+    const roots = notebookPaths('self', base, base)
+    const markdownDirs = ['projects', 'people', 'library'].map((name) => path.join(base, name))
+    const store = await MarkdownStore.buildFromAll(roots)
+    const app = createExplorerRoutes({
+      markdownBaseDir: base,
+      markdownDirs,
+      store: () => store,
+      platform: 'darwin',
+    })
+
+    const overview = await json<ExplorerOverview>(app, 'http://localhost/overview')
+    const peopleMeta = await json<ExplorerListing>(app, 'http://localhost/dir?path=people&meta=1')
+    const atlasMeta = await json<ExplorerListing>(app, 'http://localhost/dir?path=projects%2Fopen%2FAtlas&meta=1')
+
+    assert({
+      given: 'a notebook with indexed projects, people, and library folders',
+      should: 'return unified root folders with counts, recent items, and enriched directory entries',
+      actual: {
+        folderNames: overview.folders.map((folder) => folder.name),
+        totalNotes: overview.totalNotes,
+        recentCount: overview.recent.length,
+        canReveal: overview.canReveal,
+        revealLabel: overview.revealLabel,
+        janeEntry: {
+          title: peopleMeta.entries[0]?.title,
+          subtitle: peopleMeta.entries[0]?.subtitle,
+        },
+        atlasEntry: {
+          title: atlasMeta.entries[0]?.title,
+          tags: atlasMeta.entries[0]?.tags,
+        },
+      },
+      expected: {
+        folderNames: ['library', 'people', 'projects'],
+        totalNotes: 3,
+        recentCount: 3,
+        canReveal: true,
+        revealLabel: 'Show in Finder',
+        janeEntry: {
+          title: 'Jane Doe',
+          subtitle: 'Design Lead · Acme Labs',
+        },
+        atlasEntry: {
+          title: 'Atlas Brief',
+          tags: ['atlas', 'launch'],
+        },
+      },
+    })
+  },
+)
+
+test(
+  { name: 'explorer - create writes timestamped notes with collision suffixes and enforces boundaries' },
+  async () => {
+    const base = await makeTempDir({ prefix: 'sky-explorer-create-' })
+    await mkdir(path.join(base, 'projects', 'Atlas'), { recursive: true })
+    const fixedClock = new ZonedDateTime('2026-08-05 09:30', 'UTC')
+    const app = createExplorerRoutes({
+      markdownBaseDir: base,
+      markdownDirs: [path.join(base, 'projects')],
+      clock: () => fixedClock,
+    })
+
+    const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
+      app.request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      })
+
+    const first = await post('http://localhost/create', { dir: 'projects/Atlas', title: 'Widget V2 Plan' })
+    const second = await post('http://localhost/create', { dir: 'projects/Atlas', title: 'Widget V2 Plan' })
+    const outside = await post('http://localhost/create', { dir: '../etc', title: 'Escape' })
+    const crossSite = await post(
+      'http://localhost/create',
+      { dir: 'projects/Atlas', title: 'Remote' },
+      { Origin: 'https://example.com' },
+    )
+    const emptyTitle = await post('http://localhost/create', { dir: 'projects/Atlas', title: '   ' })
+
+    const firstBody = (await first.json()) as { path: string; name: string; title: string }
+    const secondBody = (await second.json()) as { path: string; name: string; title: string }
+    const written = await readFile(path.join(base, firstBody.path), 'utf8')
+
+    assert({
+      given: 'two notes created with the same title in the same second, plus boundary violations',
+      should: 'create unique timestamped files without overwriting and refuse traversal, cross-site, and blank titles',
+      actual: {
+        statuses: [first.status, second.status, outside.status, crossSite.status, emptyTitle.status],
+        firstName: firstBody.name,
+        secondName: secondBody.name,
+        hasFrontmatterTitle: written.includes('title: Widget V2 Plan'),
+        hasHeading: written.includes('# Widget V2 Plan'),
+      },
+      expected: {
+        statuses: [201, 201, 403, 403, 400],
+        firstName: '2026-08-05_093000_Widget-V2-Plan.md',
+        secondName: '2026-08-05_093000_Widget-V2-Plan-2.md',
+        hasFrontmatterTitle: true,
+        hasHeading: true,
+      },
+    })
+  },
+)
+
+test(
+  { name: 'explorer - reveal opens validated notebook folders locally and refuses remote or outside paths' },
+  async () => {
+    const base = await makeTempDir({ prefix: 'sky-explorer-reveal-' })
+    await mkdir(path.join(base, 'projects'), { recursive: true })
+    const revealed: string[] = []
+    const app = createExplorerRoutes({
+      markdownBaseDir: base,
+      markdownDirs: [path.join(base, 'projects')],
+      reveal: async (target) => {
+        revealed.push(target)
+        return { ok: true, label: 'Show in Finder' }
+      },
+    })
+
+    const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
+      app.request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      })
+
+    const rootRes = await post('http://localhost/reveal', { path: '' })
+    const dirRes = await post('http://localhost/reveal', { path: 'projects' })
+    const outsideRes = await post('http://localhost/reveal', { path: '..' })
+    const remoteRes = await post('http://demo.tailnet.ts.net/reveal', { path: 'projects' })
+
+    assert({
+      given: 'reveal requests for root, projects, parent traversal, and a non-local host',
+      should: 'reveal validated local paths and reject traversal and non-local requests',
+      actual: {
+        statuses: [rootRes.status, dirRes.status, outsideRes.status, remoteRes.status],
+        revealed,
+      },
+      expected: {
+        statuses: [200, 200, 403, 403],
+        revealed: [path.resolve(base), path.resolve(base, 'projects')],
+      },
+    })
+  },
+)

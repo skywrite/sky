@@ -58,7 +58,8 @@ export function createWorkstreamFileRoutes(
       const relative = c.req.query('path')
       if (!owns(relative)) return next()
       await resolve(relative)
-      return explorer.request(`/${kind}?path=${encodeURIComponent(relative)}`)
+      const meta = kind === 'dir' && c.req.query('meta') === '1' ? '&meta=1' : ''
+      return explorer.request(`/${kind}?path=${encodeURIComponent(relative)}${meta}`)
     })
 
   for (const kind of ['attach', 'attach-locate', 'attach-move'])

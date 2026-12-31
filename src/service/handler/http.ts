@@ -1356,6 +1356,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     createExplorerRoutes({
       markdownBaseDir,
       markdownDirs,
+      store: () => markdownStore,
+      clock: () => (options.now ? options.now() : null),
       slackEmoji: options.slackEmoji,
       // A meeting's page reads the notebook index and the people pages' routes
       meeting: {
@@ -1396,10 +1398,10 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   app.all('/explorer/_api', (c) => c.json({ message: 'Not found.' }, 404))
   app.all('/explorer/_api/*', (c) => c.json({ message: 'Not found.' }, 404))
   app.get('/explorer', (c) => {
-    return c.html(renderAppHtml('sky'))
+    return c.html(renderAppHtml('sky · Explorer'))
   })
   app.get('/explorer/*', (c) => {
-    return c.html(renderAppHtml('sky'))
+    return c.html(renderAppHtml('sky · Explorer'))
   })
 
   // A day's page is its date — /2026-08-27. Its data lives under /day/….

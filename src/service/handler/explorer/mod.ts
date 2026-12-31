@@ -5,13 +5,18 @@
  * when it is looked at. Editing stays with the block editor.
  */
 
+import { stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { Hono } from 'hono'
 import { Marked } from 'marked'
 import { slackEmojiExtension, type SlackEmojiStore, standardEmojiResolver } from '#lib/emoji/mod.ts'
+import { revealLabelFor } from '#lib/photos/reveal.ts'
 import { exists, readDir } from '#shared/fs/mod.ts'
+import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
 import parseTimePath from '#shared/nbfs/parseTimePath.ts'
+import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { isLocalRequest, localRequestsOnly } from '../localRequest.ts'
 import { readMarkdownContent } from '../markdown-preview/content.ts'
 import {
   isPathWithinRoot,
@@ -19,17 +24,37 @@ import {
   resolveMarkdownPreviewRequest,
   toNotebookRelativePath,
 } from '../markdown-preview/request.ts'
+import {
+  buildExplorerOverview,
+  createNoteFile,
+  enrichEntries,
+  type ExplorerOverview,
+  type ExplorerOverviewFolder,
+  type ExplorerRecentItem,
+  revealExplorerTarget,
+  shortNotebookPath,
+} from './browse.ts'
 import { type ConversationViewOptions, readConversationView } from './conversation.ts'
 import { serveConversationImage } from './conversationImage.ts'
 import { serveConversationSound } from './conversationSound.ts'
 import { type MeetingViewOptions, readMeetingView } from './meeting.ts'
 import { createRemoveRoutes, type ExplorerRemoveOptions } from './remove.ts'
 
+export type { ExplorerOverview, ExplorerOverviewFolder, ExplorerRecentItem }
+
 export interface ExplorerRoutesOptions {
   /** The notebook root that every path is relative to */
   markdownBaseDir: string
   /** The directories the explorer shows — its roots */
   markdownDirs: string[]
+  /** In-memory notebook index for overview counts, recent notes, and directory titles (optional) */
+  store?: () => MarkdownStore | null
+  /** Notebook clock used to stamp new notes created from Explorer (optional) */
+  clock?: () => ZonedDateTime | null
+  /** Override OS file manager reveal in tests */
+  reveal?: (absolutePath: string) => Promise<{ ok: true; label: string } | { ok: false; message: string }>
+  /** Override host platform for reveal labels in tests */
+  platform?: NodeJS.Platform
   /** Where a deleted file goes, and which day lets go of its line; without this the ⋯ menu's Delete has no route */
   remove?: ExplorerRemoveOptions
   /** The notebook index and the people pages, for a meeting's page; without them /meeting is not served */
@@ -45,6 +70,18 @@ export interface ExplorerEntry {
   /** Relative to the notebook root */
   path: string
   kind: 'dir' | 'file'
+  /** Display title when `?meta=1` is requested and metadata is available */
+  title?: string
+  /** Secondary context (e.g. role · org) when `?meta=1` is requested */
+  subtitle?: string
+  /** Up to 3 frontmatter tags when `?meta=1` is requested */
+  tags?: string[]
+  /** Direct subdirectory + markdown count for directories when `?meta=1` is requested */
+  itemCount?: number
+  /** File or folder mtime in epoch milliseconds when `?meta=1` is requested */
+  updatedAt?: number
+  /** Best-known YYYY-MM-DD date from frontmatter or time path when `?meta=1` is requested */
+  updatedDate?: string
 }
 
 export interface ExplorerListing {
@@ -52,6 +89,10 @@ export interface ExplorerListing {
   path: string
   /** Directories first, then markdown files, each in natural order */
   entries: ExplorerEntry[]
+  /** Included when `?meta=1` is requested */
+  canReveal?: boolean
+  revealLabel?: string
+  notebookPath?: string
 }
 
 export interface ExplorerDoc {
@@ -167,16 +208,89 @@ async function readDoc(
 export function createExplorerRoutes(options: ExplorerRoutesOptions): Hono {
   const app = new Hono()
 
+  const isLocal = (c: { req: { url: string; method: string; header: (name: string) => string | undefined } }) =>
+    isLocalRequest({
+      url: c.req.url,
+      method: c.req.method,
+      origin: c.req.header('Origin'),
+      site: c.req.header('Sec-Fetch-Site'),
+      mode: c.req.header('Sec-Fetch-Mode'),
+      dest: c.req.header('Sec-Fetch-Dest'),
+    })
+
+  // GET /overview       → root overview: unified folders with counts/dates + recently updated notes
+  app.get('/overview', async (c) => {
+    const roots = await listRoots(options)
+    return c.json(await buildExplorerOverview(roots.entries, options, isLocal(c)))
+  })
+
   // GET /dir            → the roots
-  // GET /dir?path=a/b   → what is directly inside a/b
+  // GET /dir?path=a/b   → what is directly inside a/b (`&meta=1` enriches with titles, tags, counts, mtimes)
   app.get('/dir', async (c) => {
     const param = c.req.query('path') ?? ''
-    if (param === '') return c.json(await listRoots(options))
+    const withMeta = c.req.query('meta') === '1'
+    if (param === '') {
+      const roots = await listRoots(options)
+      if (!withMeta) return c.json(roots)
+      return c.json({
+        ...roots,
+        entries: await enrichEntries(roots.entries, options),
+        canReveal: isLocal(c),
+        revealLabel: revealLabelFor(options.platform),
+        notebookPath: shortNotebookPath(options.markdownBaseDir),
+      })
+    }
     const resolved = resolveDir(param, options)
     if (!resolved.ok) return c.json({ message: resolved.message }, resolved.status)
     const listing = await listDir(resolved.dir, resolved.relativePath, path.resolve(options.markdownBaseDir))
     if (!listing) return c.json({ message: `no directory at ${resolved.relativePath}` }, 404)
-    return c.json(listing)
+    if (!withMeta) return c.json(listing)
+    return c.json({
+      ...listing,
+      entries: await enrichEntries(listing.entries, options),
+      canReveal: isLocal(c),
+      revealLabel: revealLabelFor(options.platform),
+      notebookPath: shortNotebookPath(options.markdownBaseDir),
+    })
+  })
+
+  // POST /create        → create a timestamped Markdown note inside a validated directory
+  app.post('/create', localRequestsOnly(), async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { dir?: unknown; title?: unknown } | null
+    const dirParam = typeof body?.dir === 'string' ? body.dir.trim().replace(/^\/+|\/+$/g, '') : ''
+    const rawTitle = typeof body?.title === 'string' ? body.title.trim() : ''
+    if (!rawTitle) return c.json({ message: 'Enter a title for the new note.' }, 400)
+    if (rawTitle.length > 200) return c.json({ message: 'Keep the note title under 200 characters.' }, 400)
+    if (!dirParam) return c.json({ message: 'Choose a folder for the new note.' }, 400)
+    const resolved = resolveDir(dirParam, options)
+    if (!resolved.ok) return c.json({ message: resolved.message }, resolved.status)
+    const info = await stat(resolved.dir).catch(() => null)
+    if (!info?.isDirectory()) return c.json({ message: `no directory at ${resolved.relativePath}` }, 404)
+    try {
+      const created = await createNoteFile(resolved.dir, path.resolve(options.markdownBaseDir), rawTitle, options.clock)
+      return c.json(created, 201)
+    } catch (err) {
+      return c.json({ message: err instanceof Error ? err.message : 'Could not create the note.' }, 500)
+    }
+  })
+
+  // POST /reveal        → open a notebook folder (or file) in Finder / host file manager
+  app.post('/reveal', localRequestsOnly(), async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { path?: unknown } | null
+    const param = typeof body?.path === 'string' ? body.path.trim().replace(/^\/+|\/+$/g, '') : ''
+    let target: string
+    if (param === '') {
+      target = path.resolve(options.markdownBaseDir)
+    } else {
+      const resolvedDir = resolveDir(param, options)
+      if (!resolvedDir.ok) return c.json({ message: resolvedDir.message }, resolvedDir.status)
+      target = resolvedDir.dir
+    }
+    const info = await stat(target).catch(() => null)
+    if (!info) return c.json({ message: `not found: ${param || 'notebook'}` }, 404)
+    const result = await revealExplorerTarget(target, info.isDirectory(), options)
+    if (!result.ok) return c.json({ message: result.message }, 500)
+    return c.json({ ok: true, label: result.label })
   })
 
   // GET /doc?path=a/b.md → the file, rendered
