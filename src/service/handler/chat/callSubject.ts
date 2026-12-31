@@ -27,6 +27,10 @@ export function callSubject(input: unknown): string | undefined {
   return line ? truncate(line, SUBJECT_CHARS, '…') : undefined
 }
 
+export function imageSubject(first: string, count: number): string {
+  return count > 1 ? `${count} images · ${first}` : first
+}
+
 function subjectField(input: unknown): string | undefined {
   if (typeof input === 'string') return input
   if (!input || typeof input !== 'object') return undefined
@@ -44,7 +48,7 @@ function subjectField(input: unknown): string | undefined {
         ? firstImage.slackFile
         : undefined
     const first = rawRef?.split(/[?#]/)[0]?.split('/').at(-1)
-    if (first) return fields.images.length > 1 ? `${fields.images.length} images · ${first}` : first
+    if (first) return imageSubject(first, fields.images.length)
   }
   return Object.values(fields).find(says)
 }

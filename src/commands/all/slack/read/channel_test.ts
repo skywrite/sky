@@ -6,6 +6,7 @@ import { getAIChatToolOptions } from '#commands/lib/AIChatTool.ts'
 import { runToolCommand } from '#commands/lib/chat/notebookTools.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
+import { EventOutput } from '#commands/lib/output/EventOutput.ts'
 import * as config from '#config'
 import { assert, test } from '#test'
 import { slackConnection } from '../lib/agentSlack.ts'
@@ -21,6 +22,7 @@ const otherChannelId = 'C0ATLAS0002'
 async function withChannelSlack(
   options: {
     roster?: Array<{ id: string; name: string }>
+    onSubject?: (name: string) => void
     respond: (method: string, body: URLSearchParams, signal: AbortSignal) => Response | Promise<Response>
   },
   run: (scope: {
@@ -39,7 +41,10 @@ async function withChannelSlack(
     FILE_STATE_SLACK_CHANNELS: rosterPath,
     SLACK_WORKSPACE: workspace,
   }
-  const tasks = new CommandService(CommandContext.test(testConfig))
+  const output = new EventOutput((event) => {
+    if (event.type === 'subject') options.onSubject?.(event.label)
+  })
+  const tasks = new CommandService(CommandContext.test(testConfig).fork({ output }))
   const command = spyOn(CommandService.prototype, 'get').mockResolvedValue(SlackReadChannel)
   const creds = spyOn(slackConnection, 'credentials').mockResolvedValue({
     workspace,
@@ -101,6 +106,30 @@ test('parseChannelInput recognizes channel URLs, message links, IDs, and #names'
       undefined,
     ],
   })
+})
+
+test('slack_read_channel announces the cached name before the history request', async () => {
+  const events: string[] = []
+  await withChannelSlack(
+    {
+      roster: [{ id: channelId, name: 'atlas' }],
+      onSubject: (name) => events.push(name),
+      respond(method) {
+        events.push(method)
+        return Response.json({ ok: true, messages: [] })
+      },
+    },
+    async ({ call }) => {
+      await call({ channel: channelId })
+      await call({ channel: otherChannelId })
+      assert({
+        given: 'one cached channel and one unknown ID',
+        should: 'name the cached channel immediately and make only the two history requests',
+        actual: events,
+        expected: ['#atlas', 'conversations.history', 'conversations.history'],
+      })
+    },
+  )
 })
 
 test('slack_read_channel defaults to 5 most recent messages with inline thread replies and skips housekeeping', async () => {

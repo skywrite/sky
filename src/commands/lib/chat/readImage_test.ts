@@ -298,7 +298,7 @@ test('a chat keeps the text after intervening steps, including a third identical
   }))
 
 test('read_image downloads, saves, transcribes, and exposes originals for Slack images with per-image failure isolation', () =>
-  fixture(async ({ root, tools, vision }) => {
+  fixture(async ({ root, files, newReader, vision }) => {
     const a = await readFile(path.join(root, first.path))
     const workspace = 'https://atlas.slack.com'
     const creds = spyOn(slackConnection, 'credentials').mockResolvedValue({
@@ -333,7 +333,14 @@ test('read_image downloads, saves, transcribes, and exposes originals for Slack 
     }) as typeof fetch)
 
     try {
-      const read = tools.read_image
+      const names: unknown[] = []
+      const { read_image: read } = createChatFileTools(
+        {
+          ...files,
+          onSlackFile: (tool, callId, name) => names.push([tool, callId, name, vision.doGenerateCalls.length]),
+        },
+        newReader(),
+      )
       const transcribed = await read.execute(
         {
           images: [
@@ -344,6 +351,12 @@ test('read_image downloads, saves, transcribes, and exposes originals for Slack 
         call,
       )
       if (!('dialogue' in transcribed)) throw new Error('Expected dialogue output')
+      assert({
+        given: 'a Slack image followed by an unavailable one',
+        should: 'report the first filename on the right call before transcription starts',
+        actual: names,
+        expected: [['read_image', call.toolCallId, 'chart-one.png', 0]],
+      })
       const originalInput = {
         images: [{ path: 'https://files.slack.com/files-pri/T0ATLAS0001-F0ATLAS0001/chart-one.png' }],
         originals: true,

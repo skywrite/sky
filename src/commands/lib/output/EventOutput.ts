@@ -6,6 +6,7 @@ import type { OutputHandler, PlanStep } from './OutputHandler.ts'
  * and per command boundary in the composition tree.
  */
 export type OutputEvent =
+  | { type: 'subject'; label: string; command: string | null; depth: number }
   | { type: 'line'; text: string; level: 'log' | 'error'; command: string | null; depth: number }
   | { type: 'text'; text: string; command: string | null; depth: number }
   | { type: 'plan'; steps: PlanStep[]; command: string | null; depth: number }
@@ -41,6 +42,10 @@ export class EventOutput implements OutputHandler {
 
   log(message: string): void {
     this.sink({ type: 'line', text: stripAnsi(message), level: 'log', command: this.command, depth: this.depth })
+  }
+
+  subject(label: string): void {
+    this.sink({ type: 'subject', label: stripAnsi(label), command: this.command, depth: this.depth })
   }
 
   write(text: string): void {

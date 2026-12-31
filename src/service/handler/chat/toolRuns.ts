@@ -5,6 +5,7 @@ import { refusalMessage } from '#shared/models/Chat/ChatEngine/repetitionGuard.t
 import type { ToolExecutionEvent } from '#shared/models/Chat/ChatEngine/toolExecution.ts'
 import { callSubject } from './callSubject.ts'
 import type { ToolRun } from './mod.ts'
+import { slackInputSubject, slackResultSubject } from './slackToolSubject.ts'
 
 /** Retain inspectable data without echoing dedicated credential fields into the UI record. */
 export function inspectablePayload(value: unknown): unknown {
@@ -65,12 +66,13 @@ export function recordToolExecution(runs: ToolRun[], at: number, event: ToolExec
     run.phase = event.phase
     if (event.input !== undefined) {
       run.input = inspectablePayload(event.input)
-      run.subject = callSubject(run.input)
+      run.subject = slackInputSubject(run, runs) ?? callSubject(run.input)
     }
   } else {
     run.output = inspectablePayload(event.output)
     run.account = runAccount(run.tool, run.output)
     if (run.account) run.subject = chipSubject(run.input, run.account)
+    else run.subject = slackResultSubject(run) ?? run.subject
     run.error = event.error
     const failed =
       event.output !== null &&
@@ -108,6 +110,7 @@ export function restoreToolRuns(value: unknown): ToolRun[] | undefined {
   const parsed = z.array(StoredRun).safeParse(value)
   if (!parsed.success) return undefined
   return parsed.data.map((run) => {
+    run.subject = slackResultSubject(run) ?? run.subject
     // Older chat snapshots recorded a plain-text refusal as a successful read.
     if (run.output === refusalMessage(run.tool)) return { ...run, status: 'error', error: run.output }
     return run.status === null
@@ -150,6 +153,7 @@ export function toolRunsFromMessages(messages: ModelMessage[] = []): ToolRun[] {
         run.output = inspectablePayload('value' in output ? output.value : output)
         run.account = runAccount(run.tool, run.output)
         if (run.account) run.subject = chipSubject(run.input, run.account)
+        else run.subject = slackResultSubject(run) ?? run.subject
         if (
           run.output === refusalMessage(run.tool) ||
           output.type === 'error-text' ||

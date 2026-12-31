@@ -1855,6 +1855,7 @@ function RunView({ run }: { run: Run }) {
   const file = run.filePath
   const writer = run.writerModel && writerLabel(run.writerModel)
   const subject = file?.label ?? (writer && run.subject === 'draft' ? undefined : run.subject)
+  const showTarget = Boolean(subject && (run.tool.startsWith('slack_read_') || run.tool === 'read_image'))
   const label = toolDisplayName(run.tool)
   const button = (
     <button
@@ -1863,12 +1864,15 @@ function RunView({ run }: { run: Run }) {
       data-act="true"
       data-open={open}
       data-file-path={file ? true : undefined}
+      data-target={showTarget || undefined}
       data-writer={writer ? true : undefined}
       onClick={() => setOpen((o) => !o)}
       aria-expanded={open}
-      title={writer}
+      title={writer ?? (showTarget ? subject : undefined)}
       aria-description={writer}
-      aria-label={file ? `${label} details · ${file.label}${file.date ? ` (${file.date})` : ''}` : `${label} details`}
+      aria-label={
+        file || showTarget ? `${label} details · ${subject}${file?.date ? ` (${file.date})` : ''}` : `${label} details`
+      }
     >
       {folded && (
         <span className="sky-tool-caret" aria-hidden="true">
@@ -1879,7 +1883,7 @@ function RunView({ run }: { run: Run }) {
       <span className={folded ? 'sky-tool-fold-name' : 'sky-tool-name'}>{label}</span>
       {run.account && <span className="sky-tool-account">{run.account}</span>}
       {writer && <span className="sky-tool-writer">{writer}</span>}
-      {(!folded || file) && subject && (
+      {(!folded || file || showTarget) && subject && (
         <span className="sky-tool-subject">
           {subject}
           {file?.date && (

@@ -2,6 +2,7 @@ import { AIChatTool } from '#commands/lib/AIChatTool.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import {
+  conversationSubject,
   DEFAULT_CONVERSATION_LIMIT,
   formatConversationOutput,
   formatSlackReadError,
@@ -76,6 +77,8 @@ export default class SlackReadChannel extends Command {
         rosterPath: config.FILE_STATE_SLACK_CHANNELS,
         signal,
       })
+      const subject = conversationSubject(resolved)
+      if (subject) output.subject?.(subject)
       const result = await readSlackConversation({
         ...resolved,
         limit: args.limit,

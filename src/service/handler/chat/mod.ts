@@ -95,6 +95,7 @@ import { registerReplyThreads, type ReplyThreadHost } from './replyThreads.ts'
 import { replyContextBlocks, restoredReplySource } from './responseSource.ts'
 import { chatHref, chatPathOf, readSavedChatView, savedContextOf, updateSavedChatMetadata } from './savedChat.ts'
 import { registerSelectionStarts, type SelectionStartOptions } from './selection.ts'
+import { resolvedSubject } from './slackToolSubject.ts'
 import { sourceChatHref, type ChatSourceLinks } from './sourceLinks.ts'
 import { timelineOf } from './timeline.ts'
 import { toolFilePath } from './toolFilePath.ts'
@@ -157,6 +158,7 @@ export type AskApproval = (card: ApprovalCard, reviseCalendar?: ReviseCalendarAp
 export type ToolOutputEvent = { callId?: string } & (
   | { type: 'tool-started'; tool: string }
   | { type: 'tool-model'; tool: string; callId: string; model: WriterModel }
+  | { type: 'tool-subject'; tool: string; text: string }
   | { type: 'tool-line'; tool: string; text: string; level: 'log' | 'error' }
   | { type: 'tool-finished'; tool: string; status: 'success' | 'fail' | 'error' }
   | { type: 'tool-summary'; tool: string; text: string }
@@ -573,6 +575,13 @@ function recordToolOutput(thread: Thread, event: ToolOutputEvent): WireEvent | n
       open.writerModel = event.model
       return { type: 'tool-updated', run: open }
     }
+    case 'tool-subject': {
+      if (!open) return null
+      const subject = resolvedSubject(open, event.text)
+      if (!subject || open.subject === subject) return null
+      open.subject = subject
+      return { type: 'tool-updated', run: open }
+    }
     case 'tool-started': {
       if (open) return null
       // A call that asked first was recorded before it ran: that record becomes the run.
@@ -642,7 +651,8 @@ function recordToolCall(
   if (run) {
     run.input = inspectablePayload(input)
     if (run.account) run.subject = chipSubject(run.input, run.account)
-    else if (subject) run.subject = subject
+    // A resolved target can already have replaced the ID in the original arguments.
+    else run.subject ??= subject
     run.callId = callId ?? run.callId
     return run.subject
   }
@@ -878,6 +888,7 @@ export function createChatRoutes(
             if (
               event.type === 'tool-started' ||
               event.type === 'tool-model' ||
+              event.type === 'tool-subject' ||
               event.type === 'tool-line' ||
               event.type === 'tool-finished' ||
               event.type === 'tool-summary'

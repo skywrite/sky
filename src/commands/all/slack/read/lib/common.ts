@@ -312,6 +312,20 @@ export function conversationMessageId(channelId: string, ts: string): string {
   return slackMessageId(channelId, ts)
 }
 
+/** The tool already says "DM". Keep the participant names and distinguish channels with #. */
+export function conversationSubject({
+  channelName,
+  channelId,
+  conversationType,
+}: Pick<SlackConversationResult, 'channelName' | 'channelId' | 'conversationType'>): string | undefined {
+  const name = channelName
+    ?.trim()
+    .replace(/^DM with /, '')
+    .replace(/^#/, '')
+  if (!name || name === channelId) return
+  return conversationType === 'channel' ? `#${name}` : name
+}
+
 export function formatConversationOutput(
   result: SlackConversationResult,
   options: { commandName: 'slack:read:channel' | 'slack:read:dm'; log: (line: string) => void },

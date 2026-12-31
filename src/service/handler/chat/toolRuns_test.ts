@@ -2,7 +2,102 @@ import type { ModelMessage } from 'ai'
 import { refusalMessage } from '#shared/models/Chat/ChatEngine/repetitionGuard.ts'
 import { assert, test } from '#test'
 import type { ToolRun } from './mod.ts'
+import { toolFilePath } from './toolFilePath.ts'
 import { recordToolExecution, restoreToolRuns, toolRunsFromMessages } from './toolRuns.ts'
+
+test('Slack reads reuse only matching conversation and attachment names in the same workspace', () => {
+  const runs: ToolRun[] = []
+  const start = (toolName: string, toolCallId: string, input: unknown) =>
+    recordToolExecution(runs, 1, {
+      type: 'tool-execution-start',
+      toolName,
+      toolCallId,
+      started: 100,
+      phase: 'running',
+      input,
+    })
+  const finish = (run: ToolRun, output: unknown) =>
+    recordToolExecution(runs, 1, {
+      type: 'tool-execution-end',
+      toolName: run.tool,
+      toolCallId: run.callId!,
+      finished: 200,
+      output,
+    })
+  const workspace = 'https://atlas.slack.com'
+  const channelId = 'C0ATLAS0001'
+  const image = { slackFile: 'F0ATLAS0001', workspace }
+  const channel = start('slack_read_channel', 'channel', { workspace, channel: channelId })
+  finish(channel, {
+    workspace,
+    channelId,
+    conversationType: 'channel',
+    channelName: 'atlas',
+    messages: [{ replies: [{ attachments: [{ name: 'Draft.png', read_image: image }] }] }],
+  })
+  const thread = start('slack_read_thread', 'thread', {
+    thread: `${workspace}/archives/${channelId}/p1700000000000100`,
+  })
+  const batch = start('read_image', 'batch', { images: [image, { path: 'Update.png' }] })
+  const other = start('read_image', 'other', { images: [{ ...image, workspace: 'https://example.slack.com' }] })
+  assert({
+    given: 'a thread link, a batch from an inline reply, and a different workspace with the same file ID',
+    should: 'name only matching references and keep the exact parameters',
+    actual: [channel.subject, thread.subject, batch.subject, other.subject, batch.input],
+    expected: [
+      '#atlas',
+      '#atlas',
+      '2 images · Draft.png',
+      image.slackFile,
+      { images: [image, { path: 'Update.png' }] },
+    ],
+  })
+  finish(batch, { images: [{ slack: { name: 'Final.png' } }, { path: 'Update.png' }] })
+  const restored = restoreToolRuns(runs.map((run) => ({ ...run, subject: 'old ID' })))
+  const document = start('read_file', 'document', { slackFile: 'F0ATLAS0002', workspace })
+  finish(document, { path: '/mock/saved.pdf', slack: { name: 'Launch Plan.pdf' } })
+  assert({
+    given: 'a verified name and an older snapshot with raw subjects',
+    should: 'prefer original filenames and retain the saved path for inspection',
+    actual: [
+      batch.subject,
+      restored?.[0]?.subject,
+      restored?.[2]?.subject,
+      document.subject,
+      toolFilePath(document.tool, document.input, document.output, '/mock'),
+    ],
+    expected: [
+      '2 images · Final.png',
+      '#atlas',
+      '2 images · Final.png',
+      'Launch Plan.pdf',
+      { absolute: '/mock/saved.pdf', label: 'Launch Plan.pdf' },
+    ],
+  })
+})
+
+test('Slack DM subjects from retained tool history use exact identities', () => {
+  function dm(id: string, channelName?: string) {
+    const call = { toolName: 'slack_read_dm', toolCallId: 'dm' }
+    const value = {
+      conversationType: 'dm',
+      ...(channelName ? { channelName } : {}),
+      messages: [
+        { userId: 'U0SELF00001', author: 'John Roe', replies: [{ userId: 'U0JANE00001', author: 'Jane Doe' }] },
+      ],
+    }
+    return toolRunsFromMessages([
+      { role: 'assistant', content: [{ ...call, type: 'tool-call', input: { dm: id } }] },
+      { role: 'tool', content: [{ ...call, type: 'tool-result', output: { type: 'json', value } }] },
+    ])[0]?.subject
+  }
+  assert({
+    given: 'a group label, a user ID, and an unknown conversation whose first message is mine',
+    should: 'list participants without repeating DM and never guess from the first sender',
+    actual: [dm('G0ATLAS0001', 'DM with Jane Doe, Pat Doe'), dm('U0JANE00001'), dm('D0OTHER0001')],
+    expected: ['Jane Doe, Pat Doe', 'Jane Doe', 'D0OTHER0001'],
+  })
+})
 
 test('web search batches show the query count and subject even when a filter comes first', () => {
   const runs: ToolRun[] = []

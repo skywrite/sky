@@ -14,6 +14,9 @@ export interface OutputHandler {
    */
   log(message: string): void
 
+  /** Name the resource being read once an opaque input has been resolved. */
+  subject?(label: string): void
+
   /**
    * Write text without ending the line — output that arrives in pieces
    * (a streamed reply). The next log continues the same line.

@@ -119,7 +119,7 @@ export function createReadImageTool(options: FileToolsOptions, reader: ImageRead
     execute: async ({ images, question, originals: raw }: z.infer<typeof inputSchema>, execution) => {
       const { abortSignal } = execution
       let bytes = 0
-      const results = await mapLimit(images, raw ? 1 : 3, async (input): Promise<ReadFileOutput> => {
+      const results = await mapLimit(images, raw ? 1 : 3, async (input, index): Promise<ReadFileOutput> => {
         abortSignal?.throwIfAborted()
         const label = input.path ?? input.slackFile ?? 'image'
         try {
@@ -128,6 +128,8 @@ export function createReadImageTool(options: FileToolsOptions, reader: ImageRead
             question: question || undefined,
             only: true,
             signal: abortSignal,
+            onSlackFile:
+              index === 0 ? (name) => options.onSlackFile?.('read_image', execution.toolCallId, name) : undefined,
           })
           if (raw && document?.kind === 'image' && output.success) {
             if (bytes + document.data.byteLength > MAX_FILE_BYTES) {

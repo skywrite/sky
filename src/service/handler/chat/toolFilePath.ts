@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
 import * as path from 'node:path'
+import { isSlackFileUrl } from '#commands/all/slack/read/lib/slackImages.ts'
 import { resolveFilePath } from '#commands/lib/chat/fileTools.ts'
 import { dayPlaceOf } from '#lib/made/place.ts'
 import { FILE_DAY } from '#shared/nbfs/layout/types.ts'
@@ -30,6 +31,9 @@ export function toolFilePath(
   const given = resolved ?? stringField(input, 'path')
   if (!given) return undefined
   if (tool === 'read_file') {
+    const slackName = stringField((output as { slack?: unknown } | undefined)?.slack, 'name')
+    if (resolved && slackName) return { absolute: resolved, label: slackName }
+    if (!resolved && given.startsWith('https://') && isSlackFileUrl(given)) return undefined
     const owner = stringField(output, 'sourceDocument') ?? stringField(input, 'document')
     if (typeof owner === 'string') {
       if (!resolved) return undefined

@@ -72,6 +72,51 @@
   content: '· ';
 }
 
+/* Give the destination room before the summary, even when many reads run together. */
+.sky-tool-fold[data-target] .sky-tool-subject {
+  flex-shrink: 0;
+  max-width: min(44ch, 38%);
+  white-space: nowrap;
+}
+
+.sky-tool-run:has(> [data-target]) {
+  container: named-tool / inline-size;
+}
+
+@container named-tool (max-width: 540px) {
+  .sky-tool-chip[data-target],
+  .sky-tool-fold[data-target] {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .sky-tool-chip[data-target] {
+    border-radius: 14px;
+  }
+
+  .sky-tool-fold[data-target] .sky-tool-subject,
+  .sky-tool-chip[data-target] .sky-tool-subject {
+    order: 1;
+    flex-basis: 100%;
+    max-width: 100%;
+    text-align: start;
+  }
+
+  .sky-tool-fold[data-target] .sky-tool-fold-summary {
+    order: 2;
+    flex-basis: 100%;
+  }
+
+  .sky-tool-fold[data-target] :is(.sky-tool-subject, .sky-tool-fold-summary) {
+    padding-inline-start: calc(1em + 7px);
+  }
+
+  [data-target] .sky-tool-subject::before,
+  [data-target] .sky-tool-fold-summary::before {
+    content: none;
+  }
+}
+
 [data-file-path] .sky-tool-subject {
   max-width: none;
   white-space: normal;

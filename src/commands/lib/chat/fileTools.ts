@@ -67,6 +67,8 @@ export interface FileToolsOptions {
   copyAs?: string
   /** Fires once per read with the copy's attachment ref — the host carries it into the transcript */
   onAttachments: (files: Attachment[]) => void
+  /** Show the original name while a downloaded Slack file is still being read. */
+  onSlackFile?: (tool: 'read_file' | 'read_image', callId: string, name: string) => void
   /** Full chat hosts record reads of existing notebook Markdown without importing another copy. */
   notebook?: {
     dir: string
@@ -83,7 +85,13 @@ export type ReadChatFileInput = PdfRequest & {
   workspace?: string
 }
 
-type ImageOptions = { reader?: ImageReader; only?: boolean; question?: string; signal?: AbortSignal }
+type ImageOptions = {
+  reader?: ImageReader
+  only?: boolean
+  question?: string
+  signal?: AbortSignal
+  onSlackFile?: (name: string) => void
+}
 
 export type ReadFileOutput =
   | ({
@@ -297,6 +305,7 @@ async function readSlackFile(
       `Could not read Slack file "${target.label}". ${error instanceof Error ? error.message : 'Check your Slack connection.'}`,
     )
   }
+  images?.onSlackFile?.(fetched.name)
   const saved = await writeBytesToDayAttachments({
     data: fetched.data,
     attachmentsRoot: options.attachmentsRoot,
@@ -560,6 +569,7 @@ export function createFileTools(options: FileToolsOptions, reader?: ImageReader)
         const { output, document } = await readFile(input, options, {
           reader: pdfOnly ? undefined : reader,
           signal: execution.abortSignal,
+          onSlackFile: (name) => options.onSlackFile?.('read_file', execution.toolCallId, name),
         })
         if (pdfOnly && output.success && document?.kind !== 'pdf')
           return {

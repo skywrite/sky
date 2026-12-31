@@ -328,6 +328,9 @@ export function toolOutputSink(
     const tool = event.depth === 1 && event.command ? commandNameToToolName(event.command) : current
     if (!tool) return
     switch (event.type) {
+      case 'subject':
+        if (event.depth === 1) report({ type: 'tool-subject', tool, text: event.label })
+        break
       case 'line':
         line(tool, partial + event.text, event.level)
         partial = ''
@@ -713,6 +716,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
                 attachmentsRoot: config.DIR_DAY_ATTACHMENTS,
                 cwd: config.DIR_HOME,
                 onAttachments,
+                onSlackFile: (tool, callId, text) => onEvent({ type: 'tool-subject', tool, callId, text }),
                 notebook: {
                   dir: config.DIR_BASE,
                   onRead: hooks.onReadDocuments,
