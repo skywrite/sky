@@ -375,6 +375,45 @@
 .sky-send-address small {
   color: var(--sky-text-2);
 }
+.sky-send-address a {
+  color: var(--sky-action-primary);
+  text-decoration: none;
+  text-underline-offset: 2px;
+  border-radius: 4px;
+}
+.sky-send-address a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.sky-send-address a:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+.sky-send-parent a.sky-send-parent-structured {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+.sky-send-parent a.sky-send-parent-structured:is(:hover, :focus-visible) {
+  text-decoration: none;
+}
+.sky-send-parent-title {
+  display: block;
+  color: var(--sky-action-primary);
+  font-weight: 560;
+}
+.sky-send-parent a.sky-send-parent-structured:is(:hover, :focus-visible) .sky-send-parent-title {
+  text-decoration: underline;
+}
+.sky-send-parent-body {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--sky-text-2);
+  font-size: 14.5px;
+  line-height: 1.45;
+  margin-top: 2px;
+}
 .sky-send-row-attach {
   margin-top: 6px;
   padding-top: 10px;

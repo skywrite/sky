@@ -64,6 +64,3 @@
 .sky-dm-message .sky-dm-quote {
   -webkit-line-clamp: 3;
 }
-.sky-send-parent a {
-  color: var(--sky-action-primary);
-}

@@ -2093,3 +2093,90 @@ test(
     )
   },
 )
+
+test(
+  { name: 'SendReview renders structured Slack thread previews with clean title and body hierarchy', timeout: 45000 },
+  async (t) => {
+    const workspace = 'https://atlas.enterprise.slack.com'
+    const channel = 'D0JANE0001'
+    const senderId = 'U0SELF0001'
+    const to = 'U0JANE0001'
+    const source = {
+      channel,
+      ts: '1739447467.000123',
+      url: `${workspace}/archives/${channel}/p1739447467000123`,
+      title: 'Quarterly Approvals',
+      body: 'I realize there are many waiting on me. I will review all today and provide feedback on all by 18:00 UTC.',
+      excerpt:
+        'Quarterly Approvals — I realize there are many waiting on me. I will review all today and provide feedback on all by 18:00 UTC.',
+      fromSelf: false,
+    }
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: '# Mock notebook\n',
+        tempPrefix: 'sky-slack-thread-summary-',
+        day: true,
+        chat: (root) => writingDraftTestHost(root, { medium: 'Slack DM', slackReplyTo: source.url }),
+      },
+      async ({ page, origin, errors }) => {
+        page.setDefaultTimeout(6000)
+        const recipient = { kind: 'dm', id: channel, peerId: to, label: 'Jane Doe', detail: '@jane' }
+        await page.route('**/settings/_api/connections/slack', (route) =>
+          route.fulfill({ json: { installed: true, ok: true, userId: senderId, workspace, sending: true } }),
+        )
+        await page.route('**/chat/*/drafts/*/slack-replies', (route) =>
+          route.fulfill({ json: { senderId, workspace, messages: [source], recipient } }),
+        )
+        await page.route('**/chat/*/drafts/*/send', (route) =>
+          route.fulfill({
+            json: {
+              approvalId: 'prepared',
+              review: {
+                provider: 'slack',
+                senderId,
+                sender: 'alex',
+                workspace,
+                targetId: to,
+                label: recipient.label,
+                text: ORIGINAL_DRAFT,
+                thread: source,
+              },
+            },
+          }),
+        )
+        const response = await page.request.post(`${origin}/chat/main/messages`, {
+          data: { message: 'Reply to Jane in Slack.', profile: 'test-thread-model', contextTokens: 0, saves: true },
+        })
+        if (!response.ok() || (await response.text()).includes('event: error')) throw new Error(await response.text())
+        await page.goto(`${origin}/thread/main`)
+        const card = page.locator('.sky-split-main .sky-writing-draft').first()
+        const directCta = card.getByRole('button', { name: 'Reply to Jane Doe', exact: true })
+        await directCta.waitFor()
+        await directCta.click()
+
+        const modal = page.locator('.mantine-Modal-content')
+        const threadLink = modal.getByRole('link', { name: /Quarterly Approvals/ })
+        await threadLink.waitFor()
+        await maybeScreenshot(modal, 'slack-structured-thread-review.png', { animations: 'disabled' })
+
+        const titleText = (await modal.locator('.sky-send-parent-title').innerText()).trim()
+        const bodyText = (await modal.locator('.sky-send-parent-body').innerText()).trim()
+        const linkHref = await threadLink.getAttribute('href')
+        const restingDecoration = await threadLink.evaluate((el) => getComputedStyle(el).textDecorationLine)
+        const fitsDesktop = await modal.evaluate((el) => el.scrollWidth <= el.clientWidth)
+
+        await page.setViewportSize({ width: 390, height: 780 })
+        await maybeScreenshot(modal, 'slack-structured-thread-review-phone.png', { animations: 'disabled' })
+        const fitsPhone = await modal.evaluate((el) => el.scrollWidth <= el.clientWidth)
+
+        assert({
+          given: 'a Slack thread review with a structured heading and body preview',
+          should: 'render distinct title and body lines cleanly inside the thread link on desktop and mobile',
+          actual: [titleText, bodyText, linkHref, restingDecoration, fitsDesktop, fitsPhone, errors],
+          expected: ['Quarterly Approvals ↗', source.body, source.url, 'none', true, true, []],
+        })
+      },
+    )
+  },
+)

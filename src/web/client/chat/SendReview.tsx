@@ -374,8 +374,20 @@ export function SendReview({
               {review.thread ? (
                 <div className="sky-send-parent">
                   <span>Thread</span>
-                  <a href={review.thread.url} target="_blank" rel="noopener noreferrer">
-                    “{review.thread.excerpt}” ↗
+                  <a
+                    href={review.thread.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={review.thread.title && review.thread.body ? 'sky-send-parent-structured' : undefined}
+                  >
+                    {review.thread.title && review.thread.body ? (
+                      <>
+                        <span className="sky-send-parent-title">{review.thread.title} ↗</span>{' '}
+                        <span className="sky-send-parent-body">{review.thread.body}</span>
+                      </>
+                    ) : (
+                      <>“{review.thread.excerpt}” ↗</>
+                    )}
                   </a>
                 </div>
               ) : (

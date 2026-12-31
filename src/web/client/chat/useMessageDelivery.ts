@@ -198,6 +198,8 @@ export function useMessageDelivery(
                 (review.mentions?.length && review.text !== currentDraftVersion(draft).text) ||
                 recipient?.thread?.url !== review.thread?.url ||
                 recipient?.thread?.excerpt !== review.thread?.excerpt ||
+                recipient?.thread?.title !== review.thread?.title ||
+                recipient?.thread?.body !== review.thread?.body ||
                 (recipient?.peerId &&
                   (recipient.peerId !== review.targetId ||
                     recipient.id !== (review.thread?.channel ?? review.dmChannel))) ||
