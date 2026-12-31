@@ -253,7 +253,7 @@ test(
 
         const directory = path.posix.dirname(relativePath)
         const folderTitle = `sky · ${path.posix.basename(directory).replaceAll('-', ' ')}`
-        const listing = page.locator('.sky-dir').getByRole('link', { name: 'day', exact: true })
+        const listing = page.locator(`.sky-dir a[href="/explorer/${relativePath}"]`)
         await page.locator(`.sky-crumb[href="/explorer/${directory}"]`).click()
         await listing.waitFor()
         const directoryTitle = await page.title()

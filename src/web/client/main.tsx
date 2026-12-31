@@ -850,10 +850,7 @@ function Canvas() {
             today
           )}
           {explorerFile !== null ? (
-            <>
-              <div className="sky-side-label">Explorer</div>
-              <Tree file={explorerFile} onOpen={(file) => navigate(fileHref(file))} />
-            </>
+            <Tree file={explorerFile} onOpen={(target) => navigate(target ? fileHref(target) : '/explorer')} />
           ) : isAutomations ? (
             <>
               <div className="sky-side-label">Automations</div>

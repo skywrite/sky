@@ -1,4 +1,4 @@
-/* File tree, directory listings, document headers, and path breadcrumbs. */
+/* File tree, Notebook Overview, directory browser, document headers, and path breadcrumbs. */
 
 /* The document header shares the reader/editor's width and side padding. */
 .sky-doc-column > .sky-head {
@@ -31,7 +31,120 @@
   color: var(--sky-action-danger);
 }
 
-/* The tree: one row per entry, a directory unfolds in place. */
+/* ── Sidebar Tree ── */
+
+.sky-tree-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sky-tree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 4px;
+}
+
+.sky-tree-head-link {
+  text-decoration: none;
+  border-radius: 6px;
+  transition: color 120ms ease;
+}
+
+.sky-tree-head-link:hover,
+.sky-tree-head-link[aria-current='page'] {
+  color: var(--sky-text);
+}
+
+.sky-tree-head-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sky-dim);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.sky-tree-head-btn:hover {
+  background: var(--sky-hover);
+  color: var(--sky-text);
+}
+
+.sky-tree-head-btn:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
+.sky-tree-filter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 2px 2px 8px;
+}
+
+.sky-tree-filter > svg {
+  position: absolute;
+  left: 10px;
+  color: var(--sky-dim);
+  pointer-events: none;
+}
+
+.sky-tree-filter input {
+  width: 100%;
+  height: 34px;
+  padding: 0 28px 0 30px;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: 9px;
+  background: var(--sky-bg);
+  color: var(--sky-text);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.sky-tree-filter input::placeholder {
+  color: var(--sky-dim);
+  opacity: 1;
+}
+
+.sky-tree-filter input:focus {
+  border-color: var(--sky-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sky-accent) 10%, transparent);
+}
+
+.sky-tree-filter-clear {
+  position: absolute;
+  right: 5px;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sky-dim);
+  cursor: pointer;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.sky-tree-filter-clear:hover {
+  background: var(--sky-hover);
+  color: var(--sky-text);
+}
+
 .sky-tree {
   display: flex;
   flex-direction: column;
@@ -39,28 +152,42 @@
   padding-bottom: 20px;
 }
 
+.sky-tree-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sky-tree-children {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 14px;
+  padding-left: 8px;
+  border-left: 1px solid var(--sky-border-soft);
+}
+
 .sky-tree-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   width: 100%;
-  padding: 6px 10px;
-  border: 0;
+  min-height: 33px;
+  padding: 2px 6px 2px 3px;
   border-radius: 8px;
-  background: none;
   color: var(--sky-text-2);
-  font: inherit;
-  font-size: 15px;
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
+  font-size: 14.5px;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease;
 }
 
 .sky-tree-row:hover {
   background: var(--sky-hover);
+  color: var(--sky-text);
 }
 
-/* the branch the open file is on reads a shade stronger */
+/* the branch the open path sits on reads a shade stronger */
 .sky-tree-row[data-branch='true'] {
   color: var(--sky-text);
 }
@@ -69,78 +196,847 @@
   background: var(--sky-card);
   box-shadow: var(--sky-card-shadow);
   color: var(--sky-text);
-  font-weight: 550;
+  font-weight: 560;
+}
+
+.sky-tree-row[data-active='true'] .sky-tree-icon {
+  color: var(--sky-accent);
+}
+
+.sky-tree-toggle {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sky-dim);
+  cursor: pointer;
+}
+
+.sky-tree-toggle:hover {
+  background: color-mix(in srgb, var(--sky-text) 7%, transparent);
+  color: var(--sky-text);
+}
+
+.sky-tree-toggle:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 1px;
 }
 
 .sky-tree-chev {
   flex: none;
-  width: 12px;
-  font-size: 12px;
-  color: var(--sky-dim);
-  transition: transform 120ms ease;
+  transition: transform 130ms ease;
 }
 
 .sky-tree-row[data-open='true'] .sky-tree-chev {
   transform: rotate(90deg);
 }
 
-.sky-tree-name {
+.sky-tree-spacer {
+  flex: none;
+  width: 22px;
+}
+
+.sky-tree-link {
+  flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sky-tree-note {
-  padding: 6px 10px;
-  font-size: 13.5px;
-  color: var(--sky-dim);
-}
-
-/* A directory's page: the files it holds, one row per entry, in the reading column. */
-.sky-dir {
-  max-width: 1000px;
-  margin: 0 auto;
-  padding: 28px 48px 96px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.sky-dir-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 12px;
-  border-radius: 8px;
-  color: var(--sky-text-2);
-  font-size: 16px;
+  gap: 7px;
+  padding: 3px 4px 3px 1px;
+  border-radius: 6px;
+  color: inherit;
   text-decoration: none;
 }
 
-.sky-dir-row:hover {
-  background: var(--sky-hover);
-  color: var(--sky-text);
+.sky-tree-link:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 1px;
 }
 
-/* directories read a shade stronger than the files beside them */
-.sky-dir-row[data-kind='dir'] {
-  color: var(--sky-text);
-  font-weight: 550;
-}
-
-.sky-dir-chev {
+.sky-tree-icon {
   flex: none;
-  width: 14px;
-  font-size: 12px;
   color: var(--sky-dim);
 }
 
-.sky-dir-name {
+.sky-tree-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.sky-tree-note {
+  padding: 6px 10px 6px 26px;
+  font-size: 13.5px;
+  color: var(--sky-dim);
+}
+
+/* ── Overview & Directory Browser Column ── */
+
+.sky-exp-col {
+  width: 100%;
+  max-width: 1060px;
+  margin: 0 auto;
+  padding: 34px 48px 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  box-sizing: border-box;
+}
+
+.sky-exp-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--sky-dim);
+  margin-bottom: -14px;
+}
+
+.sky-exp-crumb-current {
+  color: var(--sky-text);
+  font-weight: 580;
+}
+
+.sky-exp-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px 20px;
+  flex-wrap: wrap;
+}
+
+.sky-exp-heading {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.sky-exp-heading h1 {
+  margin: 0 0 6px;
+  font-size: clamp(31px, 2.7vw, 37px);
+  line-height: 1.15;
+  font-weight: 630;
+  letter-spacing: -0.035em;
+  color: var(--sky-text);
+  overflow-wrap: anywhere;
+}
+
+.sky-exp-subtitle {
+  margin: 0;
+  font-size: 16px;
+  color: var(--sky-text-2);
+  line-height: 1.5;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sky-exp-path-pill {
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 12.5px;
+  color: var(--sky-dim);
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+  padding: 1px 8px;
+  border-radius: 6px;
+  max-width: min(100%, 360px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-exp-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 3px;
+}
+
+.sky-exp-reveal-btn {
+  border: 1px solid var(--sky-border-soft);
+}
+
+.sky-exp-status {
+  font-size: 13.5px;
+  color: var(--sky-dim);
+  margin-right: 4px;
+}
+
+.sky-exp-kbd {
+  font-family: var(--mantine-font-family);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 1px 5px;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: 5px;
+  color: var(--sky-dim);
+  background: var(--sky-bg);
+}
+
+/* ── Filter & Sort Toolbar ── */
+
+.sky-exp-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sky-exp-search {
+  flex: 1 1 260px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--mantine-radius-md);
+  background: var(--sky-side);
+  color: var(--sky-dim);
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sky-exp-search:focus-within {
+  background: var(--sky-bg);
+  border-color: var(--sky-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sky-accent) 9%, transparent);
+}
+
+.sky-exp-search:focus-within > svg {
+  color: var(--sky-accent);
+}
+
+.sky-exp-search > svg {
+  flex: none;
+}
+
+.sky-exp-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 16px;
+  color: var(--sky-text);
+}
+
+.sky-exp-search input::placeholder {
+  color: var(--sky-dim);
+  opacity: 1;
+}
+
+.sky-exp-search-clear {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sky-dim);
+  cursor: pointer;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.sky-exp-search-clear:hover {
+  background: var(--sky-hover);
+  color: var(--sky-text);
+}
+
+.sky-exp-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sky-exp-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--mantine-radius-md);
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+}
+
+.sky-exp-segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sky-text-2);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 520;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.sky-exp-segmented button:hover {
+  color: var(--sky-text);
+}
+
+.sky-exp-segmented button[aria-pressed='true'] {
+  background: var(--sky-card);
+  color: var(--sky-text);
+  font-weight: 580;
+  box-shadow: var(--sky-card-shadow);
+}
+
+.sky-exp-segmented button:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 1px;
+}
+
+/* ── Section Headings & Tinted Icon Badges ── */
+
+.sky-exp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sky-exp-dir-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.sky-exp-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px;
+}
+
+.sky-exp-section-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--sky-dim);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.sky-exp-section-count {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.82;
+}
+
+.sky-exp-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  flex: none;
+  background: var(--sky-s2);
+  color: var(--sky-text-2);
+}
+
+.sky-exp-badge[data-size='lg'] {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+}
+
+.sky-exp-badge[data-tone='blue'] {
+  color: var(--sky-workstream-blue-ink);
+  background: color-mix(in srgb, var(--sky-workstream-blue-border) 42%, var(--sky-bg));
+}
+
+.sky-exp-badge[data-tone='mint'] {
+  color: var(--sky-workstream-mint-ink);
+  background: color-mix(in srgb, var(--sky-workstream-mint-border) 42%, var(--sky-bg));
+}
+
+.sky-exp-badge[data-tone='violet'] {
+  color: var(--sky-workstream-violet-ink);
+  background: color-mix(in srgb, var(--sky-workstream-violet-border) 42%, var(--sky-bg));
+}
+
+.sky-exp-badge[data-tone='orange'] {
+  color: var(--sky-workstream-orange-ink);
+  background: color-mix(in srgb, var(--sky-workstream-orange-border) 42%, var(--sky-bg));
+}
+
+.sky-exp-badge[data-tone='green'] {
+  color: var(--sky-workstream-green-ink);
+  background: color-mix(in srgb, var(--sky-workstream-green-border) 42%, var(--sky-bg));
+}
+
+.sky-exp-badge[data-tone='yellow'] {
+  color: var(--sky-workstream-yellow-ink);
+  background: color-mix(in srgb, var(--sky-workstream-yellow-border) 42%, var(--sky-bg));
+}
+
+.sky-exp-badge[data-tone='quiet'] {
+  color: var(--sky-workstream-quiet-ink);
+  background: color-mix(in srgb, var(--sky-workstream-quiet-border) 42%, var(--sky-bg));
+}
+
+/* ── Recently Updated Strip ── */
+
+.sky-exp-recent-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sky-exp-recent-card {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+@media (hover: hover) {
+  .sky-exp-recent-card:hover {
+    background: var(--sky-side);
+    border-color: color-mix(in srgb, var(--sky-text) 14%, var(--sky-border-soft));
+  }
+
+  .sky-exp-recent-card:hover .sky-exp-recent-icon {
+    background: var(--sky-bg);
+    color: var(--sky-accent);
+  }
+}
+
+.sky-exp-recent-card:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
+.sky-exp-recent-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex: none;
+  background: var(--sky-side);
+  color: var(--sky-text-2);
+}
+
+.sky-exp-recent-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sky-exp-recent-title {
+  font-size: 15.5px;
+  font-weight: 560;
+  line-height: 1.3;
+  color: var(--sky-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-exp-recent-folder {
+  font-size: 13px;
+  color: var(--sky-dim);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-exp-recent-time {
+  flex: none;
+  font-size: 13px;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ── Unified Folder Cards Grid ── */
+
+.sky-exp-folder-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sky-exp-folder-card {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 14px 15px;
+  border-radius: 15px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  color: var(--sky-text);
+  text-decoration: none;
+  min-width: 0;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+@media (hover: hover) {
+  .sky-exp-folder-card:hover {
+    background: var(--sky-side);
+    border-color: color-mix(in srgb, var(--sky-text) 14%, var(--sky-border-soft));
+  }
+
+  .sky-exp-folder-card:hover .sky-exp-chev {
+    opacity: 1;
+    color: var(--sky-action-primary);
+    transform: translateX(2px);
+  }
+}
+
+.sky-exp-folder-card:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
+.sky-exp-folder-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sky-exp-folder-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sky-exp-folder-name {
+  font-size: 16px;
+  font-weight: 590;
+  line-height: 1.3;
+  color: var(--sky-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-exp-slug {
+  flex: none;
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 11.5px;
+  color: var(--sky-dim);
+  opacity: 0.78;
+}
+
+.sky-exp-folder-meta {
+  font-size: 13px;
+  color: var(--sky-dim);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-exp-chev {
+  flex: none;
+  color: var(--sky-dim);
+  opacity: 0.45;
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease,
+    color 120ms ease;
+}
+
+/* ── Structured Hairline List (Subfolders + Root List View) ── */
+
+.sky-exp-list {
+  border-top: 1px solid var(--sky-border-soft);
+}
+
+.sky-exp-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 14px;
+  min-height: 62px;
+  padding: 11px 10px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  transition: background-color 110ms ease;
+}
+
+@media (hover: hover) {
+  .sky-exp-row:hover {
+    background: var(--sky-side);
+    border-radius: 10px;
+  }
+
+  .sky-exp-row:hover .sky-exp-chev {
+    opacity: 1;
+    color: var(--sky-action-primary);
+  }
+}
+
+.sky-exp-row-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex: none;
+  background: var(--sky-side);
+  color: var(--sky-text-2);
+}
+
+.sky-exp-row[data-kind='dir'] .sky-exp-row-icon {
+  color: var(--sky-workstream-blue-ink);
+  background: color-mix(in srgb, var(--sky-workstream-blue-border) 38%, var(--sky-bg));
+}
+
+.sky-exp-row-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sky-exp-row-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* The link carries the item's accessible name alone and stretches across the full row. */
+.sky-exp-row-link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16.5px;
+  font-weight: 560;
+  line-height: 1.35;
+  color: var(--sky-text);
+  text-decoration: none;
+}
+
+.sky-exp-row[data-kind='file'] .sky-exp-row-link {
+  font-weight: 540;
+}
+
+.sky-exp-row-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+}
+
+.sky-exp-row-link:focus-visible {
+  outline: none;
+}
+
+.sky-exp-row-link:focus-visible::after {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: -2px;
+}
+
+.sky-exp-tag {
+  flex: none;
+  font-size: 12px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--sky-s2);
+  color: var(--sky-text-2);
+}
+
+.sky-exp-row-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--sky-dim);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-exp-filename {
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 12px;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sky-exp-row-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: 13.5px;
+  color: var(--sky-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-exp-row-meta-sub {
+  font-size: 12.5px;
+  opacity: 0.8;
+}
+
+.sky-exp-row-end {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sky-exp-row-act {
+  position: relative;
+  z-index: 1;
+  display: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sky-dim);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.sky-exp-row:hover .sky-exp-row-act,
+.sky-exp-row:focus-within .sky-exp-row-act {
+  display: inline-grid;
+}
+
+.sky-exp-row-act:hover {
+  background: var(--sky-hover);
+  color: var(--sky-text);
+}
+
+.sky-exp-row-act[data-danger='true']:hover {
+  background: var(--sky-action-danger-soft);
+  color: var(--sky-action-danger);
+}
+
+.sky-exp-row-act:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 1px;
+}
+
+/* ── Empty State & Modal ── */
+
+.sky-exp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 52px 24px;
+  border-radius: var(--sky-card-radius);
+  border: 1px dashed var(--sky-border-soft);
+  background: var(--sky-side);
+  gap: 10px;
+}
+
+.sky-exp-empty h2 {
+  margin: 4px 0 0;
+  font-size: 22px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+}
+
+.sky-exp-empty p {
+  margin: 0 0 8px;
+  max-width: 48ch;
+  font-size: 15.5px;
+  color: var(--sky-text-2);
+  line-height: 1.55;
+}
+
+.sky-exp-empty-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.sky-exp-no-matches {
+  margin: 0;
+  font-size: 16px;
+  color: var(--sky-dim);
+}
+
+.sky-exp-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sky-exp-modal-hint {
+  margin: 0;
+  font-size: 14px;
+  color: var(--sky-dim);
+  line-height: 1.45;
+}
+
+.sky-exp-modal-hint code {
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 13px;
+  color: var(--sky-text-2);
+}
+
+.sky-exp-modal-error {
+  margin: 0;
+  font-size: 14.5px;
+  color: var(--sky-action-danger);
+}
+
+/* ── Document Path Breadcrumbs ── */
 
 /* The file's path as its title: directories dim, the name strong. Squeezed, the directories shrink first. */
 .sky-crumbs {
@@ -183,6 +1079,14 @@ a.sky-crumb:hover {
   color: var(--sky-dim);
 }
 
+/* ── Responsive ── */
+
+@media (max-width: 1120px) {
+  .sky-exp-folder-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 900px) {
   /* The controls take their own row; the path gets the document's full width. */
   .sky-doc-column > .sky-head:has(> .sky-tabs) {
@@ -203,7 +1107,33 @@ a.sky-crumb:hover {
     min-height: 40px;
   }
 
-  .sky-dir {
-    padding: 14px 8px 72px;
+  .sky-exp-col {
+    padding: 20px 16px 84px;
+    gap: 20px;
+  }
+
+  .sky-exp-recent-grid,
+  .sky-exp-folder-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .sky-exp-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 12px;
+    padding: 11px 6px;
+  }
+
+  .sky-exp-row-meta {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-tree-chev,
+  .sky-exp-chev,
+  .sky-exp-folder-card,
+  .sky-exp-recent-card,
+  .sky-exp-row {
+    transition: none;
   }
 }

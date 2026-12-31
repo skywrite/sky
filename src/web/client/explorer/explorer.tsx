@@ -12,6 +12,7 @@ import {
   useState,
 } from 'react'
 import { flushSync } from 'react-dom'
+import type { ExplorerEntry, ExplorerListing, ExplorerOverview } from '../../../service/handler/explorer/mod.ts'
 import { type AttachmentOrigin, isMessageDocumentPath, isVisualMediaName } from '../attachments/mediaTypes.ts'
 import { type MediaRenameResult, MediaViewer } from '../attachments/MediaViewer.tsx'
 import { stageChatDraft } from '../chat/chatDraft.ts'
@@ -27,33 +28,27 @@ import { AUDIO_IMPORT_ACCEPT, useFileDrop } from '../import/import.tsx'
 import type { FileRemoval } from '../lib/useFileRemoval.ts'
 import { referenceApi } from '../made/reference/api.ts'
 import { readReferences } from '../made/reference/list.ts'
+import { inPlace } from '../shell/inPlace.ts'
 import { useRail } from '../shell/rail.ts'
 import { RailToggle } from '../shell/railToggle.tsx'
+import { DirectoryView } from './DirectoryView.tsx'
 import { TOAST_MS, useDirChanges } from './explorerDelete.tsx'
 import { FindBox, type FindRequest, ReplacedToast } from './explorerFind.tsx'
+import { ExplorerIcon } from './ExplorerIcons.tsx'
+import { ExplorerOverviewView } from './ExplorerOverview.tsx'
+import { folderMetaOf } from './folderMeta.ts'
 import { chatAboutMessage, explorerFileOf, fileHref, resolvePath } from './routes.ts'
 
+export type { ExplorerEntry }
 export { chatAboutMessage, explorerFileOf, fileHref, resolvePath }
 
 /**
  * The explorer. The sidebar is the tree — a directory lists itself when
  * opened, never the whole notebook at once — and the column is the page
- * open in it: a file rendered to read (or, after Edit, as blocks to change
- * in place), a directory as the files it holds. A page is its path:
- * /explorer/<path>; /explorer itself lists the roots.
+ * open in it: `/explorer` is the Notebook Overview (recently updated notes +
+ * unified folder cards), `/explorer/<dir>` is a structured directory browser,
+ * and `/explorer/<file>.md` is that file rendered to read (or edit in place).
  */
-
-export interface ExplorerEntry {
-  name: string
-  /** Relative to the notebook root */
-  path: string
-  kind: 'dir' | 'file'
-}
-
-interface Listing {
-  path: string
-  entries: ExplorerEntry[]
-}
 
 export interface ExplorerDoc {
   path: string
@@ -66,7 +61,7 @@ export interface ExplorerDoc {
 
 /** The directories above a file, outermost first: `a/b/c.md` → `a`, `a/b`. */
 function ancestorsOf(file: string): string[] {
-  const parts = file.split('/').slice(0, -1)
+  const parts = file.split('/').filter(Boolean).slice(0, -1)
   return parts.map((_, i) => parts.slice(0, i + 1).join('/'))
 }
 
@@ -82,6 +77,22 @@ function encodeSegments(file: string): string {
 /** What the tree knows about a directory: not yet, on its way, gone, or its entries. */
 type Known = 'loading' | 'missing' | ExplorerEntry[]
 
+function treeEntryLabel(entry: ExplorerEntry): string {
+  if (entry.kind === 'dir') return entry.name
+  return entry.title || entry.name.replace(/\.md$/i, '')
+}
+
+function branchHasMatch(entry: ExplorerEntry, dirs: Record<string, Known>, query: string): boolean {
+  const label = treeEntryLabel(entry).toLowerCase()
+  if (label.includes(query) || entry.name.toLowerCase().includes(query) || entry.path.toLowerCase().includes(query)) {
+    return true
+  }
+  if (entry.kind !== 'dir') return false
+  const children = dirs[entry.path]
+  if (!Array.isArray(children)) return false
+  return children.some((child) => branchHasMatch(child, dirs, query))
+}
+
 // -----------------------------------------------------------------------------
 // The tree
 // -----------------------------------------------------------------------------
@@ -89,11 +100,13 @@ type Known = 'loading' | 'missing' | ExplorerEntry[]
 export function Tree({ file, onOpen }: { file: string; onOpen: (path: string) => void }) {
   const [dirs, setDirs] = useState<Record<string, Known>>({})
   const [open, setOpen] = useState<Set<string>>(() => new Set(ancestorsOf(file)))
+  const [filter, setFilter] = useState('')
   const asked = useRef(new Set<string>())
 
   const list = useCallback((dir: string) => {
-    fetch(`/explorer/_api/dir${dir ? `?path=${encodeURIComponent(dir)}` : ''}`)
-      .then(async (r) => (r.ok ? ((await r.json()) as Listing).entries : 'missing'))
+    const query = dir ? `?path=${encodeURIComponent(dir)}&meta=1` : '?meta=1'
+    fetch(`/explorer/_api/dir${query}`)
+      .then(async (r) => (r.ok ? ((await r.json()) as ExplorerListing).entries : 'missing'))
       .catch((): Known => 'missing')
       .then((known) => setDirs((prev) => ({ ...prev, [dir]: known })))
   }, [])
@@ -109,7 +122,7 @@ export function Tree({ file, onOpen }: { file: string; onOpen: (path: string) =>
     [list],
   )
 
-  // …and again, in place, when a file was deleted from it or put back.
+  // …and again, in place, when a file was created, deleted from it, or put back.
   useDirChanges(
     useCallback(
       (dir: string) => {
@@ -121,7 +134,7 @@ export function Tree({ file, onOpen }: { file: string; onOpen: (path: string) =>
 
   useEffect(() => load(''), [load])
 
-  // The open file's branch unfolds down to it.
+  // The open file or folder's branch unfolds down to it.
   useEffect(() => {
     const above = ancestorsOf(file)
     if (above.length === 0) return
@@ -129,7 +142,7 @@ export function Tree({ file, onOpen }: { file: string; onOpen: (path: string) =>
     for (const dir of above) load(dir)
   }, [file, load])
 
-  // …and its row comes into view once the branch has loaded — once per file, not on every listing.
+  // …and its row comes into view once the branch has loaded — once per path, not on every listing.
   const shown = useRef('')
   useEffect(() => {
     if (!file || shown.current === file) return
@@ -149,100 +162,170 @@ export function Tree({ file, onOpen }: { file: string; onOpen: (path: string) =>
     load(dir)
   }
 
+  const openDir = (dir: string) => {
+    setOpen((prev) => new Set([...prev, dir]))
+    load(dir)
+    onOpen(dir)
+  }
+
+  const collapseAll = () => setOpen(new Set())
+  const query = filter.trim().toLowerCase()
+
   return (
-    <div className="sky-tree">
-      <Rows dir="" depth={0} dirs={dirs} open={open} file={file} toggle={toggle} onOpen={onOpen} />
+    <div className="sky-tree-panel">
+      <div className="sky-tree-head">
+        <a
+          className="sky-side-label sky-tree-head-link"
+          href="/explorer"
+          aria-current={file === '' ? 'page' : undefined}
+          onClick={(event) => inPlace(event, () => onOpen(''))}
+        >
+          Explorer
+        </a>
+        {open.size > 0 && (
+          <Tooltip label="Collapse all folders" events={{ hover: true, focus: true, touch: false }}>
+            <button type="button" className="sky-tree-head-btn" aria-label="Collapse all folders" onClick={collapseAll}>
+              <ExplorerIcon name="collapse" size={14} />
+            </button>
+          </Tooltip>
+        )}
+      </div>
+
+      <label className="sky-tree-filter">
+        <ExplorerIcon name="search" size={14} />
+        <input
+          type="text"
+          placeholder="Filter tree…"
+          aria-label="Filter folder tree"
+          value={filter}
+          onChange={(event) => setFilter(event.currentTarget.value)}
+        />
+        {filter && (
+          <button
+            type="button"
+            className="sky-tree-filter-clear"
+            aria-label="Clear tree filter"
+            onClick={() => setFilter('')}
+          >
+            ×
+          </button>
+        )}
+      </label>
+
+      <div className="sky-tree">
+        <Rows
+          dir=""
+          dirs={dirs}
+          open={open}
+          file={file}
+          query={query}
+          toggle={toggle}
+          onOpenDir={openDir}
+          onOpenFile={onOpen}
+        />
+      </div>
     </div>
   )
 }
 
 function Rows({
   dir,
-  depth,
   dirs,
   open,
   file,
+  query,
   toggle,
-  onOpen,
+  onOpenDir,
+  onOpenFile,
 }: {
   dir: string
-  depth: number
   dirs: Record<string, Known>
   open: Set<string>
   file: string
+  query: string
   toggle: (dir: string) => void
-  onOpen: (path: string) => void
+  onOpenDir: (dir: string) => void
+  onOpenFile: (path: string) => void
 }) {
   const known = dirs[dir]
-  const indent = { paddingLeft: 10 + depth * 16 }
-  // A note sits where the names do — past the chevron's width.
-  const noteIndent = { paddingLeft: 28 + depth * 16 }
   if (known === undefined || known === 'loading') {
-    return (
-      <div className="sky-tree-note" style={noteIndent}>
-        …
-      </div>
-    )
+    return <div className="sky-tree-note">…</div>
   }
   if (known === 'missing') {
-    return (
-      <div className="sky-tree-note" style={noteIndent}>
-        Not there
-      </div>
-    )
+    return <div className="sky-tree-note">Not there</div>
   }
-  if (known.length === 0) {
-    return (
-      <div className="sky-tree-note" style={noteIndent}>
-        Empty
-      </div>
-    )
+  const visible = query ? known.filter((entry) => branchHasMatch(entry, dirs, query)) : known
+  if (visible.length === 0) {
+    return <div className="sky-tree-note">{query ? 'No matches' : 'Empty'}</div>
   }
   return (
     <>
-      {known.map((entry) =>
-        entry.kind === 'dir' ? (
-          <Fragment key={entry.path}>
-            <button
-              type="button"
-              className="sky-tree-row"
-              data-kind="dir"
-              data-open={open.has(entry.path)}
-              data-active={entry.path === file}
-              data-branch={file.startsWith(`${entry.path}/`)}
-              style={indent}
-              onClick={() => toggle(entry.path)}
+      {visible.map((entry) => {
+        if (entry.kind === 'dir') {
+          const isOpen = open.has(entry.path) || Boolean(query && Array.isArray(dirs[entry.path]))
+          return (
+            <div key={entry.path} className="sky-tree-branch">
+              <div
+                className="sky-tree-row"
+                data-kind="dir"
+                data-open={isOpen}
+                data-active={entry.path === file}
+                data-branch={file.startsWith(`${entry.path}/`)}
+              >
+                <button
+                  type="button"
+                  className="sky-tree-toggle"
+                  aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${entry.name}`}
+                  aria-expanded={isOpen}
+                  onClick={() => toggle(entry.path)}
+                >
+                  <ExplorerIcon name="chevronRight" size={13} className="sky-tree-chev" />
+                </button>
+                <a
+                  className="sky-tree-link"
+                  href={fileHref(entry.path)}
+                  aria-current={entry.path === file ? 'page' : undefined}
+                  title={entry.path}
+                  onClick={(event) => inPlace(event, () => onOpenDir(entry.path))}
+                >
+                  <ExplorerIcon name="folder" size={15} className="sky-tree-icon" />
+                  <span className="sky-tree-name">{entry.name}</span>
+                </a>
+              </div>
+              {isOpen && (
+                <div className="sky-tree-children">
+                  <Rows
+                    dir={entry.path}
+                    dirs={dirs}
+                    open={open}
+                    file={file}
+                    query={query}
+                    toggle={toggle}
+                    onOpenDir={onOpenDir}
+                    onOpenFile={onOpenFile}
+                  />
+                </div>
+              )}
+            </div>
+          )
+        }
+        const label = treeEntryLabel(entry)
+        return (
+          <div key={entry.path} className="sky-tree-row" data-kind="file" data-active={entry.path === file}>
+            <span className="sky-tree-spacer" aria-hidden="true" />
+            <a
+              className="sky-tree-link"
+              href={fileHref(entry.path)}
+              aria-current={entry.path === file ? 'page' : undefined}
+              title={entry.path}
+              onClick={(event) => inPlace(event, () => onOpenFile(entry.path))}
             >
-              <span className="sky-tree-chev">▸</span>
-              <span className="sky-tree-name">{entry.name}</span>
-            </button>
-            {open.has(entry.path) && (
-              <Rows
-                dir={entry.path}
-                depth={depth + 1}
-                dirs={dirs}
-                open={open}
-                file={file}
-                toggle={toggle}
-                onOpen={onOpen}
-              />
-            )}
-          </Fragment>
-        ) : (
-          <button
-            key={entry.path}
-            type="button"
-            className="sky-tree-row"
-            data-kind="file"
-            data-active={entry.path === file}
-            style={indent}
-            onClick={() => onOpen(entry.path)}
-          >
-            <span className="sky-tree-chev" />
-            <span className="sky-tree-name">{entry.name.replace(/\.md$/i, '')}</span>
-          </button>
-        ),
-      )}
+              <ExplorerIcon name="file" size={15} className="sky-tree-icon" />
+              <span className="sky-tree-name">{label}</span>
+            </a>
+          </div>
+        )
+      })}
     </>
   )
 }
@@ -254,26 +337,28 @@ function Rows({
 const POLL_MS = 4000
 
 /**
- * What the path names — a file rendered, or a directory listed — read once
- * and re-read whenever it changes on disk: a save or a new capture from the
- * terminal or another session shows up here within seconds, in place.
+ * What the path names — root overview, a directory listed, or a file rendered —
+ * read once and re-read whenever it changes on disk: a save or a new capture from
+ * the terminal or another session shows up here within seconds, in place.
  */
 function useDoc(
   file: string,
   paused: boolean,
   refreshSeq = 0,
-): { doc: ExplorerDoc | null; listing: Listing | null; missing: boolean } {
+): { doc: ExplorerDoc | null; listing: ExplorerListing | null; overview: ExplorerOverview | null; missing: boolean } {
   const [doc, setDoc] = useState<ExplorerDoc | null>(null)
-  const [listing, setListing] = useState<Listing | null>(null)
+  const [listing, setListing] = useState<ExplorerListing | null>(null)
+  const [overview, setOverview] = useState<ExplorerOverview | null>(null)
   const [missing, setMissing] = useState(false)
   useEffect(() => {
     // While the editor has the file it does the watching; when it hands back, this reads afresh.
     if (paused) return
     setMissing(false)
     let alive = true
-    let shown: 'doc' | 'dir' | null = null
+    let shown: 'doc' | 'dir' | 'overview' | null = null
     let version: number | null = null
     let listed = ''
+    let overviewSnap = ''
     const read = async (): Promise<ExplorerDoc | null> => {
       try {
         const r = await fetch(`/explorer/_api/doc?path=${encodeURIComponent(file)}`)
@@ -282,10 +367,19 @@ function useDoc(
         return null
       }
     }
-    const list = async (): Promise<Listing | null> => {
+    const list = async (): Promise<ExplorerListing | null> => {
       try {
-        const r = await fetch(`/explorer/_api/dir${file ? `?path=${encodeURIComponent(file)}` : ''}`)
-        return r.ok ? ((await r.json()) as Listing) : null
+        const query = file ? `?path=${encodeURIComponent(file)}&meta=1` : '?meta=1'
+        const r = await fetch(`/explorer/_api/dir${query}`)
+        return r.ok ? ((await r.json()) as ExplorerListing) : null
+      } catch {
+        return null
+      }
+    }
+    const readOverview = async (): Promise<ExplorerOverview | null> => {
+      try {
+        const r = await fetch('/explorer/_api/overview')
+        return r.ok ? ((await r.json()) as ExplorerOverview) : null
       } catch {
         return null
       }
@@ -295,25 +389,44 @@ function useDoc(
       version = body.version
       setDoc(body)
       setListing(null)
+      setOverview(null)
       setMissing(false)
     }
-    const showDir = (body: Listing) => {
+    const showDir = (body: ExplorerListing) => {
       shown = 'dir'
       listed = JSON.stringify(body.entries)
       setListing(body)
       setDoc(null)
+      setOverview(null)
       setMissing(false)
     }
-    // A path is tried as a file first, then as a directory; '' is the roots.
+    const showOverview = (body: ExplorerOverview) => {
+      shown = 'overview'
+      overviewSnap = JSON.stringify(body)
+      setOverview(body)
+      setDoc(null)
+      setListing(null)
+      setMissing(false)
+    }
+    // Root `''` loads the Notebook Overview; a non-empty path is tried as a file first, then as a directory.
     // The last page stays on screen until this one arrives — no blank in between.
     const resolve = async () => {
-      const body = file ? await read() : null
+      if (!file) {
+        const next = await readOverview()
+        if (!alive) return
+        if (next) return showOverview(next)
+        const dir = await list()
+        if (!alive) return
+        if (dir) showDir(dir)
+        return
+      }
+      const body = await read()
       if (!alive) return
       if (body) return showDoc(body)
       const dir = await list()
       if (!alive) return
       if (dir) showDir(dir)
-      else if (file) setMissing(true)
+      else setMissing(true)
     }
     void resolve()
     const timer = window.setInterval(async () => {
@@ -328,6 +441,9 @@ function useDoc(
         } catch {
           // The next tick tries again.
         }
+      } else if (shown === 'overview') {
+        const next = await readOverview()
+        if (alive && next && JSON.stringify(next) !== overviewSnap) showOverview(next)
       } else if (shown === 'dir') {
         const dir = await list()
         if (alive && dir && JSON.stringify(dir.entries) !== listed) showDir(dir)
@@ -341,7 +457,7 @@ function useDoc(
       window.clearInterval(timer)
     }
   }, [file, paused, refreshSeq])
-  return { doc, listing, missing }
+  return { doc, listing, overview, missing }
 }
 
 // The reader's text size, kept across files and visits.
@@ -562,31 +678,6 @@ export function RenderedBody({ html, onImageClick }: { html: string; onImageClic
   return <div className="sky-doc-body" ref={ref} onClick={handleClick} />
 }
 
-/**
- * A directory in the column: the files it holds, one row per entry, each a
- * page. Plain links, so the app's link handling turns the page in place and
- * a middle click still opens a tab.
- */
-function DirListing({ entries }: { entries: ExplorerEntry[] }) {
-  if (entries.length === 0) {
-    return (
-      <div className="sky-blank">
-        <p>This directory is empty.</p>
-      </div>
-    )
-  }
-  return (
-    <nav className="sky-dir" aria-label="Files">
-      {entries.map((entry) => (
-        <a key={entry.path} className="sky-dir-row" data-kind={entry.kind} href={fileHref(entry.path)}>
-          <span className="sky-dir-chev">{entry.kind === 'dir' ? '▸' : ''}</span>
-          <span className="sky-dir-name">{entry.kind === 'file' ? entry.name.replace(/\.md$/i, '') : entry.name}</span>
-        </a>
-      ))}
-    </nav>
-  )
-}
-
 export function DocView({
   file,
   go,
@@ -601,11 +692,24 @@ export function DocView({
   edit?: boolean
   onImportConversation?: (files: File[], conversation: string, day?: string) => void
 }) {
-  // Editing is per file — turning the page ends it.
+  // Editing is per file — turning the page ends it; navigating to `?edit` (e.g. New note) opens the editor.
   const [editingFile, setEditingFile] = useState<string | null>(edit ? file : null)
+  useEffect(() => {
+    if (edit && file) setEditingFile(file)
+  }, [edit, file])
   const [docRefreshSeq, setDocRefreshSeq] = useState(0)
   const editing = file !== '' && editingFile === file
-  const { doc, listing, missing } = useDoc(file, editing, docRefreshSeq)
+  const { doc, listing, overview, missing } = useDoc(file, editing, docRefreshSeq)
+
+  // Refresh the open directory or overview immediately after creating, trashing, or undoing a file.
+  useDirChanges(
+    useCallback(
+      (changedDir: string) => {
+        if (!file || changedDir === file) setDocRefreshSeq((n) => n + 1)
+      },
+      [file],
+    ),
+  )
   const canToggleEditing = !removal.removing && file !== '' && !missing && (editing || doc?.path === file)
   const viewRef = useRef<HTMLDivElement>(null)
   const editButton = useRef<HTMLButtonElement>(null)
@@ -654,7 +758,7 @@ export function DocView({
   const scrollRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     scrollRef.current?.scrollTo(0, 0)
-  }, [doc?.path, listing?.path])
+  }, [doc?.path, listing?.path, overview?.notebookPath])
 
   // Find and replace, wherever a file is open: ⌘F finds, ⌥⌘F replaces too, and the ⋯ menu offers it
   // to anyone who doesn't know the keys.
@@ -748,15 +852,18 @@ export function DocView({
   const addAudio = (files: File[]) => onImportConversation?.(files, file, doc?.day)
   const audioDrop = useFileDrop(canAddAudio, addAudio)
   const outline = useOutline(scrollRef, [doc?.path, doc?.html, editing])
-  const segments = file.split('/')
+  const segments = file.split('/').filter(Boolean)
   const name = segments[segments.length - 1]
   const titleRow = frontmatter.rows.find(
     (row) => ['summary', 'title', 'name'].includes(row.key) && typeof row.value === 'string' && row.value.trim(),
   )
+  const isTopLevelDir = Boolean(listing && segments.length === 1 && name)
   const title =
     (doc?.path === file || canEditFrontmatter) && titleRow
       ? String(titleRow.value)
-      : name?.replace(/\.md$/i, '').replaceAll('-', ' ') || 'Explorer'
+      : isTopLevelDir && name
+        ? folderMetaOf(name).label
+        : name?.replace(/\.md$/i, '').replaceAll('-', ' ') || 'Explorer'
   useEffect(() => {
     if (!viewerFile) document.title = `sky · ${title}`
   }, [title, viewerFile])
@@ -777,12 +884,28 @@ export function DocView({
     }
   }
 
-  const copyPath = async () => {
+  const copyAnyPath = async (targetPath: string) => {
     try {
-      await navigator.clipboard.writeText(file)
+      await navigator.clipboard.writeText(targetPath)
       say('Path copied')
     } catch {
-      say(file)
+      say(targetPath)
+    }
+  }
+
+  const copyPath = () => copyAnyPath(file)
+
+  const revealDir = async (dirPath: string) => {
+    try {
+      const r = await fetch('/explorer/_api/reveal', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: dirPath }),
+      })
+      const body = (await r.json().catch(() => ({}))) as { message?: string }
+      if (!r.ok) throw new Error(body.message ?? 'Could not open folder.')
+    } catch (err) {
+      say(err instanceof Error ? err.message : 'Could not open folder.')
     }
   }
 
@@ -820,6 +943,8 @@ export function DocView({
       },
     })
 
+  const isBrowsePage = !missing && !editing && !doc
+
   return (
     <div
       ref={viewRef}
@@ -828,125 +953,134 @@ export function DocView({
       inert={removal.removing || undefined}
     >
       <div className="sky-doc-column">
-        <header className="sky-head">
-          {file ? (
-            <span className="sky-title sky-crumbs">
-              {/* When the path is too long, the directories give way first; the name stays. */}
-              <span className="sky-crumb-dirs">
-                {segments.slice(0, -1).map((segment, i) => (
-                  <Fragment key={i}>
-                    <a className="sky-crumb" href={fileHref(segments.slice(0, i + 1).join('/'))}>
-                      {segment}
-                    </a>
-                    <span className="sky-crumb-sep">/</span>
-                  </Fragment>
-                ))}
-              </span>
-              <span className="sky-crumb-name">{name}</span>
-            </span>
-          ) : (
-            <span className="sky-title">Explorer</span>
-          )}
-          {/* The buttons belong to a file; a directory's page has none. */}
-          {file && !missing && (editing || doc) && (
-            <nav className="sky-tabs">
-              {editing && status && (
-                <span className="sky-head-count" data-state={status.kind}>
-                  {status.text}
+        {!isBrowsePage && (
+          <header className="sky-head">
+            {file ? (
+              <span className="sky-title sky-crumbs">
+                {/* When the path is too long, the directories give way first; the name stays. */}
+                <span className="sky-crumb-dirs">
+                  <a className="sky-crumb" href="/explorer" onClick={(event) => inPlace(event, () => go('/explorer'))}>
+                    Explorer
+                  </a>
+                  <span className="sky-crumb-sep">/</span>
+                  {segments.slice(0, -1).map((segment, i) => (
+                    <Fragment key={i}>
+                      <a className="sky-crumb" href={fileHref(segments.slice(0, i + 1).join('/'))}>
+                        {segment}
+                      </a>
+                      <span className="sky-crumb-sep">/</span>
+                    </Fragment>
+                  ))}
                 </span>
-              )}
-              {note && <span className="sky-head-count">{note}</span>}
-              {editing && conflict && (
-                <>
-                  <Button size="sm" variant="primary" onClick={() => editor.current?.reload()}>
-                    Reload disk version
-                  </Button>
-                  <Button size="sm" variant="danger" onClick={() => editor.current?.overwrite()}>
-                    Overwrite disk version
-                  </Button>
-                </>
-              )}
-              {!editing && <ExtensionFileActions file={file} />}
-              {canAddAudio && (
-                <FileButton onChange={addAudio} accept={AUDIO_IMPORT_ACCEPT} multiple>
-                  {(props) => (
-                    <Button size="sm" {...props}>
-                      Add audio…
+                <span className="sky-crumb-name">{name}</span>
+              </span>
+            ) : (
+              <span className="sky-title">Explorer</span>
+            )}
+            {/* The buttons belong to a file; a directory's page has none. */}
+            {file && !missing && (editing || doc) && (
+              <nav className="sky-tabs">
+                {editing && status && (
+                  <span className="sky-head-count" data-state={status.kind}>
+                    {status.text}
+                  </span>
+                )}
+                {note && <span className="sky-head-count">{note}</span>}
+                {editing && conflict && (
+                  <>
+                    <Button size="sm" variant="primary" onClick={() => editor.current?.reload()}>
+                      Reload disk version
                     </Button>
-                  )}
-                </FileButton>
-              )}
-              <Tooltip label={`${editing ? 'Done' : 'Edit'} (⌘E)`} events={{ hover: true, focus: true, touch: false }}>
-                <Button
-                  ref={editButton}
-                  size="sm"
-                  aria-keyshortcuts="Meta+E"
-                  rightSection={<kbd aria-hidden="true">⌘ E</kbd>}
-                  onClick={toggleEditing}
+                    <Button size="sm" variant="danger" onClick={() => editor.current?.overwrite()}>
+                      Overwrite disk version
+                    </Button>
+                  </>
+                )}
+                {!editing && <ExtensionFileActions file={file} />}
+                {canAddAudio && (
+                  <FileButton onChange={addAudio} accept={AUDIO_IMPORT_ACCEPT} multiple>
+                    {(props) => (
+                      <Button size="sm" {...props}>
+                        Add audio…
+                      </Button>
+                    )}
+                  </FileButton>
+                )}
+                <Tooltip
+                  label={`${editing ? 'Done' : 'Edit'} (⌘E)`}
+                  events={{ hover: true, focus: true, touch: false }}
                 >
-                  {editing ? 'Done' : 'Edit'}
-                </Button>
-              </Tooltip>
-              {!railOpen && <RailToggle open={false} onClick={toggleRail} />}
-              <Menu position="bottom-end" shadow="md" width={220}>
-                <Menu.Target>
-                  <ActionIcon size="lg" aria-label="More">
-                    ⋯
-                  </ActionIcon>
-                </Menu.Target>
-                <Menu.Dropdown>
-                  {!editing && (
-                    <Menu.Item onClick={() => go('/collections?document=' + encodeURIComponent(file))}>
-                      Manage collections
+                  <Button
+                    ref={editButton}
+                    size="sm"
+                    aria-keyshortcuts="Meta+E"
+                    rightSection={<kbd aria-hidden="true">⌘ E</kbd>}
+                    onClick={toggleEditing}
+                  >
+                    {editing ? 'Done' : 'Edit'}
+                  </Button>
+                </Tooltip>
+                {!railOpen && <RailToggle open={false} onClick={toggleRail} />}
+                <Menu position="bottom-end" shadow="md" width={220}>
+                  <Menu.Target>
+                    <ActionIcon size="lg" aria-label="More">
+                      ⋯
+                    </ActionIcon>
+                  </Menu.Target>
+                  <Menu.Dropdown>
+                    {!editing && (
+                      <Menu.Item onClick={() => go('/collections?document=' + encodeURIComponent(file))}>
+                        Manage collections
+                      </Menu.Item>
+                    )}
+                    <Menu.Item
+                      onClick={() => openFind(editing)}
+                      rightSection={
+                        <kbd className="sky-menu-kbd" aria-hidden="true">
+                          ⌘ F
+                        </kbd>
+                      }
+                    >
+                      Find and replace…
                     </Menu.Item>
-                  )}
-                  <Menu.Item
-                    onClick={() => openFind(editing)}
-                    rightSection={
-                      <kbd className="sky-menu-kbd" aria-hidden="true">
-                        ⌘ F
-                      </kbd>
-                    }
-                  >
-                    Find and replace…
-                  </Menu.Item>
-                  <Menu.Item onClick={chatAbout}>Chat about this…</Menu.Item>
-                  {file.endsWith('.md') && <Menu.Item onClick={() => void keepForReuse()}>Keep for reuse</Menu.Item>}
-                  <Menu.Divider />
-                  <Menu.Label>Text size · {Math.round(scale * 100)}%</Menu.Label>
-                  <Menu.Item
-                    closeMenuOnClick={false}
-                    disabled={scale <= SCALE_MIN}
-                    onClick={() => setScale(scale - SCALE_STEP)}
-                  >
-                    Smaller
-                  </Menu.Item>
-                  <Menu.Item
-                    closeMenuOnClick={false}
-                    disabled={scale >= SCALE_MAX}
-                    onClick={() => setScale(scale + SCALE_STEP)}
-                  >
-                    Larger
-                  </Menu.Item>
-                  {scale !== 1 && (
-                    <Menu.Item closeMenuOnClick={false} onClick={() => setScale(1)}>
-                      Default size
+                    <Menu.Item onClick={chatAbout}>Chat about this…</Menu.Item>
+                    {file.endsWith('.md') && <Menu.Item onClick={() => void keepForReuse()}>Keep for reuse</Menu.Item>}
+                    <Menu.Divider />
+                    <Menu.Label>Text size · {Math.round(scale * 100)}%</Menu.Label>
+                    <Menu.Item
+                      closeMenuOnClick={false}
+                      disabled={scale <= SCALE_MIN}
+                      onClick={() => setScale(scale - SCALE_STEP)}
+                    >
+                      Smaller
                     </Menu.Item>
-                  )}
-                  <Menu.Divider />
-                  <Menu.Item disabled={exporting} onClick={() => void exportPdf()}>
-                    Export PDF
-                  </Menu.Item>
-                  <Menu.Item onClick={() => void copyPath()}>Copy path</Menu.Item>
-                  <Menu.Divider />
-                  <Menu.Item className="sky-menu-danger" disabled={removal.removing} onClick={() => void remove()}>
-                    Delete
-                  </Menu.Item>
-                </Menu.Dropdown>
-              </Menu>
-            </nav>
-          )}
-        </header>
+                    <Menu.Item
+                      closeMenuOnClick={false}
+                      disabled={scale >= SCALE_MAX}
+                      onClick={() => setScale(scale + SCALE_STEP)}
+                    >
+                      Larger
+                    </Menu.Item>
+                    {scale !== 1 && (
+                      <Menu.Item closeMenuOnClick={false} onClick={() => setScale(1)}>
+                        Default size
+                      </Menu.Item>
+                    )}
+                    <Menu.Divider />
+                    <Menu.Item disabled={exporting} onClick={() => void exportPdf()}>
+                      Export PDF
+                    </Menu.Item>
+                    <Menu.Item onClick={() => void copyPath()}>Copy path</Menu.Item>
+                    <Menu.Divider />
+                    <Menu.Item className="sky-menu-danger" disabled={removal.removing} onClick={() => void remove()}>
+                      Delete
+                    </Menu.Item>
+                  </Menu.Dropdown>
+                </Menu>
+              </nav>
+            )}
+          </header>
+        )}
 
         <div
           className="sky-scroll"
@@ -987,8 +1121,21 @@ export function DocView({
                 onFrontmatter={setEditFrontmatter}
               />
             </article>
+          ) : !file ? (
+            <ExplorerOverviewView overview={overview} go={go} onReveal={revealDir} statusNote={note} />
           ) : listing ? (
-            <DirListing entries={listing.entries} />
+            <DirectoryView
+              key={listing.path}
+              dir={listing.path}
+              entries={listing.entries}
+              canReveal={Boolean(listing.canReveal)}
+              revealLabel={listing.revealLabel ?? 'Show in Finder'}
+              statusNote={note}
+              go={go}
+              removal={removal}
+              onReveal={revealDir}
+              onCopyPath={copyAnyPath}
+            />
           ) : doc ? (
             <article className="sky-doc" style={{ '--sky-doc-scale': scale } as CSSProperties}>
               <IdentityLine state={frontmatter} file={doc.path} />
