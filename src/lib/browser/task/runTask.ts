@@ -12,12 +12,13 @@ import { browserTaskInstructions } from './prompt.ts'
 import { taskFiles } from './taskDir.ts'
 import { type BrowserTaskTrace, withBrowserTrace } from './trace.ts'
 import type { BrowserUploads } from './uploads.ts'
+import { WAIT_FOR_PERSON_TOOL, waitForBrowserStep } from './waitForPerson.ts'
 
 // One browser task: Sky's chat engine drives the browser server's tools
 // toward a plain-language objective. The host — a terminal today — supplies
 // the model, any extra tools, and the moment the person is needed.
 
-export const WAIT_FOR_PERSON_TOOL = 'wait_for_person'
+export { WAIT_FOR_PERSON_TOOL }
 
 /** Steps per task. Each look or move is one; a document run needs dozens. */
 const DEFAULT_MAX_STEPS = 80
@@ -127,14 +128,9 @@ async function drive(options: BrowserTaskOptions, trace: BrowserTaskTrace): Prom
       }),
       execute: async ({ message }) => {
         if (signInFailure) return { continued: false, note: signInFailure }
-        const continued = await options.onNeedsYou(message, privateBrowser ? show : undefined)
-        if (!continued) handoff = message.trim() || 'The browser task needs your help to continue.'
-        return continued
-          ? {
-              continued: true,
-              note: 'Check a fresh snapshot for what changed. Continuing grants no permission to submit.',
-            }
-          : { continued: false, note: 'The person stopped the task. Report what was done and what remains.' }
+        const result = await waitForBrowserStep(() => options.onNeedsYou(message, privateBrowser ? show : undefined))
+        if (!result.continued) handoff = message.trim() || 'The browser task needs your help to continue.'
+        return result
       },
     })
     const hostTools = typeof options.tools === 'function' ? options.tools(browser) : options.tools

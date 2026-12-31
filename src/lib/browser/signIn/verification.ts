@@ -2,22 +2,15 @@ import type { ElementHandle, Page } from 'playwright'
 import { secureOrigin } from '#lib/credentials/login.ts'
 import type { SensitiveValue } from '#lib/credentials/SensitiveValue.ts'
 import type { VerificationTarget } from './broker.ts'
+import { oneTimeCodeSelectors } from './codeSelectors.ts'
 
 // Also hide common code controls without autocomplete, including the manual SMS/Authy handoff.
 const codeFields = [
-  'input[autocomplete~="one-time-code"]',
-  'input[name="otp" i]',
-  'input[name="totp" i]',
+  ...oneTimeCodeSelectors,
   'input[name="code" i]',
   'input[name="pin" i]',
-  'input[name="verificationCode" i]',
-  'input[name="verification_code" i]',
   'input[name="security_code" i]',
-  'input[id="otp" i]',
-  'input[id="totp" i]',
   'input[id="pin" i]',
-  'input[aria-label*="verification code" i]',
-  'input[aria-label*="authenticator code" i]',
 ]
   .map((selector) => `${selector}:visible`)
   .join(', ')

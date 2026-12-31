@@ -4,6 +4,8 @@ import type { CardAction, CardInput, CardSummary, ShippingDetails } from '#lib/m
 import type { IssuedCardSecret } from '#lib/money/providers.ts'
 import { requestBroker } from './broker/client.ts'
 
+export { waitForPerson, wait_for_person } from './waitForPerson.ts'
+
 type Transport = (action: CardAction) => Promise<{
   ok: boolean
   message: string

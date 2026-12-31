@@ -44,6 +44,7 @@ import type { AutomationsRoutesOptions } from '../automations/mod.ts'
 import { createDictationRoutes } from '../day/dictation.ts'
 import { guestAssignments } from './assignments.ts'
 import { agentRequest, chatRequest, chatImage, chatView, updateRequest, waitingForApp } from './bridge.ts'
+import { browserHandoffRoutes } from './browserHandoff.ts'
 import { guestChat } from './chat.ts'
 import { streamReply } from './chatStream.ts'
 import { codexRoutes, ownerJson } from './codex.ts'
@@ -292,6 +293,7 @@ export function createAgentRoutes(
       c.json({ message: 'The message is too large. Shorten the message or attach a smaller document.' }, 413),
   })
   app.use('*', (c, next) => (c.req.path.endsWith('/chat') ? chatLimit : standardLimit)(c, next))
+  app.route('/', browserHandoffRoutes(host, ownerOnly))
   app.route('/codex', codexRoutes(ownerOnly))
   app.on('POST', ['/dictation', '/dictation/names'], ownerOnly)
   app.route('/', createDictationRoutes(null, undefined, dictation))
