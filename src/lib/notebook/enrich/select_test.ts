@@ -233,6 +233,44 @@ const REQUEST: SelectRequest = {
   exemplars: [],
 }
 
+test('a single selection can keep a project, an organization and a grounded place together', async () => {
+  const quote = 'France faces a shortage of accessible housing.'
+  const project = {
+    ref: 'projects/Atlas',
+    purpose: 'Understand housing needs.',
+    success: 'A regional plan.',
+    priorLinks: 0,
+  }
+  const other = { ...project, ref: 'projects/Birch', purpose: 'Organize a picnic.', priorLinks: 10 }
+  const req: SelectRequest = {
+    body: 'Acme Corp released its survey. ' + quote,
+    projects: [project, other],
+    candidates: [
+      CANDIDATES[1]!,
+      { ref: 'places/FR', inText: true, inPrior: false, uses: 0, placeEvidence: [{ name: 'France', quote }] },
+    ],
+    exemplars: [],
+  }
+  const calls: boolean[] = []
+  const result = await selectRel(req, 'balanced', {
+    ask: async ({ schema, prompt }) => {
+      calls.push(prompt.includes(project.purpose) && prompt.includes(other.purpose))
+      return schema.parse({
+        rel: ['Acme Corp', 'places/FR', other.ref],
+        places: { 'places/FR': { role: 'subject', reason: 'Housing conditions are discussed.' } },
+        links: [{ ref: project.ref, reason: 'Survey evidence about a regional housing need.', quote }],
+      })
+    },
+    report: async () => {},
+  })
+  assert({
+    given: 'one evidenced project and another returned only as an ordinary ref despite prior use',
+    should: 'require independent evidence for each project and preserve the other selected subjects',
+    actual: [result, calls],
+    expected: [{ rel: ['Acme Corp', 'places/FR', project.ref] }, [true]],
+  })
+})
+
 test('a selection naming no candidate is logged and asked once more', async () => {
   const { services, reports, asked } = scripted([{ rel: ['Acme Corp (named in the text)'] }, { rel: ['Acme Corp'] }])
   assert({

@@ -1,7 +1,7 @@
 import * as path from 'node:path'
 import * as stringSimilarity from 'string-similarity'
 import { DIR_DECISIONS, DIR_ORGS, DIR_PEOPLE, DIR_PEOPLE_OLD, DIR_PLACES, DIR_PROJECTS } from '#config'
-import { projectIdentity } from '#lib/notebook/projectFolders.ts'
+import { projectIdentity, projectScope } from '#lib/notebook/projectFolders.ts'
 import {
   matchPlace,
   placeChoiceForRef,
@@ -10,6 +10,7 @@ import {
   type PlaceMatch,
   type PlaceMention,
 } from '#lib/places/catalog.ts'
+import stripHtmlComments from '#shared/models/Markdown/Document/_stripHtmlComments.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import type PersonDocument from '#shared/models/Person/mod.ts'
 import { altNames } from '#shared/models/Store/OrgStore/mod.ts'
@@ -27,6 +28,7 @@ export type EntityCandidate = {
   aliases?: string[]
   /** projects only: status bucket the project dir lives under (open, completed, ...) */
   projectStatus?: string
+  projectScope?: ReturnType<typeof projectScope>
   /** person exists only under people-old — matched reluctantly */
   archivedPerson?: boolean
   label?: string
@@ -158,13 +160,15 @@ export function candidatesFromPaths(relPaths: string[]): EntityCandidate[] {
 }
 
 /** Build the candidate roster + resolution oracle over the entity dirs (time/ excluded — fast). */
-export async function buildEntityIndex(): Promise<EntityIndex> {
+export async function buildEntityIndex(
+  dirs = { DIR_PEOPLE, DIR_PEOPLE_OLD, DIR_ORGS, DIR_PROJECTS, DIR_DECISIONS, DIR_PLACES },
+): Promise<EntityIndex> {
   const store = await MarkdownStore.build({
-    peopleDirs: [DIR_PEOPLE, DIR_PEOPLE_OLD],
-    orgDirs: [DIR_ORGS],
-    projectsDir: DIR_PROJECTS,
-    decisionsDir: DIR_DECISIONS,
-    placesDir: DIR_PLACES,
+    peopleDirs: [dirs.DIR_PEOPLE, dirs.DIR_PEOPLE_OLD],
+    orgDirs: [dirs.DIR_ORGS],
+    projectsDir: dirs.DIR_PROJECTS,
+    decisionsDir: dirs.DIR_DECISIONS,
+    placesDir: dirs.DIR_PLACES,
     timeDirs: [],
   })
   const canResolve = (raw: string) => store.canResolve(raw)
@@ -180,7 +184,7 @@ export async function buildEntityIndex(): Promise<EntityIndex> {
         return {
           kind: 'person' as const,
           names: [...person.names, ...(person.alt ? [person.alt] : [])],
-          archived: file.startsWith(`${DIR_PEOPLE_OLD}${path.sep}`),
+          archived: file.startsWith(`${dirs.DIR_PEOPLE_OLD}${path.sep}`),
         }
       }),
     ...store.orgs
@@ -193,12 +197,21 @@ export async function buildEntityIndex(): Promise<EntityIndex> {
   // Keep archived names for disambiguation. A duplicate name cannot be verified as open.
   const projects = new Map<string, EntityCandidate>()
   for (const { doc, path: file } of store.projects.getAll().toArray()) {
-    const identity = projectIdentity(doc, path.relative(DIR_PROJECTS, file).split(path.sep)[0])
+    const identity = projectIdentity(doc, path.relative(dirs.DIR_PROJECTS, file).split(path.sep)[0])
     if (!identity || !canResolve(identity.ref)) continue
     const norm = normalizeEntityName(doc.name)
     const prior = projects.get(norm)
-    if (prior) prior.projectStatus = undefined
-    else projects.set(norm, { ...identity, kind: 'project', norm })
+    if (prior) {
+      prior.projectStatus = undefined
+      prior.projectScope = undefined
+    } else {
+      projects.set(norm, {
+        ...identity,
+        kind: 'project',
+        norm,
+        projectScope: identity.projectStatus === 'open' ? projectScope(stripHtmlComments(doc.markdown)) : undefined,
+      })
+    }
   }
   candidates.push(...projects.values())
 

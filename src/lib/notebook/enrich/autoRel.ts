@@ -4,10 +4,12 @@ import { DIR_PEOPLE, DIR_PEOPLE_OLD, FILE_ABOUT_ME } from '#config'
 import { matchPlace, type PlaceMatch } from '#lib/places/catalog.ts'
 import { ensurePlaceRef } from '#lib/places/geography.ts'
 import { aiModelFor, type ModelChoice, OPUS } from '#shared/ai/models.ts'
+import stripHtmlComments from '#shared/models/Markdown/Document/_stripHtmlComments.ts'
 import { loadMessageCorpus, relHistoryFor } from './corpus.ts'
 import { type ExtractedSubjects, extractSubjects, MAX_TRANSCRIPT_CHARS } from './extract.ts'
 import { ownerExclusionSet } from './owner.ts'
 import { excludeParties, partyExclusionSet } from './parties.ts'
+import type { ProjectCandidate } from './projectRelevance.ts'
 import { buildEntityIndex, normalizeEntityName, placeRefInIndex, resolveSubjects } from './resolve.ts'
 import { fetchEntityScores } from './scores.ts'
 import { selectRel, validateSelection } from './select.ts'
@@ -111,7 +113,7 @@ export interface AutoRelOptions {
   kind?: string
   /** Whole-day digests link every substantively discussed entity, not only what the owner would look them up under. */
   comprehensive?: boolean
-  /** Saved chats can append newly discussed places while preserving their other entity links. */
+  /** Place backfills must never add other entities or send project briefs. */
   placesOnly?: boolean
   /** Model choice for extraction and selection; defaults to OPUS. */
   model?: ModelChoice
@@ -146,8 +148,8 @@ export interface AutoRelProposal {
 /**
  * Propose rel entries for a new capture: extract every subject the whole
  * text discusses (never its parties), resolve them against the entity graph
- * (only open projects can become new links), then a selection pass reads the whole text and
- * picks the refs its owner would look it up under — as many as it is really
+ * and offer every open project independently of the names. One selection pass
+ * reads the whole text and picks the refs its owner would look it up under — as many as it is really
  * about, with no count limit — guided by the conversation's own past choices
  * in the given mediums' archives. Digests link every substantive entity.
  *
@@ -207,12 +209,12 @@ export async function proposeRel(
     ])
     // Resolve against the full index before checking status. Otherwise a closed project's
     // exact name can fuzzy-match a different open project. Old links can also arrive via history.
-    const open = new Set(
-      index.candidates
-        .filter((c) => c.kind === 'project' && c.projectStatus === 'open')
-        .map((c) => c.ref.toLowerCase()),
+    const openProjects = index.candidates.filter(
+      (c) => c.kind === 'project' && c.projectStatus === 'open' && index.canResolve(c.ref),
     )
-    const eligible = (ref: string) => !/^projects\//i.test(ref.trim()) || open.has(ref.trim().toLowerCase())
+    const open = new Set(openProjects.map((c) => c.ref.toLowerCase()))
+    const isProject = (ref: string) => /^projects\//i.test(ref.trim())
+    const eligible = (ref: string) => !isProject(ref) || open.has(ref.trim().toLowerCase())
     const conversation = input.conversation ?? input.to
     const records = corpus.records
       .filter((r) => r.date >= REL_SINCE && r.to === conversation)
@@ -229,9 +231,10 @@ export async function proposeRel(
 
     // Every capture is read whole and every name it discusses is offered: the
     // selector's bar, not a count, decides how many become links (2026-12-02).
+    const body = stripHtmlComments(input.body)
+    const summary = input.summary === undefined ? undefined : stripHtmlComments(input.summary)
     const request = {
-      body: input.body,
-      summary: input.summary,
+      summary,
       kind: opts.kind,
       to: input.to,
       from: input.from,
@@ -243,15 +246,16 @@ export async function proposeRel(
     // second grounding pass; one failed window loses its evidence, not the save.
     const outcomes = await Promise.all(
       // Opus by default; callers such as live/final chat enrichment can pass a task-resolved choice.
-      textWindows(input.body).map((body) => services.extract({ ...request, body }, model)),
+      textWindows(body).map((window) => services.extract({ ...request, body: window }, model)),
     )
-    const failures = outcomes.filter((o) => o.error)
-    if (failures.length === outcomes.length) return { rel: [], unresolvedPlaces: [], error: failures[0]!.error }
+    const extractionFailed = outcomes.every((o) => o.error)
+    if (extractionFailed && (opts.placesOnly || !openProjects.length))
+      return { rel: [], unresolvedPlaces: [], error: outcomes[0]!.error }
     const subjects = unionSubjects(outcomes.filter((o) => !o.error).map((o) => o.subjects))
     const places = subjects.places
     const resolved = resolveSubjects({ ...subjects, places }, index, scores, {
       contextNames: new Set((input.contextNames ?? []).map(normalizeEntityName)),
-      text: [input.summary, input.body].filter(Boolean).join('\n'),
+      text: [summary, body].filter(Boolean).join('\n'),
     })
     const parties = partyExclusionSet([input.from, input.to], { index, scores })
     for (const name of owner) parties.add(name)
@@ -260,7 +264,25 @@ export async function proposeRel(
     const subjectRefs = excludeParties(resolved.refs, parties).filter(eligible)
 
     const usesOf = new Map(relHistory.map((h) => [normalizeEntityName(h.tag), h.count]))
-    const candidates: RelCandidate[] = subjectRefs.map((ref) => {
+    const inText = new Set(subjectRefs.map(normalizeEntityName))
+    // Projects have their own evidence in the same selection. Neither name
+    // extraction nor the history limit decides which briefs the model sees.
+    const projects: ProjectCandidate[] = []
+    if (!opts.placesOnly && (body.trim() || summary?.trim())) {
+      for (const project of openProjects) {
+        const key = normalizeEntityName(project.ref)
+        if (parties.has(key)) continue
+        projects.push({
+          ref: project.ref,
+          purpose: project.projectScope?.intent ?? '',
+          success: project.projectScope?.outcome ?? '',
+          named: inText.has(key),
+          priorLinks: usesOf.get(key) ?? 0,
+        })
+      }
+    }
+    const entityRefs = opts.placesOnly ? subjectRefs : subjectRefs.filter((ref) => !isProject(ref))
+    const candidates: RelCandidate[] = entityRefs.map((ref) => {
       const norm = normalizeEntityName(ref)
       return {
         ref,
@@ -278,10 +300,10 @@ export async function proposeRel(
           : {}),
       }
     })
-    const inText = new Set(subjectRefs.map(normalizeEntityName))
     let added = 0
-    for (const h of opts.placesOnly ? [] : relHistory) {
+    for (const h of opts.placesOnly || extractionFailed ? [] : relHistory) {
       if (added >= MAX_PRIOR_ONLY_CANDIDATES) break
+      if (isProject(h.tag)) continue
       const norm = normalizeEntityName(h.tag)
       if (inText.has(norm)) continue
       // History predates the party rule, so it can carry the parties themselves
@@ -299,24 +321,28 @@ export async function proposeRel(
       })
       added++
     }
-    if (candidates.length === 0 || (opts.placesOnly && !candidates.some((c) => c.ref.startsWith('places/'))))
+    if (
+      (!candidates.length && !projects.length) ||
+      (opts.placesOnly && !candidates.some((c) => c.ref.startsWith('places/')))
+    )
       return { rel: [], unresolvedPlaces: resolved.unresolvedPlaces }
 
     const selection = await services.select(
       {
-        body: input.body,
-        summary: input.summary,
+        body,
+        summary,
         kind: opts.kind,
         to: input.to,
         from: input.from,
         placesOnly: opts.placesOnly,
         comprehensive: opts.comprehensive,
         candidates,
+        projects,
         exemplars,
       },
       model,
     )
-    const rel = validateSelection(selection.rel, candidates).filter(
+    const rel = validateSelection(selection.rel, [...candidates, ...projects]).filter(
       (ref) => !opts.placesOnly || ref.startsWith('places/'),
     )
     return {

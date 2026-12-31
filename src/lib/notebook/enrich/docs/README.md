@@ -1,6 +1,6 @@
 ---
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-31
 ---
 
 # Project relationships
@@ -12,6 +12,20 @@ For a new capture, `proposeRel` removes ineligible references from both resolved
 before selection.
 An open folder needs a named overview with no conflicting status.
 An archived overview can lack a status entirely, in which case the document's default of open is misleading.
+
+## Relevance
+
+For each capture, the shared selector considers every eligible open project's purpose and definition of success.
+Ask whether someone reviewing that project would benefit from finding the entry among its references.
+Background research, alternatives, constraints and open questions can qualify even when the entry never names
+the project and reports no progress.
+A passing name, a common participant or earlier links alone are insufficient.
+
+Project references have their own evidence in the same selection call as people, organizations and places.
+Even when name extraction finds nothing, the selector still receives the project briefs.
+Each project needs an exact eligible reference, an explanation and a verbatim passage from the visible entry or summary.
+The automatic path saves the reference in `rel`.
+The preview shares the relevance rules and evidence checks, and shows the explanation and passage for review.
 
 ## Historical eligibility
 

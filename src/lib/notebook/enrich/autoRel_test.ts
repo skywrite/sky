@@ -1,7 +1,18 @@
-import { OPUS } from '#shared/ai/models.ts'
+import { rm } from 'node:fs/promises'
+import * as path from 'node:path'
+import { type ModelChoice, OPUS } from '#shared/ai/models.ts'
+import { makeTempDir, outputFile } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
-import { mergeRel, proposeRel, subsetOf, textWindows, unionSubjects } from './autoRel.ts'
-import { normalizeEntityName } from './resolve.ts'
+import {
+  autoRelMessage,
+  type AutoRelServices,
+  mergeRel,
+  proposeRel,
+  subsetOf,
+  textWindows,
+  unionSubjects,
+} from './autoRel.ts'
+import { buildEntityIndex, normalizeEntityName } from './resolve.ts'
 import { selectRel } from './select.ts'
 
 test('capture filters closed projects from mentions, conversation history and examples', async () => {
@@ -16,7 +27,7 @@ test('capture filters closed projects from mentions, conversation history and ex
   const old = ['projects/Atlas', 'projects/Maple', 'projects/Amber', 'projects/Jade', 'projects/Unknown']
   const kept = ['projects/Birch', 'Jane Doe']
   const rel = [...old, ...kept]
-  let offered: string[] = []
+  let offered: unknown
   let examples: string[][] = []
   const result = await proposeRel(
     { body: 'Atlas, Birch and Jane Doe', to: 'pilot' },
@@ -36,10 +47,19 @@ test('capture filters closed projects from mentions, conversation history and ex
         records: [{ path: 'old.md', date: '2031-03-01', medium: 'slack', to: 'pilot', tags: [], rel, body: '' }],
       }),
       extract: async () => ({ subjects: { people: [], orgs: [], projects: ['Atlas', 'Birch'], places: [] } }),
-      select: async (req) => {
-        offered = req.candidates.map((c) => c.ref)
+      select: async (req, model) => {
+        offered = [req.candidates.map((c) => c.ref), req.projects?.map((p) => [p.ref, p.named, p.priorLinks])]
         examples = req.exemplars.map((e) => e.rel)
-        return { rel: [...rel, 'projects/Atlas-Two'] }
+        return selectRel(req, model, {
+          ask: async () => ({
+            rel: [...rel, 'projects/Atlas-Two'],
+            links: [
+              { ref: 'projects/Atlas', reason: 'Closed.', quote: 'Atlas' },
+              { ref: 'projects/Birch', reason: 'Explains the team on this project.', quote: 'Birch and Jane Doe' },
+            ],
+          }),
+          report: async () => {},
+        })
       },
     },
   )
@@ -47,8 +67,140 @@ test('capture filters closed projects from mentions, conversation history and ex
     given: 'a closed project, a similarly named open successor, and history containing ineligible refs',
     should: 'avoid redirecting the mention, exclude ineligible refs on every route and leave the original links alone',
     actual: [offered, examples, result.rel, rel],
-    expected: [kept, [kept], kept, [...old, ...kept]],
+    expected: [
+      [
+        ['Jane Doe'],
+        [
+          ['projects/Atlas-Two', false, 0],
+          ['projects/Birch', true, 1],
+        ],
+      ],
+      [kept],
+      ['Jane Doe', 'projects/Birch'],
+      [...old, ...kept],
+    ],
   })
+})
+
+test('automatic links consider each open overview even when an entry names nobody and reports no progress', async () => {
+  const root = await makeTempDir({ prefix: 'sky-project-rel-' })
+  const dirs = {
+    DIR_PROJECTS: path.join(root, 'projects'),
+    DIR_PEOPLE: path.join(root, 'people'),
+    DIR_PEOPLE_OLD: path.join(root, 'people-old'),
+    DIR_ORGS: path.join(root, 'orgs'),
+    DIR_PLACES: path.join(root, 'places'),
+    DIR_DECISIONS: path.join(root, 'decisions'),
+  }
+  const project = (folder: string, name: string, status: string, purpose: string) =>
+    outputFile(
+      path.join(dirs.DIR_PROJECTS, folder, '_project', 'overview.md'),
+      [
+        '---',
+        'name: ' + name,
+        'status: ' + status,
+        '---',
+        '## What is the project?',
+        purpose,
+        '<!-- Hidden brief -->',
+        '## What does "done" look like?',
+        'Visitors can find the exits.',
+        '## Unrelated notes',
+        'Unrelated material.',
+      ].join('\n'),
+    )
+  try {
+    const purpose = 'Improve wayfinding in the exhibition hall.'
+    await project('open/Atlas', 'Atlas', 'open', purpose)
+    await project('open/Birch', 'Birch', 'open', 'Review accessibility requirements.')
+    for (const name of ['Pine', 'Spruce', 'Maple', 'Cedar'])
+      await project('open/' + name, name, 'open', 'Plan a picnic.')
+    await project('open/Conflict', 'Conflict', 'hold', 'Paused scope.')
+    await project('completed/2031/Old', 'Old', 'completed', 'Old scope.')
+    await project('open/Duplicate', 'Duplicate', 'open', 'Ambiguous scope.')
+    await project('hold/Duplicate', 'Duplicate', 'hold', 'Ambiguous scope.')
+    const index = await buildEntityIndex(dirs)
+    const quote = 'The survey suggests low contrast makes exit signs hard to read.'
+    const body = 'Background. '.repeat(800) + quote + '\n<!-- Hidden activity -->'
+    const models: ModelChoice[] = []
+    const prompts: string[] = []
+    let roster: unknown
+    const services: AutoRelServices = {
+      buildIndex: async () => index,
+      fetchScores: async () => undefined,
+      loadCorpus: async () => ({ records: [] }),
+      extract: async () => ({ subjects: { people: [], orgs: [], projects: [], places: [] } }),
+      select: async (req, model) => {
+        roster = req.projects?.map((p) => p.ref).sort()
+        return selectRel(req, model, {
+          ask: async ({ prompt, schema, instructions }, choice) => {
+            prompts.push(prompt + instructions)
+            models.push(choice)
+            const link = { ref: 'projects/Atlas', reason: 'Explains a readability issue with exit signs.', quote }
+            return schema.parse({
+              rel: [],
+              links: [
+                link,
+                link,
+                { ...link, ref: 'projects/Birch', reason: 'Relevant to the accessibility review.' },
+                { ...link, ref: 'projects/Pine', quote: 'Visitors can find the exits.' },
+                { ...link, ref: 'projects/Maple', quote: 'Hidden activity' },
+                { ...link, ref: 'projects/Cedar', reason: ' ' },
+                { ...link, ref: 'projects/Old' },
+                { ...link, ref: 'projects/Invented' },
+              ],
+            })
+          },
+          report: async () => {},
+        })
+      },
+    }
+    const live = { task: 'chat-enrichment' } as const
+    const final = { task: 'chat-enrichment-final' } as const
+    const chat = await autoRelMessage({ body }, { mediums: ['chat'], model: live }, services)
+    const saved = await autoRelMessage(
+      { body, existingRel: ['projects/atlas'] },
+      { mediums: ['chat'], model: final },
+      services,
+    )
+    const recap = await autoRelMessage({ body }, { mediums: ['recap'], comprehensive: true }, services)
+    const note = await autoRelMessage(
+      { body },
+      { mediums: ['note'] },
+      {
+        ...services,
+        extract: async () => ({ subjects: { people: [], orgs: [], projects: [], places: [] }, error: 'No response' }),
+      },
+    )
+    const places = await proposeRel({ body }, { mediums: ['note'], placesOnly: true }, services)
+    assert({
+      given: 'a real project index with closed, conflicting and ambiguous overviews, and more than four open projects',
+      should: 'supply just the eligible briefs, the full visible activity and the relevance criterion',
+      actual: [
+        roster,
+        prompts.every(
+          (text) =>
+            [purpose, 'Visitors can find the exits.', quote, 'No action, change or progress is required.'].every(
+              (part) => text.includes(part),
+            ) && !/Hidden|Unrelated material|Paused scope|Old scope|Ambiguous scope/.test(text),
+        ),
+      ],
+      expected: [
+        ['projects/Atlas', 'projects/Birch', 'projects/Cedar', 'projects/Maple', 'projects/Pine', 'projects/Spruce'],
+        true,
+      ],
+    })
+    const both = ['projects/Atlas', 'projects/Birch']
+    assert({
+      given: 'live and final chat, a digest, a note with failed name extraction and a place-only backfill',
+      should:
+        'use the configured model once per full selection, validate evidence, deduplicate and skip place-only work',
+      actual: [chat, saved, recap, note, places.rel, models],
+      expected: [both, ['projects/Birch'], both, both, [], [live, final, OPUS, OPUS]],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('comprehensive rel reads past twelve windows and retains more than twelve subjects and two links', async () => {

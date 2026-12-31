@@ -5,6 +5,12 @@ import { aiModelFor, type ModelChoice } from '#shared/ai/models.ts'
 import { currentUsageSource } from '#shared/ai/usageLog.ts'
 import truncate from '#shared/strings/truncate.ts'
 import { groundedPlaces } from './extract.ts'
+import {
+  type ProjectCandidate,
+  projectInstructions,
+  projectSelection,
+  validateProjectLinks,
+} from './projectRelevance.ts'
 import { normalizeEntityName } from './resolve.ts'
 
 /** `rankCandidates`, the evals' deterministic control, keeps the former limit of two as its baseline. */
@@ -44,6 +50,8 @@ export type SelectRequest = {
   /** Whole-day digests link every substantively discussed entity, not only what the owner would look them up under. */
   comprehensive?: boolean
   candidates: RelCandidate[]
+  /** All eligible briefs, including projects absent from the text and history. */
+  projects?: ProjectCandidate[]
   /** This conversation's past (summary → rel) pairs — demonstrations of the owner's selectivity */
   exemplars: Exemplar[]
 }
@@ -125,6 +133,7 @@ function countRules(req: SelectRequest): [string, string] {
 }
 
 export function buildSelectInstructions(req: SelectRequest): string {
+  if (!req.candidates.length && req.projects?.length) return projectInstructions
   const kind = req.kind ?? 'conversation'
   const parts = [
     `You choose which entities an archived ${kind} should be cross-referenced under in a personal notebook.`,
@@ -174,10 +183,21 @@ export function buildSelectInstructions(req: SelectRequest): string {
         .map((e) => `- "${truncate(e.summary, 80)}" → ${e.rel.join('; ') || '(none)'}`),
     )
   }
+  if (req.projects?.length) {
+    parts.push(
+      '',
+      'Project references',
+      'The rules above govern rel. Put project references only in links and assess them separately, even when rel is empty. The activity is the document text and summary.',
+      projectInstructions,
+    )
+  }
   return parts.join('\n')
 }
 
 export function buildSelectPrompt(req: SelectRequest): string {
+  if (!req.candidates.length && req.projects?.length) {
+    return JSON.stringify({ projects: req.projects, activity: { summary: req.summary, body: req.body } })
+  }
   return [
     '<document>',
     `To: ${req.to ?? '-'}`,
@@ -186,13 +206,14 @@ export function buildSelectPrompt(req: SelectRequest): string {
     '',
     req.body.trim(),
     '</document>',
+    ...(req.projects?.length ? ['', '<projects>', JSON.stringify(req.projects), '</projects>'] : []),
     '',
     'Choose the cross-references now.',
   ].join('\n')
 }
 
 /** Keep only verbatim candidate members, deduped. There is no count limit. */
-export function validateSelection(raw: string[], candidates: RelCandidate[]): string[] {
+export function validateSelection(raw: string[], candidates: Pick<RelCandidate, 'ref'>[]): string[] {
   const byNorm = new Map(candidates.map((c) => [normalizeEntityName(c.ref), c.ref]))
   const out: string[] = []
   for (const entry of raw) {
@@ -256,7 +277,7 @@ export async function selectRel(
   services: SelectServices = selectServices,
 ): Promise<SelectOutcome> {
   const hasPlaces = req.candidates.some((c) => c.ref.startsWith('places/'))
-  if (req.candidates.length === 0 || (req.placesOnly && !hasPlaces)) return { rel: [] }
+  if ((!req.candidates.length && !req.projects?.length) || (req.placesOnly && !hasPlaces)) return { rel: [] }
   let outcome: SelectOutcome = { rel: [] }
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     outcome = await selectOnce(req, model, hasPlaces, services)
@@ -282,7 +303,12 @@ async function selectOnce(
   try {
     const schema = schemaFor(req.comprehensive)
     const judgments = buildPlaceJudgmentsSchema(req.candidates)
-    const selectionSchema = req.placesOnly ? judgments : hasPlaces ? judgments.extend(schema.shape) : schema
+    const entities = req.placesOnly ? judgments : hasPlaces ? judgments.extend(schema.shape) : schema
+    const selectionSchema = !req.candidates.length
+      ? projectSelection
+      : req.projects?.length
+        ? entities.extend(projectSelection.shape)
+        : entities
     const object = await services.ask(
       { schema: selectionSchema, instructions: buildSelectInstructions(req), prompt: buildSelectPrompt(req) },
       model,
@@ -290,13 +316,15 @@ async function selectOnce(
     const places = hasPlaces
       ? Object.entries(judgments.parse(object).places).map(([ref, judgment]) => ({ ref, ...judgment }))
       : []
-    const rel = req.placesOnly ? [] : schema.parse(object).rel
-    if (rel.length > 0 && validateSelection(rel, req.candidates).length === 0) {
+    const rel = req.placesOnly || !req.candidates.length ? [] : schema.parse(object).rel
+    const projectLinks = req.projects?.length
+      ? validateProjectLinks(projectSelection.parse(object).links, req.projects, [req.summary, req.body].join('\n'))
+      : []
+    if (rel.length > 0 && validateSelection(rel, req.candidates).length === 0 && !projectLinks.length) {
       return { rel: [], error: `Named no candidate: ${truncate(JSON.stringify(rel), MAX_LOGGED_ANSWER_CHARS, '…')}` }
     }
-    return {
-      rel: hasPlaces ? validatePlaceSelection(rel, places, req) : validateSelection(rel, req.candidates),
-    }
+    const selected = hasPlaces ? validatePlaceSelection(rel, places, req) : validateSelection(rel, req.candidates)
+    return { rel: [...selected, ...projectLinks.map((link) => link.ref)] }
   } catch (err) {
     return { rel: [], error: failureOf(err) }
   }
