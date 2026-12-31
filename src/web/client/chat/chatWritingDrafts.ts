@@ -12,12 +12,34 @@ import { legacySlackDraftMarkdown, parseChatMarkdown } from './chatMarkdown.ts'
 export type DraftSnapshot = Pick<DraftVersion, 'text' | 'agentModel'>
 export type DraftReplyPart = { html: string } | ({ draftId: string } & DraftSnapshot)
 
+function normalizeProseQuotes(html: string): string {
+  return html
+    .split(/(<pre\b[^>]*>[\s\S]*?<\/pre>|<code\b[^>]*>[\s\S]*?<\/code>|<[^>]+>)/g)
+    .map((part, index) => (index % 2 === 1 ? part : part.replace(/[‘’]/g, "'").replace(/[“”]/g, '"')))
+    .join('')
+}
+
 function draftMatchHtml(text: string): string {
-  // A writer's subject line, underlined or plain, is often presented as bold text in the review quote.
-  // Compare rendered markup, retaining the complete body, links, and literal code.
-  return renderStatic(legacySlackDraftMarkdown(text) ?? text)
-    .replace(/^<h([1-6])>([\s\S]*?)<\/h\1>/, '<p>$2</p>')
-    .replace(/^<p><(strong|em)>((?:(?!<\/?\1>)[\s\S])*?)<\/\1><\/p>/, '<p>$2</p>')
+  // Review quotes may style standalone subject or section lines as headings or emphasis,
+  // wrap linked text in emphasis either inside or outside the anchor, switch tight/loose list
+  // spacing, or vary straight vs curly prose quotes. Keep complete wording, inline emphasis,
+  // link destinations, and literal code intact.
+  let html = renderStatic(legacySlackDraftMarkdown(text) ?? text)
+    .replace(/<h([1-6])>([\s\S]*?)<\/h\1>/g, '<p>$2</p>')
+    .replace(
+      /<li>((?:<input [^>]+> )?)<p>((?:(?!<\/p>)[\s\S])*?)<\/p>(\n?<\/li>|\n<[uo]l\b)/g,
+      (_, box: string, body: string, tail: string) => `<li>${box}${body}${tail}`,
+    )
+
+  for (let pass = 0; pass < 2; pass++) {
+    const next = html
+      .replace(/<(strong|em)>(<a\b[^>]*>)((?:(?!<\/a>)[\s\S])*?)<\/a><\/\1>/g, '$2<$1>$3</$1></a>')
+      .replace(/<p><(strong|em)>((?:(?!<\/?\1>)[\s\S])*?)<\/\1>(:?)<\/p>/g, '<p>$2$3</p>')
+    if (next === html) break
+    html = next
+  }
+
+  return normalizeProseQuotes(html)
 }
 
 /** Match writer-owned text, never infer that an arbitrary quote is a draft. */

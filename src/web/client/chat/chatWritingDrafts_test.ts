@@ -113,6 +113,57 @@ test('a plain subject line presented as bold, italic or a heading still frames t
   }
 })
 
+test('multi-section drafts still replace review quotes when section lines, link emphasis, list spacing, or quotes vary', () => {
+  const saved = [
+    'Here is the status across the open items.',
+    '',
+    'Updated directly:',
+    '',
+    '- [**Alpha**](https://example.com/alpha) - On hold until April 12.',
+    '- [**Beta**](https://example.com/beta) - Revisiting next week.',
+    '',
+    'Remaining items:',
+    '',
+    "- **Gamma** - I'm waiting on [Pat's notes](https://example.com/pat) before finalizing.",
+    '',
+    'Let me know if anything else needs attention.',
+  ].join('\n')
+  const record = { ...draft, versions: [{ text: saved }] } as WritingDraftView
+
+  const boldSections = saved
+    .replace('Updated directly:', '**Updated directly:**')
+    .replace('Remaining items:', '**Remaining items:**')
+  const headingAndColonOutside = saved
+    .replace('Updated directly:', '### Updated directly:')
+    .replace('Remaining items:', '**Remaining items**:')
+  const presentationVariants = boldSections
+    .replace('[**Alpha**](https://example.com/alpha)', '**[Alpha](https://example.com/alpha)**')
+    .replace('- [**Beta**]', '\n- [**Beta**]')
+    .replace("I'm waiting on [Pat's notes]", 'I’m waiting on [Pat’s notes]')
+
+  for (const displayed of [boldSections, headingAndColonOutside, presentationVariants]) {
+    assert({
+      given: 'a multi-section draft quoted with bolded/headed section labels or equivalent Markdown presentation',
+      should: 'replace the blockquote with the draft frame instead of showing both',
+      actual: splitWritingDrafts(`> ${displayed.replaceAll('\n', '\n> ')}`, [record]),
+      expected: [{ draftId: record.id, text: displayed }],
+    })
+  }
+
+  for (const changed of [
+    boldSections.replace('April 12', 'April 13'),
+    boldSections.replace('https://example.com/alpha', 'https://example.com/other'),
+    saved.replace('Remaining items:', '**Remaining** items:'),
+  ]) {
+    assert({
+      given: 'a multi-section quote with changed wording, a different link, or partial bold on a section line',
+      should: 'remain ordinary quoted text',
+      actual: splitWritingDrafts(`> ${changed.replaceAll('\n', '\n> ')}`, [record]),
+      expected: null,
+    })
+  }
+})
+
 test('the editor sits on the latest reply that shows the draft or changed it', () => {
   const warmer = 'Hi Jane,\n\nI would appreciate your review of **Atlas** by Friday.\n\nThanks.'
   const record = { ...draft, turn: 1, versions: [{ text }, { text: warmer }] } as WritingDraftView
