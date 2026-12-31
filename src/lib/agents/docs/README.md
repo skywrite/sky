@@ -758,6 +758,12 @@ New jobs still use the preferred harness. Owner pauses, policy denials and share
 The guest reports the cause and outcome to the Mac over the broker, without forwarding prompts or error text.
 Work shows the latest report for 24 hours. Activity keeps the history. Neither report requires an owner response.
 
+The Mac also records failed Codex requests directly in Activity, even when the guest cannot report a handoff.
+A relay 502 can hide a different upstream status, a refused redirect, or a reply without an event stream.
+Keep both statuses and distinguish transport failures from replies.
+Only allowlisted codes and fields can cross the relay as diagnostics.
+Never log response text, arbitrary headers or credentials, or use a diagnostic to authorize a retry or switch.
+
 ### Local Sky fixes
 
 Inside a managed guest, `sky agent:maintenance --sky prepare` opens a detached worktree for the installed revision.

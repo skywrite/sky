@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { guestRelay } from '../relay.ts'
 import type { Roots } from '../runtime.ts'
+import { diagnosticHeader, type CodexRelayFailure } from './codexDiagnostic.ts'
 import type { CodexSetup } from './codexGuest.ts'
 import { callSchema, forward, type Call, type Reserve } from './policy.ts'
 import { failure, rejected } from './rejection.ts'
@@ -15,6 +16,7 @@ export async function connect(
   closed: () => void,
   hold: () => () => void,
   subscription = false,
+  observeCodex?: (report: CodexRelayFailure) => Promise<void>,
 ): Promise<ReturnType<typeof serveChannel> & { codexSetup?: (refresh: boolean) => CodexSetup }> {
   const script = await readFile(new URL('./guestRelay.ts', import.meta.url), 'utf8')
   if (!subscription) return serveChannel(guestRelay(binary, roots, script), reserve, closed, forward, hold)
@@ -39,7 +41,7 @@ export async function connect(
       closed()
     },
     async (call, signal, check) => {
-      const response = await forwardCodex(call, signal, check)
+      const response = await forwardCodex(call, signal, check, undefined, undefined, observeCodex)
       if (response.status === 401) status = { state: 'sign-in' }
       return response
     },
@@ -93,12 +95,27 @@ export function serveChannel(
   async function respond(call: Call) {
     const release = hold()
     const { id } = call
+    // A host-generated rejection fits in one frame, including when the
+    // provider deadline has already cancelled the streaming signal.
+    async function sendFailure(response: Response) {
+      send({
+        id,
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        data: Buffer.from(await response.text()).toString('base64'),
+        end: true,
+      })
+    }
     const controller = new AbortController()
     active.set(id, controller)
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20 * 60_000)])
     let started = false
     try {
       const response = await request(call, signal, reserve)
+      if (call.url === 'sky:codex' && !response.ok && response.headers.has(diagnosticHeader)) {
+        await sendFailure(response)
+        return
+      }
       send({ id, status: response.status, headers: Object.fromEntries(response.headers) })
       started = true
       if (response.body) {
@@ -116,16 +133,8 @@ export function serveChannel(
       }
       send({ id, end: true })
     } catch {
-      if (!started) {
-        const response = rejected(failure('unavailable', 'request', 502))
-        send({
-          id,
-          status: response.status,
-          headers: Object.fromEntries(response.headers),
-          data: Buffer.from(await response.text()).toString('base64'),
-          end: true,
-        })
-      } else send({ id, error: true })
+      if (!started) await sendFailure(rejected(failure('unavailable', 'request', 502)))
+      else send({ id, error: true })
     } finally {
       controller.abort()
       active.delete(id)

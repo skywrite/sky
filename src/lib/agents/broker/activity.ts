@@ -140,9 +140,9 @@ function highlights(query: ActivityQuery) {
     return
   const seen = new Set<string>()
   return (event: Activity) => {
-    if (event.source === 'work' && event.operation === 'harness.fallback') {
-      if (seen.has('harness.fallback')) return false
-      seen.add('harness.fallback')
+    if (event.source === 'work' && (event.operation === 'harness.fallback' || event.operation === 'codex.relay')) {
+      if (seen.has(event.operation)) return false
+      seen.add(event.operation)
       return true
     }
     if (categories.gaps(event)) {

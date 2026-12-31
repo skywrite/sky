@@ -1,9 +1,12 @@
 import { z } from 'zod'
 import { PROFILES } from '#shared/ai/models.ts'
 import { codexPreset } from '#universal/ai/codex.ts'
+import { isEffort } from '#universal/ai/effort.ts'
+import { diagnosticHeader, type CodexDiagnostic, type CodexRelayFailure } from './codexDiagnostic.ts'
 import { signIn } from './codexLogin.ts'
+import { responseDiagnostic, transportDiagnostic } from './codexResponse.ts'
 import { checkIsolation, deniedResponse, type Call, type Reserve } from './policy.ts'
-import { failure, rejected } from './rejection.ts'
+import { failure, rejected, type ModelFailure } from './rejection.ts'
 
 const endpoint = 'https://chatgpt.com/backend-api/codex/responses'
 const localTool = z.strictObject({
@@ -89,6 +92,7 @@ export async function forwardCodex(
   reserve: Reserve,
   network: typeof fetch = fetch,
   auth = signIn,
+  observe?: (report: CodexRelayFailure) => Promise<void>,
 ) {
   if (call.url === 'sky:check-codex' && !call.data && !call.beta && !call.type) {
     // Check the live registration and grant without looking up credentials or using quota.
@@ -101,45 +105,87 @@ export async function forwardCodex(
     return rejected(failure('payload'))
   }
   if (!data) return rejected(failure('endpoint'))
-  const signedOut = () => rejected(failure('disconnected', 'request', 401))
-  for (const refresh of [false, true]) {
-    signal.throwIfAborted()
-    const denied = deniedResponse(await reserve('codex', data.model, false, 'probe'))
-    if (denied) return denied
-    const session = await auth(refresh, signal).catch(() => undefined)
-    if (!session) return signedOut()
-    const limit = deniedResponse(await reserve('codex', data.model, false))
-    if (limit) return limit
-    signal.throwIfAborted()
-    const headers = new Headers({
-      authorization: 'Bearer ' + session.token,
-      'chatgpt-account-id': session.account,
-      'content-type': 'application/json',
-      accept: 'text/event-stream',
-      originator: 'sky',
-      'user-agent': 'sky/1 (Codex)',
-      'x-openai-internal-codex-responses-lite': 'true',
-      'x-codex-exclude': 'tools,usage.attribution',
-    })
-    const thread = z.uuid().safeParse(data.client_metadata?.thread_id)
-    if (thread.success) {
-      headers.set('thread-id', thread.data)
-      headers.set('session-id', thread.data)
+  const started = performance.now()
+  const { model, reasoning } = data
+  let refreshed = false
+  const signedOut = failure('disconnected', 'request', 401)
+  const unavailable = failure('unavailable', 'request', 502)
+  const fail = (problem: ModelFailure, diagnostic: CodexDiagnostic) => {
+    if (signal.aborted) {
+      // A guest cancellation or shutdown isn't a provider outage.
+      if (signal.reason?.name !== 'TimeoutError') signal.throwIfAborted()
+      diagnostic = { kind: 'deadline' }
+      problem = unavailable
     }
-    const options: RequestInit & { timeout: false } = {
-      method: 'POST',
-      redirect: 'error',
-      headers,
-      body: JSON.stringify(data),
-      signal,
-      timeout: false,
+    const report: CodexRelayFailure = {
+      model,
+      ...(isEffort(reasoning?.effort) && { effort: reasoning.effort }),
+      elapsedMs: Math.round(performance.now() - started),
+      refreshed,
+      relayStatus: problem.status,
+      diagnostic,
     }
-    const response = await network(endpoint, options)
-    if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream'))
-      return new Response(response.body, { headers: { 'content-type': 'text/event-stream' } })
-    await response.body?.cancel()
-    if (response.status !== 401)
-      return rejected(failure('provider', 'request', response.status >= 400 ? response.status : 502))
+    // Activity is independent of the guest and must never gate its recovery.
+    if (observe)
+      void Promise.resolve()
+        .then(() => observe(report))
+        .catch(() => {})
+    return rejected(problem, undefined, new Headers({ [diagnosticHeader]: JSON.stringify(diagnostic) }))
   }
-  return signedOut()
+  try {
+    for (;;) {
+      signal.throwIfAborted()
+      const denied = deniedResponse(await reserve('codex', data.model, false, 'probe'))
+      if (denied) return denied
+      const session = await auth(refreshed, signal).catch(() => undefined)
+      if (!session) return fail(signedOut, { kind: 'login' })
+      const limit = deniedResponse(await reserve('codex', data.model, false))
+      if (limit) return limit
+      signal.throwIfAborted()
+      const headers = new Headers({
+        authorization: 'Bearer ' + session.token,
+        'chatgpt-account-id': session.account,
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        originator: 'sky',
+        'user-agent': 'sky/1 (Codex)',
+        'x-openai-internal-codex-responses-lite': 'true',
+        'x-codex-exclude': 'tools,usage.attribution',
+      })
+      const thread = z.uuid().safeParse(data.client_metadata?.thread_id)
+      if (thread.success) {
+        headers.set('thread-id', thread.data)
+        headers.set('session-id', thread.data)
+      }
+      const options: RequestInit & { timeout: false } = {
+        method: 'POST',
+        // Never follow redirects with the Mac's credentials. Keep the status for diagnosis.
+        redirect: 'manual',
+        headers,
+        body: JSON.stringify(data),
+        signal,
+        timeout: false,
+      }
+      let response: Response
+      try {
+        response = await network(endpoint, options)
+      } catch (error) {
+        return fail(unavailable, transportDiagnostic(error))
+      }
+      if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream'))
+        return new Response(response.body, { headers: { 'content-type': 'text/event-stream' } })
+      if (response.status === 401 && !refreshed) {
+        void response.body?.cancel().catch(() => {})
+        refreshed = true
+        continue
+      }
+      const problem =
+        response.status === 401
+          ? signedOut
+          : failure('provider', 'request', response.status >= 400 ? response.status : 502)
+      return fail(problem, await responseDiagnostic(response))
+    }
+  } catch {
+    return fail(unavailable, { kind: 'relay' })
+  }
 }

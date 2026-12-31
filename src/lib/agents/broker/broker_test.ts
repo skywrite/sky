@@ -93,7 +93,8 @@ test('A harness handoff is an agent observation, never an owner request or a con
   const f = await setup()
   try {
     const api = broker(f.host, f.b, f.open)
-    const notice = { op: 'harness.fallback', reason: 'rate_limit', phase: 'started' }
+    const relay = { kind: 'response', status: 429, format: 'json', code: 'usage_limit_reached' }
+    const notice = { op: 'harness.fallback', reason: 'rate_limit', phase: 'started', relay }
     const before = await f.manager.profile('atlas')
     const started = await api.request(notice)
     const finished = await api.request({ ...notice, phase: 'completed' })
@@ -116,11 +117,12 @@ test('A harness handoff is an agent observation, never an owner request or a con
         (await policy(f.local, f.b.registration)).requests,
         brokerToolAction.safeParse(notice).success,
         action.safeParse({ ...notice, detail: 'Private text' }).success,
+        action.safeParse({ ...notice, relay: { ...relay, code: 'private-code' } }).success,
       ],
       expected: [
         true,
         true,
-        'Codex reached a rate limit. Pi completed the step.',
+        'Codex reached a rate limit (HTTP 429, JSON, usage_limit_reached). Pi completed the step.',
         after.fallback?.id,
         undefined,
         [after.fallback?.id],
@@ -128,6 +130,7 @@ test('A harness handoff is an agent observation, never an owner request or a con
         [],
         before.version,
         [],
+        false,
         false,
         false,
       ],

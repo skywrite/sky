@@ -4,12 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as commands from '#lib/coding/herdr.ts'
 import { assert, test } from '#test'
+import { activityPage, activityQuery } from '../broker/activity.ts'
 import * as installer from '../terminal/codexInstall.ts'
 import { forwardCodex } from './codex.ts'
+import { diagnosticHeader, readCodexDiagnostic, type CodexRelayFailure } from './codexDiagnostic.ts'
 import { prepareGuestCodex } from './codexGuest.ts'
 import { codexSignedIn } from './codexLogin.ts'
-import { ledger } from './manager.ts'
+import { ledger, recordCodexFailure } from './manager.ts'
 import { forward, type Call } from './policy.ts'
+import { readFailure } from './rejection.ts'
 
 const model = 'gpt-6.3-astra'
 const payload = {
@@ -132,6 +135,7 @@ test('Subscription relay retries one 401, discards account metadata and respects
     const usage = ledger(dir)
     await usage.save({ enabled: false, dailyRequests: 2 })
     const signIns: boolean[] = []
+    const failures: CodexRelayFailure[] = []
     const seen: unknown[] = []
     const network = (async (url: string, init: RequestInit) => {
       const headers = new Headers(init.headers)
@@ -142,10 +146,19 @@ test('Subscription relay retries one 401, discards account metadata and respects
       })
     }) as unknown as typeof fetch
     const request = () =>
-      forwardCodex(call(), AbortSignal.timeout(4000), usage.reserve, network, async (refresh) => {
-        signIns.push(refresh)
-        return { token: refresh ? 'refreshed' : 'initial', account: 'sample' }
-      })
+      forwardCodex(
+        call(),
+        AbortSignal.timeout(4000),
+        usage.reserve,
+        network,
+        async (refresh) => {
+          signIns.push(refresh)
+          return { token: refresh ? 'refreshed' : 'initial', account: 'sample' }
+        },
+        async (report) => {
+          failures.push(report)
+        },
+      )
     const streamed = await request()
     const denied = await request()
     const endpoint = 'https://chatgpt.com/backend-api/codex/responses'
@@ -160,11 +173,12 @@ test('Subscription relay retries one 401, discards account metadata and respects
         denied.status,
         (await usage.counts()).models,
         await usage.reserve('openai', model, false),
+        failures,
       ],
       expected: [
         [
-          [endpoint, 'Bearer initial', 'sample', 'error'],
-          [endpoint, 'Bearer refreshed', 'sample', 'error'],
+          [endpoint, 'Bearer initial', 'sample', 'manual'],
+          [endpoint, 'Bearer refreshed', 'sample', 'manual'],
         ],
         [false, true],
         'data: result\n\n',
@@ -172,11 +186,213 @@ test('Subscription relay retries one 401, discards account metadata and respects
         429,
         { ['codex/' + model]: 2 },
         { denied: 'off' },
+        [],
       ],
     })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+const login = async () => ({ token: 'private-token', account: 'private-account' })
+function relay(network: () => Promise<Response>, observe?: (report: CodexRelayFailure) => Promise<void>) {
+  return forwardCodex(
+    call({ instructions: 'private-input' }),
+    AbortSignal.timeout(3000),
+    async () => true,
+    network as unknown as typeof fetch,
+    login,
+    observe,
+  )
+}
+
+test('Codex Activity retains the actual upstream response behind a relay 502', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sky-relay-'))
+  try {
+    const writes: Promise<void>[] = []
+    const results: unknown[] = []
+    for (const response of [
+      new Response('private-body', { status: 502, headers: { 'content-type': 'text/html; private-data' } }),
+      new Response(null, { status: 302, headers: { location: 'https://example.org/private-location' } }),
+      new Response('private-body', { headers: { 'content-type': 'text/html', 'cf-mitigated': 'challenge' } }),
+      new Response(null, { status: 204 }),
+    ]) {
+      const reply = await relay(
+        async () => response,
+        (report) => {
+          const write = recordCodexFailure(dir, report)
+          writes.push(write)
+          return write
+        },
+      )
+      results.push([reply.status, readFailure(reply.headers)?.rule, readCodexDiagnostic(reply.headers)])
+      await Promise.all(writes)
+    }
+    const page = (feed: string) => activityPage(dir, 'UTC', activityQuery.parse({ period: 'all', feed }))
+    const events = (await page('all')).events
+    assert({
+      given: 'an upstream 502, a refused redirect, a challenge and an empty response, without a guest report',
+      should: 'keep distinct Mac observations in history, show the latest in Highlights and expose no request data',
+      actual: [
+        results,
+        events.length,
+        events.every(
+          (e) =>
+            e.operation === 'codex.relay' &&
+            e.evidence === 'observed' &&
+            e.actor === 'system' &&
+            e.codex?.model === model &&
+            e.codex.effort === 'high' &&
+            e.codex.elapsedMs >= 0 &&
+            e.codex.relayStatus === 502,
+        ),
+        events.some(
+          (e) => e.detail.includes('HTTP 200 (browser challenge)') && e.detail.includes('Sky returned HTTP 502'),
+        ),
+        (await page('highlights')).events.length,
+        JSON.stringify(events).includes('private-'),
+      ],
+      expected: [
+        [
+          [502, 'provider', { kind: 'response', status: 502, format: 'html' }],
+          [502, 'provider', { kind: 'response', status: 302, format: 'missing', empty: true }],
+          [502, 'provider', { kind: 'response', status: 200, format: 'html', challenge: true }],
+          [502, 'provider', { kind: 'response', status: 204, format: 'missing', empty: true }],
+        ],
+        4,
+        true,
+        true,
+        1,
+        false,
+      ],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Codex error extraction is limited to known JSON codes and schema names', async () => {
+  const reports: CodexRelayFailure[] = []
+  const replies: unknown[] = []
+  for (const error of [
+    { code: 'unsupported_value', param: 'reasoning.effort', message: 'private-message' },
+    { code: 'private-code', param: 'private-param', type: 'invalid_request_error' },
+    { code: 'server_error', message: 'private-message'.repeat(1000) },
+  ]) {
+    const reply = await relay(
+      async () =>
+        Response.json(
+          { error },
+          { status: 400, headers: { 'set-cookie': 'private-cookie', [diagnosticHeader]: 'private-header' } },
+        ),
+      async (report) => {
+        reports.push(report)
+      },
+    )
+    replies.push([
+      reply.status,
+      readCodexDiagnostic(reply.headers),
+      JSON.stringify([Object.fromEntries(reply.headers), await reply.text(), reports]).includes('private-'),
+    ])
+  }
+  const json = { kind: 'response', status: 400, format: 'json' }
+  assert({
+    given: 'a recognized API error, arbitrary values and an oversized body',
+    should: 'retain safe fields without forwarding prose, request data or upstream headers',
+    actual: replies,
+    expected: [
+      [400, { ...json, code: 'unsupported_value', field: 'reasoning.effort' }, false],
+      [400, { ...json, code: 'invalid_request_error' }, false],
+      [400, json, false],
+    ],
+  })
+})
+
+test('Diagnostics cannot strand a handoff or change authentication and network failures', async () => {
+  const reports: CodexRelayFailure[] = []
+  const observe = async (report: CodexRelayFailure) => {
+    reports.push(report)
+    throw new Error('Activity unavailable')
+  }
+  const stalled = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"error":'))
+    },
+  })
+  const busy = await relay(
+    async () => new Response(stalled, { status: 503, headers: { 'content-type': 'application/json' } }),
+    observe,
+  )
+  const loginFailed = await relay(
+    async () => new Response('private-error', { status: 401, headers: { 'content-type': 'text/plain' } }),
+    observe,
+  )
+  const network = await relay(async () => {
+    throw new TypeError('private-host', { cause: { code: 'ENOTFOUND' } })
+  }, observe)
+  const timedOut = new AbortController()
+  const timeout = (async () => {
+    timedOut.abort(new DOMException('Expired', 'TimeoutError'))
+    throw timedOut.signal.reason
+  }) as unknown as typeof fetch
+  const deadline = await forwardCodex(call(), timedOut.signal, async () => true, timeout, login, observe)
+  const broken = await relay(
+    async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new Error('private-body'))
+          },
+        }),
+        { status: 429, headers: { 'content-type': 'application/json' } },
+      ),
+    observe,
+  )
+  const local = await forwardCodex(
+    call(),
+    AbortSignal.timeout(2000),
+    async () => {
+      throw new Error('private-path')
+    },
+    fetch,
+    login,
+    observe,
+  )
+  const stopped = new AbortController()
+  const cancel = (async () => {
+    stopped.abort(new Error('Paused'))
+    throw stopped.signal.reason
+  }) as unknown as typeof fetch
+  const paused = await forwardCodex(call(), stopped.signal, async () => true, cancel, login, observe).catch(
+    (e) => e.message,
+  )
+  assert({
+    given: 'a stalled error body, repeated 401, DNS error, local issue, cancellation and unavailable Activity',
+    should: 'classify only terminal failures, preserving original rejection rules and the owner pause',
+    actual: [
+      [busy, loginFailed, network, deadline, broken, local].map((r) => [
+        r.status,
+        readFailure(r.headers)?.rule,
+        readCodexDiagnostic(r.headers),
+      ]),
+      reports.map((r) => r.refreshed),
+      JSON.stringify(reports).includes('private-'),
+      paused,
+    ],
+    expected: [
+      [
+        [503, 'provider', { kind: 'response', status: 503, format: 'json' }],
+        [401, 'disconnected', { kind: 'response', status: 401, format: 'text' }],
+        [502, 'unavailable', { kind: 'transport', cause: 'dns' }],
+        [502, 'unavailable', { kind: 'deadline' }],
+        [429, 'provider', { kind: 'response', status: 429, format: 'json' }],
+        [502, 'unavailable', { kind: 'relay' }],
+      ],
+      [false, true, false, false, false, false],
+      false,
+      'Paused',
+    ],
+  })
 })
 
 test('Codex rejects missing sign-in, revocation and redirects without leaking provider error details', async () => {

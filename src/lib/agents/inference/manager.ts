@@ -8,6 +8,7 @@ import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import type { AgentsHost } from '../host.ts'
 import { findSmolvm, type Roots } from '../runtime.ts'
 import type { connect } from './channel.ts'
+import { describeCodexDiagnostic, type CodexRelayFailure } from './codexDiagnostic.ts'
 import type { Reserve } from './policy.ts'
 
 export const Access = z.strictObject({
@@ -64,6 +65,23 @@ export function ledger(dir: string, today = () => PlainDate.today().ymd) {
 }
 
 type Config = { DIR_SKY_LOCAL: string; agentRoots: (key: string) => Roots }
+
+export async function recordCodexFailure(local: string, report: CodexRelayFailure) {
+  const { logEvent } = await import('../broker/state.ts')
+  const { diagnostic, relayStatus, model, effort, elapsedMs, refreshed } = report
+  const details = [
+    describeCodexDiagnostic(diagnostic),
+    diagnostic.kind !== 'response' || diagnostic.status !== relayStatus ? 'Sky returned HTTP ' + relayStatus + '.' : '',
+    refreshed ? 'Sky attempted a login refresh after HTTP 401.' : '',
+    [model, effort, elapsedMs + ' ms'].filter(Boolean).join(' · '),
+  ]
+  await logEvent(local, 'work', 'failed', details.filter(Boolean).join(' '), undefined, {
+    operation: 'codex.relay',
+    evidence: 'observed',
+    codex: report,
+  })
+}
+
 export function createAgentInference(host: AgentsHost, config: Config, hold: () => () => void) {
   const directory = join(config.DIR_SKY_LOCAL, AGENTS_FOLDER)
   type Channel = Awaited<ReturnType<typeof connect>>
@@ -102,13 +120,19 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
               if (subscription && current.harness !== 'codex') return false
               return usage.reserve(...args)
             })
+          const roots = config.agentRoots(key)
           const channel = await connect(
             binary,
-            config.agentRoots(key),
+            roots,
             reserve,
             () => map.delete(key),
             hold,
             subscription,
+            (report) =>
+              host.withAgent(key, async (current) => {
+                if (current.registration !== registration || current.harness !== 'codex') return
+                await recordCodexFailure(roots.DIR_SKY_LOCAL, report)
+              }),
           )
           map.set(key, channel)
           if (stopped) channel.stop()

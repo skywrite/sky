@@ -3,6 +3,7 @@ import { calendarAction, searchInput, type CalendarResult } from '#lib/calendar/
 import { datasetAction, type DatasetChange, type DatasetResult } from '#lib/datasets/protocol.ts'
 import { cardAction, type CardSummary } from '#lib/money/cardProtocol.ts'
 import { folderAction, type Resource, type Entry, type FolderChange } from '../folders/protocol.ts'
+import { codexDiagnostic, describeCodexDiagnostic, type CodexRelayFailure } from '../inference/codexDiagnostic.ts'
 
 const line = z
   .string()
@@ -125,11 +126,12 @@ export type FallbackReason = z.infer<typeof fallbackReason>
 export const harnessFallback = z.strictObject({
   op: z.literal('harness.fallback'),
   reason: fallbackReason,
+  relay: codexDiagnostic.optional(),
   phase: z.enum(['started', 'completed', 'partial', 'blocked', 'failed', 'interrupted']),
 })
 export type HarnessFallback = z.infer<typeof harnessFallback>
 
-export function fallbackDetail({ reason, phase }: HarnessFallback) {
+export function fallbackDetail({ reason, phase, relay }: HarnessFallback) {
   const cause = {
     rate_limit: 'Codex reached a rate limit.',
     sign_in: 'Codex needs a new sign-in.',
@@ -145,7 +147,7 @@ export function fallbackDetail({ reason, phase }: HarnessFallback) {
     failed: 'Pi could not finish the step.',
     interrupted: 'Work with Pi was interrupted.',
   }[phase]
-  return cause + ' ' + result
+  return (relay ? describeCodexDiagnostic(relay) : cause) + ' ' + result
 }
 
 // Calendar has dedicated model tools. Only Heartbeat requests a preview.
@@ -194,6 +196,7 @@ export type Review = {
 // only. It cannot select a trace, grant, actor, outcome, or approval.
 export const turnRequest = z.strictObject({ turn: z.uuid(), request: action })
 export type ActivityFacts = {
+  codex?: CodexRelayFailure
   trace?: string
   actor?: 'owner' | 'agent' | 'system'
   evidence?: 'confirmed' | 'observed' | 'reported' | 'inferred' | 'unconfirmed'
