@@ -391,7 +391,7 @@ export function broker(
                 local,
                 'policy',
                 'complete',
-                'Shared the assigned shipping address with the checkout helper',
+                'Shared the assigned checkout contact with the shipping helper',
                 undefined,
                 {
                   ...facts,
@@ -415,7 +415,7 @@ export function broker(
           } catch (error) {
             if (error instanceof MoneyError) throw new AgentError(error.message)
             if (input.op === 'payments.shippingDetails')
-              throw new AgentError('Could not read the shipping address. Check this agent’s settings in Money.')
+              throw new AgentError('Could not read the checkout contact. Check this agent’s settings in Money.')
             throw new AgentError('Payment status could not be verified. Check the existing request before continuing.')
           }
         }

@@ -270,8 +270,8 @@ export function MoneyMain({ route, navigate }: { route: MoneyRoute; navigate: (t
             opened={addressSheet.opened}
             editing={addressSheet.editing}
             onClose={() => setAddressSheet({ opened: false, editing: null })}
-            onSaved={(addr) => void refreshWithToast(`Saved shipping address ${addr.personName} · ${addr.label}.`)}
-            onDeleted={(addr) => void refreshWithToast(`Removed shipping address ${addr.personName} · ${addr.label}.`)}
+            onSaved={(addr) => void refreshWithToast(`Saved checkout contact ${addr.personName} · ${addr.label}.`)}
+            onDeleted={(addr) => void refreshWithToast(`Removed checkout contact ${addr.personName} · ${addr.label}.`)}
           />
         </>
       )}

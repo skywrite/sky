@@ -9,6 +9,7 @@ import { MoneyError, type MoneyStore } from '#lib/money/store.ts'
 import {
   accountOwnerSchema,
   agentPermissionLevelSchema,
+  checkoutEmailSchema,
   itemScopeSchema,
   minorAmountSchema,
   providerKindSchema,
@@ -78,10 +79,11 @@ const billingProfileSchema = z.strictObject({
 
 const addressSchema = z.strictObject({
   id: optionalLine,
-  personSlug: line,
+  personSlug: line.optional(),
   personName: line,
   label: line,
   recipientLine: line,
+  email: checkoutEmailSchema,
   line1: line,
   line2: optionalLine,
   locality: line,
@@ -534,13 +536,17 @@ export function createMoneyRoutes({ store, agents, gateway }: MoneyRoutesOptions
   app.get('/addresses', async (c) => {
     const slug = c.req.query('person')
     const addresses = await store.read((s) =>
-      slug ? s.deliveryAddresses.filter((a) => a.personSlug.toLowerCase() === slug.toLowerCase()) : s.deliveryAddresses,
+      slug
+        ? s.deliveryAddresses.filter((a) => a.personSlug?.toLowerCase() === slug.toLowerCase())
+        : s.deliveryAddresses,
     )
     return c.json({ addresses })
   })
 
   app.post('/addresses', async (c) => {
     const parsed = addressSchema.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success && parsed.error.issues.some((issue) => issue.path[0] === 'email'))
+      return c.json({ message: 'Enter a valid checkout email or leave it blank.' }, 400)
     if (!parsed.success)
       return c.json({ message: 'Fill in the recipient, label, street address, city, and postal code.' }, 400)
     return c.json(await store.saveDeliveryAddress(parsed.data))

@@ -1782,11 +1782,11 @@ test('Only private checkout code for the current VM can read its assigned destin
       region: 'WA',
       postalCode: '00001',
       country: 'US',
+      email: 'orders@example.org',
       phone: '5550101',
     }
     const address = await money.saveDeliveryAddress({
       ...fields,
-      personSlug: 'jane-doe',
       personName: 'Jane Doe',
       label: 'Desk',
       preferred: true,
@@ -1818,7 +1818,9 @@ test('Only private checkout code for the current VM can read its assigned destin
       should: 'audit the merchant without the address and recheck permission on the next call',
       actual: [
         history.some((e) => e.target === checkoutOrigin && e.detail.includes('shipping')),
-        [fields.line1, fields.phone, address.id, address.deliveryNotes!].some((v) => serialized.includes(v)),
+        [fields.line1, fields.email, fields.phone, address.id, address.deliveryNotes!].some((v) =>
+          serialized.includes(v),
+        ),
         (await host.request(request)).ok,
       ],
       expected: [true, false, false],

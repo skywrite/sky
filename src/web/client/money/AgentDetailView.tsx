@@ -2,7 +2,7 @@ import { Button } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { AgentPermissionLevel } from '#lib/money/types.ts'
 import { inPlace } from '../shell/inPlace.ts'
-import { minorToInputString, parseMoneyInput } from './format.ts'
+import { checkoutContactLabel, minorToInputString, parseMoneyInput } from './format.ts'
 import { BackIcon } from './MoneyIcons.tsx'
 import { moneyRequest } from './request.ts'
 import { moneyHref } from './routes.ts'
@@ -321,14 +321,14 @@ export function AgentDetailView({
                 <div className="sky-m-form-grid sky-m-form-grid-2">
                   <div className="sky-m-field">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                      <label htmlFor="ag-default-addr">Default shipping address (optional)</label>
+                      <label htmlFor="ag-default-addr">Default checkout contact (optional)</label>
                       <a
                         className="sky-m-link"
                         style={{ fontSize: 13 }}
                         href={moneyHref('methods')}
                         onClick={(e) => inPlace(e, () => navigate(moneyHref('methods')))}
                       >
-                        Manage addresses
+                        Manage contacts
                       </a>
                     </div>
                     <select
@@ -336,16 +336,14 @@ export function AgentDetailView({
                       value={defaultAddressId}
                       onChange={(e) => setDefaultAddressId(e.target.value)}
                     >
-                      <option value="">No default address</option>
+                      <option value="">No default contact</option>
                       {workspace.deliveryAddresses.map((addr) => (
                         <option key={addr.id} value={addr.id}>
-                          {addr.personName} · {addr.label}
+                          {checkoutContactLabel(addr)}
                         </option>
                       ))}
                     </select>
-                    <small>
-                      {agent.name} can read this address and phone number to calculate shipping and tax at checkout.
-                    </small>
+                    <small>{agent.name} can use this name, email, phone and address at checkout.</small>
                   </div>
 
                   <div className="sky-m-field">
@@ -365,7 +363,7 @@ export function AgentDetailView({
 
                 {workspace.deliveryAddresses.length > 0 && (
                   <div className="sky-m-field" style={{ marginTop: 18 }}>
-                    <label>Auto-buy shipping addresses (optional)</label>
+                    <label>Auto-buy checkout contacts (optional)</label>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 4 }}>
                       {workspace.deliveryAddresses.map((addr) => {
                         const checked = allowedAddressIds.includes(addr.id)
@@ -392,15 +390,13 @@ export function AgentDetailView({
                               onChange={() => toggleAddress(addr.id)}
                               style={{ width: 16, height: 16 }}
                             />
-                            <span>
-                              {addr.personName} · {addr.label}
-                            </span>
+                            <span>{checkoutContactLabel(addr)}</span>
                           </label>
                         )
                       })}
                     </div>
                     <small>
-                      Leave all unchecked to allow any saved address for auto-buy. Other destinations ask for your
+                      Leave all unchecked to allow any checkout contact for auto-buy. Other destinations ask for your
                       approval.
                     </small>
                   </div>
@@ -433,14 +429,14 @@ export function AgentDetailView({
 
                 <div className="sky-m-field">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                    <label htmlFor="ag-default-addr">Default shipping address (optional)</label>
+                    <label htmlFor="ag-default-addr">Default checkout contact (optional)</label>
                     <a
                       className="sky-m-link"
                       style={{ fontSize: 13 }}
                       href={moneyHref('methods')}
                       onClick={(e) => inPlace(e, () => navigate(moneyHref('methods')))}
                     >
-                      Manage addresses
+                      Manage contacts
                     </a>
                   </div>
                   <select
@@ -448,16 +444,15 @@ export function AgentDetailView({
                     value={defaultAddressId}
                     onChange={(e) => setDefaultAddressId(e.target.value)}
                   >
-                    <option value="">No default address</option>
+                    <option value="">No default contact</option>
                     {workspace.deliveryAddresses.map((addr) => (
                       <option key={addr.id} value={addr.id}>
-                        {addr.personName} · {addr.label}
+                        {checkoutContactLabel(addr)}
                       </option>
                     ))}
                   </select>
                   <small>
-                    {agent.name} can read this address and phone number to calculate shipping and tax before you approve
-                    payment.
+                    {agent.name} can use this name, email, phone and address at checkout before you approve payment.
                   </small>
                 </div>
               </div>

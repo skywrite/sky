@@ -38,7 +38,7 @@ export function ActivityView({
           Let agents buy things for you, <strong>on your terms</strong>.
         </p>
         <p className="sky-m-lead">
-          Connect Privacy.com, save a shipping address, and choose whether each agent asks your approval every time or
+          Connect Privacy.com, save a checkout contact, and choose whether each agent asks your approval every time or
           buys within your rules.
         </p>
 
@@ -90,12 +90,10 @@ export function ActivityView({
             >
               <span className="sky-m-step-num">2</span>
               <div className="sky-m-row-copy">
-                <div className="sky-m-row-title">Add a shipping address</div>
-                <div className="sky-m-row-sub">
-                  An agent can use its assigned default address to calculate shipping and tax at checkout.
-                </div>
+                <div className="sky-m-row-title">Add a checkout contact</div>
+                <div className="sky-m-row-sub">Save a name, email, phone and shipping address in Money.</div>
               </div>
-              <span className="sky-m-status">Add address</span>
+              <span className="sky-m-status">Add contact</span>
               <ChevronIcon />
             </div>
 
@@ -197,8 +195,8 @@ export function ActivityView({
           {workspace.wallets.length} payment {workspace.wallets.length === 1 ? 'method' : 'methods'}
         </span>
         <span>
-          {workspace.deliveryAddresses.length} shipping{' '}
-          {workspace.deliveryAddresses.length === 1 ? 'address' : 'addresses'}
+          {workspace.deliveryAddresses.length} checkout{' '}
+          {workspace.deliveryAddresses.length === 1 ? 'contact' : 'contacts'}
         </span>
         <span>
           {activeAgents} {activeAgents === 1 ? 'agent' : 'agents'} enabled

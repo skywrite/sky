@@ -33,17 +33,17 @@ export function MethodsView({
                 {' '}
                 ·{' '}
                 <strong>
-                  {addrCount} shipping {addrCount === 1 ? 'address' : 'addresses'}
+                  {addrCount} checkout {addrCount === 1 ? 'contact' : 'contacts'}
                 </strong>{' '}
                 saved.
               </>
             ) : (
-              <> · add a shipping address below so checkout can deliver packages.</>
+              <> · add a checkout contact for deliveries.</>
             )}
           </>
         ) : (
           <>
-            Connect <strong>Privacy.com</strong> and save a shipping address, then enable agents under{' '}
+            Connect <strong>Privacy.com</strong> and save a checkout contact, then enable agents under{' '}
             <strong>Agents</strong>.
           </>
         )}
@@ -161,9 +161,9 @@ export function MethodsView({
 
       <section className="sky-m-section">
         <div className="sky-m-section-head">
-          <span className="sky-m-section-label">Shipping Addresses</span>
+          <span className="sky-m-section-label">Checkout Contacts</span>
           <button type="button" className="sky-m-link" onClick={() => onOpenAddress(null)}>
-            + Add address
+            + Add contact
           </button>
         </div>
 
@@ -197,15 +197,20 @@ export function MethodsView({
                       <span>
                         {addr.personName} · {addr.label}
                       </span>
-                      {addr.preferred && <span className="sky-m-subtle-tag">· Default</span>}
+                      {addr.preferred && <span className="sky-m-subtle-tag">· Preferred</span>}
                     </div>
+                    {(addr.email || addr.phone) && (
+                      <div className="sky-m-row-sub" style={{ overflowWrap: 'anywhere' }}>
+                        {[addr.email, addr.phone].filter(Boolean).join(' · ')}
+                      </div>
+                    )}
                     <div className="sky-m-row-sub">
                       {streetLine}
                       {addr.country && addr.country !== 'United States' ? ` · ${addr.country}` : ''}
                     </div>
                   </div>
                   <div className="sky-m-row-val">
-                    <span className="sky-m-status">Private</span>
+                    <span className="sky-m-status">{addr.email ? 'Edit' : 'Add email'}</span>
                   </div>
                   <ChevronIcon />
                 </div>
@@ -214,8 +219,8 @@ export function MethodsView({
           </div>
         ) : (
           <p style={{ padding: '24px 0', color: 'var(--sky-dim)', fontSize: 15.5 }}>
-            No shipping addresses saved yet. Click <strong>+ Add address</strong> to save a destination, then choose
-            which agents can use it under Agents.
+            Add a name, email, phone and shipping address here, then choose which agents can use the contact under
+            Agents.
           </p>
         )}
       </section>

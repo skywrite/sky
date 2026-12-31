@@ -1,16 +1,8 @@
 import { Button, Modal } from '@mantine/core'
-import { useEffect, useState } from 'react'
-import type { PrivateDeliveryAddress } from '#lib/money/types.ts'
+import { useEffect, useRef, useState } from 'react'
+import { checkoutEmailSchema, type PrivateDeliveryAddress } from '#lib/money/types.ts'
 import { moneyRequest } from './request.ts'
-
-function slugifyPerson(name: string): string {
-  const slug = name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  return slug || 'recipient'
-}
+import './MoneyMain.css'
 
 export function AddressSheet({
   opened,
@@ -33,6 +25,9 @@ export function AddressSheet({
   const [region, setRegion] = useState('')
   const [postalCode, setPostalCode] = useState('')
   const [country, setCountry] = useState('United States')
+  const [email, setEmail] = useState('')
+  const emailField = useRef<HTMLInputElement>(null)
+  const [invalidEmail, setInvalidEmail] = useState(false)
   const [phone, setPhone] = useState('')
   const [deliveryNotes, setDeliveryNotes] = useState('')
   const [preferred, setPreferred] = useState(true)
@@ -42,7 +37,7 @@ export function AddressSheet({
   useEffect(() => {
     if (!opened) return
     if (editing) {
-      setPersonName(editing.personName)
+      setPersonName(editing.recipientLine || editing.personName)
       setLabel(editing.label)
       setLine1(editing.line1)
       setLine2(editing.line2 ?? '')
@@ -50,6 +45,7 @@ export function AddressSheet({
       setRegion(editing.region ?? '')
       setPostalCode(editing.postalCode)
       setCountry(editing.country)
+      setEmail(editing.email ?? '')
       setPhone(editing.phone ?? '')
       setDeliveryNotes(editing.deliveryNotes ?? '')
       setPreferred(editing.preferred)
@@ -62,11 +58,13 @@ export function AddressSheet({
       setRegion('')
       setPostalCode('')
       setCountry('United States')
+      setEmail('')
       setPhone('')
       setDeliveryNotes('')
       setPreferred(true)
     }
     setError(null)
+    setInvalidEmail(false)
     setBusy(false)
   }, [opened, editing])
 
@@ -75,12 +73,18 @@ export function AddressSheet({
       setError('Fill in recipient name, label, street address, city, and postal code.')
       return
     }
+    const checkoutEmail = checkoutEmailSchema.safeParse(email)
+    if (!checkoutEmail.success) {
+      setError(null)
+      setInvalidEmail(true)
+      emailField.current?.focus()
+      return
+    }
     setBusy(true)
     setError(null)
     try {
       const saved = await moneyRequest<PrivateDeliveryAddress>('/addresses', 'POST', {
         ...(editing ? { id: editing.id } : {}),
-        personSlug: editing?.personSlug ?? slugifyPerson(personName),
         personName: personName.trim(),
         label: label.trim(),
         recipientLine: personName.trim(),
@@ -90,6 +94,7 @@ export function AddressSheet({
         region: region.trim() || undefined,
         postalCode: postalCode.trim(),
         country: country.trim() || 'United States',
+        email: checkoutEmail.data,
         phone: phone.trim() || undefined,
         deliveryNotes: deliveryNotes.trim() || undefined,
         preferred,
@@ -97,7 +102,7 @@ export function AddressSheet({
       onSaved(saved)
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save shipping address.')
+      setError(err instanceof Error ? err.message : 'Could not save checkout contact.')
     } finally {
       setBusy(false)
     }
@@ -112,7 +117,7 @@ export function AddressSheet({
       onDeleted?.(editing)
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not remove shipping address.')
+      setError(err instanceof Error ? err.message : 'Could not remove checkout contact.')
     } finally {
       setBusy(false)
     }
@@ -122,15 +127,15 @@ export function AddressSheet({
     <Modal
       opened={opened}
       onClose={onClose}
-      title={editing ? 'Edit shipping address' : 'Add shipping address'}
+      title={editing ? 'Edit checkout contact' : 'Add checkout contact'}
       centered
       size={540}
       zIndex={260}
     >
       <div className="sky-m-sheet-body">
         <p style={{ color: 'var(--sky-dim)', fontSize: 15, marginTop: -8 }}>
-          Stored outside your notebook. An agent can read its assigned default address to calculate shipping and tax
-          before you approve payment.
+          Saved in Money. An agent you assign can use this name, email, phone and address at checkout before you approve
+          payment.
         </p>
 
         {error && (
@@ -158,6 +163,32 @@ export function AddressSheet({
               onChange={(e) => setLabel(e.target.value)}
             />
           </div>
+        </div>
+
+        <div className="sky-m-field">
+          <label htmlFor="addr-email">Checkout email (optional)</label>
+          <input
+            id="addr-email"
+            ref={emailField}
+            type="email"
+            data-autofocus={editing && !editing.email ? true : undefined}
+            aria-invalid={invalidEmail}
+            aria-describedby="addr-email-help"
+            autoComplete="shipping email"
+            placeholder="jane@example.com"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value)
+              setInvalidEmail(false)
+            }}
+          />
+          {invalidEmail ? (
+            <small id="addr-email-help" role="alert" style={{ color: 'var(--sky-action-danger)' }}>
+              Enter a valid checkout email or leave it blank.
+            </small>
+          ) : (
+            <small id="addr-email-help">Stores use this for receipts and order updates.</small>
+          )}
         </div>
 
         <div className="sky-m-field">
@@ -197,7 +228,14 @@ export function AddressSheet({
           </div>
           <div className="sky-m-field">
             <label htmlFor="addr-phone">Phone for delivery (optional)</label>
-            <input id="addr-phone" placeholder="+1 555-0100" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <input
+              id="addr-phone"
+              type="tel"
+              autoComplete="shipping tel"
+              placeholder="+1 555-0100"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+            />
           </div>
         </div>
 
@@ -218,16 +256,16 @@ export function AddressSheet({
             onChange={(e) => setPreferred(e.target.checked)}
             style={{ width: 17, height: 17 }}
           />
-          <span>Set as preferred shipping address</span>
+          <span>Set as preferred checkout contact</span>
         </label>
 
         <div
           className="sky-m-sheet-actions"
-          style={{ justifyContent: editing ? 'space-between' : 'flex-end', alignItems: 'center' }}
+          style={{ justifyContent: editing ? 'space-between' : 'flex-end', alignItems: 'center', flexWrap: 'wrap' }}
         >
           {editing && (
             <Button variant="danger-quiet" size="compact-sm" disabled={busy} onClick={() => void remove()}>
-              Remove address
+              Remove contact
             </Button>
           )}
           <div style={{ display: 'flex', gap: 10 }}>
@@ -235,7 +273,7 @@ export function AddressSheet({
               Cancel
             </Button>
             <Button variant="primary" loading={busy} onClick={() => void submit()}>
-              {editing ? 'Save address' : 'Save privately'}
+              Save contact
             </Button>
           </div>
         </div>

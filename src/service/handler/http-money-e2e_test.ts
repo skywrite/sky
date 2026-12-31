@@ -519,7 +519,7 @@ test(
         await page.getByText('Get Started').waitFor()
         const activityTitle = await page.title()
 
-        // 2. Open Payment & Shipping tab, inspect Privacy.com connect sheet, and add a private shipping address.
+        // 2. Open Payment & Shipping tab, inspect Privacy.com connect sheet, and add a checkout contact.
         await page
           .locator('.sky-m-tabs')
           .getByRole('link', { name: /Payment & Shipping/ })
@@ -532,15 +532,48 @@ test(
         await modal.getByLabel('Privacy.com API key').waitFor()
         await modal.getByRole('button', { name: 'Cancel' }).click()
 
-        // Add a private shipping address right on Money → Payment & Shipping!
-        await page.getByRole('button', { name: '+ Add address' }).click()
+        await page.getByText('Checkout Contacts', { exact: true }).waitFor()
+        await page.getByRole('button', { name: '+ Add contact' }).click()
         await modal.getByLabel('Recipient name').fill('Jane Doe')
         await modal.getByLabel('Street address').fill('123 Maple St')
         await modal.getByLabel('City').fill('Austin')
         await modal.getByLabel('State / Region').fill('TX')
         await modal.getByLabel('Postal code').fill('78701')
-        await modal.getByRole('button', { name: 'Save privately' }).click()
-        await page.locator('.sky-m-row-title', { hasText: 'Jane Doe · Home' }).waitFor()
+        await modal.getByRole('button', { name: 'Save contact' }).click()
+        const contactRow = page.getByRole('button', { name: /Jane Doe · Home/ })
+        await contactRow.getByText('Add email').waitFor()
+        const contactId = await page.evaluate(
+          async () => (await (await fetch('/money/_api/addresses')).json()).addresses[0].id as string,
+        )
+        await contactRow.click()
+        await modal.getByLabel('Checkout email').fill('invalid')
+        await modal.getByRole('button', { name: 'Save contact' }).click()
+        await modal
+          .getByRole('alert')
+          .getByText(/valid checkout email/)
+          .waitFor()
+        await modal.getByLabel('Checkout email').fill('orders@example.org')
+        await modal.getByLabel('Phone for delivery').fill('5550101')
+        await modal.getByRole('button', { name: 'Save contact' }).click()
+        await contactRow.getByText(/orders@example.org/).waitFor()
+        const contacts = await page.evaluate(async () => {
+          const read = async (path: string) => (await (await fetch('/money/_api/' + path)).json()).addresses
+          const [saved] = await read('addresses')
+          return [
+            saved.id,
+            saved.email,
+            saved.phone,
+            saved.personSlug ?? null,
+            (await read('addresses?person=jane-doe')).length,
+            (await read('person/jane-doe')).length,
+          ]
+        })
+        assert({
+          given: 'a contact saved in Money with the same name as a person in the notebook',
+          should: 'keep the same ID through edits without linking to People or publishing contact details there',
+          actual: contacts,
+          expected: [contactId, 'orders@example.org', '5550101', null, 0, 0],
+        })
 
         // 3. Submit an agent purchase request for approval, review it in Activity → Needs You, and decline cleanly.
         await page.evaluate(async () => {
@@ -615,16 +648,17 @@ test(
         await page.getByRole('switch', { name: /Toggle shopper purchasing/i, checked: true }).waitFor()
         await page.getByRole('link', { name: /shopper/i }).click()
         await page.getByRole('button', { name: /Approve every purchase/i }).click()
-        const destination = page.getByLabel('Default shipping address (optional)')
+        const destination = page.getByLabel('Default checkout contact (optional)')
         assert({
           given: 'a saved delivery address when purchasing is enabled from the list',
           should: 'leave shipping unassigned and disclose checkout access before selection',
           actual: [
             await destination.inputValue(),
-            await page.getByText(/can read this address and phone number/).isVisible(),
+            await page.getByText(/can use this name, email, phone and address/).isVisible(),
           ],
           expected: ['', true],
         })
+        await destination.selectOption(contactId)
         await page.getByRole('button', { name: 'Save permissions' }).click()
         await page.getByText(/Saved purchasing permissions/i).waitFor()
 
@@ -644,6 +678,38 @@ test(
         await page.goto(origin + '/settings/payments')
         await page.getByRole('heading', { name: 'Payments', exact: true }).waitFor()
         const settingsTitle = await page.title()
+        await page.getByRole('button', { name: 'Edit contact' }).click()
+        assert({
+          given: 'the checkout contact opened from Settings',
+          should: 'edit the same contact as Money',
+          actual: await modal.getByLabel('Checkout email').inputValue(),
+          expected: 'orders@example.org',
+        })
+        await modal.getByLabel('Checkout email').fill('receipts@example.org')
+        await modal.getByRole('button', { name: 'Save contact' }).click()
+        await page.getByText(/receipts@example.org/).waitFor()
+        await page.goto(origin + '/money/methods')
+        await contactRow.getByText(/receipts@example.org/).waitFor()
+        await page.goBack()
+        await page.getByRole('heading', { name: 'Payments', exact: true }).waitFor()
+        const backTitle = await page.title()
+        await page.goForward()
+        await contactRow.waitFor()
+        assert({
+          given: 'editing from Settings and revisiting Money through browser history',
+          should: 'show the right title for each screen',
+          actual: [backTitle, await page.title()],
+          expected: [settingsTitle, methodsTitle],
+        })
+
+        await page.goto(origin + '/money/agents/shopper')
+        await destination.getByRole('option', { name: /receipts@example.org/ }).waitFor({ state: 'attached' })
+        assert({
+          given: 'the assigned contact after an email change in Settings',
+          should: 'show the current email for the same selection in agent permissions',
+          actual: [await destination.inputValue(), await destination.locator('option:checked').textContent()],
+          expected: [contactId, 'Jane Doe · Home · receipts@example.org'],
+        })
 
         assert({
           given: 'redesigned 3-tab Money UI, review sheet, recovery, retired routes, and API 404 guard',

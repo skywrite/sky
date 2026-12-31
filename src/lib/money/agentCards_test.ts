@@ -274,3 +274,52 @@ test('Shipping quotes use current checkout permissions and the assigned address 
       expected: [true, true, true, true, true, true],
     })
   }))
+
+test('An agent keeps its selected checkout contact as the owner adds, updates and removes email', () =>
+  fixture(async ({ money }) => {
+    const existing = await money.saveDeliveryAddress({
+      personSlug: 'jane-doe',
+      personName: 'Jane Doe',
+      label: 'Studio',
+      recipientLine: 'Jane Doe',
+      line1: '123 Example Street',
+      locality: 'Sample City',
+      postalCode: '00001',
+      country: 'US',
+    })
+    await money.saveAgentGrant(scope.key, { defaultAddressId: existing.id })
+    const lookup = () => money.cards.shippingDetails(scope, request.checkoutOrigin)
+    const original = await lookup()
+    const updated = await money.saveDeliveryAddress({ ...existing, email: ' orders@example.org ' })
+    const assigned = await lookup()
+    const fromPerson = await money.summaryForPerson('jane-doe')
+    const invalid = await blocked(money.saveDeliveryAddress({ ...updated, email: 'invalid' }))
+    const unchanged = await lookup()
+    await money.saveDeliveryAddress({ ...updated, email: 'alternate@example.org' })
+    const changed = await lookup()
+    await money.saveDeliveryAddress({ ...updated, email: undefined })
+    assert({
+      given: 'an existing Money address with an inferred People slug and an active grant',
+      should: 'keep its ID and grant, keep email private to Money, and never return a stale or invalid email',
+      actual: [
+        original.email,
+        updated.id,
+        assigned.email,
+        fromPerson.addresses.length,
+        invalid,
+        unchanged.email,
+        changed.email,
+        await lookup(),
+      ],
+      expected: [
+        undefined,
+        existing.id,
+        'orders@example.org',
+        0,
+        true,
+        'orders@example.org',
+        'alternate@example.org',
+        original,
+      ],
+    })
+  }))

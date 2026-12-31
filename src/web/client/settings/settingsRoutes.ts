@@ -64,7 +64,7 @@ export const SETTINGS_PAGES = {
     label: 'Payments',
     href: '/settings/payments',
     group: null,
-    description: 'Payment methods, private shipping addresses, and agent purchasing rules.',
+    description: 'Payment methods, checkout contacts, and agent purchasing rules.',
   },
   'browser-automation': {
     label: 'Browser Automation',

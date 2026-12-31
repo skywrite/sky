@@ -22,6 +22,7 @@ import {
   type PrivacyFundingSource,
 } from './providers.ts'
 import {
+  checkoutEmailSchema,
   emptyMoneyState,
   type AccountOwner,
   type AgentMoneyGrant,
@@ -845,45 +846,42 @@ export function createMoneyStore(options: MoneyStoreOptions) {
     })
   }
 
-  async function saveDeliveryAddress(input: {
-    id?: string
-    personSlug: string
-    personName: string
-    label: string
-    recipientLine: string
-    line1: string
-    line2?: string
-    locality: string
-    region?: string
-    postalCode: string
-    country: string
-    phone?: string
-    deliveryNotes?: string
-    preferred?: boolean
-  }): Promise<PrivateDeliveryAddress> {
+  async function saveDeliveryAddress(
+    input: Omit<PrivateDeliveryAddress, 'id' | 'preferred' | 'createdAt' | 'updatedAt' | 'revision'> & {
+      id?: string
+      preferred?: boolean
+    },
+  ): Promise<PrivateDeliveryAddress> {
+    const email = checkoutEmailSchema.safeParse(input.email)
+    if (!email.success) throw new MoneyError('Enter a valid checkout email or leave it blank.', 400)
+    // Older Money editors inferred a People slug from the name. A checkout email must stay out of person summaries.
+    const personSlug = email.data ? undefined : input.personSlug?.trim() || undefined
+    const contact = {
+      personSlug,
+      personName: input.personName.trim(),
+      label: input.label.trim(),
+      recipientLine: input.recipientLine.trim(),
+      email: email.data,
+      line1: input.line1.trim(),
+      line2: input.line2?.trim() || undefined,
+      locality: input.locality.trim(),
+      region: input.region?.trim() || undefined,
+      postalCode: input.postalCode.trim(),
+      country: input.country.trim(),
+      phone: input.phone?.trim() || undefined,
+      deliveryNotes: input.deliveryNotes?.trim() || undefined,
+    }
     return mutate((state) => {
       const now = nowIso()
       if (input.preferred) {
         for (const a of state.deliveryAddresses) {
-          if (a.personSlug === input.personSlug) a.preferred = false
+          if (a.personSlug === personSlug) a.preferred = false
         }
       }
       if (input.id) {
         const existing = state.deliveryAddresses.find((a) => a.id === input.id)
-        if (!existing) throw new MoneyError('Delivery address not found.', 404)
-        Object.assign(existing, {
-          personSlug: input.personSlug.trim(),
-          personName: input.personName.trim(),
-          label: input.label.trim(),
-          recipientLine: input.recipientLine.trim(),
-          line1: input.line1.trim(),
-          line2: input.line2?.trim() || undefined,
-          locality: input.locality.trim(),
-          region: input.region?.trim() || undefined,
-          postalCode: input.postalCode.trim(),
-          country: input.country.trim(),
-          phone: input.phone?.trim() || undefined,
-          deliveryNotes: input.deliveryNotes?.trim() || undefined,
+        if (!existing) throw new MoneyError('Checkout contact not found.', 404)
+        Object.assign(existing, contact, {
           preferred: input.preferred ?? existing.preferred,
           revision: existing.revision + 1,
           updatedAt: now,
@@ -896,7 +894,7 @@ export function createMoneyStore(options: MoneyStoreOptions) {
           ) {
             order.state = 'needs_review'
             order.decision.required = true
-            order.decision.summary = `${existing.personName} → ${existing.label} changed after this quote. Review the updated delivery label before buying.`
+            order.decision.summary = `${existing.personName} → ${existing.label} changed after this quote. Review the updated checkout contact before buying.`
             order.delivery.addressRevision = existing.revision
             order.delivery.addressSnapshot = addressSnapshotOf(existing)
             order.revision += 1
@@ -916,19 +914,8 @@ export function createMoneyStore(options: MoneyStoreOptions) {
       )
       const created: PrivateDeliveryAddress = {
         id,
-        personSlug: input.personSlug.trim(),
-        personName: input.personName.trim(),
-        label: input.label.trim(),
-        recipientLine: input.recipientLine.trim(),
-        line1: input.line1.trim(),
-        line2: input.line2?.trim() || undefined,
-        locality: input.locality.trim(),
-        region: input.region?.trim() || undefined,
-        postalCode: input.postalCode.trim(),
-        country: input.country.trim(),
-        phone: input.phone?.trim() || undefined,
-        deliveryNotes: input.deliveryNotes?.trim() || undefined,
-        preferred: input.preferred ?? !state.deliveryAddresses.some((a) => a.personSlug === input.personSlug),
+        ...contact,
+        preferred: input.preferred ?? !state.deliveryAddresses.some((a) => a.personSlug === personSlug),
         revision: 1,
         createdAt: now,
         updatedAt: now,
@@ -1300,7 +1287,7 @@ export function createMoneyStore(options: MoneyStoreOptions) {
       }
       if (input.addressId) {
         const addr = state.deliveryAddresses.find((a) => a.id === input.addressId)
-        if (!addr) throw new MoneyError('Selected delivery address not found.', 404)
+        if (!addr) throw new MoneyError('Selected checkout contact not found.', 404)
         order.delivery.addressId = addr.id
         order.delivery.addressRevision = addr.revision
         order.delivery.recipientPersonSlug = addr.personSlug
@@ -1424,7 +1411,7 @@ export function createMoneyStore(options: MoneyStoreOptions) {
           order.state = 'needs_review'
           order.reasonCode = 'address_changed'
           order.reasonMessage =
-            'The delivery address changed after quoting. Review the updated label before submitting.'
+            'The checkout contact changed after quoting. Review the updated details before submitting.'
           order.decision = {
             required: true,
             kind: 'approve_order',
@@ -3050,7 +3037,7 @@ export function createMoneyStore(options: MoneyStoreOptions) {
   async function summaryForPerson(personSlug: string) {
     return read((state) => {
       const slug = personSlug.trim().toLowerCase()
-      const addresses = state.deliveryAddresses.filter((a) => a.personSlug.toLowerCase() === slug)
+      const addresses = state.deliveryAddresses.filter((a) => a.personSlug?.toLowerCase() === slug)
       const gifts = state.orders
         .filter((o) => o.delivery.recipientPersonSlug?.toLowerCase() === slug)
         .map((o) => ({

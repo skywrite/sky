@@ -74,13 +74,22 @@ export interface BillingProfile {
   updatedAt: string
 }
 
-/** Private delivery address stored in owner-only protected storage, referenced by People slug. */
+export const checkoutEmailSchema = z
+  .string()
+  .trim()
+  .max(254)
+  .pipe(z.union([z.email(), z.literal('')]))
+  .transform((value) => value || undefined)
+  .optional()
+
+/** Checkout contacts live in Money. Only addresses saved from a person profile need a People slug. */
 export interface PrivateDeliveryAddress {
   id: string
-  personSlug: string
+  personSlug?: string
   personName: string
   label: string
   recipientLine: string
+  email?: string
   line1: string
   line2?: string
   locality: string

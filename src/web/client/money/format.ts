@@ -1,4 +1,8 @@
-import type { MinorAmount } from '#lib/money/types.ts'
+import type { MinorAmount, PrivateDeliveryAddress } from '#lib/money/types.ts'
+
+export function checkoutContactLabel(contact: PrivateDeliveryAddress): string {
+  return [contact.personName, contact.label, contact.email || 'No email'].join(' · ')
+}
 
 const FIAT_SYMBOLS: Record<string, string> = {
   USD: '$',

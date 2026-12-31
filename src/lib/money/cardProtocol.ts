@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { RequestApp } from '#lib/views/schema.ts'
+import { checkoutEmailSchema } from './types.ts'
 
 // Guest API. No caller-selected agent, wallet, cap, decision, or display text.
 export const cardTarget = RequestApp.required()
@@ -14,6 +15,7 @@ export const cardId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/)
 const requiredField = z.string().trim().min(1)
 export const shippingDetails = z.object({
   recipientLine: requiredField,
+  email: checkoutEmailSchema,
   line1: requiredField,
   line2: z.string().trim().optional(),
   locality: requiredField,

@@ -351,7 +351,7 @@ export function evaluateAgentPurchase(
       return {
         decision: 'review',
         reasonCode: 'recipient_outside_auto_rules',
-        message: 'Delivery destination isn’t in auto-buy shipping addresses — needs your approval.',
+        message: 'This checkout contact needs your approval for auto-buy.',
       }
     }
   }

@@ -2,7 +2,7 @@
  * URL routing for Money (3 clean tabs + detail routes):
  * - `/money` — Activity (approvals & purchases)
  * - `/money/purchases/<id>` — Purchase receipt & recovery detail
- * - `/money/methods` — Payment Methods & Shipping Addresses
+ * - `/money/methods` — Payment Methods & Checkout Contacts
  * - `/money/agents` and `/money/agents/<key>` — Agent Spending & Rules
  */
 

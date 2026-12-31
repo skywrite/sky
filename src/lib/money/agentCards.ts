@@ -119,7 +119,10 @@ export function agentCards(read: Access, mutate: Access, now: () => string, priv
       const address = id && s.deliveryAddresses.find((entry) => entry.id === id)
       const fields = shippingFields.safeParse(address)
       if (!fields.success)
-        throw new MoneyError('Choose a complete default shipping address for this agent in Money → Agents.', 403)
+        throw new MoneyError(
+          'Choose a checkout contact with a complete shipping address for this agent in Money → Agents.',
+          403,
+        )
       return fields.data
     })
   }

@@ -9,9 +9,9 @@ import type {
   WalletRecord,
 } from '#lib/money/types.ts'
 import { agentSettingsHref } from '../agents/routes.ts'
+import { AddressSheet } from '../money/AddressSheet.tsx'
 import { moneyRequest } from '../money/request.ts'
 import { moneyHref } from '../money/routes.ts'
-import { inPlace } from '../shell/inPlace.ts'
 import { Block, Row } from './settingsBlocks.tsx'
 import { connectionHref } from './settingsRoutes.ts'
 
@@ -45,18 +45,7 @@ export function PaymentsSettings({ navigate }: { navigate: (to: string) => void 
   const [bEmail, setBEmail] = useState('')
   const [bReceiptDest, setBReceiptDest] = useState('Money → Purchases')
 
-  // Private Delivery Address modal
-  const [addrOpen, setAddrOpen] = useState(false)
-  const [aPersonName, setAPersonName] = useState('')
-  const [aPersonSlug, setAPersonSlug] = useState('')
-  const [aLabel, setALabel] = useState('Home')
-  const [aRecipientLine, setARecipientLine] = useState('')
-  const [aLine1, setALine1] = useState('')
-  const [aLine2, setALine2] = useState('')
-  const [aLocality, setALocality] = useState('')
-  const [aRegion, setARegion] = useState('')
-  const [aPostalCode, setAPostalCode] = useState('')
-  const [aCountry, setACountry] = useState('United States')
+  const [contact, setContact] = useState<PrivateDeliveryAddress | null | undefined>(undefined)
 
   const load = useCallback(async () => {
     try {
@@ -115,63 +104,9 @@ export function PaymentsSettings({ navigate }: { navigate: (to: string) => void 
     }
   }
 
-  const saveAddress = async () => {
-    if (!aPersonName.trim() || !aLine1.trim() || !aLocality.trim() || !aPostalCode.trim()) {
-      return setError('Enter recipient name, street address, city, and postal code.')
-    }
-    const slug =
-      aPersonSlug.trim() ||
-      aPersonName
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-    setBusy(true)
-    setError('')
-    try {
-      await moneyRequest('/addresses', 'POST', {
-        personSlug: slug,
-        personName: aPersonName.trim(),
-        label: aLabel.trim() || 'Home',
-        recipientLine: aRecipientLine.trim() || aPersonName.trim(),
-        line1: aLine1.trim(),
-        line2: aLine2.trim() || undefined,
-        locality: aLocality.trim(),
-        region: aRegion.trim() || undefined,
-        postalCode: aPostalCode.trim(),
-        country: aCountry.trim() || 'United States',
-      })
-      setAddrOpen(false)
-      setAPersonName('')
-      setAPersonSlug('')
-      setARecipientLine('')
-      setALine1('')
-      setALine2('')
-      setALocality('')
-      setARegion('')
-      setAPostalCode('')
-      setNotice(
-        'Private delivery address saved in owner-only storage (kept out of notebook markdown and agent context).',
-      )
-      await load()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save delivery address.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const deleteAddress = async (id: string) => {
-    setBusy(true)
-    setError('')
-    try {
-      await moneyRequest(`/addresses/${encodeURIComponent(id)}`, 'DELETE')
-      await load()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not delete delivery address.')
-    } finally {
-      setBusy(false)
-    }
+  const contactChanged = (message: string) => {
+    setNotice(message)
+    void load()
   }
 
   return (
@@ -204,7 +139,7 @@ export function PaymentsSettings({ navigate }: { navigate: (to: string) => void 
         </Row>
         <Row
           label="Money workspace"
-          sub="Review agent purchases, receipts, payment methods, shipping addresses, and agent rules."
+          sub="Review agent purchases, receipts, payment methods, checkout contacts, and agent rules."
           last
         >
           <Button size="compact-sm" onClick={() => navigate(moneyHref('activity'))}>
@@ -230,8 +165,8 @@ export function PaymentsSettings({ navigate }: { navigate: (to: string) => void 
           </Button>
         </Row>
         <Row
-          label="Manage payment methods & shipping addresses"
-          sub="Configure Privacy.com funding sources and private shipping addresses in Money → Payment & Shipping."
+          label="Manage payment methods and checkout contacts"
+          sub="Configure Privacy.com funding sources and checkout contacts in Money → Payment & Shipping."
           last
         >
           <Button size="compact-sm" onClick={() => navigate(moneyHref('methods'))}>
@@ -270,32 +205,23 @@ export function PaymentsSettings({ navigate }: { navigate: (to: string) => void 
       </Block>
 
       <Block
-        head="Delivery Addresses"
-        note="Stored privately in owner-only storage and linked to People by slug. Street addresses never appear in shared markdown, search, or agent context."
+        head="Checkout Contacts"
+        note="Saved in Money. Choose which contact each agent can use under Money → Agents."
       >
         {(data?.deliveryAddresses ?? []).map((a) => (
           <Row
             key={a.id}
-            label={`${a.personName} → ${a.label}`}
-            sub={`${a.line1}, ${a.locality}${a.region ? `, ${a.region}` : ''} ${a.postalCode} · rev ${a.revision}`}
+            label={`${a.personName} · ${a.label}`}
+            sub={[a.email, a.phone, a.line1, a.locality].filter(Boolean).join(' · ')}
           >
-            <div style={{ display: 'flex', gap: 8 }}>
-              <a
-                href={`/people/${encodeURIComponent(a.personSlug)}`}
-                onClick={(e) => inPlace(e, () => navigate(`/people/${encodeURIComponent(a.personSlug)}`))}
-                style={{ alignSelf: 'center', fontSize: 14 }}
-              >
-                Person
-              </a>
-              <Button size="compact-sm" variant="danger-quiet" loading={busy} onClick={() => void deleteAddress(a.id)}>
-                Remove
-              </Button>
-            </div>
+            <Button size="compact-sm" onClick={() => setContact(a)}>
+              {a.email ? 'Edit contact' : 'Add email'}
+            </Button>
           </Row>
         ))}
-        <Row label="Add a delivery address" sub="Label as Home, Work, or custom for any recipient in People." last>
-          <Button size="compact-sm" onClick={() => setAddrOpen(true)}>
-            Add address
+        <Row label="Add a checkout contact" sub="Save a name, email, phone and shipping address together." last>
+          <Button size="compact-sm" onClick={() => setContact(null)}>
+            Add contact
           </Button>
         </Row>
       </Block>
@@ -379,83 +305,13 @@ export function PaymentsSettings({ navigate }: { navigate: (to: string) => void 
         </div>
       </Modal>
 
-      <Modal
-        opened={addrOpen}
-        onClose={() => setAddrOpen(false)}
-        title="Add private delivery address"
-        size="lg"
-        centered
-      >
-        <div className="sky-money-form">
-          <div className="sky-money-form-row">
-            <TextInput
-              label="Recipient name (People)"
-              placeholder="Jane Doe"
-              value={aPersonName}
-              onChange={(e) => setAPersonName(e.currentTarget.value)}
-              required
-            />
-            <TextInput
-              label="Address label"
-              placeholder="Home"
-              value={aLabel}
-              onChange={(e) => setALabel(e.currentTarget.value)}
-              required
-            />
-          </div>
-          <TextInput
-            label="Name on mailing label (optional)"
-            placeholder="Defaults to recipient name"
-            value={aRecipientLine}
-            onChange={(e) => setARecipientLine(e.currentTarget.value)}
-          />
-          <TextInput
-            label="Street address"
-            placeholder="123 Main Street"
-            value={aLine1}
-            onChange={(e) => setALine1(e.currentTarget.value)}
-            required
-          />
-          <TextInput
-            label="Apartment, suite, or unit (optional)"
-            value={aLine2}
-            onChange={(e) => setALine2(e.currentTarget.value)}
-          />
-          <div className="sky-money-form-row">
-            <TextInput
-              label="City / locality"
-              placeholder="Austin"
-              value={aLocality}
-              onChange={(e) => setALocality(e.currentTarget.value)}
-              required
-            />
-            <TextInput
-              label="State / region"
-              placeholder="TX"
-              value={aRegion}
-              onChange={(e) => setARegion(e.currentTarget.value)}
-            />
-          </div>
-          <div className="sky-money-form-row">
-            <TextInput
-              label="Postal code"
-              placeholder="78701"
-              value={aPostalCode}
-              onChange={(e) => setAPostalCode(e.currentTarget.value)}
-              required
-            />
-            <TextInput label="Country" value={aCountry} onChange={(e) => setACountry(e.currentTarget.value)} />
-          </div>
-          <div className="sky-dialog-actions">
-            <Button variant="secondary" onClick={() => setAddrOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="primary" loading={busy} onClick={() => void saveAddress()}>
-              Save privately
-            </Button>
-          </div>
-        </div>
-      </Modal>
+      <AddressSheet
+        opened={contact !== undefined}
+        editing={contact ?? null}
+        onClose={() => setContact(undefined)}
+        onSaved={() => contactChanged('Checkout contact saved.')}
+        onDeleted={() => contactChanged('Checkout contact removed.')}
+      />
     </>
   )
 }

@@ -1,7 +1,7 @@
 import { Button, Modal } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { PrivateDeliveryAddress, PurchaseOrder, WalletRecord } from '#lib/money/types.ts'
-import { formatMoney } from './format.ts'
+import { checkoutContactLabel, formatMoney } from './format.ts'
 import { moneyRequest } from './request.ts'
 
 export function ReviewPurchaseSheet({
@@ -134,10 +134,10 @@ export function ReviewPurchaseSheet({
             {addresses.length > 0 ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <select id="review-address" value={addressId} onChange={(e) => setAddressId(e.target.value)}>
-                  <option value="">{order.delivery.recipientLabel || 'Choose shipping address'}</option>
+                  <option value="">{order.delivery.recipientLabel || 'Choose checkout contact'}</option>
                   {addresses.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.personName} · {a.label}
+                      {checkoutContactLabel(a)}
                     </option>
                   ))}
                 </select>
@@ -147,7 +147,7 @@ export function ReviewPurchaseSheet({
               </div>
             ) : (
               <button type="button" className="sky-m-link" style={{ fontSize: 14.5 }} onClick={onAddAddress}>
-                + Add shipping address
+                + Add checkout contact
               </button>
             )}
           </div>
