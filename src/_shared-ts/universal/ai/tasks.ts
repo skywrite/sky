@@ -124,6 +124,16 @@ export const TASK_GROUPS = [
           'Apply the requested edit to the targeted slide or view while preserving untouched slides, data, theme, and imports.',
         role: 'reasoning',
       },
+      {
+        id: 'slide-review',
+        label: 'Slide visual review',
+        description: 'Check rendered Sky Slides for overlaps, clipping, and misleading visuals',
+        instructions:
+          'Inspect each rendered slide image blindly for five-second clarity, visual truthfulness, overlaps, and clipping.',
+        role: 'reasoning',
+        effort: 'medium',
+        prompt: 'lib/views/prompts/slide-review.prompt.md',
+      },
     ],
   },
   {

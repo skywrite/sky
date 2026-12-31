@@ -1,10 +1,11 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import { type AppsStore, inspectSlideDeckCode, slugifyAppTitle } from './apps.ts'
+import { type AppsStore, type DeckEdits, inspectSlideDeckCode, slugifyAppTitle } from './apps.ts'
 import { compileView } from './compile.ts'
 import { resolveViewData, viewBindings, type ViewLookup } from './dataset.ts'
 import { type LocalAssetRoots, resolveLocalFile } from './localFiles.ts'
 import { AssignmentView, type InlineMediaRef, PhotoId } from './schema.ts'
+import type { DeckReviewReport } from './slideReview.ts'
 
 const DATASET_VIEW_INSTRUCTIONS = `Use \`datasets\` for named reads, e.g. \`{"runs":{"id":"atlas","op":"query","limit":10},"total":{"id":"orbit","op":"aggregate","fn":"sum","column":"score"}}\`.
 Use the IDs from \`dataset_list\`. Each name can reference a different dataset or another query on the same dataset.
@@ -25,6 +26,7 @@ Available \`@sky/view\` exports:
 - Decision & summary primitives: \`MetricStrip\`, \`Inspectable\`, \`OptionCards\`, \`DecisionList\`, \`OrderSummary\`, \`PhotoFocus\`, \`ReviewDeck\`.
 - Layout & controls: \`Stack\`, \`Group\`, \`SimpleGrid\`, \`Divider\`, \`Card\`, \`Text\`, \`Title\`, \`Badge\`, \`Alert\`, \`SegmentedControl\`, \`Slider\`, \`NumberInput\`, \`TextInput\`, \`Switch\`, \`formatUsd\`, \`formatUsdExact\`, \`formatNumber\`, \`useSkyView\`.
 - \`data\` must be a valid JSON string (optional). Never embed remote image URLs or \`fetch()\`. If the owner edits a view in Split Canvas, call \`render_view\` again with the updated TSX/data so the live canvas updates in place.
+- When \`render_view\` returns \`visualReview.issues\` on a \`SlideDeck\`, fix every flagged clipping, overlap, or misleading-visual issue and call \`render_view\` once more with the corrected deck (leaving passing slides unchanged) before replying to the owner. Do not narrate internal passing checks; if an issue cannot be fixed cleanly, mention it briefly.
 
 ${DATASET_VIEW_INSTRUCTIONS}
 
@@ -152,8 +154,20 @@ export type RenderViewOutput = {
   url?: string
   action?: 'created' | 'updated'
   slideCount?: number
+  visualReview?: DeckReviewReport
   warnings?: string[]
 }
+
+export type RenderViewSlideReviewer = (input: {
+  slug?: string
+  title: string
+  compiled: string
+  data: Record<string, unknown>
+  photos: Record<string, { src: string; alt?: string }>
+  deckEdits?: DeckEdits
+  callId?: string
+  abortSignal?: AbortSignal
+}) => Promise<DeckReviewReport>
 
 export function createRenderViewTool(
   onRendered?: (view: RenderViewOutput['view']) => void,
@@ -161,6 +175,7 @@ export function createRenderViewTool(
   keepBinding = false,
   apps?: AppsStore,
   roots?: LocalAssetRoots,
+  reviewDeck?: RenderViewSlideReviewer,
 ) {
   return tool({
     description:
@@ -209,6 +224,8 @@ export function createRenderViewTool(
       let deckMeta:
         | { kind: 'slides'; slug: string; url: string; action: 'created' | 'updated'; slideCount?: number }
         | undefined
+      let savedDeckEdits: DeckEdits | undefined
+      const reviewPhotos: Record<string, { src: string; alt?: string }> = {}
       const deck = inspectSlideDeckCode(input.code)
       if (apps && deck.isDeck) {
         try {
@@ -231,7 +248,19 @@ export function createRenderViewTool(
                 )
               }
             }
+          }
+          const latest = (await apps.get(saved.slug)) ?? saved
+          savedDeckEdits = latest.deckEdits
+          if (latest.media?.length) {
             baseView.mediaSlug = saved.slug
+            if (reviewDeck) {
+              await Promise.all(
+                latest.media.map(async (asset) => {
+                  const src = await apps.readMediaDataUri(saved.slug, asset).catch(() => undefined)
+                  if (src) reviewPhotos[asset.id] = { src, ...(asset.alt && { alt: asset.alt }) }
+                }),
+              )
+            }
           }
           deckMeta = {
             kind: 'slides',
@@ -255,12 +284,47 @@ export function createRenderViewTool(
         if (inlineMedia.length) baseView.inlineMedia = inlineMedia
       }
 
+      let visualReview: DeckReviewReport | undefined
+      if (deck.isDeck && reviewDeck) {
+        let parsedData: Record<string, unknown> = {}
+        if (data !== undefined) {
+          try {
+            const raw = JSON.parse(data) as unknown
+            parsedData =
+              raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : { value: raw }
+          } catch {
+            parsedData = {}
+          }
+        }
+        try {
+          visualReview = await reviewDeck({
+            ...(deckMeta?.slug && { slug: deckMeta.slug }),
+            title: input.title,
+            compiled: compiled.compiled,
+            data: parsedData,
+            photos: reviewPhotos,
+            ...(savedDeckEdits && { deckEdits: savedDeckEdits }),
+            ...(options.toolCallId && { callId: options.toolCallId }),
+            abortSignal: options.abortSignal,
+          })
+        } catch (err) {
+          visualReview = {
+            status: 'skipped',
+            slideCount: deck.slideCount,
+            reviewed: 0,
+            cached: 0,
+            reason: err instanceof Error ? err.message : 'Visual slide review failed.',
+          }
+        }
+      }
+
       onRendered?.(baseView)
 
       return {
         ok: true as const,
         view: baseView,
         ...deckMeta,
+        ...(visualReview && { visualReview }),
         ...(warnings.length > 0 && { warnings }),
       }
     },

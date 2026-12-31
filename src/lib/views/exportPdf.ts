@@ -28,7 +28,7 @@ function escapeStyleBody(css: string): string {
   return css.replace(/<\/style/gi, '<\\/style')
 }
 
-function buildPrintHtml(options: ExportViewPdfOptions): string {
+export function buildPrintHtml(options: ExportViewPdfOptions): string {
   const csp =
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none';"
   const initJson = escapeInlineScript(
