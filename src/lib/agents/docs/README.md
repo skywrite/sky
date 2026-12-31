@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 
 # Agent setup
@@ -1010,6 +1010,19 @@ Sky owns the authorization bar outside the sandbox, the funding method, the spen
 A click inside the app expresses intent. It can never authorize a payment.
 Use this path only for requested purchases where the agent is responsible for browser checkout.
 Keep previous interest and feedback as feedback. Never create a second order through `buy_item` for the same intent.
+
+For a requested physical delivery, use the agent's existing merchant checkout to quote shipping and tax first.
+In a private VM script import `fillShipping` from the same module as `fillPayment` below.
+Verify the merchant and cart, then call `await fillShipping(page, { checkoutOrigin })`.
+Use the exact HTTPS origin. The helper fills the main document and returns `{ filled, missing }` without submitting.
+Check the result, destination and final price. A missing field may need a merchant-specific control.
+Private server code can use `await payments.shippingDetails({ checkoutOrigin })` for those controls.
+The fields are `recipientLine`, `line1`, `locality`, `postalCode`, `country` and optional `line2`, `region` and `phone`.
+Money selects the default address on the agent's grant or its assigned purchasing profile.
+It never searches the address book for an alternative. A missing default can be set in **Money → Agents**.
+The VM can read this address before payment authorization. Keep it out of model inputs, traces, screenshots, logs,
+files and app responses. Derive the origin from the verified checkout and never proxy this lookup to the frame.
+The lookup creates no order, reserves no funds and grants no payment authority.
 
 1. Show the exact item, merchant, variant and delivered total in the app.
    If the final total is unknown, save the intent and wake the agent to verify it first.

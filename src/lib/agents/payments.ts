@@ -36,6 +36,27 @@ export function appPayments(slug: string, send: Transport = requestBroker) {
 }
 export const payments = appPayments(process.env.SKY_APP_SLUG ?? '')
 
+/** Quote shipping in the agent's existing browser before requesting a card. Never submit or return field values. */
+export async function fillShipping(
+  page: Page,
+  options: { checkoutOrigin?: string } = {},
+  send: Transport = requestBroker,
+) {
+  const { validateCheckoutUrl } = await import('#lib/money/checkoutBrowser.ts')
+  const { fillShippingFields } = await import('./shipping.ts')
+  const href = page.url()
+  const url = validateCheckoutUrl(href, false)
+  if (!url || (options.checkoutOrigin !== undefined && url.origin !== options.checkoutOrigin))
+    throw new Error('Open the expected public HTTPS merchant checkout before filling shipping details.')
+  const address = await shippingDetails(url.origin, send)
+  try {
+    return await fillShippingFields(page, href, address)
+  } catch {
+    // Playwright failures may include field values in the call log.
+    throw new Error('Could not verify the shipping form. Check the current checkout and any partially filled fields.')
+  }
+}
+
 /** For a guest checkout script holding its own Playwright page. No submit and no card values in the result.
  * The guest controls this browser. This prevents accidental disclosure to a model, not inspection by guest code. */
 export async function fillPayment(

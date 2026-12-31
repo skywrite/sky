@@ -7,7 +7,7 @@ import { serve } from '@hono/node-server'
 import { guestAppServers } from '#lib/agents/appServers.ts'
 import { acknowledgeAppWakes, pendingAppWakes } from '#lib/agents/appWake.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
-import { fillPayment } from '#lib/agents/payments.ts'
+import { fillPayment, fillShipping } from '#lib/agents/payments.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
 import { appBuilder } from '#lib/agents/work/appBuilder.ts'
 import { agentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
@@ -50,8 +50,8 @@ Bun.serve({
       return new Response(existsSync(result) ? readFileSync(result) : 'Pending')
     }
     if (url.pathname === '/payments') {
-      const { payments } = await import(process.env.SKY_APP_PAYMENTS)
-      return Response.json([process.env.SKY_APP_SLUG, typeof payments.requestCard, typeof payments.status])
+      const { payments, fillShipping } = await import(process.env.SKY_APP_PAYMENTS)
+      return Response.json([process.env.SKY_APP_SLUG, typeof payments.requestCard, typeof payments.status, typeof payments.shippingDetails, typeof fillShipping])
     }
     if (url.pathname === '/headers') return Response.json(Object.fromEntries(request.headers), {
       headers: { 'set-cookie': 'test=bad', 'access-control-allow-origin': '*', 'refresh': '0; url=/' }
@@ -398,7 +398,7 @@ test(
         given: 'the live guest server and an opaque origin with the frame path',
         should: 'load the server helper and deny direct authorization',
         actual: [await (await fetch(frame + 'payments')).json(), denied.status, issuer.requests.length],
-        expected: [['counter', 'function', 'function'], 403, 0],
+        expected: [['counter', 'function', 'function', 'function', 'function'], 403, 0],
       })
       const second = await money.cards.request(cardScope, {
         ...exampleCard,
@@ -659,6 +659,141 @@ test(
         instance.close()
       }
       await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
+    name: 'A guest browser can fill shipping before payment without submitting or exposing the address',
+    timeout: 30_000,
+  },
+  async () => {
+    const browser = await launchSharedBrowser()
+    try {
+      const page = await browser.newPage()
+      const { checkoutOrigin } = exampleCard
+      const shipping = {
+        recipientLine: 'Jane Doe',
+        line1: '123 Example Street',
+        line2: 'Suite 7',
+        locality: 'Sample City',
+        region: 'WA',
+        postalCode: '00001',
+        country: 'US',
+      }
+      await page.route('**/*', (route) =>
+        route.fulfill({
+          contentType: 'text/html',
+          body:
+            route.request().frame() === page.mainFrame()
+              ? `
+        <form onsubmit="event.preventDefault(); this.id='sent'">
+          <input autocomplete="billing address-line1">
+          <input autocomplete="cc-name" name="name">
+          <select autocomplete="shipping country"><option value=""></option><option value="US">United States</option></select>
+          <input autocomplete="shipping given-name">
+          <input autocomplete="shipping family-name">
+          <input autocomplete="shipping address-line1">
+          <input name="shipping_address_line2">
+          <input name="checkout[shipping_address][city]">
+          <select autocomplete="shipping address-level1"><option value=""></option><option value="US-WA">Washington</option></select>
+          <input autocomplete="shipping postal-code">
+          <input autocomplete="shipping tel" type="tel" required>
+          <button>Submit</button>
+        </form>
+        <iframe src="https://other.example.org"></iframe>`
+              : '<input autocomplete="shipping address-line1">',
+        }),
+      )
+      const href = checkoutOrigin + '/checkout#shipping'
+      await page.goto(href)
+      const requests: unknown[] = []
+      const result = await fillShipping(page, { checkoutOrigin }, async (action) => {
+        requests.push(action)
+        return { ok: true, message: 'Ready', shipping }
+      })
+      assert({
+        given: 'a verified merchant with split names, select fields, billing, a frame and an unsaved required phone',
+        should: 'fill only top-level shipping fields, identify the missing field and leave submission to the caller',
+        actual: [
+          requests,
+          result,
+          await page.locator('input,select').evaluateAll((fields: HTMLInputElement[]) => fields.map((f) => f.value)),
+          await page.frameLocator('iframe').locator('input').inputValue(),
+          await page.locator('#sent').count(),
+          page.url(),
+        ],
+        expected: [
+          [{ op: 'payments.shippingDetails', checkoutOrigin }],
+          { filled: false, missing: ['tel'] },
+          [
+            '',
+            '',
+            'US',
+            'Jane',
+            'Doe',
+            shipping.line1,
+            shipping.line2,
+            shipping.locality,
+            'US-WA',
+            shipping.postalCode,
+            '',
+          ],
+          '',
+          0,
+          href,
+        ],
+      })
+      const complete = await fillShipping(page, {}, async () => ({
+        ok: true,
+        message: 'Ready',
+        shipping: { ...shipping, country: 'United States', phone: '5550101' },
+      }))
+      await page.locator('input[autocomplete="shipping address-line1"]').evaluate((el: HTMLInputElement) => {
+        el.maxLength = 5
+      })
+      const truncated = await fillShipping(page, {}, async () => ({
+        ok: true,
+        message: 'Ready',
+        shipping: { ...shipping, phone: '5550101' },
+      }))
+      let lookups = 0
+      const changed = async () => {
+        lookups++
+        await page.goto('https://different.example.org/')
+        return { ok: true, message: 'Ready', shipping }
+      }
+      const mismatch = await fillShipping(page, { checkoutOrigin: 'https://different.example.org' }, changed).then(
+        () => false,
+        () => true,
+      )
+      const left = await fillShipping(page, { checkoutOrigin }, changed).then(
+        () => '',
+        (e: Error) => e.message,
+      )
+      assert({
+        given: 'a complete address, a truncated field, a wrong merchant, then navigation during lookup',
+        should: 'return only field status, reject the mismatch before lookup and keep the new document empty',
+        actual: [
+          complete,
+          truncated,
+          mismatch,
+          lookups,
+          left,
+          await page.locator('input[autocomplete="shipping address-line1"]').inputValue(),
+        ],
+        expected: [
+          { filled: true, missing: [] },
+          { filled: false, missing: ['address-line1'] },
+          true,
+          1,
+          'Could not verify the shipping form. Check the current checkout and any partially filled fields.',
+          '',
+        ],
+      })
+    } finally {
+      await browser.close()
     }
   },
 )
