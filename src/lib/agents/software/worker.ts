@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { writeJson } from '#lib/jobs/files.ts'
 import { runCommand } from '#lib/sys/command.ts'
 import { findSmolvm, runningMachine, vmName } from '../runtime.ts'
+import { installTools } from './flox.ts'
 import { installRequest, parseInventory, parsePlan, reviewReason, type RuntimeVersions } from './policy.ts'
 import { progressFile, remember, type Task, type Result } from './state.ts'
 
@@ -68,13 +69,23 @@ export default async function worker(task: Task): Promise<Result> {
   const progress = (message: string) => writeJson(progressFile(roots), { id, message })
   try {
     if (kind === 'install') {
-      installRequest.parse({ packages })
+      installRequest.parse({ packages, source: entry.source ?? 'ubuntu' })
       if (task.access === 'off') throw new Error('Package installation is disabled.')
-    } else if ((kind !== 'security' && kind !== 'weekly') || packages.length) throw new Error('Invalid update request.')
+    } else if ((kind !== 'security' && kind !== 'weekly' && kind !== 'tools') || packages.length)
+      throw new Error('Invalid update request.')
+    if (approved && (approved.source ?? 'ubuntu') !== (entry.source ?? 'ubuntu'))
+      throw new Error('The package source changed. Request a new plan.')
     const stat = await lstat(join(roots.DIR_SKY_LOCAL, 'agent.json'))
     if (!stat.isFile() || [stat.ino, stat.birthtimeMs, port].join('-') !== task.registration)
       throw new Error('The registered machine has changed. Refresh the agent profile.')
     const vm = await runningMachine(task)
+    if (entry.source === 'flox') {
+      if (kind !== 'install' && (kind !== 'tools' || !(await idle(port))))
+        throw new Error('Wait for the agent to be idle before updating tools.')
+      await installTools(vm, task, result, progress)
+      return result
+    }
+    if (kind === 'tools') throw new Error('Invalid tool update request.')
     const script = await readFile(new URL('./apt.sh', import.meta.url), 'utf8')
     const run = (step: 'inspect' | 'plan' | 'apply', digest = '') =>
       vm.command(

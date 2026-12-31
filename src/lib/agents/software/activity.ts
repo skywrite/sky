@@ -17,7 +17,7 @@ export async function betweenUpdates<T>(work: () => Promise<T>): Promise<T> {
     await new Promise<void>((resolve, reject) => {
       holder.once('error', reject)
       holder.once('exit', () =>
-        reject(new Error('Could not wait for Ubuntu maintenance. Check Profile → Software and retry.')),
+        reject(new Error('Could not wait for VM maintenance. Check Settings → Software & Updates and retry.')),
       )
       holder.stdout.once('data', () => resolve())
     })

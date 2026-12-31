@@ -5,6 +5,7 @@ import { missing } from '#lib/jobs/files.ts'
 import { createProcessJob } from '#lib/jobs/mod.ts'
 import { checkFolder, findSmolvm, machineArgs, smolvm, vmName, type Roots } from './runtime.ts'
 import { stopTemporaryMachine } from './shutdown.ts'
+import { prepareFlox } from './software/flox.ts'
 
 type Part = 'sky' | 'browser'
 interface Build {
@@ -35,7 +36,7 @@ async function prepare(local: string, part: Part, wait: boolean) {
   const pin = (await readFile(new URL('../../../.bun-version', import.meta.url), 'utf8')).trim()
   if (!/^\d+\.\d+\.\d+$/.test(pin))
     throw new Error('Check the Bun version in the Sky checkout before preparing an agent.')
-  const dir = path.join(parent, `ubuntu-24.04-v2-${process.arch}-${uid}-bun-${pin}`)
+  const dir = path.join(parent, `ubuntu-24.04-v3-${process.arch}-${uid}-bun-${pin}`)
   for (const folder of [parent, dir]) {
     await mkdir(folder, { recursive: true, mode: 0o700 })
     await checkFolder(folder)
@@ -79,6 +80,7 @@ export default async function build({ dir, part }: Build) {
         await vm.command(['cp', vmName + ':/tmp/browser.tar', file(work, part)], 180_000)
       } else {
         await vm.install('base', 'UTC', undefined, uid)
+        await prepareFlox(vm, 'image')
       }
     } finally {
       await stopTemporaryMachine(vm, state)

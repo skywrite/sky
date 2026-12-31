@@ -33,7 +33,7 @@ const AGENT_VM_TOOLS_INSTRUCTIONS = [
   '- **delegate_to_terminal_agent**: run shell commands, edit files, inspect local code or tests, and research public websites with `read_public_page` inside the VM.',
   '- **agent_broker**: access owner-granted external accounts, linked folders, and allowed host browser sites under broker policy and approvals.',
   '- **buy_item**: check purchasing limits, propose purchases for owner review, or buy within granted limits through Money.',
-  '- **install_packages**: request approved system package installations.',
+  '- **install_packages**: request portable tools through Flox or approved Ubuntu system dependencies.',
   '- Mac-only **computer_task** is unavailable inside the VM.',
 ].join('\n')
 

@@ -19,7 +19,7 @@ test('Package request errors identify the bad field without reflecting the input
   })
 })
 
-test('The guest can select only bounded lists of exact Ubuntu names', () => {
+test('The guest can select only bounded lists of exact package names', () => {
   const valid = (...packages: string[]) => installRequest.safeParse({ packages }).success
   const unsafe = [
     '',
@@ -40,7 +40,7 @@ test('The guest can select only bounded lists of exact Ubuntu names', () => {
   ]
   assert({
     given: 'Ubuntu names, nested command fields, patterns, removals, paths, options and excessive requests',
-    should: 'expose no command, target machine, package source or permission fields',
+    should: 'expose no command, target machine, repository or permission fields',
     actual: [
       valid('ffmpeg', 'jq', 'g++', 'python3.12', 'libx11-6'),
       unsafe.filter((p) => valid(p)),

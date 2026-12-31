@@ -176,6 +176,8 @@ case "$1" in
 nodaemon=true
 logfile=/var/log/sky/supervisor.log
 pidfile=/run/sky-agent.pid
+[include]
+files = /etc/sky-nix.conf
 [program:xvfb]
 command=/usr/bin/Xvfb :99 -screen 0 1440x900x24 -nolisten tcp -ac
 user=sky

@@ -11,6 +11,7 @@ import {
   type Entry,
   type Inventory,
   type Kind,
+  type Source,
   type RuntimeVersions,
   type Settings,
   type SoftwareReport,
@@ -24,7 +25,12 @@ export type Task = {
   access: Settings['install']
   approved?: Entry
 }
-export type Result = { entry: Entry; inventory?: Inventory; versions?: RuntimeVersions }
+export type Result = {
+  entry: Entry
+  inventory?: Inventory
+  versions?: RuntimeVersions
+  tools?: SoftwareReport['tools']
+}
 type State = Omit<SoftwareReport, 'running' | 'connected'> & { lastJob?: string }
 const dir = (roots: Roots) => join(roots.DIR_SKY_LOCAL, 'software')
 export const jobs = (roots: Roots) =>
@@ -39,11 +45,12 @@ const historyFile = (roots: Roots, id: string) => join(dir(roots), 'history', id
 export const remember = (roots: Roots, event: Entry) => writeJson(historyFile(roots, event.id), event)
 export const save = (roots: Roots, state: State) => writeJson(join(dir(roots), 'state.json'), state)
 
-export function entry(kind: Kind, packages: string[]): Entry {
+export function entry(kind: Kind, packages: string[], source: Source = kind === 'tools' ? 'flox' : 'ubuntu'): Entry {
   return {
     id: randomUUID(),
     at: now(),
     kind,
+    source,
     packages,
     changes: [],
     status: 'failed',
@@ -71,14 +78,7 @@ export async function beginInstallation(
       operation: 'approve',
       evidence: 'confirmed',
     })
-  await logEvent(
-    roots.DIR_SKY_LOCAL,
-    'software',
-    'started',
-    event.kind + ' · ' + (event.packages.join(', ') || 'Ubuntu maintenance'),
-    event.id,
-    facts,
-  )
+  await logEvent(roots.DIR_SKY_LOCAL, 'software', 'started', activityLabel(event), event.id, facts)
 }
 
 // All callers hold the registration lock. Reconcile before reserving another job so a service
@@ -107,7 +107,9 @@ export async function reconcile(roots: Roots, registration: string) {
   }
   if (result?.inventory) state.inventory = result.inventory
   if (result?.versions) state.versions = result.versions
-  if (done.kind !== 'install' && done.status === 'complete') {
+  if (result?.tools) state.tools = result.tools
+  if (done.kind === 'tools' && done.status === 'complete') state.toolsChecked = done.at
+  if ((done.kind === 'weekly' || done.kind === 'security') && done.status === 'complete') {
     state.daily = done.at
     if (done.kind === 'weekly') state.weekly = done.at
   }
@@ -116,23 +118,21 @@ export async function reconcile(roots: Roots, registration: string) {
   return { state }
 }
 
+function activityLabel(event: Entry) {
+  const target = event.source === 'flox' ? 'Flox' : 'Ubuntu'
+  return event.kind + ' · ' + target + ' · ' + (event.packages.join(', ') || 'maintenance')
+}
+
 export async function record(roots: Roots, state: State, event: Entry) {
   await remember(roots, event)
-  await logEvent(
-    roots.DIR_SKY_LOCAL,
-    'software',
-    event.status,
-    event.kind + ' · ' + (event.packages.join(', ') || 'Ubuntu maintenance'),
-    event.id,
-    {
-      trace: event.reviewed ?? event.id,
-      operation: event.kind,
-      actor: event.reviewed ? 'owner' : event.kind === 'install' ? 'agent' : 'system',
-      approval: event.reviewed ?? (event.status === 'review' ? event.id : undefined),
-      packages: event.packages.slice(0, 32).map((p) => p.slice(0, 128)),
-      evidence: event.status === 'failed' ? 'unconfirmed' : event.status === 'complete' ? 'reported' : 'confirmed',
-    },
-  )
+  await logEvent(roots.DIR_SKY_LOCAL, 'software', event.status, activityLabel(event), event.id, {
+    trace: event.reviewed ?? event.id,
+    operation: event.kind,
+    actor: event.reviewed ? 'owner' : event.kind === 'install' ? 'agent' : 'system',
+    approval: event.reviewed ?? (event.status === 'review' ? event.id : undefined),
+    packages: event.packages.slice(0, 32).map((p) => p.slice(0, 128)),
+    evidence: event.status === 'failed' ? 'unconfirmed' : event.status === 'complete' ? 'reported' : 'confirmed',
+  })
   const history = [event, ...state.history]
   const pending = new Set(pendingReviews(history))
   state.history = history.filter((item, index) => index < 50 || pending.has(item))

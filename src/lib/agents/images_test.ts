@@ -72,6 +72,7 @@ set -eu
 shift 2
 case "$1 $2" in
   "machine create") echo "$@" >> "$HOME/creates" ;;
+  "machine exec") case "$*" in *" sky-tools image") echo bootstrap >> "$HOME/bootstraps" ;; esac ;;
   "machine ls") echo '[{"name":"sky-agent","state":"stopped"}]' ;;
   "machine cp") echo chromium > "$4" ;;
   "pack create")
@@ -113,7 +114,8 @@ esac
         JSON.parse(stdout),
         calls.map((args) => args.includes('--image ubuntu:24.04')),
         calls[2]?.includes('--from ') && calls[2].includes('sky.smolmachine'),
-        calls[2]?.includes(`ubuntu-24.04-v2-${process.arch}-${process.getuid?.() ?? 0}-bun-${pin}/sky.smolmachine`),
+        calls[2]?.includes(`ubuntu-24.04-v3-${process.arch}-${process.getuid?.() ?? 0}-bun-${pin}/sky.smolmachine`),
+        (await readFile(join(home, 'bootstraps'), 'utf8')).trim().split('\n'),
         calls.every((args) => args.includes('--block-private') && args.includes('--no-workspace')),
         calls.some((args) => /--volume|--port|--ssh-agent|atlas|studio/.test(args)),
       ],
@@ -122,6 +124,7 @@ esac
         [true, true, false],
         true,
         true,
+        ['bootstrap', 'bootstrap'],
         true,
         false,
       ],

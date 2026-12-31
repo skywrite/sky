@@ -3,7 +3,7 @@ const TOOL_PRESENTATION: Readonly<Record<string, { displayName: string }>> = {
   me_voice: { displayName: 'Ghostwriter' },
   ai_research: { displayName: 'AI Research' },
   delegate_to_terminal_agent: { displayName: 'Terminal Agent' },
-  install_packages: { displayName: 'Install Ubuntu packages' },
+  install_packages: { displayName: 'Install software' },
   agent_broker: { displayName: 'Agent resources' },
   linked_folders: { displayName: 'Linked folders' },
   buy_item: { displayName: 'Purchasing' },

@@ -4,7 +4,7 @@ import { AGENTS_FOLDER } from '#shared/config/roots.ts'
 import { AgentError, setupBusy, type AgentsHost } from '../host.ts'
 import { findSmolvm, type Roots } from '../runtime.ts'
 import { launchBroker } from './connection.ts'
-import { due, pendingReviews, type Entry, type SoftwareCommand, type SoftwareReport } from './policy.ts'
+import { due, pendingReviews, toolsDue, type Entry, type SoftwareCommand, type SoftwareReport } from './policy.ts'
 import { beginInstallation, entry, jobs, now, reconcile, record, save } from './state.ts'
 import { idle } from './worker.ts'
 
@@ -36,12 +36,12 @@ export function createAgentSoftware(host: AgentsHost, config: Config, hold: () =
           await save(roots, state)
           return report()
         }
-        if (command.action !== 'check') {
+        if (command.action !== 'check' && command.action !== 'tools') {
           approved = pendingReviews(state.history).find((item) => item.id === command.id)
           if (!approved) throw new AgentError('This package review is no longer pending. Refresh the profile.')
           if (command.action === 'decline') {
             await record(roots, state, {
-              ...entry(approved.kind, approved.packages),
+              ...entry(approved.kind, approved.packages, approved.source),
               reviewed: approved.id,
               status: 'denied',
               message: 'Declined by the owner.',
@@ -52,12 +52,15 @@ export function createAgentSoftware(host: AgentsHost, config: Config, hold: () =
             throw new AgentError('Enable package installation before approving this request.')
         }
       }
-      const kind = command === 'scheduled' ? due(state, now()) : (approved?.kind ?? 'weekly')
+      const kind =
+        command === 'scheduled'
+          ? (due(state, now()) ?? (toolsDue(state, now()) ? 'tools' : undefined))
+          : (approved?.kind ?? (command.action === 'tools' ? 'tools' : 'weekly'))
       if (!kind) return report()
       if (await setupBusy(roots)) throw new AgentError(busy)
       if (kind !== 'install' && !(await idle(port)))
         throw new AgentError('Start the agent and wait for it to finish its current work, then retry.')
-      const task = entry(kind, approved?.packages ?? [])
+      const task = entry(kind, approved?.packages ?? [], approved?.source)
       if (approved) task.reviewed = approved.id
       await beginInstallation(
         roots,
@@ -66,7 +69,13 @@ export function createAgentSoftware(host: AgentsHost, config: Config, hold: () =
         command === 'scheduled' ? 'system' : 'owner',
       )
       await jobs(roots).start({ roots, port, registration, entry: task, approved, access: state.settings.install })
-      return report(kind === 'install' ? 'Starting installation' : 'Checking for Ubuntu updates')
+      return report(
+        kind === 'install'
+          ? 'Starting installation'
+          : kind === 'tools'
+            ? 'Checking portable tools'
+            : 'Checking for Ubuntu updates',
+      )
     })
   }
 

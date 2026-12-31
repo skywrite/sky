@@ -21,7 +21,7 @@ export type GuestTool = Omit<ToolDefinition, 'execute'> & {
 export async function guestTools(signal: AbortSignal) {
   const install: GuestTool = {
     name: 'install_packages',
-    label: 'Install Ubuntu packages',
+    label: 'Install software',
     description: installDescription,
     parameters: z.toJSONSchema(installRequest, { target: 'draft-7' }) as ToolDefinition['parameters'],
     executionMode: 'sequential',

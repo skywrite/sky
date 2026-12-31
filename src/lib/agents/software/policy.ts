@@ -4,13 +4,34 @@ const name = z
   .string()
   .max(128)
   .regex(/^[a-z0-9][a-z0-9+.-]*[a-z0-9+]$/)
+export const toolName = z
+  .string()
+  .min(2)
+  .max(128)
+  .regex(/^[a-z0-9][a-zA-Z0-9_-]*[a-zA-Z0-9]$/)
 const version = z
   .string()
   .max(256)
   .regex(/^[0-9][a-zA-Z0-9.+:~_-]*$/)
-export const installRequest = z.strictObject({
-  packages: z.array(name).min(1).max(32).describe('Exact Ubuntu package names, without flags, paths or versions.'),
-})
+export const installRequest = z
+  .strictObject({
+    packages: z
+      .array(z.union([name, toolName]))
+      .min(1)
+      .max(32)
+      .describe('Exact package names without flags, paths or versions.'),
+    source: z
+      .enum(['flox', 'ubuntu'])
+      .optional()
+      .describe('Default flox for tools. Use ubuntu explicitly for system dependencies.'),
+  })
+  .refine(
+    (input) => {
+      const format = packageSource(input) === 'ubuntu' ? name : toolName
+      return input.packages.every((p) => format.safeParse(p).success)
+    },
+    { path: ['packages'] },
+  )
 export const settings = z.strictObject({
   install: z.enum(['automatic', 'ask', 'off']),
   maintenance: z.boolean(),
@@ -19,11 +40,13 @@ const registration = z.string().min(1)
 export const softwareCommand = z.discriminatedUnion('action', [
   z.strictObject({ registration, action: z.literal('settings'), settings }),
   z.strictObject({ registration, action: z.literal('check') }),
+  z.strictObject({ registration, action: z.literal('tools') }),
   z.strictObject({ registration, action: z.enum(['approve', 'decline']), id: z.uuid() }),
 ])
 export type Settings = z.infer<typeof settings>
 export type SoftwareCommand = z.infer<typeof softwareCommand>
-export type Kind = 'install' | 'security' | 'weekly'
+export type Kind = 'install' | 'security' | 'weekly' | 'tools'
+export type Source = 'ubuntu' | 'flox'
 export interface PackageVersion {
   name: string
   version: string
@@ -35,6 +58,9 @@ export interface Entry {
   id: string
   at: number
   kind: Kind
+  /** Older host records and pending approvals always refer to Ubuntu. */
+  source?: Source
+  lockDigest?: string
   packages: string[]
   changes: Change[]
   status: 'complete' | 'review' | 'denied' | 'failed'
@@ -57,6 +83,8 @@ export interface SoftwareReport {
   settings: Settings
   history: Entry[]
   inventory?: Inventory
+  tools?: PackageVersion[]
+  toolsChecked?: number
   versions?: RuntimeVersions
   daily?: number
   weekly?: number
@@ -110,6 +138,13 @@ export function parseInventory(value: string): Inventory {
 const protectedPackage =
   /^(?:sudo(?:-.*)?|doas|opendoas|polkitd|pkexec|policykit-1|libpam.*|login|passwd|su|openssh-server|dropbear.*|systemd.*|supervisor|socat|apt|dpkg|ubuntu-keyring|libc6|init|linux-(?:image|modules|headers|generic).*|grub.*|docker.*|containerd.*|lxd.*|snapd|ufw|iptables|nftables|apparmor.*|auditd|network-manager.*|netplan\.io|cron|at)$/
 
+export function packageSource({ source, packages }: { source?: Source; packages: string[] }): Source {
+  // Preserve the legacy Debian-only syntax. Never retry a failed Flox request as root.
+  return (
+    source ?? (packages.some((p) => !toolName.safeParse(p).success || protectedPackage.test(p)) ? 'ubuntu' : 'flox')
+  )
+}
+
 export function reviewReason(kind: Kind, changes: Change[], access: Settings['install']) {
   if (!changes.length) return
   const protectedNames = changes
@@ -124,6 +159,12 @@ const day = 24 * 60 * 60 * 1000
 export function pendingReviews(history: Entry[]) {
   const reviewed = new Set(history.map((e) => e.reviewed))
   return history.filter((e) => e.status === 'review' && !reviewed.has(e.id))
+}
+
+export function toolsDue(report: Pick<SoftwareReport, 'toolsChecked' | 'settings' | 'history'>, now: number) {
+  if (!report.settings.maintenance || pendingReviews(report.history).some((e) => e.kind === 'tools')) return false
+  const last = report.history.find((e) => e.kind === 'tools')
+  return (!last || now - last.at >= day) && (!report.toolsChecked || now - report.toolsChecked >= 7 * day)
 }
 
 export function due(report: Pick<SoftwareReport, 'daily' | 'weekly' | 'settings' | 'history'>, now: number) {
