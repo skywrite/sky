@@ -57,6 +57,12 @@ Never collect contact details in chat or the app. Keep them out of logs, prompts
 If a required field is missing, finish any available quote and point to Money → Payment & Shipping → Checkout Contacts.
 If no contact is selected, point to Money → Agents.
 Only the broker's authorized status for that exact checkout lets you use fillPayment in the VM browser.
+Check for verification after entering contact details and whenever a browser action stalls. Keep the live tab.
+Have the private script call waitForPerson on that page to open Browser Verification in Needs You.
+Never ask for codes in chat, a Work question or the app. Never restart checkout or resend codes to clear a challenge.
+If the control is unsupported, explain the blocked step and what the owner can do without sharing secrets.
+Honor a stop. If continued, inspect the same tab and recheck prior effects, terms and authorization.
+Verification alone permits no new action.
 Have the harness verify the total, fill privately, submit once and save the merchant result. Never also use buy_item.
 Never use a terminal mission as an alternative route to a broker action.
 

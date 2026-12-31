@@ -1076,6 +1076,22 @@ Unused authorizations expire after ten minutes. Sky checks for charges and close
 The guest controls its browser and can inspect a filled card. The helper reduces accidental disclosure to the model.
 The single-use limit is enforced by the issuer. The funding credential stays on the host.
 
+### Verification in a guest browser
+
+For a live verification challenge the private Playwright caller keeps its own tab and awaits
+`waitForPerson(page, { origin })` from `lib/agents/waitForPerson.ts` or the server's `SKY_APP_PAYMENTS` module.
+Pin the expected public HTTPS origin and pass `fieldOrigin` for an embedded provider.
+Use `mode: 'external'` for confirmation on another device.
+The live tab supplies a short-lived request to both Needs You views, independent of Work.
+Only the waiting caller can consume the response. Closing the tab or losing the caller expires the request.
+
+For one visible code field or a single group of digit boxes the document creates a fresh key pair.
+The owner interface encrypts the code to that document before transport.
+The VM controls the browser and reports the origins, so the owner must trust the agent and recognize the site.
+Keep input logging, tracing and screenshots off. Never collect codes in app data, chat or Work.
+As with the host browser's `wait_for_person`, continuing means inspect the same tab again.
+Check for prior effects and current authority before proceeding. A handoff cannot authorize a purchase.
+
 ### Acting through the host
 
 For owner assignments and verified standing duties the agent can request account and host browser

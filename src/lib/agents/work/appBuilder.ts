@@ -58,6 +58,8 @@ Agree on focus IDs with the harness. Use withdraw_request when you no longer nee
 For live app purchases you own checkout in the VM. Have the server use SKY_APP_PAYMENTS to request a single-use card.
 For delivery, use fillShipping(page) at the verified merchant to obtain shipping and tax before requesting the card.
 Use payments.shippingDetails({ checkoutOrigin }) privately for custom forms. Never collect or expose contact details.
+For a verification challenge keep the tab alive and use waitForPerson from SKY_APP_PAYMENTS in the private script.
+Needs You handles the code. Never collect it in your app. Recheck the same tab before continuing.
 Show the actual order and final total beside the decision. Only Sky's separate authorization can release a card.
 Persist the request ID and exact intent. Verify payments.status(id) before checkout. Never also use buy_item for that intent.
 Avoid duplicate requests in Chat or Work. Keep independent work moving.`
