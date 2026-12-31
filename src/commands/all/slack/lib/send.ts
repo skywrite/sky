@@ -17,6 +17,7 @@ import { slackConnection } from './agentSlack.ts'
 import { SlackConnectionError, type SlackCredentials } from './connection.ts'
 import { readSlackReply, recentDmRoots, verifyDm, type SlackRoot } from './dmReplies.ts'
 import formatNameList from './formatNameList.ts'
+import { slackListBlocks } from './listBlocks.ts'
 import { reviewSlackMentions, slackComposerText } from './mentions.ts'
 import { parseConversationIdentity } from './resolveNames.ts'
 import { verifySelfDm } from './selfDm.ts'
@@ -398,9 +399,15 @@ export async function sendSlackMessage(
   signal?: AbortSignal,
 ): Promise<SlackReceipt> {
   const { workspace, label, text } = review
-  // Slack's Markdown converter treats @names as prose. Its mrkdwn field accepts explicit user IDs.
+  // Slack's Markdown converter treats @names as prose. For lists, keep the reviewed
+  // mrkdwn text as the notification fallback alongside the native message.
   const body = review.mentions?.length
-    ? { text: slackComposerText(text, review.mentions, 'send'), mrkdwn: true, link_names: false }
+    ? {
+        text: slackComposerText(text, review.mentions, 'send'),
+        blocks: slackListBlocks(text, review.mentions),
+        mrkdwn: true,
+        link_names: false,
+      }
     : { markdown_text: text }
   const { credentials, channel } = await approvedConversation(permissions, review, signal)
   // The owner may have disabled sending while Slack opened the conversation.
@@ -435,6 +442,10 @@ export async function sendSlackMessage(
     if (returned?.thread_ts && returned.thread_ts !== review.thread?.ts) throw uncertain
     return { channel, ts: posted.ts, url: messageLink(workspace, channel, posted.ts, review.thread?.ts) }
   } catch (error) {
+    if (error instanceof SlackApiError && ['invalid_blocks', 'invalid_blocks_format'].includes(error.code))
+      throw new SendError(
+        `Slack rejected the formatting of the message to ${label}. Nothing was sent. Simplify the list and review it again.`,
+      )
     if (
       (error instanceof SlackConnectionError && error.issue.reason === 'expired') ||
       (error instanceof SlackApiError &&

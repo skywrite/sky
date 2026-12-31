@@ -1446,7 +1446,8 @@ test('Slack group and channel replies bind both composers to the original conver
     const members = ['U0JANE0001', 'U0PAT00001']
     let changed = false
     let missing = false
-    const posts: (string | null)[][] = []
+    let rejectBlocks = false
+    const posts: URLSearchParams[] = []
     const drafts: string[][] = []
     const unexpected: string[] = []
     const credentials = spyOn(slackConnection, 'credentials').mockResolvedValue({
@@ -1470,6 +1471,8 @@ test('Slack group and channel replies bind both composers to the original conver
           return ok({
             user: { id: form.get('user'), real_name: form.get('user') === members[0] ? 'Jane Doe' : 'Pat Doe' },
           })
+        case '/api/conversations.members':
+          return ok({ members: [slack.userId, ...members] })
         case '/api/conversations.info':
           return ok({
             channel: group
@@ -1484,7 +1487,8 @@ test('Slack group and channel replies bind both composers to the original conver
         case '/api/conversations.replies':
           return ok({ messages: !missing && form.get('ts') === ts && form.get('channel') === channel ? [parent] : [] })
         case '/api/chat.postMessage':
-          posts.push(['channel', 'thread_ts', 'reply_broadcast', 'markdown_text'].map((key) => form.get(key)))
+          posts.push(form)
+          if (rejectBlocks) return Response.json({ ok: false, error: 'invalid_blocks' })
           return ok({ channel, ts: '1739447470.000123', message: { thread_ts: form.get('thread_ts') } })
         default:
           unexpected.push(method)
@@ -1553,7 +1557,7 @@ test('Slack group and channel replies bind both composers to the original conver
           sent.status,
           currentDraftVersion(await current()).deliveries?.[0]?.url,
           (await review(adopted, main)).status,
-          posts,
+          posts.map((form) => ['channel', 'thread_ts', 'reply_broadcast', 'markdown_text'].map((key) => form.get(key))),
           unexpected,
         ],
         expected: [
@@ -1566,6 +1570,67 @@ test('Slack group and channel replies bind both composers to the original conver
           ],
           [],
         ],
+      })
+
+      const checklist = await reviewMessage(
+        sending,
+        destination,
+        '@Jane Doe, see the [plan](https://example.com/plan).\n\n- Check dates\n- Confirm owner\n\nThanks.',
+      )
+      await checklist.send()
+      const form = posts.at(-1)!
+      assert({
+        given: `a reviewed mention and two bullets in a ${kind} thread reply`,
+        should: 'send a single native list with the approved person, link and closing in the same reply',
+        actual: [
+          posts.length,
+          form.get('thread_ts'),
+          form.get('markdown_text'),
+          form.get('link_names'),
+          form.get('text'),
+          JSON.parse(form.get('blocks') ?? 'null'),
+        ],
+        expected: [
+          3,
+          ts,
+          null,
+          'false',
+          '<@U0JANE0001>, see the <https://example.com/plan|plan>.\n\n- Check dates\n- Confirm owner\n\nThanks.',
+          [
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [
+                    { type: 'user', user_id: members[0] },
+                    { type: 'text', text: ', see the ' },
+                    { type: 'link', url: 'https://example.com/plan', text: 'plan' },
+                    { type: 'text', text: '.' },
+                  ],
+                },
+                {
+                  type: 'rich_text_list',
+                  style: 'bullet',
+                  elements: [
+                    { type: 'rich_text_section', elements: [{ type: 'text', text: 'Check dates' }] },
+                    { type: 'rich_text_section', elements: [{ type: 'text', text: 'Confirm owner' }] },
+                  ],
+                },
+                { type: 'rich_text_section', elements: [{ type: 'text', text: 'Thanks.' }] },
+              ],
+            },
+          ],
+        ],
+      })
+      rejectBlocks = true
+      const rejected = await reviewMessage(sending, destination, '@Jane, please check\n- Budget\n- Schedule')
+      const refusal = await rejected.send().catch((error) => [error.uncertain, error.message.includes(label)])
+      assert({
+        given: 'Slack explicitly rejects the list formatting',
+        should: 'identify the conversation and report a definite failure without retrying as plain text',
+        actual: [refusal, posts.length],
+        expected: [[false, true], 4],
       })
     } finally {
       credentials.mockRestore()
