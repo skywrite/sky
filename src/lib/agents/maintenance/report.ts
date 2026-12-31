@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { draftActivity, repairIncident } from '#lib/agents/work/assignment.ts'
+import { draftActivity, repairIncident, workRequest } from '#lib/agents/work/assignment.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { hash } from '#lib/jobs/files.ts'
 import type { Installation } from '#lib/upgrade/state.ts'
@@ -82,6 +82,7 @@ export async function guestReport(
       // question about changes already attempted, such as an interrupted write.
       if (
         task?.state === 'waiting' &&
+        !(work && workRequest(work)?.withdrawal) &&
         task.actionVerification?.outcome !== 'accepted' &&
         (!work?.assignment?.awaitingGoAhead || recoveredAt === undefined) &&
         work?.state !== 'canceled'

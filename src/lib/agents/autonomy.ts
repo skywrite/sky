@@ -14,6 +14,7 @@ import {
   isHealthInvestigation,
   lastOwnerAction,
   latestFirst,
+  workRequest,
 } from '#lib/agents/work/assignment.ts'
 import { plannedTodos, resumeHold } from '#lib/agents/work/assignmentProgress.ts'
 import { acceptAssignment, agentProfile, type AssignmentHost } from '#lib/agents/work/handoff.ts'
@@ -268,7 +269,9 @@ async function inventory(host: InitiativeHost, records: WorkstreamRecord[]) {
         due: work.due,
         ...status,
         draft: draft?.state,
-        waitingFor: draft?.waitingFor.slice(0, 200),
+        ...(workRequest(work)?.withdrawal
+          ? { requestWithdrawn: true }
+          : { waitingFor: draft?.waitingFor.slice(0, 200) }),
         progress: (host.act
           ? (work.history.findLast((entry) => entry.actor === 'sky' && entry.kind === 'progress')?.summary ??
             work.assignment?.progress?.summary)
@@ -325,7 +328,7 @@ async function hasPendingWork(store: AssignmentStore, now: string) {
     if (!task || task.executor !== 'sky') continue
     if (resumeHold(work, now)) continue
     if (task.state === 'ready') return true
-    if (awaitingEvidence(task)) {
+    if (awaitingEvidence(task) && !workRequest(work)?.withdrawal) {
       // The worker checks permissions and evidence again, and isolates unreadable inputs by assignment.
       const evidence = await assignmentEvidence(store, work, task).catch(() => undefined)
       if (!evidence || evidence.changed.length) return true

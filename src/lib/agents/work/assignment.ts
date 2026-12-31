@@ -7,6 +7,7 @@ import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { hash } from '#lib/jobs/files.ts'
 import { RequestApp } from '#lib/views/schema.ts'
 import type { Activity, Workstream } from '#lib/workstreams/types.ts'
+import type { QuestionCategory } from '#universal/agentRequests.ts'
 import { assignmentPrefix, draftActivity, isAssignment } from './identity.ts'
 import type { AssignmentStore } from './store.ts'
 import type { AssignmentPreview, AssignmentGrant, AssignmentRun } from './types.ts'
@@ -134,6 +135,48 @@ export const latestFirst = (runs: AssignmentRun[]) =>
   [...runs].sort((a, b) => Number(b.sequence ?? 0) - Number(a.sequence ?? 0))
 export const lastOwnerAction = (work: Workstream) => work.history.findLast((entry) => entry.actor === 'human')?.id
 
+// Work can hold a request directly on the draft, separately from optional progress questions.
+// A withdrawal belongs to that exact ask. It never changes the draft, its verification or the owner's controls.
+export function workRequest(work: Workstream) {
+  if (!isAssignment(work) || work.state !== 'active') return
+  const { assignment } = work
+  if (assignment.awaitingGoAhead || assignment.approvedDigest || assignment.completedDigest) return
+  const task = work.activities.find((a) => a.id === draftActivity)
+  if (!task || task.executor !== 'sky' || task.state !== 'waiting' || task.subworkstreamId) return
+  const review = task.actionVerification?.outcome === 'accepted'
+  const question = (review && task.actionVerification?.rationale) || task.waitingFor || work.title
+  const origin = work.history.findLast(
+    (h) => h.operationId || (h.requestChange?.action === 'revise' && h.requestChange.question === question),
+  )
+  const id = hash(
+    JSON.stringify([
+      work.id,
+      assignment.requestHash,
+      'request',
+      origin?.id,
+      task.artifactIds.at(-1),
+      review,
+      question,
+      assignment.requestApp,
+    ]),
+  )
+  const withdrawal = work.history.findLast(
+    (h) =>
+      h.actor === 'sky' && h.kind === 'request' && h.requestChange?.id === id && h.requestChange.action === 'withdraw',
+  )
+  const category: QuestionCategory =
+    isHealthInvestigation(work) || assignment.resourceWait ? 'problem' : (assignment.requestCategory ?? 'question')
+  return {
+    id,
+    category,
+    question,
+    review,
+    app: assignment.requestApp,
+    at: origin?.at ?? work.sky.lastReviewedAt ?? work.created,
+    withdrawal,
+  }
+}
+
 // Freeze the row-to-photo mapping once. Future Markdown changes cannot reorder saved decisions.
 export function snapshotPreview(preview: AssignmentPreview, at?: string) {
   return { preview, products: preview.report ? productReview(preview.report) : undefined, at }
@@ -185,8 +228,12 @@ export function openPreviews(work: Workstream, runs: AssignmentRun[]) {
     }
     return { revision, preview, origin, at }
   }
+  const withdrawn = new Set<string>()
+  const generation = new Map<string, string>()
   const held = work.history
     .flatMap((entry) => {
+      if (entry.actor === 'sky' && entry.kind === 'request' && entry.requestChange?.action === 'withdraw')
+        withdrawn.add(entry.requestChange.id)
       if (!owners.has(entry.id) || entry.actor !== 'sky' || !entry.keepQuestion || !entry.inReplyTo) return []
       const preview = {
         summary: 'Question still open',
@@ -194,8 +241,15 @@ export function openPreviews(work: Workstream, runs: AssignmentRun[]) {
         category: entry.heldCategory,
         app: RequestApp.safeParse(entry.heldApp).data,
       }
-      const revision = sampleId(preview)
-      return [{ ...invitation(revision, preview, entry.id, entry.at), products: undefined }]
+      // Explicitly asking again after a withdrawal starts a fresh conversation even with identical wording.
+      const base = sampleId(preview)
+      let revision = generation.get(base) ?? base
+      if (withdrawn.has(revision)) {
+        revision = hash(JSON.stringify([base, entry.id]))
+        generation.set(base, revision)
+      }
+      const item = invitation(revision, preview, entry.id, entry.at)
+      return item.preview.question ? [{ ...item, products: undefined }] : []
     })
     .reverse()
   return latestFirst(runs)

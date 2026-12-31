@@ -425,7 +425,11 @@ export function agentRows(
       })
     } else if (
       hasOpenInvitation &&
-      (status === 'working' || status === 'queued' || status === 'completed' || status === 'failed')
+      (status === 'working' ||
+        status === 'queued' ||
+        status === 'completed' ||
+        status === 'withdrawn' ||
+        status === 'failed')
     ) {
       rows.push({
         ...own,
@@ -499,7 +503,7 @@ export function agentRows(
     const linked = update.workId && assignments.find((item) => item.id === update.workId)
     if (
       linked &&
-      (['waiting', 'review'].includes(linked.status) ||
+      (['waiting', 'review', 'withdrawn'].includes(linked.status) ||
         (linked.status === 'failed' && !linked.investigation) ||
         (update.state === 'decision' && linked.status !== 'paused'))
     )

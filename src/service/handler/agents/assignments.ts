@@ -28,6 +28,7 @@ import {
   isHealthInvestigation,
   lastOwnerAction,
   openPreviews,
+  workRequest,
   latestFirst,
 } from '#lib/agents/work/assignment.ts'
 import { plannedTodos, readyTodos, resumeHold } from '#lib/agents/work/assignmentProgress.ts'
@@ -140,9 +141,11 @@ export function guestAssignments(host: AssignmentHost) {
     )
     const grant = await store.getGrant(work.id)
     const owner = ownerFeedback(work)
+    const request = workRequest(work)
     const needsRuns =
       detailed ||
       !!owner ||
+      (!!request?.withdrawal && !isHealthInvestigation(work)) ||
       (running && task.state === 'ready') ||
       (work.state === 'completed' && Boolean(completed) && !approved)
     const runs = needsRuns ? await store.runs(work) : []
@@ -178,8 +181,13 @@ export function guestAssignments(host: AssignmentHost) {
       status = 'review'
       summary = 'This draft changed after approval. Review the new wording.'
     } else if (task.state === 'waiting') {
-      status = task.actionVerification?.outcome === 'accepted' && draft ? 'review' : 'waiting'
-      summary = status === 'review' ? task.actionVerification!.rationale : task.waitingFor || summary
+      if (request?.withdrawal) {
+        status = 'withdrawn'
+        summary = request.withdrawal.summary
+      } else {
+        status = task.actionVerification?.outcome === 'accepted' && draft ? 'review' : 'waiting'
+        summary = status === 'review' ? task.actionVerification!.rationale : task.waitingFor || summary
+      }
     } else if (work.state !== 'active' || task.state !== 'ready' || task.executor !== 'sky') {
       status = 'paused'
       summary = 'Review this assignment in Work.'
@@ -228,7 +236,7 @@ export function guestAssignments(host: AssignmentHost) {
     const openInvitations =
       !isHealthInvestigation(work) &&
       !work.assignment?.awaitingGoAhead &&
-      ['working', 'queued', 'waiting', 'review', 'completed', 'failed'].includes(status)
+      ['working', 'queued', 'waiting', 'review', 'withdrawn', 'completed', 'failed'].includes(status)
         ? openPreviews(work, runs).filter(({ preview }) => preview.question || preview.report || preview.view)
         : []
     const invitations = detailed ? openInvitations : []
@@ -307,7 +315,8 @@ export function guestAssignments(host: AssignmentHost) {
     // A migration, a classification or unrelated progress can change work.updated while the same ask stays open.
     const requestAtUTC =
       status === 'waiting' || status === 'review'
-        ? (work.history.findLast((entry) => entry.operationId || entry.requestChange?.action === 'revise')?.at ??
+        ? (request?.at ??
+          work.history.findLast((entry) => entry.operationId || entry.requestChange?.action === 'revise')?.at ??
           work.sky.lastReviewedAt ??
           work.created)
         : (question?.at ??
@@ -343,7 +352,7 @@ export function guestAssignments(host: AssignmentHost) {
       draft,
       steeringRevision,
       preview,
-      view: detailed ? view : undefined,
+      view: detailed && status !== 'withdrawn' ? view : undefined,
       policy,
       awaitingGoAhead: work.assignment?.awaitingGoAhead ? true : undefined,
       // Reports stay in Work. Only an unanswered question belongs in Needs You.

@@ -1,7 +1,7 @@
 import { spyOn } from 'bun:test'
 import { writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { dailyEffortLimit, openPreviews } from '#lib/agents/work/assignment.ts'
+import { dailyEffortLimit, openPreviews, workRequest } from '#lib/agents/work/assignment.ts'
 import { acceptAssignment } from '#lib/agents/work/handoff.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import type { AssignmentPreview } from '#lib/agents/work/types.ts'
@@ -568,6 +568,43 @@ test('A question attached to product cards can go away without responding to a s
         (await store.get(id))!.history.filter((h) => h.selection).map((h) => h.selection),
       ],
       expected: [original.preview.question, undefined, true, 'Saved findings.', 2, [choice]],
+    })
+  })
+})
+
+test('Withdrawal retires the request without turning it into an answer or restarting the work', async () => {
+  await withAssignment('Prepare a summary.', async (store, id) => {
+    const work = (await store.get(id))!
+    const question = 'Which quarter?'
+    work.activities[0].state = 'waiting'
+    work.activities[0].waitingFor = question
+    const quote = 'The quarterly section is obsolete.'
+    work.history.push(
+      { actor: 'sky', id: 'ask', kind: 'reviewed', operationId: 'initial', summary: question, at: now },
+      { actor: 'human', id: 'note', kind: 'steer', summary: quote, at: now, resolved: true },
+    )
+    await store.put(work, work.revision)
+    const session = reviewer(store, () => ({ ...keep, action: 'withdraw', source: 'note', quote }))
+    await session.check()
+    const next = (await store.get(id))!
+    const fresh = reviewer(
+      store,
+      () => keep,
+      () => 'another-build',
+    )
+    await fresh.check()
+    assert({
+      given: 'an obsolete blocking question followed by a fresh review after an upgrade',
+      should: 'keep the withdrawal across reviews and leave the underlying work untouched',
+      actual: [
+        session.calls(),
+        session.wakes(),
+        fresh.calls(),
+        next.activities,
+        next.assignment,
+        workRequest(next)?.withdrawal?.inReplyTo,
+      ],
+      expected: [1, 0, 0, work.activities, work.assignment, question],
     })
   })
 })

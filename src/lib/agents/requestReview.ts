@@ -10,6 +10,7 @@ import {
   isAssignment,
   isHealthInvestigation,
   openPreviews,
+  workRequest,
 } from '#lib/agents/work/assignment.ts'
 import { assignmentActions } from '#lib/agents/work/assignmentActions.ts'
 import { plannedTodos } from '#lib/agents/work/assignmentProgress.ts'
@@ -77,9 +78,16 @@ type Ask = {
 function questions(work: AssignmentRecord, runs: AssignmentRun[]) {
   const asks: Ask[] = []
   const task = work.activities.find((a) => a.id === draftActivity)!
-  if (awaitingEvidence(task) && !task.actionVerification && !work.assignment!.resourceWait) {
+  const request = workRequest(work)
+  if (
+    request &&
+    !request.withdrawal &&
+    awaitingEvidence(task) &&
+    !task.actionVerification &&
+    !work.assignment!.resourceWait
+  ) {
     asks.push({
-      id: hash(JSON.stringify([work.id, 'waiting', task.waitingFor])),
+      id: request.id,
       question: task.waitingFor,
       category: work.assignment!.requestCategory,
       blocking: true,
@@ -190,7 +198,7 @@ function applyPlan(
     if (action === 'keep' && ask.category) continue
     const change = action === 'keep' ? 'classify' : action
     const closed = change === 'withdraw' || change === 'resolve' || change === 'consolidate'
-    if (ask.blocking) {
+    if (ask.blocking && change !== 'withdraw') {
       work.assignment!.requestCategory = category
       if (change === 'revise') {
         task.waitingFor = review.question!
@@ -249,6 +257,7 @@ function eligible(work: WorkstreamRecord): work is AssignmentRecord {
     !isAssignment(work) ||
     !assignment ||
     !['active', 'completed'].includes(work.state) ||
+    // Only the agent itself may withdraw a repair request. Inferring an answer could release the work.
     isHealthInvestigation(work) ||
     // A daily scheduling hold leaves existing questions reviewable. Never clear the hold or start another run.
     (work.sky.error && work.sky.error !== dailyEffortLimit) ||

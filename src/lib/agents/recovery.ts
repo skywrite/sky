@@ -9,6 +9,7 @@ import {
   isAssignment,
   isHealthInvestigation,
   prerequisitesMet,
+  workRequest,
 } from '#lib/agents/work/assignment.ts'
 import { plannedTodos, readyTodos, resumeHold } from '#lib/agents/work/assignmentProgress.ts'
 import type { AssignmentResource } from '#lib/agents/work/schema.ts'
@@ -45,6 +46,7 @@ export function recoverableQuestion(work: WorkstreamRecord) {
   const assignment = work.assignment
   if (!assignment || !isAssignment(work) || work.state !== 'active' || isHealthInvestigation(work)) return
   if (
+    workRequest(work)?.withdrawal ||
     assignment.awaitingGoAhead ||
     assignment.approvedDigest ||
     assignment.completedDigest ||
@@ -132,6 +134,7 @@ export function canRevisit(work: WorkstreamRecord) {
     isAssignment(work) &&
     work.state === 'active' &&
     !isHealthInvestigation(work) &&
+    !workRequest(work)?.withdrawal &&
     canCommissionMission(work) &&
     !work.sky.error &&
     !assignment.awaitingGoAhead &&

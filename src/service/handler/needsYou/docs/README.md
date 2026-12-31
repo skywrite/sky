@@ -1,6 +1,6 @@
 ---
 created: 2026-12-24
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # Needs You
@@ -18,6 +18,8 @@ The category describes the owner's decision. Questions ask for facts, decisions 
 Approvals come from the system that controls the action. Improvements are proposed code changes.
 These labels never select an action or confer authority.
 When maintenance and Work refer to the same open question, Work provides its wording and the only row.
+When the agent withdraws it, the matching maintenance alert must not recreate the row.
+Independent requests stay visible, including other questions on the same work.
 An unavailable assignment leaves the host's maintenance alert visible.
 The agent’s **Needs You** tab leads with interactive work in **Ready for Review**.
 A preview can show the title, item count and first linked photo without running the agent’s code.

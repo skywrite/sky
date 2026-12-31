@@ -47,6 +47,7 @@ const labels = {
   working: 'Working',
   waiting: 'Needs input',
   review: 'Ready for review',
+  withdrawn: 'Request withdrawn',
   completed: 'Completed',
   approved: 'Approved',
   canceled: 'Canceled',

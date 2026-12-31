@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { assignmentHold, awaitingEvidence, draftActivity, repairIncident } from '#lib/agents/work/assignment.ts'
+import {
+  assignmentHold,
+  awaitingEvidence,
+  draftActivity,
+  repairIncident,
+  workRequest,
+} from '#lib/agents/work/assignment.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { assignmentTerminal } from '#lib/agents/work/terminalAssignment.ts'
 import { hash, withLock } from '#lib/jobs/files.ts'
@@ -27,6 +33,7 @@ export async function revisitDiagnosis(
     work.state !== 'active' ||
     sky.error ||
     !awaitingEvidence(task) ||
+    workRequest(work)?.withdrawal ||
     task.actionVerification ||
     task.subworkstreamId ||
     task.notes ||

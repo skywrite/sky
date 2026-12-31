@@ -76,6 +76,33 @@ test('Agent requests show when they arrived and what happened to a proposed chan
   })
 })
 
+test('A withdrawn request leaves Needs You without hiding other requests or reappearing as a maintenance alert', () => {
+  const agent = sampleAgent({
+    maintenance: [
+      { id: 'old', workId: 'repair', at: 1, state: 'decision', message: 'Inspect a setting.' },
+      { id: 'blocked', workId: 'report', at: 2, state: 'blocked', message: 'Check the worker.' },
+      { id: 'other', at: 3, state: 'blocked', message: 'A different problem.' },
+    ],
+  })
+  const withdrawn = { revision: rev, title: 'Repair', status: 'withdrawn', summary: 'No help needed.' } as const
+  const assignments: AssignmentReport = {
+    protocol: 1,
+    agent: 'atlas',
+    items: [
+      { ...withdrawn, id: 'repair', investigation: true },
+      { ...withdrawn, id: 'report', investigation: true },
+      { ...withdrawn, id: 'draft', hasOpenInvitation: true, openQuestion: 'Which chart?' },
+      { id: 'plan', revision: rev, title: 'Plan', status: 'waiting', summary: 'Start?', awaitingGoAhead: true },
+    ],
+  }
+  assert({
+    given: 'withdrawn requests with matching maintenance records and independent open questions',
+    should: 'keep the other invitation, approval and unrelated alert',
+    actual: agentRows(agent, { assignments, pending: [] }, NOW).map((row) => row.id),
+    expected: ['invitation:atlas:draft', 'assignment:atlas:plan', 'update:atlas:other'],
+  })
+})
+
 test('Agent categories and maintenance refer to the decision the owner can actually make', () => {
   const agent = sampleAgent({
     maintenance: [{ id: 'notice', workId: 'repair', at: 1, state: 'decision', message: 'Inspect a setting.' }],
