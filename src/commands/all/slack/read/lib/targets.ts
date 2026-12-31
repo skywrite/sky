@@ -282,8 +282,9 @@ export async function resolveChannelTarget(
     throw new SlackTargetResolutionError('Provide a Slack #channel name, channel URL, or channel ID (C…/G…).')
   }
   const { workspace, configuredWorkspace = SLACK_WORKSPACE, rosterPath = FILE_STATE_SLACK_CHANNELS, signal } = options
-  const credentials = await readSlackCredentials(workspace, parsed.kind === 'id' ? parsed.workspace : undefined)
-  const useLocalCache = isDefaultWorkspace(credentials.workspace, workspace, configuredWorkspace)
+  const linkedWorkspace = parsed.kind === 'id' ? parsed.workspace : undefined
+  const credentials = await readSlackCredentials(workspace, linkedWorkspace)
+  const useLocalCache = isDefaultWorkspace(credentials.workspace, workspace ?? linkedWorkspace, configuredWorkspace)
   const roster = useLocalCache ? await readRoster(rosterPath).catch(() => ({ channels: [], runs: [] })) : undefined
 
   if (parsed.kind === 'id') {
@@ -536,8 +537,9 @@ export async function resolveDmTarget(
     )
   }
   const { workspace, configuredWorkspace = SLACK_WORKSPACE, dmsDir = DIR_STATE_SLACK_DMS, signal } = options
-  const credentials = await readSlackCredentials(workspace, parsed.kind === 'id' ? parsed.workspace : undefined)
-  const useLocalCache = isDefaultWorkspace(credentials.workspace, workspace, configuredWorkspace)
+  const linkedWorkspace = parsed.kind === 'id' ? parsed.workspace : undefined
+  const credentials = await readSlackCredentials(workspace, linkedWorkspace)
+  const useLocalCache = isDefaultWorkspace(credentials.workspace, workspace ?? linkedWorkspace, configuredWorkspace)
 
   if (parsed.kind === 'id') {
     const local = useLocalCache ? await readDmRecord(dmsDir, parsed.channelId).catch(() => undefined) : undefined

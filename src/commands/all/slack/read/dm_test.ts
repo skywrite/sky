@@ -14,7 +14,7 @@ import { writeRoster } from '../pull/lib/roster.ts'
 import SlackReadDm from './dm.ts'
 import type { SlackConversationResult } from './lib/common.ts'
 import { createSlackMemberSearch } from './lib/memberSearch.ts'
-import { parseDmInput, slackSuggestions } from './lib/targets.ts'
+import { parseDmInput, resolveChannelTarget, resolveDmTarget, slackSuggestions } from './lib/targets.ts'
 
 const workspace = 'https://atlas.slack.com'
 const selfId = 'U0SELF0001'
@@ -107,6 +107,37 @@ test('Slack picker ranks recent conversations and omits group DMs and message co
       ],
     })
   } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Slack links cannot borrow a matching ID from another workspace’s local directory', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'sky-slack-labels-'))
+  const other = 'https://example.slack.com'
+  const credentials = spyOn(slackConnection, 'credentials').mockImplementation(async (requested) => ({
+    workspace: requested ?? workspace,
+    token: 'mock-slack-token',
+  }))
+  try {
+    const channel = 'C0ATLAS0001'
+    const options = { configuredWorkspace: workspace, rosterPath: path.join(dir, 'channels.yaml'), dmsDir: dir }
+    await writeRoster(options.rosterPath, { channels: [{ id: channel, name: 'atlas' }], runs: [] })
+    await writeDmRecord(dir, { id: janeDmId, kind: 'dm', label: 'Jane Doe', docs: [] })
+    const names = async (host: string) => [
+      (await resolveChannelTarget(`${host}/archives/${channel}`, options)).channelName,
+      (await resolveDmTarget(`${host}/archives/${janeDmId}`, options)).channelName,
+    ]
+    assert({
+      given: 'a workspace selected by a link without a separate workspace flag',
+      should: 'only read names from that workspace',
+      actual: [await names(workspace), await names(other)],
+      expected: [
+        ['atlas', 'DM with Jane Doe'],
+        [undefined, undefined],
+      ],
+    })
+  } finally {
+    credentials.mockRestore()
     await rm(dir, { recursive: true, force: true })
   }
 })
