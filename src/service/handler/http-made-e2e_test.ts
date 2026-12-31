@@ -396,6 +396,7 @@ test(
   async () => {
     const seconds = 12
     let episode = ''
+    let replying = true
     await withMadePage(
       {
         more: async ({ desktop, store }) => {
@@ -417,15 +418,24 @@ test(
           })
         },
         routes: (app) => {
-          const chatOf = (call: string) => ({
+          const chatOf = (call: string, busy = false) => ({
             turns: [
               { role: 'user', content: 'make me a podcast about my week' },
               { role: 'assistant', content: 'Done. It runs twelve seconds, with two hosts.' },
-            ],
+            ].slice(0, busy ? 1 : 2),
             documents: 0,
             kept: 0,
-            busy: false,
+            busy,
             runs: [
+              ...['notebook_query', 'ai_research'].map((tool) => ({
+                tool,
+                callId: tool,
+                at: 1,
+                started: 1,
+                finished: 2,
+                status: 'success',
+                lines: [],
+              })),
               {
                 tool: 'ai_podcast',
                 callId: call,
@@ -446,7 +456,7 @@ test(
               },
             ],
           })
-          app.get('/chat/podcast-thread', (c) => c.json(chatOf('call-pod')))
+          app.get('/chat/podcast-thread', (c) => c.json(chatOf('call-pod', replying)))
           app.get('/chat/podcast-lost', (c) => c.json(chatOf('call-lost')))
         },
       },
@@ -470,27 +480,72 @@ test(
           }, past)
         const box = async (locator: Locator) => (await locator.boundingBox())!
 
-        // In the chat that made it: the reply carries the episode, playable in place.
+        // A recording may finish before the reply has a body. Its player survives the tools folding away.
         await page.goto(`${base}/thread/podcast-thread`)
         const card = page.locator('.sky-run-podcast')
         await card.waitFor()
+        const tools = page.getByRole('button', { name: /Tools · 3/ })
+        const play = card.getByRole('button', { name: `Play ${PODCAST_TITLE}` })
+        const position = card.getByRole('slider', { name: 'Position' })
         assert({
-          given: 'a chat whose tool run recorded a podcast',
-          should:
-            'show the episode under the run with its length, a way to play it and the way to Sky Made, and no player yet',
+          given: 'a finished recording while Sky is still composing the reply',
+          should: 'offer playback outside the running tools without loading audio',
           actual: [
+            await play.isVisible(),
+            await page.locator('.sky-tool-run .sky-run-podcast').count(),
+            (await sound()).src,
+          ],
+          expected: [true, 0, null],
+        })
+        replying = false
+        await tools.waitFor()
+        assert({
+          given: 'the reply finished and its tools folded',
+          should: 'keep the episode and its playback controls in the reply above the tools',
+          actual: [
+            await page.title(),
+            await tools.getAttribute('aria-expanded'),
+            await page.locator('.sky-turn > .sky-run-podcast').count(),
+            (await box(card)).y < (await box(tools)).y,
             await card.locator('.sky-run-podcast-title').textContent(),
             await card.locator('.sky-run-podcast-kind').textContent(),
-            await card.getByRole('button', { name: `Play ${PODCAST_TITLE}` }).count(),
+            await position.getAttribute('aria-valuetext'),
+            await play.isVisible(),
             await card.getByRole('link', { name: 'In Sky Made →' }).getAttribute('href'),
             await bar.count(),
           ],
-          expected: [PODCAST_TITLE, 'Podcast, 12 s', 1, '/made?call=call-pod', 0],
+          expected: [
+            'sky:chat - make me a podcast about my week',
+            'false',
+            1,
+            true,
+            PODCAST_TITLE,
+            'Podcast ready',
+            '0:00 of 0:12',
+            true,
+            '/made?call=call-pod',
+            0,
+          ],
         })
 
-        await card.getByRole('button', { name: `Play ${PODCAST_TITLE}` }).click()
+        await tools.click()
+        assert({
+          given: 'the activity expanded',
+          should: 'keep the recording inspector and a single player',
+          actual: [await page.getByRole('button', { name: 'AI Podcast details' }).count(), await card.count()],
+          expected: [1, 1],
+        })
+        await tools.click()
+        await position.fill('1')
+        assert({
+          given: 'a starting point chosen before Play',
+          should: 'show it without starting audio',
+          actual: [await position.getAttribute('aria-valuetext'), (await sound()).src],
+          expected: ['0:01 of 0:12', null],
+        })
+        await play.click()
         await bar.waitFor()
-        await playing()
+        await playing(1)
         const overChat = await box(bar)
         const composer = await box(page.locator('.sky-composer-shell'))
         assert({
@@ -504,6 +559,33 @@ test(
             await card.getByRole('button', { name: `Pause ${PODCAST_TITLE}` }).count(),
           ],
           expected: ['/made/_api/call/call-pod', PODCAST_TITLE, 'Atlas', true, 1],
+        })
+
+        await card.getByRole('button', { name: `Pause ${PODCAST_TITLE}` }).click()
+        await play.waitFor()
+        await position.fill('6')
+        await bar.locator('.sky-player-part', { hasText: 'Hiring' }).waitFor()
+        assert({
+          given: 'Pause and seek in the reply',
+          should: 'move the same sound and clock as the dock and leave it paused',
+          actual: [
+            (await sound()).paused,
+            Math.round((await sound()).time),
+            await bar.locator('.sky-player-time').textContent(),
+          ],
+          expected: [true, 6, '0:06 of 0:12'],
+        })
+        await card.getByRole('button', { name: '3 chapters' }).click()
+        await card.getByRole('button', { name: /Hiring/ }).click()
+        await playing(4)
+        assert({
+          given: 'a chapter chosen in the reply',
+          should: 'play from its start and mark it in the list',
+          actual: [
+            (await sound()).time < 6,
+            await card.getByRole('button', { name: /Hiring/ }).getAttribute('aria-current'),
+          ],
+          expected: [true, 'true'],
         })
 
         // Into Sky Made by the player's own title: the sound carries on and the list knows it is the same episode.
@@ -582,9 +664,10 @@ test(
           should: 'say plainly that it could not be played and why, and not show it as playing',
           actual: [
             await bar.getByRole('alert').textContent(),
+            await card.locator('.sky-run-podcast-error').isVisible(),
             await card.getByRole('button', { name: `Play ${PODCAST_TITLE}` }).count(),
           ],
-          expected: ['Sky could not play this. Its file may have been moved or deleted.', 1],
+          expected: ['Sky could not play this. Its file may have been moved or deleted.', true, 1],
         })
 
         // On a phone the player sits just above the bar and keeps to the essentials.

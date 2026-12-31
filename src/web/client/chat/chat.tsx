@@ -46,6 +46,7 @@ import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { RenderedBlocks, RenderedHtml } from '../lib/renderedHtml.tsx'
 import { RunMade } from '../made/RunMade.tsx'
+import { playsInReply } from '../made/runs.ts'
 import { focusRaisesKeyboard } from '../shell/focusRaisesKeyboard.ts'
 import { RailToggle } from '../shell/railToggle.tsx'
 import { useKeyboardFrame } from '../shell/useKeyboardFrame.ts'
@@ -1933,7 +1934,7 @@ function RunView({ run }: { run: Run }) {
         button
       )}
       {running && last && !open && <div className="sky-tool-last">{last}</div>}
-      <RunMade run={run} />
+      {!playsInReply(run) && <RunMade run={run} />}
       {open && (
         <div className="sky-tool-details">
           {agentModel && (
@@ -2033,6 +2034,11 @@ function RunRows({ runs }: { runs: Run[] }) {
       })}
     </div>
   )
+}
+
+/** Keep the result visible before the first words arrive and after the tools fold away. */
+function replyPlayers(runs: Run[] = []) {
+  return runs.filter(playsInReply).map((run) => <RunMade key={run.callId} run={run} />)
 }
 
 /** Runs that fold to one line once the reply is done — never fewer than this many. */
@@ -2561,6 +2567,7 @@ export function ThreadColumn({
       {/* Runs for a reply that has not begun sit where it will land. */}
       {coming.length > 0 && (
         <>
+          {replyPlayers(coming)}
           <ChatImages
             images={replyImages(
               '',
@@ -3491,6 +3498,7 @@ export function TurnView({
   const content = splitChatImages(turn.content).text
   const limit = turnLimitText(turn)
   const copyable = content.trim() !== ''
+  const players = replyPlayers(runs)
   const images = replyImages(
     turn.content,
     runs?.map((run) => run.output),
@@ -3542,6 +3550,7 @@ export function TurnView({
             )
           )}
         </ObjectReply>
+        {players}
         <ChatImages images={images} />
         {runViews.map((entry) => (
           <InlineViewCard
@@ -3574,7 +3583,7 @@ export function TurnView({
         {turn.error && (
           <ReplyErrorCard
             error={turn.error}
-            partial={copyable || images.length > 0}
+            partial={copyable || images.length > 0 || players.length > 0}
             onRetry={onRetry}
             usage={turn.usage}
             model={model}

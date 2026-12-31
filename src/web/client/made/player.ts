@@ -1,5 +1,7 @@
 import { createContext } from 'react'
+import type { MadeRun } from '#lib/made/types.ts'
 import { callFileHref, fileHref, type MadeItem, type MadePart } from './items.ts'
+import { playsInReply } from './runs.ts'
 
 /** Something the player plays: a podcast Sky made, or a voice note in a saved conversation. */
 export interface PlayerTrack {
@@ -93,15 +95,12 @@ const fields = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {}
 
 /** The episode a finished recording run made, from the run's own result: a chat plays it in place. */
-export function trackOfRun(run: {
-  tool: string
-  status: string | null
-  callId?: string
-  output?: unknown
-}): PlayerTrack | null {
+export function trackOfRun(run: MadeRun): PlayerTrack | null {
+  if (!run.callId || !playsInReply(run)) return null
   const output = fields(run.output)
-  if (run.tool !== 'ai_podcast' || run.status !== 'success' || !run.callId) return null
-  if (typeof output.path !== 'string' || typeof output.title !== 'string') return null
+  const title = [output.title, fields(run.input).title].find(
+    (value): value is string => typeof value === 'string' && value.trim() !== '',
+  )
   const parts = Array.isArray(output.parts)
     ? output.parts
         .map(fields)
@@ -112,9 +111,9 @@ export function trackOfRun(run: {
         )
     : []
   return {
-    title: output.title,
+    title: title ?? 'Podcast',
     src: callFileHref(run.callId),
-    seconds: typeof output.seconds === 'number' ? output.seconds : null,
+    seconds: typeof output.seconds === 'number' && output.seconds > 0 ? output.seconds : null,
     parts: parts.length > 1 ? parts : [],
     calls: [run.callId],
   }
@@ -134,9 +133,4 @@ export function clock(seconds: number): string {
   const minutes = Math.floor((whole % 3600) / 60)
   const rest = String(whole % 60).padStart(2, '0')
   return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`
-}
-
-/** How long something plays, at a glance, in the list's own words: "45 s", "9 min". */
-export function playLength(seconds: number): string {
-  return seconds < 59.5 ? `${Math.max(1, Math.round(seconds))} s` : `${Math.round(seconds / 60)} min`
 }

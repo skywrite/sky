@@ -219,8 +219,8 @@
     max-width: none;
   }
 
-  .sky-player-track,
-  .sky-player-time {
+  .sky-player .sky-player-track,
+  .sky-player .sky-player-time {
     display: none;
   }
 }

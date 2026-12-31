@@ -1,24 +1,16 @@
+import { type ReactNode, useState } from 'react'
+import type { MadeRun } from '#lib/made/types.ts'
 import { madeCallHref } from './items.ts'
-import { kindLine } from './kinds.ts'
-import { playLength, trackOfRun } from './player.ts'
-import { PlayTile } from './PlayTile.tsx'
+import { KindGlyph } from './KindGlyph.tsx'
+import { MadeParts } from './MadeParts.tsx'
+import { type PlayerTrack, sameTrack, trackOfRun } from './player.ts'
+import { PlayerControls } from './PlayerControls.tsx'
 import { madeByRun } from './runs.ts'
+import { usePlayer } from './usePlayer.ts'
 import './RunMade.css'
 
-/** A chat's tool run, as far as showing what it made needs. */
-interface Run {
-  tool: string
-  status: 'success' | 'fail' | 'error' | null
-  callId?: string
-  input?: unknown
-  output?: unknown
-}
-
-/**
- * Under a finished tool run that made something: the way to it in Sky Made. A podcast also plays
- * right there, so the reply carries the episode itself.
- */
-export function RunMade({ run }: { run: Run }) {
+/** Playable results appear in the reply. Other things keep their link under the tool that made them. */
+export function RunMade({ run }: { run: MadeRun }) {
   if (!run.callId || !madeByRun(run)) return null
   const link = (
     <a className="sky-tool-made" href={madeCallHref(run.callId)}>
@@ -26,17 +18,40 @@ export function RunMade({ run }: { run: Run }) {
     </a>
   )
   const track = trackOfRun(run)
-  if (!track) return link
+  return track ? <Episode track={track}>{link}</Episode> : link
+}
+
+function Episode({ track, children }: { track: PlayerTrack; children: ReactNode }) {
+  const player = usePlayer()
+  const [expanded, setExpanded] = useState(false)
+  const trouble = player.track && sameTrack(player.track, track) && player.trouble
   return (
-    <div className="sky-run-podcast">
-      <PlayTile track={track} />
-      <span className="sky-run-podcast-text">
-        <span className="sky-run-podcast-title">{track.title}</span>
+    <div className="sky-run-podcast" role="group" aria-label={`Podcast · ${track.title}`}>
+      <div className="sky-run-podcast-head">
         <span className="sky-run-podcast-kind">
-          {kindLine('podcast', track.seconds ? playLength(track.seconds) : null)}
+          <KindGlyph kind="podcast" />
+          {trouble ? 'Podcast' : 'Podcast ready'}
         </span>
-      </span>
-      {link}
+        {children}
+      </div>
+      <div className="sky-run-podcast-title">{track.title}</div>
+      <div className="sky-run-podcast-controls">
+        <PlayerControls track={track} />
+      </div>
+      {trouble && <div className="sky-run-podcast-error">{trouble}</div>}
+      {track.parts.length > 0 && (
+        <>
+          <button
+            type="button"
+            className="sky-run-podcast-chapters"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            <span aria-hidden="true">{expanded ? '▾' : '▸'}</span> {track.parts.length} chapters
+          </button>
+          {expanded && <MadeParts track={track} />}
+        </>
+      )}
     </div>
   )
 }

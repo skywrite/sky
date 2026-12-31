@@ -93,6 +93,16 @@ test('a chat plays the episode its own run recorded', () => {
     ],
     expected: [[], null, null, null, null],
   })
+  assert({
+    given: 'a recording with only the requested title, a failed result and a missing file path',
+    should: 'offer a player only for the completed recording',
+    actual: [
+      trackOfRun({ ...run, input: { title: 'Atlas' }, output: { path: '/tmp/atlas.wav' } })?.title,
+      trackOfRun({ ...run, output: { ...run.output, success: false } }),
+      trackOfRun({ ...run, output: { ...run.output, path: ' ' } }),
+    ],
+    expected: ['Atlas', null, null],
+  })
 })
 
 test('the list and a chat know the same episode by different names', () => {

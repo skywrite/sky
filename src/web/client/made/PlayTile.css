@@ -1,4 +1,4 @@
-/* A podcast's tile is its play control: the square at the head of a row, and in the chat that made it. */
+/* A podcast's tile is its play control at the head of a Sky Made row. */
 .sky-play-tile {
   flex: none;
   width: 44px;
