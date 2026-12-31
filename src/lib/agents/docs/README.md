@@ -149,8 +149,8 @@ Resume them individually in **Work**. Later Projects changes have no effect on t
 
 The reviewer can cite later owner input or progress on this assignment.
 It cannot supply an answer, accept a deliverable, change permissions or settle a broker request.
+The agent can stop asking for help before a repair is verified.
 A repair needs independent evidence from the original operation before a read-only diagnosis can return to verification.
-Heartbeat can withdraw a stale question about automatic terminal output after the monitor verifies that same incident.
 The agent still runs its independent review and respects the owner's completion settings.
 A possible write, rollback or interrupted repair still needs its own resolution.
 
@@ -291,7 +291,11 @@ Work records retain briefs, grants, questions, feedback and artifacts.
 The agent chooses whether a tracked outcome is useful and can use its own files with no Work record at all.
 Its next turn sees commitments and their latest owner instructions even when discovery is off.
 The agent can use `share_progress` to post a verified update or an optional question.
-Use `withdraw_request` to retire an obsolete question without recording an answer.
+The agent sees its outstanding requests in `openRequests`, including earlier investigations and draft reviews.
+It can use `withdraw_request` whenever it no longer needs the owner's help, with an optional reason.
+Withdrawal belongs to one request. It preserves history, feedback and the underlying work.
+It neither answers a question nor approves an action, releases a hold or proves recovery.
+Reading a request gives the agent no authority to take over the work that produced it.
 For a finished deliverable, `submit_result` checks the exact draft, evidence and owner policy in that same turn.
 The agent can record a verified private result or leave the draft for required owner review.
 Reading an old run, asking a question and changing a navigation link cannot start a separate execution loop.

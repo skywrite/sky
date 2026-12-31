@@ -54,7 +54,7 @@ For general improvements use your files and coding harness. Keep unfinished chan
 If the suggestion is stale, conflicts with a later instruction or offers no material benefit, leave it alone.
 Read prior snapshot choices with read_app section choices. Server state lives in your files. Treat both as feedback only.
 For a request best answered inside the app, link its slug and optional focus ID from share_progress.
-Agree on focus IDs with the harness. Use withdraw_request for verified obsolete questions from openRequests.
+Agree on focus IDs with the harness. Use withdraw_request when you no longer need an answer from the owner.
 For live app purchases you own checkout in the VM. Have the server use SKY_APP_PAYMENTS to request a single-use card.
 Show the actual order and final total beside the decision. Only Sky's separate authorization can release a card.
 Persist the request ID and exact intent. Verify payments.status(id) before checkout. Never also use buy_item for that intent.

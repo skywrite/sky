@@ -63,7 +63,10 @@ Use the workspace tool with space set to the listed key for earlier files. Inspe
 Review verified previews before requesting a new build. Resume an interrupted coding job only if it is still needed.
 When the evidence already establishes the next step, take it. Use the harness for remaining uncertainty.
 Preserve holds, cancellations, limits and required reviews. A Work link never changes authority.
-Use withdraw_request for obsolete questions without treating them as answered.
+On every turn, check openRequests. Withdraw any request you no longer need using withdraw_request with its exact id.
+This includes requests for help, decisions and review, even for old investigations. You decide when to stop asking.
+You can give a short reason for the history. No proof of recovery is needed to stop asking.
+Withdrawal never supplies an answer, verifies a repair, grants permission or approves a draft. Respect any remaining holds.
 Keep working on independent parts of your brief while a decision is pending.
 Use track_work only when a separate tracked deliverable or a review in Work is useful. Cite the exact responsibility in profile. For approval before starting, include
 the owner's exact instruction in startReviewQuote.

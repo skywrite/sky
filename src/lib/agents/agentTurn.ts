@@ -454,12 +454,13 @@ export async function runAgentTurn({
   if (openRequests.length)
     tools.withdraw_request = tool({
       description:
-        'Withdraw one obsolete nonblocking question by its exact openRequests ID. Preserve evidence, choices and approvals.',
+        'Withdraw your request for help or review by its exact openRequests ID whenever you no longer need the owner. This only removes the request. It never answers, approves or completes work.',
       inputSchema: z.strictObject({
         id: z.string().regex(/^[a-f0-9]{64}$/),
-        reason: z.string().trim().min(1).max(500),
+        reason: z.string().trim().min(1).max(500).optional(),
       }),
-      execute: ({ id, reason }) => once(() => history.withdraw(id, reason, runtime.now)),
+      execute: (input) =>
+        once(() => history.withdraw(input.id, input.reason ?? 'I no longer need your help with this.', runtime.now)),
     })
   const reference = {
     ...context,
@@ -491,7 +492,13 @@ export async function runAgentTurn({
   try {
     const { runAgentSession } = await import('./chatSession.ts')
     const response = await runAgentSession(event, reference, active, readShared, runtime, {
-      tools: reviewOnly ? { finish_turn: tools.finish_turn, track_work: tools.track_work } : tools,
+      tools: reviewOnly
+        ? {
+            finish_turn: tools.finish_turn,
+            ...(tools.track_work && { track_work: tools.track_work }),
+            ...(tools.withdraw_request && { withdraw_request: tools.withdraw_request }),
+          }
+        : tools,
       maxSteps: limits.steps,
       summary: () => result?.summary,
       hasActed: () => acted || used,

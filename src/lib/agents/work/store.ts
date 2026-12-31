@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import { atomicWrite, hash, missing, readOptional, withLock } from '#lib/jobs/files.ts'
@@ -12,7 +13,8 @@ import {
   type WorkstreamRecord,
 } from '#lib/workstreams/types.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
-import { isAssignment } from './identity.ts'
+import type { QuestionCategory } from '#universal/agentRequests.ts'
+import { draftActivity, isAssignment } from './identity.ts'
 import { AssignmentSettings } from './schema.ts'
 import { RunSchema, type AssignmentGrant, type AssignmentRun } from './types.ts'
 
@@ -107,6 +109,42 @@ export class AssignmentStore extends WorkstreamStore {
     })
   }
 
+  // Call inside the writer lock. The owner may have replied, paused or revoked access during the turn.
+  private async forAgentWrite(id: string, revision: string, grantRevision: string) {
+    const current = await this.get(id)
+    if (!current || !isAssignment(current)) throw new WorkstreamError('Agent assignment not found.', 404)
+    const grant = await this.getGrant(id)
+    if (grant.revision !== grantRevision || grant.mode === 'off')
+      throw new WorkstreamError('The assignment permissions changed while this work was being prepared.', 409)
+    if (current.revision !== revision || !['active', 'completed'].includes(current.state))
+      throw new WorkstreamError('The assignment changed while the agent was preparing its next step.', 409)
+    return current
+  }
+
+  // Completed work can still have an open question. Allow only an appended receipt on that record.
+  async withdrawRequest(
+    work: WorkstreamRecord,
+    grant: string,
+    request: { id: string; question: string; category: QuestionCategory; reason: string; at: string },
+  ) {
+    await this.initialize()
+    return withLock(path.join(this.stateDir, 'write.lock'), async () => {
+      const current = await this.forAgentWrite(work.id, work.revision, grant)
+      current.history.push({
+        id: randomUUID(),
+        at: request.at,
+        actor: 'sky',
+        kind: 'request',
+        activityId: draftActivity,
+        summary: request.reason,
+        inReplyTo: request.question,
+        requestChange: { id: request.id, category: request.category, action: 'withdraw' },
+      })
+      current.updated = request.at
+      return this.save(path.join(this.contentRoot, current.path), current, false)
+    })
+  }
+
   /** The final permission and revision check shares the writer lock with the local effect. */
   async commitRunEffect(
     next: Workstream,
@@ -118,13 +156,9 @@ export class AssignmentStore extends WorkstreamStore {
     await this.initialize()
     return withLock(path.join(this.stateDir, 'write.lock'), async () => {
       if (next.deletion !== undefined) throw new WorkstreamError('An assignment cannot delete itself.')
-      const current = await this.get(next.id)
-      if (!current || !isAssignment(current) || !isAssignment(next))
-        throw new WorkstreamError('Agent assignment not found.', 404)
-      const grant = await this.getGrant(next.id)
-      if (grant.revision !== expectedGrantRevision || grant.mode === 'off')
-        throw new WorkstreamError('The assignment permissions changed while this work was being prepared.', 409)
-      if (current.revision !== expectedRevision || current.state !== 'active')
+      if (!isAssignment(next)) throw new WorkstreamError('Agent assignment not found.', 404)
+      const current = await this.forAgentWrite(next.id, expectedRevision, expectedGrantRevision)
+      if (current.state !== 'active')
         throw new WorkstreamError('The assignment changed while the agent was preparing its next step.', 409)
       const work = this.syncParticipation(
         WorkstreamSchema.parse({ ...next, creationOperationId: current.creationOperationId }),

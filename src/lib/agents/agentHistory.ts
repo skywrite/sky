@@ -6,7 +6,7 @@ import { atomicWrite, hash, missing, readOptional } from '#lib/jobs/files.ts'
 import { ItemDecision } from '#lib/views/decisions.ts'
 import { AppSlug, RequestApp } from '#lib/views/schema.ts'
 import { Id, WorkstreamError } from '#lib/workstreams/types.ts'
-import { questionCategories } from '#universal/agentRequests.ts'
+import { questionCategories, type QuestionCategory } from '#universal/agentRequests.ts'
 import { workPolicy } from './managedGuest.ts'
 import {
   assignmentContext,
@@ -17,13 +17,14 @@ import {
   isHealthInvestigation,
   lastOwnerAction,
   openPreviews,
+  workRequest,
 } from './work/assignment.ts'
 import type { AssignmentActions } from './work/assignmentActions.ts'
 import { agentWorkspaceKey, assignmentWorkspaceKey, workspace } from './work/assignmentWorkspace.ts'
 import { deliverable, submitDeliverable } from './work/deliverable.ts'
 import type { AssignmentStore } from './work/store.ts'
 import { adoptMissions } from './work/terminalAssignment.ts'
-import type { AssignmentRecord } from './work/types.ts'
+import type { AssignmentRecord, AssignmentRun } from './work/types.ts'
 
 // Keep the paths of live servers and interrupted coding sessions stable. A Work ID here
 // identifies the source of an import. It is never a job queue or a tool destination.
@@ -45,7 +46,13 @@ const importedSpace = z.object({
 })
 const spaces = z.array(importedSpace)
 type Space = z.infer<typeof importedSpace>
-type Request = ReturnType<typeof openPreviews>[number]
+type Request = {
+  question: string
+  category: QuestionCategory
+  kind: 'question' | 'review' | 'feedback'
+  app?: z.infer<typeof RequestApp>
+  at: string
+}
 export type AgentHistory = Awaited<ReturnType<typeof agentHistory>>
 
 function decisions(work: AssignmentRecord) {
@@ -81,7 +88,7 @@ export async function agentHistory(store: AssignmentStore, duty: string, actions
   const directory = new Map<string, Space>((raw ? spaces.parse(JSON.parse(raw)) : []).map((s) => [s.key, s]))
   const requests = new Map<string, { work: AssignmentRecord; item: Request; grant: string }>()
   const links = new Map<string, { work: AssignmentRecord; grant: string; held?: string }>()
-  const inputs: string[][] = []
+  const inputs = new Map<string, string[]>()
   const policy = workPolicy(store.agentConfigFile)
   const approved: string[] = []
   const watched = new Set<string>()
@@ -93,13 +100,46 @@ export async function agentHistory(store: AssignmentStore, duty: string, actions
     answers: ReturnType<typeof assignmentContext>['clarifications']
     notes?: string
   }>
+  // Include our own newly posted questions in this turn's checkpoint. Asking for help isn't new input.
+  function rememberRequests(work: AssignmentRecord, grant: string, runs: AssignmentRun[] = []) {
+    if (work.state !== 'active' && work.state !== 'completed') return
+    if (work.assignment.awaitingGoAhead || work.assignment.approvedDigest) return
+    const ask = workRequest(work)
+    if (ask && !ask.withdrawal) {
+      const { question, category, app, at } = ask
+      requests.set(ask.id, {
+        work,
+        grant,
+        item: { question, category, app, at, kind: ask.review ? 'review' : 'question' },
+      })
+    }
+    if (isHealthInvestigation(work)) return
+    for (const { revision, preview, at, products } of openPreviews(work, runs)) {
+      if (!preview.question) continue
+      requests.set(revision, {
+        work,
+        grant,
+        item: {
+          question: preview.question,
+          category: preview.category ?? (products?.length ? 'decision' : 'question'),
+          kind: 'feedback',
+          app: preview.app,
+          at,
+        },
+      })
+    }
+  }
   for (const work of await store.list()) {
-    if (!isAssignment(work) || isHealthInvestigation(work)) continue
+    if (!isAssignment(work)) continue
     const id = work.id
+    const grant = await store.getGrant(id)
+    const investigation = isHealthInvestigation(work)
+    const runs = investigation ? [] : await store.runs(work)
+    if (grant.mode !== 'off') rememberRequests(work, grant.revision, runs)
+    // A request from an earlier investigation grants no authority over its workspace or actions.
+    if (investigation) continue
     const brief = work.assignment.requestHash
     const key = assignmentWorkspaceKey(id, brief)
-    const grant = await store.getGrant(id)
-    const runs = await store.runs(work)
     const { ownerDirection, clarifications, approachApproved } = assignmentContext(work, policy)
     const held =
       work.state === 'paused' || work.state === 'canceled' || grant.mode === 'off'
@@ -148,9 +188,7 @@ export async function agentHistory(store: AssignmentStore, duty: string, actions
     }
     links.set(key, { work, grant: grant.revision, held })
     if (held || work.state !== 'active') continue
-    inputs.push([key, ownerRevision ?? '', grant.revision])
-    for (const item of openPreviews(work, runs))
-      if (item.preview.question) requests.set(item.revision, { work, item, grant: grant.revision })
+    inputs.set(id, [key, ownerRevision ?? '', grant.revision])
   }
   const serialized = JSON.stringify([...directory.values()])
   if ((raw || directory.size) && raw !== serialized) await atomicWrite(index, serialized, { sync: true })
@@ -173,7 +211,12 @@ export async function agentHistory(store: AssignmentStore, duty: string, actions
   }
   const available = (key: string) => key === agentWorkspaceKey || (directory.has(key) && !directory.get(key)?.held)
   return {
-    version: hash(JSON.stringify(inputs.sort(([a], [b]) => a.localeCompare(b)))),
+    // Offer newly visible requests to an idle agent once, including on upgrade. Save the remaining
+    // set after withdrawals so an unchanged backlog never generates work on every Heartbeat.
+    get version() {
+      const open = [...requests.keys()].map((id) => [id])
+      return hash(JSON.stringify([...inputs.values(), ...open].sort(([a], [b]) => a.localeCompare(b))))
+    },
     spaces: [...directory.values()].map(({ key, instructions, progress, held }) => ({
       key,
       directory: workspace(local, key).directory,
@@ -202,7 +245,10 @@ export async function agentHistory(store: AssignmentStore, duty: string, actions
     async submit(input: z.infer<typeof deliverable>, options: Parameters<typeof submitDeliverable>[4]) {
       const link = [...links.values()].find(({ work }) => work.id === input.id)
       if (!link || link.held) return { error: link?.held ?? 'Choose an active commitment.' }
-      return submitDeliverable(store, link.work, link.grant, input, options)
+      const result = await submitDeliverable(store, link.work, link.grant, input, options)
+      if (link.work.state === 'completed') inputs.delete(link.work.id)
+      rememberRequests(link.work, link.grant)
+      return result
     },
     async report(
       { id, summary, question, category = question ? 'question' : undefined, app }: z.infer<typeof shareProgress>,
@@ -238,37 +284,29 @@ export async function agentHistory(store: AssignmentStore, duty: string, actions
       delete next.sky.error
       const updated = await store.commitRunEffect(next, work.revision, grant)
       Object.assign(work, updated)
+      if (question) rememberRequests(work, grant)
       return { saved: true }
     },
     openRequests: () =>
       [...requests].map(([id, { work, item }]) => ({
         id,
         title: work.title,
-        question: item.preview.question,
-        app: item.preview.app,
-        at: item.at,
+        ...item,
+        question: item.question.slice(0, 1000),
       })),
     async withdraw(id: string, reason: string, at: string) {
       const request = requests.get(id)
-      if (!request) return { error: 'Choose an open question.' }
+      if (!request) return { error: 'Choose a current request from openRequests.' }
       const { work, item, grant } = request
-      const { preview, products } = item
-      const next = structuredClone(work)
-      next.history.push({
-        id: randomUUID(),
+      if (item.kind !== 'feedback' && workRequest(work)?.id !== id)
+        return { error: 'This request changed. Check the latest request before withdrawing it.' }
+      const updated = await store.withdrawRequest(work, grant, {
+        id,
+        question: item.question,
+        category: item.category,
+        reason,
         at,
-        actor: 'sky',
-        kind: 'request',
-        activityId: draftActivity,
-        summary: reason,
-        inReplyTo: preview.question,
-        requestChange: {
-          id,
-          category: preview.category ?? (products?.length ? 'decision' : 'question'),
-          action: 'withdraw',
-        },
       })
-      const updated = await store.commitRunEffect(next, work.revision, grant)
       Object.assign(work, updated)
       requests.delete(id)
       return { withdrawn: true }

@@ -18,6 +18,7 @@ import {
   lastOwnerAction,
   latestFirst,
   openPreviews,
+  workRequest,
 } from '#lib/agents/work/assignment.ts'
 import { updateAssignmentTodos } from '#lib/agents/work/assignmentProgress.ts'
 import { agentWorkspace, assignmentWorkspace } from '#lib/agents/work/assignmentWorkspace.ts'
@@ -31,7 +32,7 @@ import { hash, readOptional, withLock } from '#lib/jobs/files.ts'
 import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
 import { installation } from '#lib/upgrade/state.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
-import { guestAssignments } from '#service/handler/agents/assignments.ts'
+import { assignmentHistory, guestAssignments } from '#service/handler/agents/assignments.ts'
 import { guestChat } from '#service/handler/agents/chat.ts'
 import { MISSING_ANTHROPIC_KEY } from '#shared/ai/llm/anthropicProvider.ts'
 import * as models from '#shared/ai/models.ts'
@@ -46,7 +47,7 @@ import { runAssignment } from '#test/legacyWork/runner.ts'
 import { createAssignmentRuntime } from '#test/legacyWork/runtime.ts'
 import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { blank, build } from '../../web/client/agents/builder/brief.ts'
-import { agentMemory, turnLock } from './agentTurn.ts'
+import { agentMemory, prepareTurn, turnLock } from './agentTurn.ts'
 import { appWakeFile, pendingAppWakes } from './appWake.ts'
 import { heartbeatPlanning, runHeartbeat } from './autonomy.ts'
 import * as brokerClient from './broker/client.ts'
@@ -4514,6 +4515,182 @@ test('An agent-owned update reaches Work and Needs You without scheduling an ass
   }
 })
 
+test('An agent can stop asking for help with an earlier investigation without running or resolving it', async () => {
+  const f = await directFixture(finishTurn('Nothing pending.'))
+  try {
+    const host = {
+      store: f.store,
+      now: () => day + ' 08:59',
+      planDay: async (key: string) => (await f.store.get(key))!,
+    }
+    const { id } = await acceptAssignment(
+      host,
+      { requestId: 'health:' + hash('sample-worker'), title: 'Inspect the worker', brief: 'Investigate a delay.' },
+      {
+        sourceId: 'health',
+        reason: 'Worker delayed.',
+        askFirst: false,
+        profile: responsibility,
+        heartbeat: 'Inspect the worker.',
+      },
+    )
+    await writeFile(f.identity, configuredAgent({ checkFirst: true }))
+    await f.tick('09:00')
+    const work = (await f.store.get(id))!
+    const question = 'Can you locate the worker log?'
+    work.activities[0].state = 'waiting'
+    work.activities[0].waitingFor = question
+    const before = await f.store.put(work, work.revision)
+    const request = workRequest(before)!
+    const pending = await prepareTurn(f.store, hash('sample-duty'))
+    const unchanged = await prepareTurn(f.store, hash('sample-duty'), pending.record('Still needed.', false))
+    assert({
+      given: 'an earlier request appears after upgrade and remains open',
+      should: 'offer it once without waking the agent repeatedly',
+      actual: [pending.resuming, unchanged.resuming],
+      expected: [true, false],
+    })
+    const model = new MockLanguageModelV4({
+      doStream: [
+        chatStep({ name: 'withdraw_request', input: { id: request.id } }),
+        chatStep(finishTurn('No help needed.')),
+      ],
+    })
+    f.selection.mockReturnValue({ model })
+    await f.tick('09:05')
+    const after = (await f.store.get(id))!
+    const report = await guestAssignments(host).report('atlas', id)
+    const { history } = await prepareTurn(f.store, hash('sample-duty'))
+    const receipt = assignmentHistory(after)[0]
+    assert({
+      given: 'an idle agent, a read-only investigation and no proof that the problem was fixed',
+      should: 'offer the exact request and persist only its withdrawal with no owner answer or extra authority',
+      actual: [
+        JSON.stringify(model.doStreamCalls[0]?.prompt).includes(request.id),
+        model.doStreamCalls[0]?.tools?.some((t) => t.name === 'withdraw_request'),
+        model.doStreamCalls[0]?.tools?.some((t) => t.name === 'delegate_to_terminal_agent'),
+        report.selected?.status,
+        report.items.find((i) => i.id === id)?.status,
+        receipt?.outcome,
+        receipt?.title,
+        receipt?.reason,
+        after.activities,
+        after.assignment,
+        after.state,
+        after.history.length - before.history.length,
+        history.openRequests(),
+        history.records,
+        history.approved,
+        (await f.store.runs(id)).length,
+      ],
+      expected: [
+        true,
+        true,
+        false,
+        'withdrawn',
+        'withdrawn',
+        'withdrawn',
+        question,
+        'I no longer need your help with this.',
+        before.activities,
+        before.assignment,
+        'active',
+        1,
+        [],
+        [],
+        [],
+        0,
+      ],
+    })
+    after.activities[0].waitingFor = 'Can you identify the affected worker?'
+    await f.store.put(after, after.revision)
+    const fresh = await prepareTurn(f.store, hash('sample-duty'))
+    assert({
+      given: 'another request about the same work',
+      should: 'show the new question and reject a stale withdrawal',
+      actual: [
+        (await guestAssignments(host).details(id))?.status,
+        fresh.history.openRequests().map((r) => r.question),
+        !!(await fresh.history.withdraw(request.id, 'Old request.', day + ' 09:10')).error,
+      ],
+      expected: ['waiting', [after.activities[0].waitingFor], true],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('An owner reply takes precedence over a stale agent withdrawal', async () => {
+  const f = await directFixture()
+  try {
+    const { id } = await savedCommitment(f)
+    const duty = hash('sample-duty')
+    const { history } = await prepareTurn(f.store, duty)
+    await history.report({ id, summary: 'Proof ready.', question: 'Which shade?' }, day + ' 09:00')
+    const { history: stale } = await prepareTurn(f.store, duty)
+    const request = stale.openRequests()[0]
+    const work = (await f.store.get(id))!
+    work.history.push({
+      id: crypto.randomUUID(),
+      at: day + ' 09:01',
+      actor: 'human',
+      kind: 'steer',
+      summary: 'Blue.',
+      invitation: request.id,
+      resolved: true,
+    })
+    const answered = await f.store.put(work, work.revision)
+    const status = await stale.withdraw(request.id, 'Unneeded.', day + ' 09:02').catch((error) => error.status)
+    const current = (await f.store.get(id))!
+    assert({
+      given: 'an owner reply between reading the request and withdrawing it',
+      should: 'reject the stale write and keep the reply as the only resolution',
+      actual: [status, current.revision, (await prepareTurn(f.store, duty)).history.openRequests()],
+      expected: [409, answered.revision, []],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('An agent can ask the same question again after withdrawing it', async () => {
+  const f = await directFixture()
+  try {
+    const { id } = await savedCommitment(f)
+    const turn = async () => (await prepareTurn(f.store, hash('sample-duty'))).history
+    const input = { id, summary: 'Reviewed a proof.', question: 'Include the appendix?' }
+    const posting = await turn()
+    await posting.report(input, day + ' 09:00')
+    const first = await turn()
+    assert({
+      given: 'a question posted by the agent itself',
+      should: 'include it in the checkpoint without scheduling another turn just for the outgoing request',
+      actual: first.version,
+      expected: posting.version,
+    })
+    const old = first.openRequests()[0].id
+    await first.withdraw(old, 'I changed my approach.', day + ' 09:01')
+    await (await turn()).report(input, day + ' 09:02')
+    const second = await turn()
+    const requests = second.openRequests()
+    const current = requests[0]?.id
+    assert({
+      given: 'a new invitation with identical wording',
+      should: 'keep a separate identity for the new ask across restarts and withdrawals',
+      actual: [
+        requests.map((r) => r.question),
+        old !== current,
+        (await turn()).openRequests()[0]?.id === current,
+        (await second.withdraw(current, 'No longer needed.', day + ' 09:03')).withdrawn,
+        (await turn()).openRequests(),
+      ],
+      expected: [[input.question], true, true, true, []],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
 test('An agent-owned result retains independent verification and required owner review', async () => {
   for (const autoComplete of [false, true]) {
     const f = await directFixture()
@@ -4530,6 +4707,10 @@ test('An agent-owned result retains independent verification and required owner 
     try {
       await writeFile(f.identity, configuredAgent({ autoComplete }))
       const { id } = await savedCommitment(f)
+      if (autoComplete) {
+        const { history } = await prepareTurn(f.store, hash('sample-duty'))
+        await history.report({ id, summary: 'Preparing the release.', question: 'Which layout?' }, day + ' 09:30')
+      }
       const model = new MockLanguageModelV4({
         doStream: [
           chatStep({
@@ -4557,6 +4738,35 @@ test('An agent-owned result retains independent verification and required owner 
           (await f.store.runs(id)).length,
         ],
         expected: [2, autoComplete ? 'completed' : 'review', fact, 1, undefined, 0],
+      })
+      const { history } = await prepareTurn(f.store, hash('sample-duty'))
+      const [request] = history.openRequests()
+      await history.withdraw(request.id, 'I want to reconsider the wording.', day + ' 10:01')
+      const held = (await f.store.get(id))!
+      const details = (await host.details(id))!
+      assert({
+        given: autoComplete
+          ? 'an optional question on a completed draft'
+          : 'a verified draft awaiting the owner’s review',
+        should: 'retire only the request and preserve the draft, verification and approval state across reloads',
+        actual: [
+          request.kind,
+          details.status,
+          details.draft,
+          held.state,
+          held.activities,
+          held.assignment,
+          (await prepareTurn(f.store, hash('sample-duty'))).history.openRequests(),
+        ],
+        expected: [
+          autoComplete ? 'feedback' : 'review',
+          autoComplete ? 'completed' : 'withdrawn',
+          fact,
+          work.state,
+          work.activities,
+          work.assignment,
+          [],
+        ],
       })
     } finally {
       verify.mockRestore()
