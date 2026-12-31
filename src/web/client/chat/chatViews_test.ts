@@ -70,3 +70,53 @@ test('viewsOfRuns extracts render_view, save_app, and save_theme preview cards w
     ],
   })
 })
+
+test('viewsOfRuns keeps only the latest revision when a turn re-renders the same deck or app', () => {
+  const runs = [
+    {
+      tool: 'render_view',
+      status: 'success',
+      callId: 'call-draft',
+      output: {
+        ok: true,
+        kind: 'slides',
+        slug: 'atlas-brief',
+        url: '/slides/atlas-brief',
+        view: { title: 'Atlas Brief', code: 'export default () => "v1"' },
+      },
+    },
+    {
+      tool: 'render_view',
+      status: 'success',
+      callId: 'call-chart',
+      output: {
+        ok: true,
+        view: { title: 'Inline Chart', code: 'export default () => "chart"' },
+      },
+    },
+    {
+      tool: 'render_view',
+      status: 'success',
+      callId: 'call-fixed',
+      output: {
+        ok: true,
+        kind: 'slides',
+        slug: 'atlas-brief',
+        url: '/slides/atlas-brief',
+        view: { title: 'Atlas Brief', code: 'export default () => "v2"' },
+      },
+    },
+  ]
+
+  const views = viewsOfRuns(runs)
+
+  assert({
+    given: 'one turn that renders a deck draft, an inline chart, and then a corrected deck for the same slug',
+    should: 'replace the earlier draft with the corrected deck while preserving distinct inline views',
+    actual: views.map((v) => ({ key: v.key, code: v.view.code, slug: v.savedApp?.slug })),
+    expected: [
+      { key: 'call-fixed', code: 'export default () => "v2"', slug: 'atlas-brief' },
+      { key: 'call-chart', code: 'export default () => "chart"', slug: undefined },
+    ],
+  })
+})

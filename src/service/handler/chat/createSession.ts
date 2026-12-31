@@ -59,6 +59,7 @@ import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { createAppsStore } from '#lib/views/apps.ts'
 import { appsPromptSummary, CHAT_APP_INSTRUCTIONS, createChatAppTools } from '#lib/views/chatAppTools.ts'
 import { CHAT_VIEW_INSTRUCTIONS, createRenderViewTool } from '#lib/views/chatTool.ts'
+import { reviewSlideDeck } from '#lib/views/slideReview.ts'
 import { createThemesStore, themesPromptSummary } from '#lib/views/themes.ts'
 import { createThemeTools, SLIDE_THEME_INSTRUCTIONS } from '#lib/views/themeTool.ts'
 import { WRITING_DRAFT_CHAT_INSTRUCTIONS, writingDraftList, writingDraftTools } from '#lib/writingVoice/draftChat.ts'
@@ -99,6 +100,7 @@ import type { ChatPlan } from '#universal/ai/chatPlan.ts'
 import { effectiveEffort, effortLevels, isEffortOverride, optionsWithoutEffort } from '#universal/ai/effort.ts'
 import { readingCap } from '#universal/ai/readingBudget.ts'
 import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { getThemeAsset } from '../../../web/bundle.ts'
 import { profileLabel, PROVIDER_LABEL, ROLE_LABEL } from '../settings/mod.ts'
 import { approvalCard } from './approvalCard.ts'
 import { calendarApprovalPrompt, restoreAnsweredApprovals } from './calendarApproval.ts'
@@ -677,11 +679,55 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               : {}),
             send_message: messageTool.tool,
             google_email_trash_batch: trashBatch.tool,
-            render_view: createRenderViewTool(undefined, chatDatasetLookup(config), true, apps, {
-              notebookDir: config.DIR_BASE,
-              userDataDir: config.DIR_USER_DATA,
-              homeDir: config.DIR_HOME,
-            }),
+            render_view: createRenderViewTool(
+              undefined,
+              chatDatasetLookup(config),
+              true,
+              apps,
+              {
+                notebookDir: config.DIR_BASE,
+                userDataDir: config.DIR_USER_DATA,
+                homeDir: config.DIR_HOME,
+              },
+              async (deckInput) => {
+                const [jsAsset, cssAsset, resolvedThemes, currentDefaultTheme] = await Promise.all([
+                  getThemeAsset('viewRuntime.js'),
+                  getThemeAsset('viewRuntime.css'),
+                  themes.listResolved(),
+                  themes.getDefault(),
+                ])
+                if (!jsAsset || !cssAsset) {
+                  return {
+                    status: 'skipped',
+                    slideCount: 0,
+                    reviewed: 0,
+                    cached: 0,
+                    reason: 'View runtime assets are unavailable.',
+                  }
+                }
+                const decoder = new TextDecoder()
+                return reviewSlideDeck({
+                  runtimeJs: decoder.decode(jsAsset.content),
+                  runtimeCss: decoder.decode(cssAsset.content),
+                  compiled: deckInput.compiled,
+                  data: deckInput.data,
+                  photos: deckInput.photos,
+                  ...(deckInput.deckEdits && { deckEdits: deckInput.deckEdits }),
+                  themes: resolvedThemes,
+                  defaultTheme: currentDefaultTheme,
+                  cacheScope: deckInput.slug ?? deckInput.title,
+                  abortSignal: deckInput.abortSignal,
+                  onProgress: (text) =>
+                    onEvent({
+                      type: 'tool-line',
+                      tool: 'render_view',
+                      ...(deckInput.callId && { callId: deckInput.callId }),
+                      text,
+                      level: 'log',
+                    }),
+                })
+              },
+            ),
             ...createChatAppTools(apps, {
               lookup: chatDatasetLookup(config),
               roots: {

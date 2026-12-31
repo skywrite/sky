@@ -7,10 +7,13 @@ import { extractText, getDocumentProxy } from 'unpdf'
 import type { AgentChat } from '#lib/agents/assignments.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
+import { compileView } from '#lib/views/compile.ts'
+import { clearSlideReviewCache, reviewSlideDeck } from '#lib/views/slideReview.ts'
 import { buildThemePreviewView } from '#lib/views/themeTool.ts'
 import type { SlideThemeRecord } from '#lib/views/themeTypes.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { getThemeAsset } from '../../web/bundle.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
 import { createMadeHost } from './made/createMadeHost.ts'
@@ -989,5 +992,129 @@ test(
       await new Promise<void>((resolve) => server.close(() => resolve()))
       await rm(root, { recursive: true, force: true })
     }
+  },
+)
+
+test(
+  {
+    name: 'reviewSlideDeck captures 1280x720 Chromium screenshots, flags DOM overflow/overlap/missing media with 0 false positives, and caches passing slides',
+    timeout: 60_000,
+  },
+  async () => {
+    clearSlideReviewCache()
+
+    const deckCode = `
+import { Slide, SlideDeck, SlideMedia, SlideMetrics, Text } from '@sky/view'
+
+export default function View() {
+  const longLines = Array.from({ length: 28 }, (_, i) => 'Overflow line ' + (i + 1) + ' — Atlas quarterly capacity notes.')
+  return (
+    <SlideDeck title="Atlas Review Fixture" defaultTheme="keynote">
+      <Slide layout="cover" kicker="Atlas · Q2" title="Clean Cover Slide" subtitle="Balanced typography with zero defects.">
+        <SlideMetrics items={[{ label: 'Cash', value: '$2.4M' }, { label: 'Growth', value: '+18%', tone: 'positive' }]} />
+      </Slide>
+      <Slide layout="content" kicker="01 · Media" title="Missing Attachment Check">
+        <SlideMedia id="unattached-hero" caption="Missing media fixture" />
+      </Slide>
+      <Slide layout="content" kicker="02 · Overflow" title="Clipped Content Check">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {longLines.map((line, idx) => (
+            <Text key={idx} size="lg">{line}</Text>
+          ))}
+        </div>
+      </Slide>
+      <Slide layout="content" kicker="03 · Overlap" title="Colliding SVG Labels">
+        <svg viewBox="0 0 1120 340" width="100%" role="img" aria-label="Overlap test">
+          <text x="120" y="160" fontSize="32" fill="#F5F7FB">Primary Headline Label</text>
+          <text x="135" y="164" fontSize="32" fill="#59C6AD">Colliding Caption Label</text>
+        </svg>
+      </Slide>
+    </SlideDeck>
+  )
+}
+`
+    const compiled = await compileView(deckCode)
+    if (!compiled.ok) throw new Error(compiled.error)
+
+    const [jsAsset, cssAsset] = await Promise.all([getThemeAsset('viewRuntime.js'), getThemeAsset('viewRuntime.css')])
+    if (!jsAsset || !cssAsset) throw new Error('Missing viewRuntime assets')
+    const decoder = new TextDecoder()
+    const runtimeJs = decoder.decode(jsAsset.content)
+    const runtimeCss = decoder.decode(cssAsset.content)
+
+    const capturedPngSizes: number[] = []
+    let visionCalls = 0
+    const first = await reviewSlideDeck({
+      runtimeJs,
+      runtimeCss,
+      compiled: compiled.compiled,
+      data: {},
+      photos: {},
+      cacheScope: 'atlas-review-fixture-e2e',
+      visualModel: async (png) => {
+        visionCalls++
+        capturedPngSizes.push(png.byteLength)
+        return {
+          firstFocus: 'Main slide area',
+          takeaway: 'Synthetic fixture slide',
+          verdict: 'pass',
+          reason: 'Stubbed vision pass to isolate deterministic DOM checks.',
+          change: '',
+        }
+      },
+    })
+
+    // Second run with the same deck: Slide 1 (which passed cleanly) should be skipped from cache!
+    const callsBeforeSecond = visionCalls
+    const second = await reviewSlideDeck({
+      runtimeJs,
+      runtimeCss,
+      compiled: compiled.compiled,
+      data: {},
+      photos: {},
+      cacheScope: 'atlas-review-fixture-e2e',
+      visualModel: async () => {
+        visionCalls++
+        return {
+          firstFocus: 'Main slide area',
+          takeaway: 'Synthetic fixture slide',
+          verdict: 'pass',
+          reason: 'Stubbed pass',
+          change: '',
+        }
+      },
+    })
+
+    const bySlide = new Map((first.issues ?? []).map((issue) => [issue.slide, issue]))
+    assert({
+      given:
+        'a 4-slide deck with 1 clean slide and 3 distinct DOM defects (missing media, vertical overflow, overlapping SVG text)',
+      should:
+        'flag only slides 2–4 with accurate DOM diagnostics, capture real PNG screenshots, and cache slide 1 on rerun',
+      actual: {
+        firstStatus: first.status,
+        slideCount: first.slideCount,
+        pngCount: capturedPngSizes.length,
+        allPngsNonEmpty: capturedPngSizes.every((n) => n > 2000),
+        slide1Flagged: bySlide.has(1),
+        slide2HasMissingMedia: bySlide.get(2)?.domIssues.some((d) => d.includes('Missing image placeholder')) ?? false,
+        slide3HasOverflow: bySlide.get(3)?.domIssues.some((d) => d.includes('overflows vertically')) ?? false,
+        slide4HasOverlap: bySlide.get(4)?.domIssues.some((d) => d.includes('Overlapping text')) ?? false,
+        secondCached: second.cached,
+        secondVisionCalls: visionCalls - callsBeforeSecond,
+      },
+      expected: {
+        firstStatus: 'issues',
+        slideCount: 4,
+        pngCount: 4,
+        allPngsNonEmpty: true,
+        slide1Flagged: false,
+        slide2HasMissingMedia: true,
+        slide3HasOverflow: true,
+        slide4HasOverlap: true,
+        secondCached: 1,
+        secondVisionCalls: 3,
+      },
+    })
   },
 )

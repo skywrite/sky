@@ -65,6 +65,7 @@ export function viewsOfRuns(
 ): ChatRunView[] {
   if (!runs?.length) return []
   const result: ChatRunView[] = []
+  const byTarget = new Map<string, number>()
   for (const [index, run] of runs.entries()) {
     if (
       (run.tool !== 'render_view' && run.tool !== 'save_app' && run.tool !== 'save_theme') ||
@@ -73,12 +74,27 @@ export function viewsOfRuns(
       continue
     const extracted = extractRenderViewOutput(run.tool, run.output)
     if (!extracted) continue
-    result.push({
+    const item: ChatRunView = {
       key: run.callId ?? `view-${index}`,
       view: extracted.view,
       ...(extracted.savedApp && { savedApp: extracted.savedApp }),
       ...(extracted.themeHref && { themeHref: extracted.themeHref }),
-    })
+    }
+    // If a turn re-renders the same deck, app, or theme (e.g. after visual self-check fixes), show only the latest version.
+    const dedupKey = extracted.savedApp
+      ? `app:${extracted.savedApp.kind ?? 'app'}:${extracted.savedApp.slug}`
+      : extracted.themeHref
+        ? `theme:${extracted.themeHref}`
+        : null
+    if (dedupKey) {
+      const prior = byTarget.get(dedupKey)
+      if (prior !== undefined) {
+        result[prior] = item
+        continue
+      }
+      byTarget.set(dedupKey, result.length)
+    }
+    result.push(item)
   }
   return result
 }
