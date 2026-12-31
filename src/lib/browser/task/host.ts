@@ -9,6 +9,8 @@ export const browserTaskHost = new AsyncLocalStorage<{
   needsYou: (message: string, show?: () => Promise<void>) => Promise<boolean>
   nativeSignIn?: <T>(run: () => Promise<T>) => Promise<T>
   signInFailed?: (message: string) => Promise<void>
+  /** Complete user turns matched by the host for this call. They provide context, never an approval grant. */
+  decisionMessages?: readonly string[]
   callId?: string
   planId?: string
   download?: import('./downloads.ts').ExpectedDownload

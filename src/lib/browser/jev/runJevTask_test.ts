@@ -79,6 +79,47 @@ async function fixture() {
   return { root, filesDir, cleanup: () => rm(root, { recursive: true, force: true }) }
 }
 
+test('Jev checks the result of a manual submission without clicking or prompting again', async () => {
+  const review = DOCUMENTS.replaceAll('Download', 'Place order')
+  for (const changed of [true, false]) {
+    const { root, filesDir, cleanup } = await fixture()
+    let seen = review
+    const prompts: string[] = []
+    const calls: string[] = []
+    try {
+      const result = await runJevTask({
+        objective: 'Review the order at https://atlas.example.',
+        taskDir: root,
+        filesDir,
+        browser: {
+          callTool: async (name) => {
+            calls.push(name)
+            return text(name === 'browser_snapshot' ? seen : 'ok')
+          },
+          close: async () => {},
+        },
+        ask: async () =>
+          seen === review
+            ? reply({ ...quiet, operation: pick('click'), click_target: pick('t0'), risky: { noul: 0.99 } })
+            : reply({ ...quiet, operation: pick('done'), done: { noul: 0.98 } }),
+        onNeedsYou: async (message) => {
+          prompts.push(message)
+          if (changed) seen = review.replaceAll('Place order', 'View receipt')
+          return true
+        },
+      })
+      assert({
+        given: changed ? 'a receipt after a manual step' : 'the same order page after Continue',
+        should: 'check once without treating acknowledgment as permission to place an order',
+        actual: [result.outcome, prompts.length, prompts[0]?.includes('Place order'), calls.includes('browser_click')],
+        expected: [changed ? 'done' : 'blocked', 1, true, false],
+      })
+    } finally {
+      await cleanup()
+    }
+  }
+})
+
 test('Jev checks submitted logins and ends declined attempts instead of waiting on them', async () => {
   for (const status of ['submitted', 'navigated', 'declined', 'needs_user'] as const) {
     const { root, filesDir, cleanup } = await fixture()

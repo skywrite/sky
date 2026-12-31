@@ -1,6 +1,6 @@
 ---
 created: 2026-09-25
-updated: 2026-12-23
+updated: 2026-12-31
 ---
 
 # Sky's browser
@@ -427,6 +427,13 @@ reconnect and never falls back to another browser.
 
 ## How a task runs
 
+When Chat asks the browser to record a decision, `decisionMessages` carries the person's complete instruction
+and any later user messages through the current turn.
+The chat host matches those messages against the conversation so an excerpt cannot silently drop a limit or correction.
+The reasoning driver checks each target and its terms, skips completed or changed items and verifies each saved value.
+These messages apply to one call and confer no permission to pay, sign or take on an additional commitment.
+Continuing a browser handoff asks Sky to check the page again.
+
 The legacy shared-browser path, retained on other platforms without a configured password manager:
 
 1. `commands/all/browser/task.ts` makes a task folder and starts the run.
@@ -505,11 +512,12 @@ accessibility snapshot instead of a page script:
 4. `runJevTask.ts` makes the move through the same browser server, looks
    again, and applies the gates in code: done when Jev chooses it or judges the goal done at 0.85 (a download goal requires
    a saved file; a repeated completion claim without one ends as blocked), the person at 0.85 or when
-   Jev says so, a risky move asked first at 0.5, blocked after three unchanged
+   Jev says so, a risky move handed to the person at 0.5, blocked after three unchanged
    pages (a scroll that moved the content counts as a change), sixty steps at most. The person is asked once per page: after they
    continue, the loop looks again, waits three seconds and looks once more
    if Jev still asks, and then runs Jev's next-best move on that page rather
    than ask the same thing again.
+   After a manual submission, an unchanged or unavailable page stops the task to avoid repeating the action.
    The done judgment cannot be the only gate: on real downloads that worked, it stayed between 23% and 40%.
    The report says whether Jev's choice or its judgment ended the run.
 5. `typeText.ts`: Jev cannot write, so the reasoning model, at medium

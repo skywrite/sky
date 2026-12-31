@@ -12,6 +12,74 @@ import { createTaskTools } from './taskTools.ts'
 const call = { toolCallId: 'synthetic-call', messages: [], context: {} }
 const controller = () => new ChatPlanController({ runs: () => [], at: () => 1, changed: async () => {} })
 
+test('browser decisions carry only complete user instructions for the current call', async () => {
+  const request = 'Approve the two selected reviews. Do not sign anything.'
+  const correction = 'Try again, but leave Atlas pending.'
+  const recommendation = 'I recommend approving Atlas and Beacon.'
+  const conversation = [
+    { role: 'assistant' as const, content: recommendation },
+    { role: 'user' as const, content: request },
+    { role: 'assistant' as const, content: 'The browser stopped.' },
+    { role: 'user' as const, content: correction },
+  ]
+  const received: (readonly string[] | undefined)[] = []
+  const plan = controller()
+  await plan.update(samplePlan())
+  await plan.pause()
+  const tools = createTaskTools({
+    plan,
+    conversation,
+    admit: async () => ({ kind: 'workflow' }),
+    runBrowser: async () => {
+      received.push(browserTaskHost.getStore()?.decisionMessages)
+      return CommandResult.success({ outcome: 'completed' })
+    },
+  })
+  const record = (decisionMessages?: string[]) =>
+    tools.browser_task.execute!({ objective: 'Record the Beacon review status.', decisionMessages }, call)
+  for (const messages of [[recommendation], [request], ['Approve the two selected reviews.', correction]]) {
+    const result = (await record(messages)) as { outcome: string }
+    assert({
+      given: 'a recommendation, a superseded instruction or a quote missing its limits',
+      should: 'keep paused work paused and leave the browser closed',
+      actual: [result.outcome, plan.plan?.status, received.length],
+      expected: ['blocked', 'paused', 0],
+    })
+  }
+  await record([request, correction])
+  await tools.browser_task.execute!({ objective: 'Read the review status.' }, call)
+  assert({
+    given: 'a corrected batch followed by another call in the same plan',
+    should: 'deliver both instructions in order only for the matching task',
+    actual: received,
+    expected: [[request, correction], undefined],
+  })
+})
+
+test('a question cannot supply a browser decision even when quoted exactly', async () => {
+  const question = 'Should we approve Atlas?'
+  let opened = false
+  const tools = createTaskTools({
+    plan: controller(),
+    conversation: [{ role: 'user', content: question }],
+    admit: async () => ({ kind: 'answer' }),
+    runBrowser: async () => {
+      opened = true
+      return CommandResult.success({ outcome: 'completed' })
+    },
+  })
+  const output = (await tools.browser_task.execute!(
+    { objective: 'Approve Atlas.', decisionMessages: [question] },
+    call,
+  )) as { outcome: string }
+  assert({
+    given: 'a read-only question and a proposed status change',
+    should: 'refuse the change before opening a browser',
+    actual: [output.outcome, opened],
+    expected: ['blocked', false],
+  })
+})
+
 test('a plan decision cannot veto browser operations selected later in the same turn', async () => {
   let decisions = 0
   const browsers: string[] = []

@@ -24,6 +24,7 @@ const DEFAULT_MAX_STEPS = 80
 
 export interface BrowserTaskOptions {
   objective: string
+  decisionMessages?: readonly string[]
   downloads?: DownloadChecks
   uploads?: BrowserUploads
   model: ResolvedModel
@@ -118,7 +119,7 @@ async function drive(options: BrowserTaskOptions, trace: BrowserTaskTrace): Prom
     })
     const waitForPerson = tool({
       description:
-        'Stop and ask the person to do something in the browser window that only they can do: sign in, enter a code, pass a verification, choose between accounts, or confirm something you are about to submit. Give a short plain instruction. Returns once they say they are done; look at the page again before acting.',
+        'Wait only for a step the person must perform in the browser, such as verification or a required manual submission. Name the item and the exact step. Never use this to ask for a yes or to reconfirm a decision. Continuing only requests another inspection.',
       inputSchema: jsonSchema<{ message: string }>({
         type: 'object',
         properties: { message: { type: 'string', description: 'What the person should do, in plain words' } },
@@ -129,7 +130,10 @@ async function drive(options: BrowserTaskOptions, trace: BrowserTaskTrace): Prom
         const continued = await options.onNeedsYou(message, privateBrowser ? show : undefined)
         if (!continued) handoff = message.trim() || 'The browser task needs your help to continue.'
         return continued
-          ? { continued: true, note: 'The person says they are done. Take a fresh snapshot before acting.' }
+          ? {
+              continued: true,
+              note: 'Check a fresh snapshot for what changed. Continuing grants no permission to submit.',
+            }
           : { continued: false, note: 'The person stopped the task. Report what was done and what remains.' }
       },
     })
@@ -147,13 +151,18 @@ async function drive(options: BrowserTaskOptions, trace: BrowserTaskTrace): Prom
       },
       maxSteps: options.maxSteps ?? DEFAULT_MAX_STEPS,
     })
-    engine.appendUserMessage(options.objective, options.when)
+    const decisionMessages = options.decisionMessages
+    const request = decisionMessages?.length
+      ? `${options.objective}\n\nUser messages from this chat, oldest first:\n${JSON.stringify(decisionMessages)}`
+      : options.objective
+    engine.appendUserMessage(request, options.when)
     const result = await engine.runTurn({
       abortSignal: options.abortSignal,
       stopAfterStep: (state) => !!signInFailure || !!handoff || ending.stopAfterStep(state),
       instructions: [
         browserTaskInstructions({
           objective: options.objective,
+          hasDecisionMessages: !!decisionMessages?.length,
           filesDir: options.filesDir,
           toolNames,
           uploads: options.uploads,

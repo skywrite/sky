@@ -182,9 +182,9 @@ export default class BrowserTaskCommand extends Command {
             : 'Sky’s browser opens a tab of its own for this task; the window stays open after.',
       ),
     )
-    // Jev drives only when the Experimental switch is on.
-    // File selection is a reasoning-driver operation; Jev's page-action table has no file chooser move.
-    const jev = !uploadRequest && readSkyConfigFile()?.parsed.experimental?.jevBrowser === true
+    // Jev's action table has no file chooser and cannot compare a decision with its full terms.
+    const decisionMessages = browserTaskHost.getStore()?.decisionMessages
+    const jev = !uploadRequest && !decisionMessages && readSkyConfigFile()?.parsed.experimental?.jevBrowser === true
     const driver = await browserModel(context.secrets)
     output.log(
       colors.dim(
@@ -457,6 +457,7 @@ export default class BrowserTaskCommand extends Command {
         downloads,
         trace,
         objective,
+        decisionMessages,
         uploads,
         model: aiModelByProfile(driver.profile),
         taskDir: task.dir,

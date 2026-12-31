@@ -61,6 +61,7 @@ Rules for needs_person:
 - A page that shows the person signed in — their name, their accounts or balances, a Log out or Sign out control — is false, even if it also offers a sign-in link.
 
 Rules for action (give one only when you are sure; otherwise null and let the agent pick):
+- Leave any payment, signature, send or other commitment to the person. Return null for action when the person must act. Acknowledgment only asks for a fresh check.
 - {"kind": "click", "index": N} for a control from the table.
 - {"kind": "navigate", "url": "..."} only with an address taken from a link's href in the table, or one of been_to (the task's own addresses so far), when a click is blocked, the page is blank, or the same page keeps coming back.
 - {"kind": "press", "key": "Escape"} when a dialog, banner or overlay covers the page; or click the control that dismisses it.

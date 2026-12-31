@@ -652,6 +652,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               ? (() => {
                   const { browser_task, ...taskTools } = createTaskTools({
                     plan,
+                    conversation: hooks.context.conversation,
                     messaging: sending,
                     onComputerProgress: (text) =>
                       onEvent({ type: 'tool-line', tool: 'computer_task', text, level: 'log' }),

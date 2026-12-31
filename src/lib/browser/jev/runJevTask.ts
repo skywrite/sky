@@ -148,10 +148,10 @@ function stepLine(decision: Decision, text?: string): string {
 }
 
 /** Plain words for the person when the page needs them. */
-function needsYouMessage(table: ActionTable, decision: Decision): string {
+function needsYouMessage(table: ActionTable, decision: Decision, risky: boolean): string {
   const page = table.title && table.title !== 'Sign-in needs you' ? `"${table.title}" (${table.url})` : table.url
-  if (decision.risky >= RISKY_GATE && decision.target)
-    return `Sky is about to use ${describeRow(decision.target)} on ${page}. That may move money, sign, send, or commit you. Continue to allow it, or stop.`
+  if (risky && decision.target)
+    return `Review ${describeRow(decision.target)} on ${page}. It could make a commitment on your behalf. Complete that step yourself in the browser if you intend to proceed, or pause the task.`
   return `The page ${page} needs you: sign in, enter any code, pass any check, or make the choice it asks for. Then continue.`
 }
 
@@ -462,7 +462,7 @@ async function drive(options: JevTaskOptions, trace: BrowserTaskTrace): Promise<
     // The page the person last answered, and how often it has been given another look since.
     let answeredPrint: string | undefined
     let answeredLooks = 0
-    let allowedRef: string | undefined
+    let manualSubmission: string | undefined
     let lastMoveFailed: string | undefined
     let downloadsSeen = 0
 
@@ -479,6 +479,12 @@ async function drive(options: JevTaskOptions, trace: BrowserTaskTrace): Promise<
         break
       }
       let table = buildActionTable(snapshot.text)
+      if (manualSubmission && (!snapshot.ok || isBlank(table) || manualSubmission === fingerprint(table))) {
+        outcome = 'blocked'
+        reason = 'Sky could not verify the manual step. Check the result in the browser before trying again.'
+        break
+      }
+      manualSubmission = undefined
       // A blank view after a move means the task's tab is gone or another
       // tab is in front: a download popup that closed, most often. Find the
       // task's tab again, or bring its last page back in whatever tab is up.
@@ -565,10 +571,7 @@ async function drive(options: JevTaskOptions, trace: BrowserTaskTrace): Promise<
 
       // Jev wants the person. The adviser, or the person's own earlier answer, may overrule it.
       let asks = decision.operation === 'ask_person' || decision.needsPerson >= PERSON_GATE
-      let risky =
-        decision.risky >= RISKY_GATE &&
-        (decision.operation === 'click' || decision.operation === 'select') &&
-        decision.target?.ref !== allowedRef
+      let risky = decision.risky >= RISKY_GATE && (decision.operation === 'click' || decision.operation === 'select')
       if (asks && pageNeedsPerson === undefined && canAdvise) {
         const advice = await askAdviser('jev_asks', table, print)
         if (advice?.action) {
@@ -683,7 +686,7 @@ async function drive(options: JevTaskOptions, trace: BrowserTaskTrace): Promise<
             break
           }
         }
-        const message = needsYouMessage(table, decision)
+        const message = needsYouMessage(table, decision, risky)
         entry.note = asks ? 'Asked the person.' : 'Asked before a risky move.'
         say(
           asks
@@ -698,19 +701,14 @@ async function drive(options: JevTaskOptions, trace: BrowserTaskTrace): Promise<
           remember('Asked the person: they stopped.')
           break
         }
-        remember(
-          asks
-            ? 'The person acted on this page and says they are done and signed in. Do not ask again unless the page changes.'
-            : `The person allowed: ${decision.target ? describeRow(decision.target) : decision.operation}.`,
-        )
-        lastPrint = undefined // they may have changed the page
-        if (asks) {
-          answeredPrint = print
-          answeredLooks = 0
-          await call('browser_wait_for', { time: 1 }) // their last step may still be landing
-          continue
-        }
-        allowedRef = decision.target?.ref
+        // Acknowledgment asks for a fresh check. Never click a control the person may just have used.
+        remember('The person says they finished this step. Check the result before continuing. Do not repeat the step.')
+        if (risky) manualSubmission = print
+        lastPrint = undefined
+        answeredPrint = print
+        answeredLooks = 0
+        await call('browser_wait_for', { time: 1 }) // their last step may still be landing
+        continue
       }
       const target = decision.target
       if (target && (decision.targetConfidence ?? 1) < LOW_CONFIDENCE && !lookedAgain) {

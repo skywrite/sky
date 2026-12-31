@@ -47,6 +47,8 @@ test(
             sink.write(
               'I have confirmed the example sources.\n\nI will keep the checklist updated as I collect the documents.',
             )
+            await plan.wait('Choose the Atlas account in the browser.', 'browser', abortSignal)
+            if (abortSignal?.aborted) return
             await plan.wait(
               'Finish sign-in to the example provider on the computer running Sky.',
               'browser',
@@ -67,6 +69,19 @@ test(
           await page.getByRole('button', { name: 'Send', exact: true }).click()
           await page.getByRole('complementary', { name: 'Plan', exact: true }).waitFor()
           await page.locator('.sky-plan-attention').getByText('Needs You', { exact: true }).waitFor()
+          const attention = page.locator('.sky-plan-attention')
+          assert({
+            given: 'a browser step that requires an account choice',
+            should: 'identify the actual step and explain the next check without asking for sign-in',
+            actual: [
+              await attention.getByText('Choose the Atlas account in the browser.', { exact: true }).isVisible(),
+              (await attention.innerText()).includes('check the page again'),
+              (await attention.innerText()).includes('sign-in'),
+            ],
+            expected: [true, true, false],
+          })
+          await attention.getByRole('button', { name: 'I’ve finished — continue', exact: true }).click()
+          await attention.getByText('Finish sign-in to the example provider on the computer running Sky.').waitFor()
           const view = page.getByRole('button', { name: 'View plan' })
           const outcome = samplePlan().outcome
           const detail = samplePlan().steps[0]!.detail

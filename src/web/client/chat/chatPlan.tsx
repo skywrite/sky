@@ -164,7 +164,7 @@ export function ChatPlanPanel({
                   <p className="sky-plan-hint">
                     {plan.attention.native
                       ? 'Use the sign-in dialog on the Mac running Sky. Sky continues automatically when sign-in finishes.'
-                      : 'Use the browser on the computer running Sky. Complete sign-in there, then continue here.'}
+                      : 'Finish this step in the browser on the computer running Sky. When you continue, Sky will check the page again.'}
                   </p>
                 )}
                 <Button

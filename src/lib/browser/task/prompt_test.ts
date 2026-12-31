@@ -3,6 +3,25 @@ import { browserTaskInstructions } from './prompt.ts'
 
 const base = { objective: 'Inspect the Atlas page.', filesDir: '/task/files' }
 
+test('a scoped decision covers matching records without authorizing a new commitment', () => {
+  for (const hasDecisionMessages of [true, false]) {
+    const prompt = browserTaskInstructions({ ...base, hasDecisionMessages, toolNames: ['browser_snapshot', 'sign_in'] })
+    assert({
+      given: hasDecisionMessages ? 'matching user messages' : 'only a task objective',
+      should: 'distinguish recording the decision from approval of additional effects or a browser acknowledgment',
+      actual: [
+        prompt.includes('each matching item without asking again'),
+        prompt.includes('Verify the saved value for each change'),
+        prompt.includes('Leave approval decisions pending'),
+        prompt.includes('never authorizes a payment, purchase, signature'),
+        prompt.includes('Continuing grants no new permission'),
+        prompt.includes('Before submitting anything'),
+      ],
+      expected: [hasDecisionMessages, hasDecisionMessages, !hasDecisionMessages, true, true, false],
+    })
+  }
+})
+
 test('browser instructions follow the tools exposed by this connection', () => {
   for (const extra of [
     [],

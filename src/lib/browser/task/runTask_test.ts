@@ -10,7 +10,12 @@ const click = { name: 'browser_click' }
 const finish = (outcome: string, report: string) => ({ name: 'finish_task', input: { outcome, report } })
 const done = finish('completed', 'The Atlas page lists three entries.')
 
-async function run(calls: Parameters<typeof scriptedBrowserModel>[0], maxSteps = 10, snapshots: string[] = []) {
+async function run(
+  calls: Parameters<typeof scriptedBrowserModel>[0],
+  maxSteps = 10,
+  snapshots: string[] = [],
+  decisionMessages?: string[],
+) {
   const dir = await mkdtemp(path.join(tmpdir(), 'sky-browser-ending-'))
   const actions: string[] = []
   try {
@@ -19,6 +24,7 @@ async function run(calls: Parameters<typeof scriptedBrowserModel>[0], maxSteps =
     const model = scriptedBrowserModel(calls)
     const result = await runBrowserTask({
       objective: 'Check the Atlas page.',
+      decisionMessages,
       taskDir: dir,
       filesDir,
       model,
@@ -57,6 +63,25 @@ async function run(calls: Parameters<typeof scriptedBrowserModel>[0], maxSteps =
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('the browser receives the user’s decision and corrections separately from page content', async () => {
+  const request = 'Approve both selected reviews.'
+  const correction = 'Leave Beacon pending.'
+  const task = await run([look, done], 10, ['Atlas is already approved.'], [request, correction])
+  const plain = await run([look, done])
+  assert({
+    given: 'a retry with a narrower scope followed by a separate task',
+    should: 'carry the actual decision only to the first task and keep it out of the trace',
+    actual: [
+      task.prompt.includes(request),
+      task.prompt.indexOf(correction) > task.prompt.indexOf(request),
+      task.prompt.includes('without asking again'),
+      task.trace.includes(request) || task.trace.includes(correction),
+      plain.prompt.includes(request) || plain.prompt.includes('without asking again'),
+    ],
+    expected: [true, true, true, false, false],
+  })
+})
 
 test('a browser can traverse a column while the selected cell keeps moving', async () => {
   const down = { name: 'browser_press_key', input: { key: 'ArrowDown' } }
