@@ -277,6 +277,7 @@ test('saveChat - a resume adds newly referenced documents despite existing rel',
     autoRel: true,
     enricher: {
       ...neverCalled,
+      chooseRel: async () => undefined,
       chooseDocumentRel: async (input) => {
         assert({
           given: 'a resumed chat',
@@ -316,16 +317,21 @@ test('saveChat - disabling auto-rel also disables conversational document lookup
   })
 })
 
-test('saveChat - new place subjects append on resume and respect disabled auto-rel', async () => {
+test('saveChat - new places and relevant projects append on resume and respect disabled auto-rel', async () => {
   const { report: first, timeDir } = await saveNew({
     autoRel: true,
     enricher: stubEnricher({ chooseRel: async () => ['projects/Atlas'] }),
   })
   const resume = await loadResumeSession(first.path, homeOf(timeDir))
   let calls = 0
+  const research = 'The survey explains why visitors struggle to read the signs.'
+  let received: unknown
   const save = (autoRel: boolean) =>
     saveChat({
-      turns: [...TURNS, msg('user', 'What about visiting France?', '2026-01-27 10:30')],
+      turns: [
+        ...TURNS,
+        msg('user', 'What about visiting France? ' + 'Background. '.repeat(240) + research, '2026-01-27 10:30'),
+      ],
       contextLog: [],
       resume,
       timeDir,
@@ -336,27 +342,22 @@ test('saveChat - new place subjects append on resume and respect disabled auto-r
       autoRel,
       enricher: {
         ...neverCalled,
-        choosePlaceRel: async (subject) => {
+        chooseRel: async (subject) => {
           calls++
-          assert({
-            given: 'a resumed chat with an existing project link',
-            should: 'pass its existing relationships to place deduplication',
-            actual: subject.existingRel,
-            expected: ['projects/Atlas'],
-          })
-          return ['places/FR']
+          received = [subject.existingRel, subject.body.includes(research)]
+          return ['places/FR', 'projects/Wayfinding', 'Jane Doe']
         },
       },
     })
   await save(false)
-  assert({ given: 'automatic relationships disabled', should: 'skip place extraction too', actual: calls, expected: 0 })
+  assert({ given: 'automatic relationships disabled', should: 'skip the selector', actual: calls, expected: 0 })
   const report = await save(true)
   const doc = ChatDocument.fromMarkdown(await readTextFile(report.path))
   assert({
-    given: 'a newly discussed place in a chat already linked to a project',
-    should: 'append its canonical reference without adding a physical location attribute',
-    actual: [[...doc.rel], doc.yaml['location'], calls],
-    expected: [['projects/Atlas', 'places/FR'], undefined, 1],
+    given: 'a long continuation of a chat with existing links and no live suggestions',
+    should: 'read the full new text and append only new place and project refs without setting a physical location',
+    actual: [[...doc.rel], doc.yaml['location'], calls, received],
+    expected: [['projects/Atlas', 'places/FR', 'projects/Wayfinding'], undefined, 1, [['projects/Atlas'], true]],
   })
 })
 

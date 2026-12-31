@@ -102,8 +102,6 @@ export interface SaveEnricher {
   summarize(transcript: string): Promise<string | undefined>
   chooseTags(subject: EnrichSubject): Promise<string | undefined>
   chooseRel(subject: EnrichSubject): Promise<string[] | undefined>
-  /** Newly discussed places append when an existing chat already has entity links. */
-  choosePlaceRel?(subject: EnrichSubject): Promise<string[] | undefined>
   /** Ground overt conversational references to notebook files, including on resume. */
   chooseDocumentRel?(input: DocumentRelInput): Promise<string[] | undefined>
   /**
@@ -153,8 +151,6 @@ export const corpusEnricher: SaveEnricher = {
   summarize: (transcript) => summarizeTranscript(transcript, { kind: CHAT_ENRICH.kind }),
   chooseTags: (subject) => autoTagMessage(subject, { ...CHAT_ENRICH, model: FINAL_CHAT_ENRICH_MODEL }),
   chooseRel: (subject) => autoRelMessage(subject, { ...CHAT_ENRICH, model: FINAL_CHAT_ENRICH_MODEL }),
-  choosePlaceRel: (subject) =>
-    autoRelMessage(subject, { ...CHAT_ENRICH, placesOnly: true, model: FINAL_CHAT_ENRICH_MODEL }),
   chooseDocumentRel: (input) => resolveDocumentRel({ ...input, model: input.model ?? FINAL_CHAT_ENRICH_MODEL }),
   distillMemories: (transcript, memories) => distillMemories({ transcript, memories, kind: CHAT_ENRICH.kind }),
   // Discovery + distill live in the lib (shared with meeting:new): subjects
@@ -492,7 +488,7 @@ export interface SaveChatInput {
   enrichment?: ChatEnrichmentState
   /** Choose tags from the archived-chat corpus when the chat has none */
   autoTag?: boolean
-  /** Suggest entities when rel is empty, and add explicitly referenced notebook records on every save */
+  /** Suggest entities, including new projects and places on resume, and resolve referenced notebook records. */
   autoRel?: boolean
   /**
    * Refresh the title and `## Summary` together on new turns or when
@@ -590,11 +586,12 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
   const enrichment = input.enrichment
   const priorTags = resume && resume.tags.length > 0 ? resume.tags : undefined
   const priorRel = resume && resume.rel.length > 0 ? resume.rel : undefined
-  const addedTurns = turns.length > (resume?.own.conversation.length ?? 0)
+  const previousTurns = resume?.own.conversation.length ?? 0
+  const addedTurns = turns.length > previousTurns
   const reconcileLive = Boolean(enrichment && enrichment.enrichedTurn > 0 && (!resume || addedTurns))
   const wantTags = input.autoTag === true && (!priorTags || reconcileLive)
-  const wantRel = input.autoRel === true && (!priorRel || reconcileLive)
-  const wantPlaces = Boolean(!wantRel && priorRel && input.autoRel === true && enricher.choosePlaceRel && addedTurns)
+  const appendRel = Boolean(priorRel && !reconcileLive)
+  const wantRel = input.autoRel === true && (!priorRel || addedTurns)
   const wantDocumentRel = input.autoRel === true && Boolean(enricher.chooseDocumentRel)
   const summaryDue = addedTurns || (resume !== null && needsSummary(resume))
   const wantSummary = input.writeSummary === true && Boolean(enricher.writeSummary) && summaryDue
@@ -604,10 +601,10 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
   )
   const baseDir = path.dirname(timeDir)
 
-  if (wantTags || wantRel || wantPlaces || wantDocumentRel || wantSummary) {
+  if (wantTags || wantRel || wantDocumentRel || wantSummary) {
     const choosing: Array<'tags' | 'rel'> = []
     if (wantTags) choosing.push('tags')
-    if (wantRel || wantPlaces || wantDocumentRel) choosing.push('rel')
+    if (wantRel || wantDocumentRel) choosing.push('rel')
     input.onProgress?.({ type: 'enriching', choosing, summary: wantSummary })
   }
 
@@ -625,7 +622,23 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
   // and profile facts alike. The whole log, as for document refs below: a
   // branch's bare name can mean someone on a record its parent read.
   const contextNames: Promise<string[]> =
-    wantRel || wantPeople ? readParties(input.contextLog, baseDir) : Promise.resolve([])
+    (wantRel && !appendRel) || wantPeople ? readParties(input.contextLog, baseDir) : Promise.resolve([])
+  const chooseRel = async () => {
+    if (!wantRel) return undefined
+    if (!appendRel) return enricher.chooseRel({ ...relSubject, contextNames: await contextNames })
+    // Preserve a filed chat's curation. Include the preceding exchange for
+    // context, but only append places and projects from the continuation.
+    const refs = await enricher
+      .chooseRel({
+        ...subject,
+        summary: firstWordsSummary(turns.slice(previousTurns)),
+        body: buildPersonTranscript(turns.slice(Math.max(0, previousTurns - 2))),
+        existingRel: priorRel,
+      })
+      .catch(() => undefined)
+    const additions = refs?.filter((ref) => ref.startsWith('places/') || ref.startsWith('projects/'))
+    return additions?.length ? additions : undefined
+  }
   // Beside the choices below; only the day entry reads it.
   const dayCategory: Promise<ChatDayCategory | undefined> = wantDayCategory
     ? enricher.chooseDayCategory!(relSubject).catch(async (err) => {
@@ -635,16 +648,7 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
     : Promise.resolve(undefined)
   const [autoTags, autoRel, documentRel, memoryPlan, personDistill, recap] = await Promise.all([
     wantTags ? enricher.chooseTags(subject) : Promise.resolve(undefined),
-    wantRel
-      ? contextNames.then((names) => enricher.chooseRel({ ...relSubject, contextNames: names }))
-      : wantPlaces
-        ? enricher.choosePlaceRel!({
-            ...subject,
-            summary: firstWordsSummary(turns.slice(resume?.own.conversation.length ?? 0)),
-            body: buildChatTranscript(turns.slice(Math.max(0, (resume?.own.conversation.length ?? 0) - 2))),
-            existingRel: priorRel,
-          }).catch(() => undefined)
-        : Promise.resolve(undefined),
+    chooseRel(),
     wantDocumentRel
       ? enricher.chooseDocumentRel!({
           turns,
