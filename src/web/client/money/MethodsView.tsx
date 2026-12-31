@@ -214,8 +214,8 @@ export function MethodsView({
           </div>
         ) : (
           <p style={{ padding: '24px 0', color: 'var(--sky-dim)', fontSize: 15.5 }}>
-            No shipping addresses saved yet. Click <strong>+ Add address</strong> so checkout can ship packages to you
-            or someone in People without revealing street addresses to agents.
+            No shipping addresses saved yet. Click <strong>+ Add address</strong> to save a destination, then choose
+            which agents can use it under Agents.
           </p>
         )}
       </section>

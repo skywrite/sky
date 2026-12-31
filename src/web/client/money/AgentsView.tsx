@@ -53,13 +53,12 @@ export function AgentsView({
     try {
       if (a.grant.level === 'off') {
         const defaultWallet = workspace.wallets.find((w) => w.connectionStatus === 'connected' && !w.pausedLocally)
-        const defaultAddr = workspace.deliveryAddresses.find((addr) => addr.preferred) ?? workspace.deliveryAddresses[0]
         await moneyRequest(`/agents/${encodeURIComponent(a.key)}/grant`, 'PUT', {
           level: 'execute_review',
           paused: false,
           profileId: null,
           walletId: a.grant.walletId ?? defaultWallet?.id ?? null,
-          defaultAddressId: a.grant.defaultAddressId ?? defaultAddr?.id ?? null,
+          defaultAddressId: a.grant.defaultAddressId ?? null,
           currency: a.grant.currency ?? 'USD',
           perOrderCapMinor: null,
           monthlyCapMinor: null,

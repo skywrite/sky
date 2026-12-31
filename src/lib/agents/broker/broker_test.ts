@@ -1764,3 +1764,66 @@ test('The guest helper can use an owner-authorized card without a model-facing c
     await f.close()
   }
 })
+
+test('Only private checkout code for the current VM can read its assigned destination', async () => {
+  const f = await setup()
+  try {
+    const { money, issuer } = await appCardFixture(f.owner)
+    const host = broker(f.host, f.b, f.open, undefined, money)
+    const stale = broker(f.host, { ...f.b, registration: 'old' }, f.open, undefined, money)
+    const api = appPayments(exampleCard.slug, (action) => host.request(action))
+    const { checkoutOrigin } = exampleCard
+    const request = { op: 'payments.shippingDetails', checkoutOrigin }
+    const fields = {
+      recipientLine: 'Jane Doe',
+      line1: '123 Example Street',
+      line2: 'Suite 7',
+      locality: 'Sample City',
+      region: 'WA',
+      postalCode: '00001',
+      country: 'US',
+      phone: '5550101',
+    }
+    const address = await money.saveDeliveryAddress({
+      ...fields,
+      personSlug: 'jane-doe',
+      personName: 'Jane Doe',
+      label: 'Desk',
+      preferred: true,
+      deliveryNotes: 'Private gate instructions',
+    })
+    const unassigned = await host.request(request)
+    await money.saveAgentGrant(f.b.key, { defaultAddressId: address.id, allowedSellerDomains: ['shop.example.org'] })
+    assert({
+      given: 'a preferred address, then an assigned address and a permitted shop',
+      should:
+        'return only checkout fields privately before payment, without accepting address selectors or stale registrations',
+      actual: [
+        unassigned.ok,
+        brokerToolAction.safeParse(request).success,
+        (await host.request({ ...request, addressId: address.id })).ok,
+        (await stale.request(request)).ok,
+        (await host.request({ ...request, checkoutOrigin: 'https://other.example.org' })).ok,
+        await api.shippingDetails({ checkoutOrigin }),
+        await money.read((s) => s.agentCards.length),
+        issuer.requests.length,
+      ],
+      expected: [false, false, false, false, false, fields, 0, 0],
+    })
+    await money.saveAgentGrant(f.b.key, { paused: true })
+    const history = await recent(f.local)
+    const serialized = JSON.stringify(history)
+    assert({
+      given: 'a successful lookup followed by an access pause',
+      should: 'audit the merchant without the address and recheck permission on the next call',
+      actual: [
+        history.some((e) => e.target === checkoutOrigin && e.detail.includes('shipping')),
+        [fields.line1, fields.phone, address.id, address.deliveryNotes!].some((v) => serialized.includes(v)),
+        (await host.request(request)).ok,
+      ],
+      expected: [true, false, false],
+    })
+  } finally {
+    await f.close()
+  }
+})

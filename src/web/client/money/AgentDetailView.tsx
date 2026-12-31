@@ -336,14 +336,16 @@ export function AgentDetailView({
                       value={defaultAddressId}
                       onChange={(e) => setDefaultAddressId(e.target.value)}
                     >
-                      <option value="">Choose when ordering</option>
+                      <option value="">No default address</option>
                       {workspace.deliveryAddresses.map((addr) => (
                         <option key={addr.id} value={addr.id}>
                           {addr.personName} · {addr.label}
                         </option>
                       ))}
                     </select>
-                    <small>Used when {agent.name} does not specify a delivery address.</small>
+                    <small>
+                      {agent.name} can read this address and phone number to calculate shipping and tax at checkout.
+                    </small>
                   </div>
 
                   <div className="sky-m-field">
@@ -399,7 +401,7 @@ export function AgentDetailView({
                     </div>
                     <small>
                       Leave all unchecked to allow any saved address for auto-buy. Other destinations ask for your
-                      approval. Street addresses are never revealed to {agent.name}.
+                      approval.
                     </small>
                   </div>
                 )}
@@ -446,7 +448,7 @@ export function AgentDetailView({
                     value={defaultAddressId}
                     onChange={(e) => setDefaultAddressId(e.target.value)}
                   >
-                    <option value="">Choose when approving</option>
+                    <option value="">No default address</option>
                     {workspace.deliveryAddresses.map((addr) => (
                       <option key={addr.id} value={addr.id}>
                         {addr.personName} · {addr.label}
@@ -454,7 +456,8 @@ export function AgentDetailView({
                     ))}
                   </select>
                   <small>
-                    Pre-selected when you approve a purchase. Street addresses stay private from {agent.name}.
+                    {agent.name} can read this address and phone number to calculate shipping and tax before you approve
+                    payment.
                   </small>
                 </div>
               </div>

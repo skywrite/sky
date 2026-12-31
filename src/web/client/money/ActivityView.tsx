@@ -92,7 +92,7 @@ export function ActivityView({
               <div className="sky-m-row-copy">
                 <div className="sky-m-row-title">Add a shipping address</div>
                 <div className="sky-m-row-sub">
-                  Stored privately outside your notebook. Agents only see the label, never your street address.
+                  An agent can use its assigned default address to calculate shipping and tax at checkout.
                 </div>
               </div>
               <span className="sky-m-status">Add address</span>

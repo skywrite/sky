@@ -129,8 +129,8 @@ export function AddressSheet({
     >
       <div className="sky-m-sheet-body">
         <p style={{ color: 'var(--sky-dim)', fontSize: 15, marginTop: -8 }}>
-          Stored privately outside your notebook. Agents only see the label (e.g. “Jane Doe · Home”) — never your street
-          address.
+          Stored outside your notebook. An agent can read its assigned default address to calculate shipping and tax
+          before you approve payment.
         </p>
 
         {error && (

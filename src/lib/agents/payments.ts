@@ -1,14 +1,24 @@
 import process from 'node:process'
 import type { Page } from 'playwright'
-import type { CardAction, CardInput, CardSummary } from '#lib/money/cardProtocol.ts'
+import type { CardAction, CardInput, CardSummary, ShippingDetails } from '#lib/money/cardProtocol.ts'
 import type { IssuedCardSecret } from '#lib/money/providers.ts'
 import { requestBroker } from './broker/client.ts'
 
-type Transport = (
-  action: CardAction,
-) => Promise<{ ok: boolean; message: string; payment?: CardSummary; fields?: IssuedCardSecret }>
+type Transport = (action: CardAction) => Promise<{
+  ok: boolean
+  message: string
+  payment?: CardSummary
+  fields?: IssuedCardSecret
+  shipping?: ShippingDetails
+}>
 
-/** Guest server API. Bind to the registered app. Only order-independent references and amounts cross to Money. */
+async function shippingDetails(checkoutOrigin: string, send: Transport) {
+  const result = await send({ op: 'payments.shippingDetails', checkoutOrigin })
+  if (!result.ok || !result.shipping) throw new Error(result.message)
+  return result.shipping
+}
+
+/** Guest server API. Bind card requests to the registered app. Shipping access belongs to the agent. */
 export function appPayments(slug: string, send: Transport = requestBroker) {
   async function call(action: CardAction) {
     const response = await send(action)
@@ -16,6 +26,8 @@ export function appPayments(slug: string, send: Transport = requestBroker) {
     return response.payment
   }
   return {
+    /** Private server code only. Never return this object to a frame, chat, log or model. */
+    shippingDetails: (input: { checkoutOrigin: string }) => shippingDetails(input.checkoutOrigin, send),
     requestCard: (input: Omit<CardInput, 'slug' | 'currency'>) =>
       call({ ...input, op: 'payments.requestCard', slug, currency: 'USD' }),
     status: (id: string) => call({ op: 'payments.status', id }),

@@ -374,6 +374,7 @@ export function broker(
           }
         }
         if (
+          input.op === 'payments.shippingDetails' ||
           input.op === 'payments.requestCard' ||
           input.op === 'payments.status' ||
           input.op === 'payments.cancel' ||
@@ -384,6 +385,22 @@ export function broker(
           if (!money) throw new AgentError('Money is unavailable on the owner’s Sky.')
           if (input.op === 'payments.fill') return { fill: input, money, version: state.version }
           try {
+            if (input.op === 'payments.shippingDetails') {
+              const shipping = await money.cards.shippingDetails(b, input.checkoutOrigin)
+              await logEvent(
+                local,
+                'policy',
+                'complete',
+                'Shared the assigned shipping address with the checkout helper',
+                undefined,
+                {
+                  ...facts,
+                  target: input.checkoutOrigin,
+                },
+              )
+              // Keep the address outside the model-facing Result, tool schemas, and activity records.
+              return { result: { ok: true, message: 'Shipping details ready.', shipping } }
+            }
             let payment
             if (input.op === 'payments.requestCard') {
               const { op: _op, ...data } = input
@@ -397,6 +414,8 @@ export function broker(
             return { result: { ok: true, payment, message: 'Card request ' + payment.status + '.' } }
           } catch (error) {
             if (error instanceof MoneyError) throw new AgentError(error.message)
+            if (input.op === 'payments.shippingDetails')
+              throw new AgentError('Could not read the shipping address. Check this agent’s settings in Money.')
             throw new AgentError('Payment status could not be verified. Check the existing request before continuing.')
           }
         }

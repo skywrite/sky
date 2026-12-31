@@ -907,7 +907,11 @@ export function createMoneyStore(options: MoneyStoreOptions) {
       }
       const id = allocateReadableId(
         `${input.personName}-${input.label}`,
-        state.deliveryAddresses.map((a) => a.id),
+        [
+          ...state.deliveryAddresses.map((a) => a.id),
+          // A deleted selection must stay unavailable even if its label is reused within the same second.
+          ...state.agentGrants.flatMap((g) => (g.defaultAddressId ? [g.defaultAddressId] : [])),
+        ],
         now,
       )
       const created: PrivateDeliveryAddress = {

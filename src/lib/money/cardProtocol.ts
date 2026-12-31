@@ -10,7 +10,21 @@ export const cardInput = cardTarget.extend({
   checkoutOrigin: z.string().max(255).optional(),
 })
 export const cardId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/)
+// Only checkout fields cross the private VM transport. Strip address-book metadata and delivery notes.
+const requiredField = z.string().trim().min(1)
+export const shippingDetails = z.object({
+  recipientLine: requiredField,
+  line1: requiredField,
+  line2: z.string().trim().optional(),
+  locality: requiredField,
+  region: z.string().trim().optional(),
+  postalCode: requiredField,
+  country: requiredField,
+  phone: z.string().trim().optional(),
+})
+export type ShippingDetails = z.infer<typeof shippingDetails>
 export const cardAction = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('payments.shippingDetails'), checkoutOrigin: z.string().min(1).max(255) }),
   z.strictObject({ op: z.literal('payments.requestCard'), ...cardInput.shape }),
   z.strictObject({ op: z.literal('payments.status'), id: cardId }),
   z.strictObject({ op: z.literal('payments.cancel'), id: cardId }),

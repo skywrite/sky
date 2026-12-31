@@ -171,8 +171,8 @@ export function ReviewPurchaseSheet({
 
         <p className="sky-m-sheet-foot">
           {needsCeiling
-            ? `Sky issues a single-use Privacy card capped at ${ceilingLabel} (whole-dollar ceiling for ${totalLabel}). Your card and address stay private from ${order.source.label}.`
-            : `Sky issues a single-use Privacy card capped at ${totalLabel}. Your card and address stay private from ${order.source.label}.`}
+            ? `Sky issues a single-use Privacy card capped at ${ceilingLabel} (whole-dollar ceiling for ${totalLabel}).`
+            : `Sky issues a single-use Privacy card capped at ${totalLabel}.`}
         </p>
 
         <div className="sky-m-sheet-actions">

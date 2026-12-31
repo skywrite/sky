@@ -4,6 +4,7 @@ import { resolveEffectiveAuthority } from './budget.ts'
 import {
   cardHoldsFunds,
   cardInput,
+  shippingDetails as shippingFields,
   type CardDecision,
   type CardInput,
   type CardSummary,
@@ -35,6 +36,35 @@ function owner(c: AgentCard): OwnerCard {
   return { ...summary(c), funding: c.funding, lastFour: c.lastFour, checkoutOrigin: c.checkoutOrigin, error: c.error }
 }
 
+// Both quoting delivery and paying must respect the same live checkout restrictions.
+function checkoutAccess(s: MoneyState, key: string, origin: string | undefined, now: string) {
+  const grant = s.agentGrants.find((g) => g.agentKey === key)
+  const authority = resolveEffectiveAuthority(s, key, now)
+  if (!grant || !authority.canExecute)
+    throw new MoneyError('Enable purchasing for this agent in Money and check for paused access.', 403)
+  const profile = grant.profileId ? s.purchasingProfiles.find((p) => p.id === grant.profileId) : undefined
+  const wallet = s.wallets.find((w) => w.id === authority.walletId)
+  if (
+    (grant.profileId && !profile) ||
+    (profile && !profile.allowedUses.includes('one_time_purchase')) ||
+    (wallet?.agentKey && wallet.agentKey !== key)
+  )
+    throw new MoneyError('Check this agent’s purchasing profile and payment method in Money.', 403)
+  const domain = origin && validatePublicHttpsUrl(origin)
+  if (origin !== undefined && (!domain || domain.origin !== origin))
+    throw new MoneyError('Use the exact public HTTPS checkout origin.', 400)
+  const { allowedDomains, sellerNames } = extractGrantAllowedDomains(grant)
+  if (
+    grant.assignmentScope ||
+    grant.allowedRecipients.length ||
+    sellerNames.length ||
+    ((grant.allowedSellers.length || grant.allowedSellerDomains?.length) &&
+      (!domain || !allowedDomains.some((d) => hostnameMatchesAllowedDomain(domain.hostname, d))))
+  )
+    throw new MoneyError('These spending rules need more than a card amount. Use an itemized proposal in Money.', 403)
+  return { grant, profile, wallet, authority }
+}
+
 /** Authorization always belongs to the owner. Recheck the actual issuer ceiling under the Money lock. */
 function terms(
   s: MoneyState,
@@ -44,22 +74,14 @@ function terms(
   now: string,
   existing?: AgentCard,
 ) {
-  const grant = s.agentGrants.find((g) => g.agentKey === key)
-  const authority = resolveEffectiveAuthority(s, key, now)
-  if (!grant || !authority.canExecute)
-    throw new MoneyError('Enable purchasing for this agent in Money and check for paused access.', 403)
-  const profile = grant.profileId ? s.purchasingProfiles.find((p) => p.id === grant.profileId) : undefined
-  const wallet = s.wallets.find((w) => w.id === authority.walletId)
+  const { grant, profile, wallet, authority } = checkoutAccess(s, key, origin, now)
   if (
-    (grant.profileId && !profile) ||
     !wallet ||
     wallet.provider !== 'privacy' ||
     wallet.environment !== 'live' ||
     wallet.connectionStatus !== 'connected' ||
     wallet.pausedLocally ||
     !wallet.supportedActions.includes('issue_card') ||
-    (profile && !profile.allowedUses.includes('one_time_purchase')) ||
-    (wallet.agentKey && wallet.agentKey !== key) ||
     authority.currency !== 'USD'
   )
     throw new MoneyError('Choose a connected USD Privacy payment method for this agent in Money.', 403)
@@ -83,22 +105,25 @@ function terms(
     ceilingMinor > authority.effectiveRemainingMinor
   )
     throw new MoneyError('The card limit exceeds the available budget.', 403)
-  const domain = origin && validatePublicHttpsUrl(origin)
-  if (origin !== undefined && (!domain || domain.origin !== origin))
-    throw new MoneyError('Use the exact public HTTPS checkout origin.', 400)
-  const { allowedDomains, sellerNames } = extractGrantAllowedDomains(grant)
-  if (
-    grant.assignmentScope ||
-    grant.allowedRecipients.length ||
-    sellerNames.length ||
-    ((grant.allowedSellers.length || grant.allowedSellerDomains?.length) &&
-      (!domain || !allowedDomains.some((d) => hostnameMatchesAllowedDomain(domain.hostname, d))))
-  )
-    throw new MoneyError('These spending rules need more than a card amount. Use an itemized proposal in Money.', 403)
   return { profile, grant, wallet, ceilingMinor }
 }
 
 export function agentCards(read: Access, mutate: Access, now: () => string, privacy?: PrivacyConnectionHost) {
+  // The merchant needs a destination to calculate tax and shipping before a total exists.
+  // Never choose a preferred address from the owner's address book or accept a guest-supplied ID.
+  async function shippingDetails(scope: Scope, checkoutOrigin: string) {
+    return read((s) => {
+      if (!checkoutOrigin) throw new MoneyError('Use the exact public HTTPS checkout origin.', 400)
+      const { grant, profile } = checkoutAccess(s, scope.key, checkoutOrigin, now())
+      const id = grant.defaultAddressId ?? profile?.defaultAddressId
+      const address = id && s.deliveryAddresses.find((entry) => entry.id === id)
+      const fields = shippingFields.safeParse(address)
+      if (!fields.success)
+        throw new MoneyError('Choose a complete default shipping address for this agent in Money → Agents.', 403)
+      return fields.data
+    })
+  }
+
   async function request(scope: Scope & { name?: string }, input: CardInput) {
     const { reference, amountMinor, focus, slug, checkoutOrigin } = cardInput.parse(input)
     return mutate((s) => {
@@ -323,5 +348,5 @@ export function agentCards(read: Access, mutate: Access, now: () => string, priv
       })
     }
   }
-  return { request, status, cancel, list, decide, claim, reconcile }
+  return { shippingDetails, request, status, cancel, list, decide, claim, reconcile }
 }

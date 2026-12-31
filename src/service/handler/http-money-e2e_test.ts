@@ -610,8 +610,21 @@ test(
           .getByRole('link', { name: /Agents/ })
           .click()
         const agentsTitle = await page.title()
+        const toggle = page.getByRole('switch', { name: /Toggle shopper purchasing/i })
+        await toggle.click()
+        await page.getByRole('switch', { name: /Toggle shopper purchasing/i, checked: true }).waitFor()
         await page.getByRole('link', { name: /shopper/i }).click()
         await page.getByRole('button', { name: /Approve every purchase/i }).click()
+        const destination = page.getByLabel('Default shipping address (optional)')
+        assert({
+          given: 'a saved delivery address when purchasing is enabled from the list',
+          should: 'leave shipping unassigned and disclose checkout access before selection',
+          actual: [
+            await destination.inputValue(),
+            await page.getByText(/can read this address and phone number/).isVisible(),
+          ],
+          expected: ['', true],
+        })
         await page.getByRole('button', { name: 'Save permissions' }).click()
         await page.getByText(/Saved purchasing permissions/i).waitFor()
 

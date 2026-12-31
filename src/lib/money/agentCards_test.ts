@@ -209,3 +209,68 @@ test('Cards with unexpected issuer terms cannot reach the checkout', () =>
       expected: [true, true, true, 'closing', true, true, 'closed'],
     })
   }))
+
+test('Shipping quotes use current checkout permissions and the assigned address only', () =>
+  fixture(async ({ money }) => {
+    const lookup = (origin = request.checkoutOrigin) => money.cards.shippingDetails(scope, origin)
+    const destination = {
+      personSlug: 'jane-doe',
+      personName: 'Jane Doe',
+      label: 'Desk',
+      recipientLine: 'Jane Doe',
+      line1: '123 Example Street',
+      locality: 'Sample City',
+      postalCode: '00001',
+      country: 'US',
+    }
+    const first = await money.saveDeliveryAddress(destination)
+    const profile = await money.savePurchasingProfile({
+      owner: 'personal',
+      name: 'Office',
+      defaultAddressId: first.id,
+      monthlyCapMinor: null,
+    })
+    const unassigned = await blocked(lookup())
+    await money.saveAgentGrant(scope.key, { profileId: profile.id })
+    const fromProfile = await lookup()
+    const second = await money.saveDeliveryAddress({ ...destination, label: 'Studio', line1: '456 Example Street' })
+    await money.saveAgentGrant(scope.key, { defaultAddressId: second.id })
+    const fromGrant = await lookup()
+    await money.saveDeliveryAddress({ ...second, line1: '789 Example Street' })
+    const updated = await lookup()
+    assert({
+      given: 'an unrelated profile, then an assigned profile, a direct selection and an edit',
+      should: 'use the current selection and refuse missing, insecure, private or non-origin URLs',
+      actual: [
+        unassigned,
+        fromProfile.line1,
+        fromGrant.line1,
+        updated.line1,
+        await Promise.all(
+          ['', 'http://shop.example.org', 'https://127.0.0.1', request.checkoutOrigin + '/cart'].map((origin) =>
+            blocked(lookup(origin)),
+          ),
+        ),
+      ],
+      expected: [true, first.line1, second.line1, '789 Example Street', [true, true, true, true]],
+    })
+    await money.setGlobalPause(true)
+    const paused = await blocked(lookup())
+    await money.setGlobalPause(false)
+    await money.saveAgentGrant(scope.key, { level: 'propose' })
+    const proposeOnly = await blocked(lookup())
+    await money.saveAgentGrant(scope.key, { level: 'execute_review', expiresAt: '2024-01-01' })
+    const expired = await blocked(lookup())
+    await money.saveAgentGrant(scope.key, { expiresAt: undefined })
+    await money.saveDeliveryAddress({ ...second, line1: ' ' })
+    const incomplete = await blocked(lookup())
+    await money.deleteDeliveryAddress(second.id)
+    const deleted = await blocked(lookup())
+    await money.saveDeliveryAddress({ ...destination, label: second.label })
+    assert({
+      given: 'paused, proposal-only or expired access and an incomplete, deleted or replaced selection',
+      should: 'deny release without substituting the profile or a new address with the same label',
+      actual: [paused, proposeOnly, expired, incomplete, deleted, await blocked(lookup())],
+      expected: [true, true, true, true, true, true],
+    })
+  }))
