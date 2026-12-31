@@ -21,7 +21,7 @@ import { readSocialProfileEvidence, type DirectSocialNetwork } from '#lib/social
 import type { ExistingBrowserConnection } from '../existing/connection.ts'
 import { captureDownloadResponse, captureInlineDownloads } from '../existing/downloads.ts'
 import { NativeDownloads } from '../existing/nativeDownloads.ts'
-import { browserBinary } from '../mcp/browserDriver.ts'
+import { browserBinary, browserNavigationUrl } from '../mcp/browserDriver.ts'
 import type { CallOptions, McpToolDefinition, McpToolResult } from '../mcp/client.ts'
 import type { BrowserUploads } from '../task/uploads.ts'
 import { ensureVirtualDisplay, resolveBrowserHeadless } from '../xvfb.ts'
@@ -983,7 +983,7 @@ export class PrivateBrowserSession {
           )
         }
         case 'browser_navigate': {
-          const url = new URL(String(args.url))
+          const url = browserNavigationUrl(String(args.url))
           if (
             url.protocol !== 'https:' ||
             url.username ||

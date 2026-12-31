@@ -63,6 +63,19 @@ export function firstUrl(text: string): string | undefined {
   return text.match(URL_IN_TEXT)?.[0].replace(/[.,;:!?]+$/, '')
 }
 
+/** Slack's /archives/ page can launch slack:// and close the task tab. /messages/ opens the same target on the web. */
+export function browserNavigationUrl(address: string): URL {
+  const url = new URL(address)
+  if (
+    url.protocol === 'https:' &&
+    !url.port &&
+    (url.hostname.endsWith('.slack.com') || url.hostname.endsWith('.slack-gov.com')) &&
+    /^\/archives\/[CDG][A-Z0-9]+(?:\/p\d{10,})?\/?$/.test(url.pathname)
+  )
+    url.pathname = url.pathname.replace('/archives/', '/messages/')
+  return url
+}
+
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
     const server = net.createServer()

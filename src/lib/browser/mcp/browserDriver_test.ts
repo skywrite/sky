@@ -1,5 +1,41 @@
 import { assert, test } from '#test'
-import { firstUrl } from './browserDriver.ts'
+import { browserNavigationUrl, firstUrl } from './browserDriver.ts'
+
+test('Slack archive links keep their workspace and conversation in the web client', () => {
+  assert({
+    given: 'a Slack message, a private channel and a direct message',
+    should: 'change only the archive path to the browser route',
+    actual: [
+      browserNavigationUrl('https://atlas.slack.com/archives/C0ATLAS001/p1700000000000000').href,
+      browserNavigationUrl('https://atlas.enterprise.slack.com/archives/G0ATLAS002/').href,
+      browserNavigationUrl('https://atlas.slack-gov.com/archives/D0ATLAS003').href,
+    ],
+    expected: [
+      'https://atlas.slack.com/messages/C0ATLAS001/p1700000000000000',
+      'https://atlas.enterprise.slack.com/messages/G0ATLAS002/',
+      'https://atlas.slack-gov.com/messages/D0ATLAS003',
+    ],
+  })
+})
+
+test('browser navigation leaves other URLs alone', () => {
+  const unchanged = [
+    'https://atlas.slack.com.example/archives/C0ATLAS001',
+    'https://notslack.com/archives/C0ATLAS001',
+    'https://atlas.slack.com:8443/archives/C0ATLAS001',
+    'http://atlas.slack.com/archives/C0ATLAS001',
+    'https://atlas.slack.com/archives/C0ATLAS001/settings',
+    'https://atlas.slack.com/messages/C0ATLAS001',
+    'https://app.slack.com/client/T0ATLAS001/C0ATLAS001',
+    'https://atlas.slack.com/signin?next=/archives/C0ATLAS001',
+  ]
+  assert({
+    given: 'lookalike hosts, nonstandard origins, other routes and existing web links',
+    should: 'preserve the original destination',
+    actual: unchanged.map((address) => browserNavigationUrl(address).href),
+    expected: unchanged,
+  })
+})
 
 test('the first address in a task is where it starts', () => {
   assert({

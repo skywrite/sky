@@ -192,6 +192,24 @@ async function fixture(
   }
 }
 
+test('browser navigation opens Slack conversations in the task tab', { timeout: 30000 }, async () =>
+  fixture(async ({ browser, page }) => {
+    const workspace = 'https://atlas.enterprise.slack.com'
+    const reply = 'C0ATLAS001/p1700000001000000?thread_ts=1700000000.000000&cid=C0ATLAS001#reply'
+    await page.route(`${workspace}/messages/**`, (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<h1>Atlas discussion</h1>' }),
+    )
+    const opened = await browser.callTool('browser_navigate', { url: `${workspace}/archives/${reply}` })
+    const snapshot = await browser.callTool('browser_snapshot', {})
+    assert({
+      given: 'a Slack Enterprise reply link that would launch the desktop app',
+      should: 'keep the exact reply and thread in the web client and omit private parameters from recovery',
+      actual: [opened.isError, page.url(), text(snapshot).includes('Atlas discussion'), browser.recoveryUrl()],
+      expected: [false, `${workspace}/messages/${reply}`, true, `${workspace}/messages/C0ATLAS001/p1700000001000000`],
+    })
+  }),
+)
+
 test('sign-in inspection failures keep a fixed reason without exposing native errors', { timeout: 30000 }, async () =>
   fixture(async (f) => {
     await f.browser.callTool('browser_navigate', { url: 'https://atlas.example/login' })
