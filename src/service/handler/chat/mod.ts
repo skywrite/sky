@@ -154,12 +154,13 @@ export type AskApproval = (card: ApprovalCard, reviseCalendar?: ReviseCalendarAp
  * command's output: where a run starts, each line it prints, how it ends —
  * and, once it has ended, one line on what it did.
  */
-export type ToolOutputEvent =
+export type ToolOutputEvent = { callId?: string } & (
   | { type: 'tool-started'; tool: string }
   | { type: 'tool-model'; tool: string; callId: string; model: WriterModel }
   | { type: 'tool-line'; tool: string; text: string; level: 'log' | 'error' }
   | { type: 'tool-finished'; tool: string; status: 'success' | 'fail' | 'error' }
   | { type: 'tool-summary'; tool: string; text: string }
+)
 
 /** One tool call at work, kept with the thread like the cards — the page shows it under the reply it belongs to. */
 export interface ToolRun {
@@ -431,9 +432,9 @@ type WireEvent =
   | { type: 'approval-answered'; id: string; approved: boolean; at: number; selected?: number[] }
   | { type: 'tool-call'; toolName: string; input: unknown; subject?: string }
   | { type: 'tool-started'; run: ToolRun }
-  | { type: 'tool-line'; tool: string; at: number; text: string; level: 'log' | 'error' }
+  | { type: 'tool-line'; tool: string; callId?: string; at: number; text: string; level: 'log' | 'error' }
   | { type: 'tool-finished'; tool: string; at: number; status: 'success' | 'fail' | 'error'; finished: number }
-  | { type: 'tool-summary'; tool: string; at: number; text: string }
+  | { type: 'tool-summary'; tool: string; callId?: string; at: number; text: string }
   | { type: 'title'; title: string }
   | { type: 'metadata-updated'; metadata: ChatMetadataView }
 
@@ -561,15 +562,16 @@ function runningOf(thread: Thread): ToolRun | undefined {
  */
 function recordToolOutput(thread: Thread, event: ToolOutputEvent): WireEvent | null {
   const at = thread.session.turns.length
-  const open = thread.runs.findLast((run) => run.tool === event.tool && run.status === null)
+  const { callId, tool } = event
+  const open = thread.runs.findLast(
+    (run) => run.tool === tool && run.status === null && (!callId || run.callId === callId),
+  )
+  if (callId && !open && event.type !== 'tool-summary') return null
   switch (event.type) {
     case 'tool-model': {
-      const run = thread.runs.findLast(
-        (entry) => entry.callId === event.callId && entry.tool === event.tool && entry.status === null,
-      )
-      if (!run) return null
-      run.writerModel = event.model
-      return { type: 'tool-updated', run }
+      if (!open) return null
+      open.writerModel = event.model
+      return { type: 'tool-updated', run: open }
     }
     case 'tool-started': {
       if (open) return null
@@ -595,7 +597,7 @@ function recordToolOutput(thread: Thread, event: ToolOutputEvent): WireEvent | n
       }
       if (run.lines.length >= RUN_LINES) run.lines.shift()
       run.lines.push(event.text)
-      return { type: 'tool-line', tool: run.tool, at: run.at, text: event.text, level: event.level }
+      return { ...event, callId: run.callId, at: run.at }
     }
     case 'tool-finished': {
       if (!open) return null
@@ -606,13 +608,14 @@ function recordToolOutput(thread: Thread, event: ToolOutputEvent): WireEvent | n
       return { type: 'tool-finished', tool: open.tool, at: open.at, status: event.status, finished: open.finished }
     }
     case 'tool-summary': {
-      // The line comes after the run ended: it labels the newest ended run of that tool still without one.
+      // A command can finish before its enclosing tool. Only older events lack a call ID.
       const ended = thread.runs.findLast(
-        (run) => run.tool === event.tool && run.status !== null && run.summary === undefined,
+        (run) =>
+          run.tool === tool && (callId ? run.callId === callId : run.status !== null && run.summary === undefined),
       )
       if (!ended) return null
       ended.summary = event.text
-      return { type: 'tool-summary', tool: ended.tool, at: ended.at, text: event.text }
+      return { ...event, callId: ended.callId, at: ended.at }
     }
   }
 }

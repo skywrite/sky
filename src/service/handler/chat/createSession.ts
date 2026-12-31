@@ -466,12 +466,12 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
     const noteGrantFailure = (error: unknown) =>
       logAIError({ source: 'chat', stage: 'file-grant', message: `${id}: ${(error as Error).message}` })
     const tasks = new CommandService(context)
-    // The tools' own command service hears its output: every line a tool
-    // prints in the terminal goes to the page instead of a buffer nobody
-    // reads. The producers keep the quiet one — a gather is not a tool.
-    const toolTasks = new CommandService(
-      context.fork({ output: new EventOutput(toolOutputSink(onEvent, summarizeToolRun)) }),
-    )
+    // Parallel reads of the same tool need their own output buffer and call ID,
+    // including for summaries that arrive after the command returns.
+    const toolTasks = (callId?: string) => {
+      const sink = toolOutputSink((event) => onEvent(callId ? { ...event, callId } : event), summarizeToolRun)
+      return new CommandService(context.fork({ output: new EventOutput(sink) }))
+    }
     // A restored thread keeps the start it had: its day, and the snapshot it writes.
     const startTime = restore?.startTime ?? context.notebookNow.plainDateTime
     const today = startTime.plainDate
@@ -661,8 +661,10 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
                       hooks.context.conversation,
                       plan.plan,
                     ),
-                    runBrowser: (objective, signal) =>
-                      (signal ? toolTasks.withSignal(signal) : toolTasks).run('browser:task', { objective }),
+                    runBrowser: (objective, signal) => {
+                      const commands = toolTasks()
+                      return (signal ? commands.withSignal(signal) : commands).run('browser:task', { objective })
+                    },
                   })
                   const agentMode = Boolean(
                     agentIdentity(readSkyConfigFile(path.join(config.DIR_SKY_LOCAL, 'config.jsonc'))?.parsed.agent),

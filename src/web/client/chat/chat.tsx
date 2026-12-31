@@ -367,9 +367,9 @@ type Action =
     }
   | { type: 'run-updated'; id: string; run: Run }
   | { type: 'run-started'; id: string; run: Run }
-  | { type: 'run-line'; id: string; tool: string; at: number; text: string }
+  | { type: 'run-line'; id: string; tool: string; callId?: string; at: number; text: string }
   | { type: 'run-finished'; id: string; tool: string; at: number; status: Run['status']; finished: number }
-  | { type: 'run-summary'; id: string; tool: string; at: number; text: string }
+  | { type: 'run-summary'; id: string; tool: string; callId?: string; at: number; text: string }
   | (TurnLimit & {
       type: 'finished'
       id: string
@@ -682,8 +682,11 @@ function reduce(state: ThreadState, action: Action): ThreadState {
       return { ...state, runs: [...state.runs, run] }
     }
     case 'run-line': {
-      const i = state.runs.findLastIndex((r) => r.tool === action.tool && r.at === action.at)
+      const i = state.runs.findLastIndex((r) =>
+        action.callId ? r.callId === action.callId : r.tool === action.tool && r.at === action.at,
+      )
       if (i < 0) {
+        if (action.callId) return state
         const run: Run = {
           tool: action.tool,
           at: action.at,
@@ -705,7 +708,9 @@ function reduce(state: ThreadState, action: Action): ThreadState {
       }
     }
     case 'run-summary': {
-      const i = state.runs.findLastIndex((r) => r.tool === action.tool && r.at === action.at)
+      const i = state.runs.findLastIndex((r) =>
+        action.callId ? r.callId === action.callId : r.tool === action.tool && r.at === action.at,
+      )
       if (i < 0) return state
       return { ...state, runs: state.runs.map((r, k) => (k === i ? { ...r, summary: action.text } : r)) }
     }
@@ -1401,7 +1406,14 @@ export function useChat(id: string) {
               dispatch({ id, type: 'run-started', run: d.run as Run })
               break
             case 'tool-line':
-              dispatch({ id, type: 'run-line', tool: d.tool as string, at: d.at as number, text: d.text as string })
+              dispatch({
+                id,
+                type: 'run-line',
+                tool: d.tool as string,
+                callId: d.callId as string | undefined,
+                at: d.at as number,
+                text: d.text as string,
+              })
               break
             case 'tool-finished':
               dispatch({
@@ -1414,7 +1426,14 @@ export function useChat(id: string) {
               })
               break
             case 'tool-summary':
-              dispatch({ id, type: 'run-summary', tool: d.tool as string, at: d.at as number, text: d.text as string })
+              dispatch({
+                id,
+                type: 'run-summary',
+                tool: d.tool as string,
+                callId: d.callId as string | undefined,
+                at: d.at as number,
+                text: d.text as string,
+              })
               break
             case 'turn': {
               finished = true
@@ -1771,7 +1790,8 @@ function followSummaries(id: string, dispatch: (action: Action) => void, attempt
         if (!response.ok) return
         const runs = ((await response.json()) as ThreadBody).runs ?? []
         for (const run of runs) {
-          if (run.summary) dispatch({ id, type: 'run-summary', tool: run.tool, at: run.at, text: run.summary })
+          if (run.summary)
+            dispatch({ id, type: 'run-summary', tool: run.tool, callId: run.callId, at: run.at, text: run.summary })
         }
         if (runs.some((run) => run.status !== null && run.lines.length > 1 && !run.summary)) {
           followSummaries(id, dispatch, attempt + 1)

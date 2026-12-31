@@ -435,7 +435,7 @@ export function createdDocumentPaths(payload: Record<string, unknown>, notebookD
  * matching file to read its CommandDescription params and decorator options.
  */
 export async function createNotebookTools(
-  tasks: CommandService,
+  tasks: CommandService | ((callId?: string) => CommandService),
   options: CreateNotebookToolsOptions = {},
 ): Promise<Record<string, unknown>> {
   const discovered = await discoverAIChatTools()
@@ -453,8 +453,9 @@ export async function createNotebookTools(
       description: entry.description,
       inputSchema: jsonSchema<Record<string, unknown>>(schema),
       // The SDK hands each call the turn's abort signal; the command gets it as its own.
-      execute: (input: Record<string, unknown>, call?: { abortSignal?: AbortSignal }) => {
-        const run = () => runToolCommand(tasks, entry, input, { ...options, signal: call?.abortSignal })
+      execute: (input: Record<string, unknown>, call?: { abortSignal?: AbortSignal; toolCallId?: string }) => {
+        const scoped = typeof tasks === 'function' ? tasks(call?.toolCallId) : tasks
+        const run = () => runToolCommand(scoped, entry, input, { ...options, signal: call?.abortSignal })
         if (entry.commandName.startsWith('google:email:draft:') && options.gmailDraftFiles)
           return options.gmailDraftFiles.run(entry.toolName, input, run)
         return entry.commandName === 'calendar:schedule' ? calendarTurn.run(input, run) : run()
