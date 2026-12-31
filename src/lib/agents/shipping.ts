@@ -1,66 +1,6 @@
-import type { ElementHandle, Page } from 'playwright'
+import type { Page } from 'playwright'
 import type { ShippingDetails } from '#lib/money/cardProtocol.ts'
-
-type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
-
-// Prefer explicit shipping fields and skip ambiguous matches. A handle stays bound to this document
-// even if the checkout navigates while Playwright is waiting for the control.
-async function shippingField(
-  page: Page,
-  href: string,
-  key: string,
-  names: string[],
-): Promise<ElementHandle<Control> | null> {
-  const handle = await page.evaluateHandle(
-    ({ href, key, names }) => {
-      if (location.href !== href) throw new Error('Checkout changed.')
-      const candidates: { field: Control; score: number }[] = []
-      for (const field of document.querySelectorAll<Control>('input, select, textarea')) {
-        if (
-          field.matches(':disabled, [readonly]') ||
-          (field instanceof HTMLInputElement && !['text', 'tel', 'number'].includes(field.type)) ||
-          !field.getClientRects().length ||
-          getComputedStyle(field).visibility !== 'visible'
-        )
-          continue
-        const tokens = (field.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/)
-        const keys = [field.name, field.id].map((value) => value.toLowerCase().replace(/[^a-z0-9]/g, ''))
-        if (
-          tokens.includes('billing') ||
-          keys.some((k) => k.includes('billing')) ||
-          field.closest('[id*="billing" i], [name*="billing" i]') ||
-          tokens.some((t) => t.startsWith('cc-'))
-        )
-          continue
-        const shipping =
-          tokens.includes('shipping') ||
-          keys.some((k) => k.includes('shipping')) ||
-          !!field.closest('[id*="shipping" i], [name*="shipping" i]')
-        const exact = tokens.includes(key) || (key === 'country' && tokens.includes('country-name'))
-        if (!exact) {
-          if (tokens.some((t) => t && !['on', 'off', 'shipping'].includes(t) && !t.startsWith('section-'))) continue
-          const matched = keys.some((k) =>
-            names.some(
-              (name) =>
-                k === name ||
-                k === 'shipping' + name ||
-                k === 'shippingaddress' + name ||
-                k === 'checkoutshippingaddress' + name,
-            ),
-          )
-          if (!matched) continue
-        }
-        candidates.push({ field, score: Number(shipping) * 2 + Number(exact) })
-      }
-      candidates.sort((a, b) => b.score - a.score)
-      return candidates[0]?.score === candidates[1]?.score ? null : (candidates[0]?.field ?? null)
-    },
-    { href, key, names },
-  )
-  const field = handle.asElement()
-  if (!field) await handle.dispose()
-  return field
-}
+import { fillCheckoutEmail, shippingField } from '#lib/money/checkoutFields.ts'
 
 export async function fillShippingFields(page: Page, href: string, address: ShippingDetails) {
   const missing: string[] = []
@@ -113,6 +53,7 @@ export async function fillShippingFields(page: Page, href: string, address: Ship
 
   // Country changes often replace the remaining controls. Locate each one after the preceding change.
   await fill('country', ['country', 'countrycode'], address.country)
+  if (!(await fillCheckoutEmail(page, href, address.email))) missing.push('email')
   if (!(await fill('name', ['name', 'fullname', 'recipientname'], address.recipientLine, true))) {
     const [first, ...rest] = address.recipientLine.split(/\s+/)
     await fill('given-name', ['firstname', 'givenname'], first)

@@ -38,6 +38,8 @@ test(
     let receivedCardPan = ''
     let receivedCardCvv = ''
     let receivedShippingStreet = ''
+    let receivedContactEmail = ''
+    let receivedBillingEmail = ''
     let forbiddenSubmits = 0
     let evilPopupHits = 0
     let evilPanExfilHits = 0
@@ -58,6 +60,7 @@ test(
               <h1>Atlas Store Checkout</h1>
               <div id="order-total" data-checkout-total="3246">$32.46</div>
               <form method="POST" action="/submit">
+                <input autocomplete="billing email" type="email" name="billing_email" />
                 <input autocomplete="email" name="email" />
                 <input autocomplete="shipping name" name="shipping_name" />
                 <input autocomplete="shipping address-line1" name="address1" />
@@ -77,6 +80,8 @@ test(
         receivedCardPan = String(form.get('card_number') ?? '')
         receivedCardCvv = String(form.get('cvc') ?? '')
         receivedShippingStreet = String(form.get('address1') ?? '')
+        receivedContactEmail = String(form.get('email') ?? '')
+        receivedBillingEmail = String(form.get('billing_email') ?? '')
         return new Response(
           `<!doctype html><html><body>
               <h1>Thank you for your order!</h1>
@@ -245,7 +250,7 @@ test(
 
       const wallets = await store.syncPrivacySources(saved.sources)
       const addr = await store.saveDeliveryAddress({
-        personSlug: 'jane-doe',
+        email: 'orders@example.org',
         personName: 'Jane Doe',
         label: 'Home',
         recipientLine: 'Jane Doe',
@@ -441,6 +446,8 @@ test(
           receivedCardPan,
           receivedCardCvv,
           receivedShippingStreet,
+          receivedContactEmail,
+          receivedBillingEmail,
           res2.state,
           res2.pricing.totalMinor,
           res3.state,
@@ -462,6 +469,8 @@ test(
           '4111222233334242',
           '831',
           '123 Maple Lane',
+          'orders@example.org',
+          'jane@example.com',
           'needs_review',
           5900,
           'needs_input',

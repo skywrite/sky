@@ -691,6 +691,8 @@ test(
         <form onsubmit="event.preventDefault(); this.id='sent'">
           <input autocomplete="billing address-line1">
           <input autocomplete="cc-name" name="name">
+          <input type="email" autocomplete="billing email">
+          <input type="email" autocomplete="shipping email" name="email" required>
           <select autocomplete="shipping country"><option value=""></option><option value="US">United States</option></select>
           <input autocomplete="shipping given-name">
           <input autocomplete="shipping family-name">
@@ -702,32 +704,51 @@ test(
           <input autocomplete="shipping tel" type="tel" required>
           <button>Submit</button>
         </form>
+        <form id="newsletter"><input type="email" autocomplete="email"></form>
         <iframe src="https://other.example.org"></iframe>`
-              : '<input autocomplete="shipping address-line1">',
+              : '<input autocomplete="shipping address-line1"><input type="email" autocomplete="shipping email">',
         }),
       )
       const href = checkoutOrigin + '/checkout#shipping'
       await page.goto(href)
+      // Some stores have two sets of controls with the same autocomplete tokens and rendered boxes.
+      await page
+        .locator('form')
+        .first()
+        .evaluate((form) => {
+          const mirrors = document.createElement('div')
+          mirrors.setAttribute('aria-hidden', 'true')
+          for (const el of form.querySelectorAll('input, select')) {
+            const mirror = el.cloneNode(true) as HTMLElement
+            mirror.tabIndex = -1
+            mirrors.append(mirror)
+          }
+          form.prepend(mirrors)
+        })
       const requests: unknown[] = []
       const result = await fillShipping(page, { checkoutOrigin }, async (action) => {
         requests.push(action)
         return { ok: true, message: 'Ready', shipping }
       })
       assert({
-        given: 'a verified merchant with split names, select fields, billing, a frame and an unsaved required phone',
+        given: 'a store with autofill mirrors, billing, a frame and unsaved required email and phone fields',
         should: 'fill only top-level shipping fields, identify the missing field and leave submission to the caller',
         actual: [
           requests,
           result,
-          await page.locator('input,select').evaluateAll((fields: HTMLInputElement[]) => fields.map((f) => f.value)),
-          await page.frameLocator('iframe').locator('input').inputValue(),
+          await page
+            .locator('form:first-of-type > :is(input,select)')
+            .evaluateAll((fields: HTMLInputElement[]) => fields.map((f) => f.value)),
+          await page.frameLocator('iframe').locator('input').first().inputValue(),
           await page.locator('#sent').count(),
           page.url(),
         ],
         expected: [
           [{ op: 'payments.shippingDetails', checkoutOrigin }],
-          { filled: false, missing: ['tel'] },
+          { filled: false, missing: ['email', 'tel'] },
           [
+            '',
+            '',
             '',
             '',
             'US',
@@ -745,18 +766,30 @@ test(
           href,
         ],
       })
-      const complete = await fillShipping(page, {}, async () => ({
-        ok: true,
-        message: 'Ready',
-        shipping: { ...shipping, country: 'United States', phone: '5550101' },
-      }))
-      await page.locator('input[autocomplete="shipping address-line1"]').evaluate((el: HTMLInputElement) => {
+      const contact = { ...shipping, country: 'United States', phone: '5550101', email: 'checkout@example.org' }
+      const complete = await fillShipping(page, {}, async () => ({ ok: true, message: 'Ready', shipping: contact }))
+      assert({
+        given: 'a saved email and a merchant with a separate newsletter, billing and third-party frame',
+        should: 'fill the checkout email alone and keep contact values out of the result',
+        actual: [
+          complete,
+          await page.locator('form > input[name="email"]').inputValue(),
+          await page
+            .locator(
+              'form > input[autocomplete="billing email"],#newsletter input,[aria-hidden="true"] :is(input,select)',
+            )
+            .evaluateAll((fields: HTMLInputElement[]) => fields.some((f) => f.value)),
+          await page.frameLocator('iframe').locator('input[type=email]').inputValue(),
+        ],
+        expected: [{ filled: true, missing: [] }, contact.email, false, ''],
+      })
+      await page.locator('form > input[autocomplete="shipping address-line1"]').evaluate((el: HTMLInputElement) => {
         el.maxLength = 5
       })
       const truncated = await fillShipping(page, {}, async () => ({
         ok: true,
         message: 'Ready',
-        shipping: { ...shipping, phone: '5550101' },
+        shipping: contact,
       }))
       let lookups = 0
       const changed = async () => {
@@ -776,7 +809,6 @@ test(
         given: 'a complete address, a truncated field, a wrong merchant, then navigation during lookup',
         should: 'return only field status, reject the mismatch before lookup and keep the new document empty',
         actual: [
-          complete,
           truncated,
           mismatch,
           lookups,
@@ -784,7 +816,6 @@ test(
           await page.locator('input[autocomplete="shipping address-line1"]').inputValue(),
         ],
         expected: [
-          { filled: true, missing: [] },
           { filled: false, missing: ['address-line1'] },
           true,
           1,

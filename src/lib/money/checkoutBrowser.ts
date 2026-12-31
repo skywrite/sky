@@ -6,6 +6,7 @@ import { DIR_SKY_LOCAL } from '#config'
 import { browserBinary } from '#lib/browser/mcp/browserDriver.ts'
 import { acquireBrowserProfile, prepareBrowserProfile } from '#lib/browser/signIn/profile.ts'
 import { ensureVirtualDisplay, resolveBrowserHeadless } from '#lib/browser/xvfb.ts'
+import { fillCheckoutEmail } from './checkoutFields.ts'
 import type { IssuedCardSecret, MerchantSubmitResult } from './providers.ts'
 import type { BillingProfile, PrivateDeliveryAddress, PurchaseOrder } from './types.ts'
 import {
@@ -381,12 +382,11 @@ async function fillShippingAndBilling(
   allowLoopback: boolean,
 ) {
   const frames = verifiedCheckoutFrames(page, allowedDomains, allowLoopback)
+  if (address && !(await fillCheckoutEmail(page, page.url(), address.email))) return false
   if (billing?.billingEmail) {
-    await fillFirstVisible(
-      frames,
-      ['input[autocomplete="email"]', 'input[type="email"]', 'input[name*="email" i]'],
-      billing.billingEmail,
-    )
+    const billingSelectors = ['input[autocomplete="billing email"]', 'input[name="billing_email" i]']
+    if (!address) billingSelectors.push('input[autocomplete="email"]', 'input[type="email"]', 'input[name*="email" i]')
+    await fillFirstVisible(frames, billingSelectors, billing.billingEmail)
   }
   if (address) {
     await fillFirstVisible(
@@ -459,6 +459,7 @@ async function fillShippingAndBilling(
       )
     }
   }
+  return true
 }
 
 export async function fillCardFields(
@@ -1081,7 +1082,13 @@ export async function executeVirtualBrowserCheckout(input: CheckoutBrowserInput)
     }
 
     // 4. Fill shipping/billing + card details directly into verified Playwright handles (never exposed to LLM).
-    await fillShippingAndBilling(page, input.address, input.billing, allowedDomains, allowLoopback)
+    if (!(await fillShippingAndBilling(page, input.address, input.billing, allowedDomains, allowLoopback))) {
+      return {
+        status: 'needs_input',
+        message:
+          'Could not verify the checkout email. No card details were entered. Check the contact in Money or finish at the store.',
+      }
+    }
     const cardholderName =
       input.billing?.entityName || input.address?.recipientLine || input.address?.personName || 'Cardholder'
     const filled = await fillCardFields(

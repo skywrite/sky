@@ -1017,10 +1017,12 @@ Verify the merchant and cart, then call `await fillShipping(page, { checkoutOrig
 Use the exact HTTPS origin. The helper fills the main document and returns `{ filled, missing }` without submitting.
 Check the result, destination and final price. A missing field may need a merchant-specific control.
 Private server code can use `await payments.shippingDetails({ checkoutOrigin })` for those controls.
-The fields are `recipientLine`, `line1`, `locality`, `postalCode`, `country` and optional `line2`, `region` and `phone`.
-Money selects the default address on the agent's grant or its assigned purchasing profile.
-It never searches the address book for an alternative. A missing default can be set in **Money → Agents**.
-The VM can read this address before payment authorization. Keep it out of model inputs, traces, screenshots, logs,
+The fields are `recipientLine`, `line1`, `locality`, `postalCode`, `country` and optional `line2`, `region`, `email` and `phone`.
+Money uses the checkout contact selected on the agent's grant or its purchasing profile in **Money → Agents**.
+Contacts keep their existing IDs. A saved address without email can still provide a quote.
+If the store requires a missing email, direct the owner to **Money → Payment & Shipping → Checkout Contacts**.
+Never infer a checkout email from People, billing or a chat. Only the owner edits this contact.
+The VM can read the selected contact before payment authorization. Keep it out of model inputs, traces, screenshots, logs,
 files and app responses. Derive the origin from the verified checkout and never proxy this lookup to the frame.
 The lookup creates no order, reserves no funds and grants no payment authority.
 
