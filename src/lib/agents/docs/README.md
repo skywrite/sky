@@ -39,10 +39,11 @@ If the model remains unavailable, the owner can edit a local draft.
 The first submission or explicit save gives the setup its own ID.
 The owner’s Sky keeps revisions under `DIR_USER_DATA/state/ai/agent-builder/<id>/`, outside guest mounts.
 The tab keeps unsent edits against the revision they came from.
-**Save & exit** saves them to the session, and **Agents → Agent Setups** resumes the latest revision.
+**Save & exit** saves them to the session.
+From **Agents → Unfinished Setups**, resume the latest revision or move the entire draft, including photos, to Trash.
 Starting a new setup leaves earlier sessions intact, even with the same collections.
-An old tab cannot overwrite a newer revision.
-Creation records the final brief and leaves a read-only transcript.
+An old tab cannot overwrite or delete a newer revision.
+Creation removes the setup from the list and keeps the final brief and read-only transcript at the original link.
 
 The address bar identifies a session and step.
 **Copy session link** saves a fixed revision to revisit after edits without running the interview again.

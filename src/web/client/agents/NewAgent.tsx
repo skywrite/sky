@@ -746,7 +746,7 @@ function Page({
         </div>
       )}
       <Modal opened={discard} onClose={() => open(false)} centered title="Start over?">
-        <p>Sky will save this conversation in Agent Setups and open a blank setup.</p>
+        <p>Sky will open a blank setup. You can resume this one from Unfinished Setups on the Agents page.</p>
         <div className="sky-agent-buttons">
           <Button onClick={() => open(false)}>Keep editing</Button>
           <Button

@@ -20,9 +20,11 @@ import type { AgentBrief } from '#lib/agents/types.ts'
 import { missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { currentProfileName, PROFILES } from '#shared/ai/models.ts'
 import { instantNow } from '#universal/dates/nbdt/mod.ts'
+import { trashFile } from '../attachments/keep.ts'
 
 const record = snapshot.extend({ ...sessionRef.shape, updated: z.string(), created: agentBrief.optional() })
 const update = snapshot.extend({ revision: sessionRef.shape.revision })
+const removal = sessionRef.pick({ revision: true })
 
 function absent(): never {
   throw new HTTPException(404, { message: 'This agent setup could not be found. Open Agents to choose a saved setup.' })
@@ -30,7 +32,7 @@ function absent(): never {
 
 // Each version is immutable so a link copied before a correction still explains that question.
 // Keep these in the owner's portable state, outside every guest mount and the model's input.
-export function builderSessions(root: string) {
+export function builderSessions(root: string, trashDir: string) {
   function directory(id: string) {
     if (!sessionId.safeParse(id).success) absent()
     return path.join(root, id)
@@ -79,7 +81,9 @@ export function builderSessions(root: string) {
   async function edit<T>(ref: SessionRef, fn: (current: BuilderSession) => Promise<T>) {
     return withProcessLock(directory(ref.id) + '.lock', async () => {
       const current = await load(ref.id)
-      if (current.created || ref.revision !== current.revision)
+      if (current.created)
+        throw new HTTPException(409, { message: 'This setup is complete. Its transcript is read-only.' })
+      if (ref.revision !== current.revision)
         throw new HTTPException(409, {
           message: 'This setup changed in another tab. Reopen it from Agents before continuing.',
         })
@@ -168,7 +172,7 @@ export function builderSessions(root: string) {
       if (!entry.isDirectory() || !sessionId.safeParse(entry.name).success) continue
       try {
         const { id, revision, updated, data, step, created } = await load(entry.name)
-        sessions.push({ id, revision, updated, step, created: created?.name, title: data.outcome.trim().slice(0, 120) })
+        if (!created) sessions.push({ id, revision, updated, step, title: data.outcome.trim().slice(0, 120) })
       } catch {
         unreadable++
       }
@@ -184,6 +188,21 @@ export function builderSessions(root: string) {
     if (!session.created && version === undefined && session.data.codexModel)
       session.data.codexModel = currentProfileName(session.data.codexModel, PROFILES)
     return c.json(session)
+  })
+  routes.delete('/:id', async (c) => {
+    const parsed = removal.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ message: 'Refresh Agents and confirm deletion again.' }, 400)
+    const id = c.req.param('id')
+    await edit({ id, revision: parsed.data.revision }, async () => {
+      try {
+        await trashFile(directory(id), trashDir)
+      } catch {
+        throw new HTTPException(500, {
+          message: 'Sky couldn’t move this setup to Trash. Check folder permissions and try again.',
+        })
+      }
+    })
+    return c.json({ id })
   })
   const invalid = 'Couldn’t save this setup. Check the length of your answers and try again.'
   routes.post('/', async (c) => {

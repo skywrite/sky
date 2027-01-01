@@ -272,6 +272,14 @@ test('agent setups survive a restart, protect revisions from stale tabs and isol
     const successful = await create(2)
     const repeated = await create(2)
     const result = await (await app.request(url)).json()
+    const completed = await send(url, { revision: result.revision }, 'DELETE')
+    const list = await (await app.request(sessions)).json()
+    assert({
+      given: 'a finished setup and another draft with the same original description',
+      should: 'list only the draft and protect the completed transcript even at its latest revision',
+      actual: [list.sessions.length, list.sessions[0]?.id, completed.status, (await app.request(url)).status],
+      expected: [1, other.id, 409, 200],
+    })
     const invalid = await send(sessions, { ...original, data: { ...data, credentials: 'unexpected' } })
     assert({
       given: 'two identical setups started concurrently, a correction, an older tab and a completed agent',
@@ -381,6 +389,35 @@ test('setup photos belong to the saved revision and cannot be replaced by a stal
       ],
       expected: [409, true, 0, 201],
     })
+    const unconfirmed = await send(url, {}, 'DELETE')
+    const outdated = await send(url, { revision: 2 }, 'DELETE')
+    const latest = await (await app.request(url)).json()
+    const removed = await send(url, { revision: latest.revision }, 'DELETE')
+    const trash = path.join(root, '.trash', id)
+    assert({
+      given: 'a draft with multiple photos and a deletion request from a stale tab',
+      should: 'move the whole folder to Trash only after confirming the latest revision and prevent stale saves',
+      actual: [
+        unconfirmed.status,
+        outdated.status,
+        removed.status,
+        (await readdir(trash)).sort(),
+        (await readFile(path.join(trash, '3.png'))).equals(png),
+        (await app.request(url + '?revision=1')).status,
+        (await send(url, { revision: latest.revision, data, step: 'review' }, 'PUT')).status,
+        await (await app.request(sessions)).json(),
+      ],
+      expected: [
+        400,
+        409,
+        200,
+        ['1.json', '2.json', '2.png', '3.json', '3.png'],
+        true,
+        404,
+        404,
+        { sessions: [], unreadable: 0 },
+      ],
+    })
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -435,6 +472,7 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
           ),
           post('/folders/pick'),
           post('/identity'),
+          app.request(base + '/_api/builder/sessions/example', { method: 'DELETE' }),
           app.request(base + '/_api/atlas/folders'),
           app.request(base + '/_api/atlas/calendars'),
         ])
@@ -1158,6 +1196,124 @@ test(
     } finally {
       canceled.resolve()
       login.mockRestore()
+      await browser?.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
+    name: 'Unfinished Setups confirms deletion, protects new edits and hides the last deleted draft',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 30000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-setup-delete-'))
+    const { agents } = fixture()
+    const app = createTestHttpApp([path.join(root, 'time')], { agents })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No test address')
+      const base = 'http://127.0.0.1:' + address.port
+      const sessions = base + '/agents/_api/builder/sessions'
+      const data = { ...blank(), outcome: 'Review Atlas reports and flag any overdue tasks before the next meeting.' }
+      const headers = { origin: base, 'content-type': 'application/json' }
+      const saved = await app.request(sessions, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ data, step: 'outcome' }),
+      })
+      const { id, revision } = await saved.json()
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+      page.setDefaultTimeout(8000)
+      const pending = await (await app.request(sessions)).json()
+      const completed = { ...pending.sessions[0], id: id + '-2', title: 'Finished setup', created: 'Beacon' }
+      await page.route(
+        sessions,
+        (route) => route.fulfill({ json: { sessions: [completed, ...pending.sessions], unreadable: 0 } }),
+        { times: 1 },
+      )
+      await page.goto(base + '/agents')
+      const section = page.getByRole('region', { name: 'Unfinished Setups' })
+      const remove = section.getByRole('button', { name: /Delete setup .*Atlas/ })
+      const dialog = page.getByRole('dialog', { name: 'Delete this setup?' })
+      const cancel = dialog.getByRole('button', { name: 'Cancel' })
+      const confirm = dialog.getByRole('button', { name: 'Move to Trash' })
+      await remove.waitFor()
+      assert({
+        given: 'a phone loading the previous service’s response while it waits to restart',
+        should: 'only offer actions for the draft and fit its description on the page',
+        actual: [
+          await section.getByRole('link').count(),
+          await section.getByRole('button').count(),
+          await section.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        ],
+        expected: [1, 1, true],
+      })
+      await maybeScreenshot(page, 'agent-setup-draft-mobile.png')
+      await remove.click()
+      await cancel.click()
+      await section.getByRole('link', { name: /Resume/ }).click()
+      const outcome = page.getByRole('textbox', { name: 'What would you like to hand off?' })
+      await outcome.waitFor()
+      const resumed = await outcome.inputValue()
+      await page.goBack()
+      await remove.click()
+      await confirm.waitFor()
+      await app.request(sessions + '/' + id, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ data: { ...data, outcome: 'Review Atlas budgets.' }, step: 'outcome', revision }),
+      })
+      await confirm.click()
+      await dialog.getByRole('alert').filter({ hasText: 'changed in another tab' }).waitFor()
+      await cancel.click()
+      await section.getByText('Review Atlas budgets.').waitFor()
+      assert({
+        given: 'a canceled deletion and an edit from another tab while confirming',
+        should: 'allow resuming after cancellation and show the latest draft after the conflict',
+        actual: [resumed, await page.title()],
+        expected: [data.outcome, 'sky · Agents'],
+      })
+      await remove.click()
+      await maybeScreenshot(dialog, 'agent-setup-delete.png')
+      await confirm.click()
+      await section.waitFor({ state: 'hidden' })
+      assert({
+        given: 'confirmation for the last unfinished setup',
+        should: 'move the revised draft to Trash and clear its tab copy',
+        actual: [
+          await readdir(path.join(root, '.trash', id)).then((files) => files.sort()),
+          await page.evaluate((key) => sessionStorage.getItem('sky:agent-setup:' + key), id),
+          await page.title(),
+        ],
+        expected: [['1.json', '2.json'], null, 'sky · Agents'],
+      })
+      await page.evaluate((draft) => {
+        localStorage.setItem('sky:new-agent:v1', '["atlas"]')
+        localStorage.setItem('sky:new-agent:v1:["atlas"]', JSON.stringify({ data: draft, step: 'outcome' }))
+        localStorage.setItem('sky:new-agent:v1:[]', 'unrelated')
+      }, data)
+      await page.reload()
+      await section.getByRole('button', { name: /Delete setup .*browser/ }).click()
+      await dialog.getByRole('button', { name: 'Delete draft' }).click()
+      await section.waitFor({ state: 'hidden' })
+      assert({
+        given: 'an older browser draft scoped to one collection',
+        should: 'only remove that draft and its shortcut',
+        actual: await page.evaluate(() =>
+          ['sky:new-agent:v1', 'sky:new-agent:v1:["atlas"]', 'sky:new-agent:v1:[]'].map((key) =>
+            localStorage.getItem(key),
+          ),
+        ),
+        expected: [null, null, 'unrelated'],
+      })
+    } finally {
       await browser?.close()
       await new Promise<void>((resolve) => server.close(() => resolve()))
       await rm(root, { recursive: true, force: true })
@@ -2206,12 +2362,22 @@ test(
           ['AI', true, true],
         ],
       })
-      await main.getByRole('link', { name: /Created Atlas/ }).waitFor()
-      await maybeScreenshot(main, 'agent-setup-history.png')
       await main.getByRole('button', { name: /New agent/ }).click()
       await outcome.fill('A new setup')
       await button('Save & exit').click()
-      await main.getByRole('link', { name: /A new setup/ }).click()
+      const resume = main.getByRole('link', { name: /A new setup/ })
+      await resume.waitFor()
+      assert({
+        given: 'one completed agent and a newly saved draft',
+        should: 'show only the draft under Unfinished Setups',
+        actual: [
+          await page.title(),
+          await main.getByRole('region', { name: 'Unfinished Setups' }).getByRole('link').count(),
+        ],
+        expected: ['sky · Agents', 1],
+      })
+      await maybeScreenshot(main, 'agent-setup-history.png')
+      await resume.click()
       await outcome.waitFor()
       const secondId = new URL(page.url()).pathname.match(/^\/agents\/new\/([^/]+)$/)?.[1] ?? null
       const beforeTranscript = sent.length

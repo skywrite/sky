@@ -281,7 +281,7 @@ export function createAgentRoutes(
       return c.json({ message: 'Enter a lesson up to 400 characters and refresh before saving.' }, 400)
     return c.json(await host.workspace.lessons(key, parsed.data))
   })
-  const sessions = builderSessions(sessionDir)
+  const sessions = builderSessions(sessionDir, removal.trashDir)
   app.use('/builder/*', ownerOnly, async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
     await next()

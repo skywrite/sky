@@ -6,21 +6,37 @@ import { blank, type Draft, type Step } from './brief.ts'
 const prefix = 'sky:new-agent:v1'
 const link = (search = location.search) => new URLSearchParams(search).getAll('collection')
 const key = (ids = link()) => prefix + ':' + JSON.stringify(ids)
+const newDraftKey = (ids: string[], fresh = false) => 'sky:agent-setup:new:' + JSON.stringify([fresh, ...ids])
+const tabKey = (ref?: SessionRef) =>
+  ref ? 'sky:agent-setup:' + ref.id : newDraftKey(link(), new URLSearchParams(location.search).has('fresh'))
+
+function clearBrowserDraft(ids: string[]) {
+  sessionStorage.removeItem(key(ids))
+  localStorage.removeItem(key(ids))
+  if (localStorage.getItem(prefix) === JSON.stringify(ids)) localStorage.removeItem(prefix)
+}
 
 // Save & exit may have started from Collections. Keep the shortcut scoped to that draft.
-export function savedDraftUrl() {
+export function savedBrowserDraft() {
   try {
     const ids: unknown = JSON.parse(localStorage.getItem(prefix) ?? 'null')
-    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string') || !localStorage.getItem(key(ids))) return
-    return newAgentHref({ collections: ids })
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) return
+    const saved = localStorage.getItem(key(ids))
+    if (!saved) return
+    return {
+      title: 'Draft saved in this browser',
+      href: newAgentHref({ collections: ids }),
+      remove() {
+        if (localStorage.getItem(key(ids)) !== saved)
+          throw new Error('This draft changed in another tab. Refresh Agents and review it before deleting.')
+        sessionStorage.removeItem(newDraftKey(ids))
+        clearBrowserDraft(ids)
+      },
+    }
   } catch {
     return
   }
 }
-const tabKey = (ref?: SessionRef, search = location.search) =>
-  ref
-    ? 'sky:agent-setup:' + ref.id
-    : 'sky:agent-setup:new:' + JSON.stringify([new URLSearchParams(search).has('fresh'), ...link(search)])
 export function sessionUrl(id: string, step?: Step, revision?: number) {
   return newAgentHref({ session: id, step, revision })
 }
@@ -109,9 +125,7 @@ export function clearDraft(ref?: SessionRef) {
   try {
     sessionStorage.removeItem(tabKey(ref))
     if (ref || new URLSearchParams(location.search).has('fresh')) return
-    sessionStorage.removeItem(key())
-    localStorage.removeItem(key())
-    if (localStorage.getItem(prefix) === JSON.stringify(link())) localStorage.removeItem(prefix)
+    clearBrowserDraft(link())
   } catch {
     /* Private browsing. */
   }
