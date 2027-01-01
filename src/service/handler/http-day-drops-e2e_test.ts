@@ -1445,7 +1445,7 @@ test({ name: 'day — text dragged onto the day is asked about, and files as a m
 
 test({ name: 'day — meetings wait for the write-up before asking for a category', timeout: 60000 }, async (t) => {
   const started = Promise.withResolvers<ImportJob>()
-  const filed = Promise.withResolvers<unknown>()
+  let review: unknown[] | undefined
   let previews = 0
   await runWysiwygE2e(
     t,
@@ -1476,7 +1476,7 @@ test({ name: 'day — meetings wait for the write-up before asking for a categor
             },
           }
           const answer = await pending.promise
-          filed.resolve([answer, job.fields?.category, job.fields?.categoryStated])
+          review = [answer, job.fields?.category, job.fields?.categoryStated]
           return { ok: true, file: AUG_DAY_DOC }
         },
       },
@@ -1511,10 +1511,11 @@ test({ name: 'day — meetings wait for the write-up before asking for a categor
       const held = [await accept.isDisabled(), await question.evaluate((el) => el.scrollWidth <= el.clientWidth)]
       await question.getByRole('button', { name: 'Professional', exact: true }).click()
       await accept.click()
+      await page.waitForSelector('.sky-filed-doc')
       assert({
         given: 'a meeting dropped on the day and a strong Personal lean at review, reopened on a phone',
         should: 'start immediately, prevent Enter from bypassing the choice and send the override with the review',
-        actual: [previews, before, held, await filed.promise, errors],
+        actual: [previews, before, held, review, errors],
         expected: [
           0,
           [true, 0],
