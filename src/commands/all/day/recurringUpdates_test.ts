@@ -135,8 +135,8 @@ for (const name of COMMANDS) {
         const before = await snapshots(notebook)
         const tasks = new CommandService(notebook.context, parent)
         const result = await tasks.run(name, overrides)
-        // Existing reminder deduplication must also use the selected day's contents.
-        if (name === 'day:reminders:update') await tasks.run(name, overrides)
+        // A different startup command can fail after this one has already written the day.
+        await tasks.run(name, overrides)
         const after = await snapshots(notebook)
         assert({
           given,
@@ -260,7 +260,7 @@ for (const startDay of [false, true]) {
   })
 }
 
-test('recurring task notes are filed with each occurrence and a reminder retry keeps its reference', async () => {
+test('recurring task and reminder notes keep their references on a startup retry', async () => {
   await withRecurringNotebook(async ({ context, tasks }) => {
     const { config } = context
     const template = '## EVERY-DAY\n- Review Atlas\n  Read the checklist.\n  - Confirm the owner.\n'
@@ -270,6 +270,7 @@ test('recurring task notes are filed with each occurrence and a reminder retry k
     await tasks.run('day:reminders:update', { day: TODAY })
     const file = path.join(config.DIR_TIME, dayFile(TODAY))
     const saved = await readTextFile(file)
+    await tasks.run('day:recurring:update', { day: TODAY })
     await tasks.run('day:reminders:update', { day: TODAY })
     const refs = saved.match(/<!-- sky-item: .*? -->/g)
     assert({
@@ -283,6 +284,30 @@ test('recurring task notes are filed with each occurrence and a reminder retry k
         await readTextFile(config.FILE_REMINDERS),
       ],
       expected: [2, false, 2, true, template],
+    })
+  })
+})
+
+test('a startup retry keeps the number of matching occurrences in each recurring list', async () => {
+  await withRecurringNotebook(async (notebook) => {
+    const { config } = notebook.context
+    await outputFile(
+      config.FILE_RECURRING_PROFESSIONAL,
+      '## EVERY-DAY\n- Review Atlas\n- Review Atlas\n- 10:00 > Plan\n',
+    )
+    await outputFile(config.FILE_RECURRING_PERSONAL, '## EVERY-DAY\n- Review Atlas\n')
+    const prepared = DayDocument.createFutureDay(TODAY)
+      .addTodoItem('Review Atlas')
+      .addCommitmentItem('10:00 > ~~Plan~~')
+    await writeDay(prepared, config.DIR_TIME)
+    await notebook.tasks.run('day:sr:update', { day: TODAY })
+    await notebook.tasks.run('day:sr:update', { day: TODAY })
+    const saved = await lists(notebook, TODAY)
+    assert({
+      given: 'a partial import, a completed commitment and two matching occurrences in one category',
+      should: 'fill only the missing occurrences and leave the completed item done',
+      actual: [saved.professionalTodos, saved.professionalCommitments, saved.personalTodos],
+      expected: [['Review Atlas', 'Review Atlas'], ['10:00 > ~~Plan~~'], ['Review Atlas']],
     })
   })
 })
