@@ -28,8 +28,21 @@ export const appBrief = z.strictObject({
     .trim()
     .min(1)
     .max(2000)
-    .describe('What the owner should be able to do and how to verify the result.'),
+    .describe('What the owner can do, how to verify it and a realistic failure and recovery to simulate.'),
 })
+
+const appFailureGuidance = `Show one short, plain-language status beside the affected item.
+Say what happened, what remains uncertain and who acts next. Distinguish the owner's choice from the actual result.
+For example, while checking a stalled upload, say “Upload unconfirmed. I’m checking whether the file arrived.”
+Offer one useful action only when needed. Show setup advice only for a verified missing prerequisite.
+Keep extra context under Details. Keep raw errors, internal IDs, logs and secrets out of the UI and app responses.
+Replace stale messages in place. Avoid duplicate summaries, alerts and toasts. Preserve input and keep other items usable.`
+
+const failureChecks = `${appFailureGuidance}
+In test.ts simulate a failure and recovery on both viewports. Seed disposable data with a technical error
+and a summary of the same problem. Assert one clear status, no leaked diagnostics or irrelevant prompts,
+retained input and a safe next step. Verify the open app clears the stale error without repeating the action.
+Report the visible wording and the checks you ran.`
 
 export const appGuidance = `You own the product, its state and its upkeep. Check read_app and your files before building.
 For recurring decisions and changing work, use build_app with runtime server. Your VM serves it while online.
@@ -37,7 +50,9 @@ Give the coding harness the user outcome, current data paths, rules for local ch
 Let it design, implement and test. Ask for corrections with a revised brief. Repeating the same brief recovers the result.
 Check reviewableApps first. Use read_app with the slug to review the saved checks, including after a restart.
 Resume unfinished builds with resume_terminal_mission. If readyForReview, review and save without building again.
-Review the evidence, then call save_app with the slug. Check read_app for running status before claiming it works.
+Review the evidence before save_app. Check the failure and recovery experience on phone and desktop.
+If it falls short, give build_app the specific correction. Check read_app for running status before claiming it works.
+${appFailureGuidance}
 Keep the same URL, stable item IDs and prior decisions when improving an old app. Upgrade stale interactive snapshots in place.
 The server should handle routine clicks immediately, persist changes and reflect work done elsewhere without a refresh.
 Tell it which changes need your judgment. Have it save pending work in your workspace and signal SKY_APP_WAKE only then.
@@ -425,6 +440,7 @@ export function appBuilder(
           upgradeReview,
           prior: server ? { directory: serverDir(slug), command: server.spec.command } : old ? prior : undefined,
           output: file,
+          failureChecks,
           preview:
             'bun ' + quote(join(import.meta.dir, 'previewServer.ts')) + ' ' + quote(join(workspace.directory, file)),
         }),

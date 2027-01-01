@@ -96,6 +96,16 @@ test('A guest migration can identify missed app improvements without editing the
       const personalPrompt = prompt
       const evaluated = await assess(true)
       assert({
+        given: 'a registered app in a guest upgrade',
+        should: 'review error presentation and retry safety only when evaluating the agent’s staged app evidence',
+        actual: [
+          personalPrompt.includes('raw diagnostics'),
+          prompt.includes('raw diagnostics'),
+          prompt.includes('unsafe retries'),
+        ],
+        expected: [false, true, true],
+      })
+      assert({
         given: 'a compatible build, an answered request, private data and a link outside the release',
         should: 'supply only selected evidence in guest scratch and reject invented targets or authority',
         actual: [

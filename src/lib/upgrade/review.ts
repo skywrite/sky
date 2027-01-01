@@ -62,7 +62,7 @@ export type Migrator = (workspace: MigrationWorkspace, signal?: AbortSignal) => 
 export class IncompleteReview extends Error {}
 export class MissingReviewKey extends Error {}
 
-const PROMPT_VERSION = 4
+const PROMPT_VERSION = 5
 
 export function migrationPrompt(ws: MigrationWorkspace): string {
   const baseline = ws.range.lastMigratedHead
@@ -99,6 +99,7 @@ export function migrationPrompt(ws: MigrationWorkspace): string {
           'Improve this agent after the upgrade, even when no notebook files need editing.',
           `Inspect ${ws.agentContext.file}, the staged brief, Heartbeat and relevant plans. Review the installed capabilities and source changes, including compatible changes, fixes and UI improvements.`,
           'Compare them with the actual apps, workflows, workspace notes, recent owner requests and blockers. A reply may have left a request unfinished. Look for missed opportunities from earlier upgrades too.',
+          'Trace failure and recovery in available app source. Flag concrete cases of raw diagnostics, duplicate or stale messages, unrelated setup advice, uncertain actions shown as final or unsafe retries. Describe one clear outcome and a safe next step for the affected item.',
           'What can the agent now accomplish, simplify, make more responsive or handle independently? Prioritize unmet owner requests. Identify worthwhile improvements proactively, even without a new request. Skip churn.',
           'Give each existing app its exact listed slug. Use null only for general agent work. Explain the concrete benefit and cite the evidence to recheck. Use at most 500 characters per field. Return an empty list when nothing warrants work.',
           'These are findings for the owning agent and coding harness to verify, implement and test after installation. Keep them out of notebook edits and decisions. Never modify live apps, work, preferences, grants or records here.',

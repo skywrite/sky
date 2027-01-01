@@ -3389,6 +3389,22 @@ test('An independent turn can commission a live app without creating tracked wor
   try {
     await f.tick('09:00')
     const mission = run.mock.calls[0]?.[0]
+    const system = JSON.stringify(f.model.doStreamCalls[0]?.prompt.filter((message) => message.role === 'system'))
+    const { failureChecks } = JSON.parse(mission!.context!)
+    assert({
+      given: 'an app brief with only a successful interaction in its checks',
+      should: 'guide the owner agent on escalation and give the harness failure and recovery checks for both sizes',
+      actual: [
+        system.includes('A timeout alone'),
+        system.includes('waitForPerson'),
+        system.includes('merchant order separately from card status'),
+        system.includes('one short, plain-language status'),
+        failureChecks.includes('one short, plain-language status'),
+        failureChecks.includes('both viewports'),
+        failureChecks.includes('without repeating the action'),
+      ],
+      expected: [true, true, true, true, true, true, true],
+    })
     assert({
       given: 'a Heartbeat with no assignments and an incomplete server preview',
       should: 'delegate through the normal harness with the workspace and checks, leaving the candidate unpublished',
