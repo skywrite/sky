@@ -433,6 +433,7 @@ export function SettingsMain({
   back: { label: string; onClick: () => void }
 }) {
   const { data, note, change, reload } = useSettings(section)
+  const [railHost, setRailHost] = useState<HTMLDivElement | null>(null)
   const photo = section === 'about-me' && portrait(agent)
   useEffect(() => {
     if (section !== 'speech') return
@@ -480,8 +481,9 @@ export function SettingsMain({
       </Fragment>
     )
 
-  return (
-    <div className="sky-main" data-settings-section={section}>
+  const hasRailHost = section === 'writing-voice'
+  const mainBody = (
+    <>
       <header className="sky-head">
         <Button size="sm" onClick={parent.onClick} style={{ marginLeft: -10 }}>
           ‹ {parent.label}
@@ -541,6 +543,7 @@ export function SettingsMain({
               <WritingVoicePane
                 path={path}
                 navigate={navigate}
+                railHost={railHost}
                 model={data.writingVoice}
                 chatModel={data.toolAssignments?.me_voice}
                 onModelChange={(profile) =>
@@ -588,6 +591,17 @@ export function SettingsMain({
           )}
         </div>
       </div>
+    </>
+  )
+
+  return hasRailHost ? (
+    <div className="sky-main sky-main-rail" data-settings-section={section}>
+      <div className="sky-doc-column">{mainBody}</div>
+      <div ref={setRailHost} className="sky-settings-rail-slot" />
+    </div>
+  ) : (
+    <div className="sky-main" data-settings-section={section}>
+      {mainBody}
     </div>
   )
 }

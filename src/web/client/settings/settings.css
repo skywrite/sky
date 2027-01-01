@@ -1,9 +1,14 @@
 /* ============ settings — the preferences, one section per page ============ */
 
 /* Unified Settings header & column geometry so switching sections never shifts the layout. */
-.sky-main[data-settings-section] > .sky-head {
+.sky-main[data-settings-section] > .sky-head,
+.sky-main[data-settings-section] .sky-doc-column > .sky-head {
   padding: 12px 48px 4px;
   max-width: 1060px;
+}
+
+.sky-settings-rail-slot {
+  display: contents;
 }
 
 .sky-col.sky-set {
@@ -1005,7 +1010,8 @@
 /* ── Responsive breakpoints ── */
 
 @media (max-width: 900px) {
-  .sky-main[data-settings-section] > .sky-head {
+  .sky-main[data-settings-section] > .sky-head,
+  .sky-main[data-settings-section] .sky-doc-column > .sky-head {
     padding: 12px 22px 4px;
   }
 
@@ -1060,7 +1066,8 @@
 }
 
 @media (max-width: 650px) {
-  .sky-main[data-settings-section] > .sky-head {
+  .sky-main[data-settings-section] > .sky-head,
+  .sky-main[data-settings-section] .sky-doc-column > .sky-head {
     padding: 10px 18px 4px;
   }
 

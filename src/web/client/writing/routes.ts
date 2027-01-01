@@ -1,6 +1,6 @@
 export const WRITING_STYLE_BASE = '/settings/me/writing-style'
 
-export type WritingStyleView = 'guide' | 'learning' | 'try'
+export type WritingStyleView = 'guide' | 'learning' | 'try' | 'history'
 
 export const WRITING_STYLE_VIEWS: readonly {
   id: WritingStyleView
@@ -16,6 +16,12 @@ export const WRITING_STYLE_VIEWS: readonly {
     title: 'Writing Style · Learning',
   },
   { id: 'try', label: 'Try It', href: `${WRITING_STYLE_BASE}/try`, title: 'Writing Style · Try It' },
+  {
+    id: 'history',
+    label: 'History',
+    href: `${WRITING_STYLE_BASE}/history`,
+    title: 'Writing Style · History',
+  },
 ] as const
 
 export function writingStyleHref(view: WritingStyleView): string {
@@ -39,6 +45,7 @@ export function writingStyleRoute(path: string): {
     const rest = clean.slice(WRITING_STYLE_BASE.length + 1)
     if (rest === 'learning') return { view: 'learning', title: 'Writing Style · Learning' }
     if (rest === 'try') return { view: 'try', title: 'Writing Style · Try It' }
+    if (rest === 'history') return { view: 'history', title: 'Writing Style · History' }
     return { view: 'guide', title: 'Writing Style', canonical: WRITING_STYLE_BASE }
   }
   return { view: 'guide', title: 'Writing Style' }

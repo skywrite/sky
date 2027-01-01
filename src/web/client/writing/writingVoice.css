@@ -72,6 +72,12 @@
   font-weight: 650;
 }
 
+.sky-writing-tab-count {
+  font-size: 13px;
+  color: var(--sky-dim);
+  font-weight: 500;
+}
+
 /* ── Shared tab layout & notices ── */
 .sky-writing-stack {
   display: flex;
@@ -321,6 +327,736 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+/* ── Organize & compact suggestion + Undo banners ── */
+.sky-writing-cleanup-nudge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 13px 18px;
+  border-radius: 14px;
+  background: var(--sky-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--sky-accent) 26%, var(--sky-border-soft));
+  font-size: 14.5px;
+  color: var(--sky-text);
+}
+
+.sky-writing-cleanup-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.sky-writing-cleanup-left svg {
+  color: var(--sky-accent);
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.sky-writing-cleanup-sub {
+  display: block;
+  font-size: 13.5px;
+  color: var(--sky-text-2);
+  margin-top: 2px;
+}
+
+.sky-writing-undo-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sky-green) 9%, var(--sky-bg));
+  border: 1px solid color-mix(in srgb, var(--sky-green) 32%, var(--sky-border-soft));
+  font-size: 14.5px;
+  color: var(--sky-text);
+}
+
+.sky-writing-undo-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sky-writing-undo-left svg {
+  color: var(--sky-green);
+  flex-shrink: 0;
+}
+
+.sky-writing-undo-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── Shared Word + Character Diff Typography (matches writingDraft.css) ── */
+.sky-writing-diff-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--sky-text-2);
+}
+
+.sky-writing-diff-del,
+.sky-writing-diff-rich del {
+  color: var(--sky-action-danger);
+  background: var(--sky-action-danger-soft);
+  text-decoration: line-through;
+  border-radius: 3px;
+  padding-inline: 3px;
+}
+
+.sky-writing-diff-ins,
+.sky-writing-diff-rich ins {
+  color: var(--sky-green);
+  background: color-mix(in srgb, var(--sky-green) 11%, var(--sky-bg));
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  border-radius: 3px;
+  padding-inline: 3px;
+}
+
+.sky-writing-diff-rich del + ins {
+  margin-left: 0.18em;
+}
+
+/* ── Organize & compact review card ── */
+.sky-writing-review {
+  border: 1px solid color-mix(in srgb, var(--sky-accent) 34%, var(--sky-border-soft));
+  border-radius: var(--sky-card-radius);
+  background: var(--sky-bg);
+  box-shadow: var(--sky-card-shadow);
+  overflow: hidden;
+}
+
+.sky-writing-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 18px 24px;
+  background: color-mix(in srgb, var(--sky-accent) 5%, var(--sky-bg));
+  border-bottom: 1px solid var(--sky-border-soft);
+}
+
+.sky-writing-review-heading {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.sky-writing-review-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16.5px;
+  font-weight: 620;
+  color: var(--sky-text);
+}
+
+.sky-writing-review-title svg {
+  color: var(--sky-accent);
+  flex-shrink: 0;
+}
+
+.sky-writing-review-summary {
+  margin: 5px 0 0;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+  max-width: 64ch;
+}
+
+.sky-writing-review-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13.5px;
+  color: var(--sky-text-2);
+}
+
+.sky-writing-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sky-green) 11%, var(--sky-bg));
+  color: var(--sky-green);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.sky-writing-review-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 24px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  background: var(--sky-side);
+}
+
+[data-mantine-color-scheme='dark'] .sky-writing-review-subbar {
+  background: var(--mantine-color-dark-6);
+}
+
+.sky-writing-review-body {
+  padding: 22px 26px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.sky-writing-org-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.sky-writing-org-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--sky-border-soft);
+}
+
+.sky-writing-org-section-head h3 {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 640;
+  letter-spacing: -0.015em;
+}
+
+.sky-writing-org-heading-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+
+.sky-writing-org-rule {
+  padding: 12px 15px;
+  border-radius: 12px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sky-writing-org-rule[data-kind='merged'] {
+  background: color-mix(in srgb, var(--sky-green) 3.5%, var(--sky-bg));
+  border-color: color-mix(in srgb, var(--sky-green) 24%, var(--sky-border-soft));
+}
+
+.sky-writing-org-rule-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sky-writing-org-rule-text {
+  font-size: 15.5px;
+  line-height: 1.56;
+  color: var(--sky-text);
+  overflow-wrap: anywhere;
+}
+
+.sky-writing-org-note {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: var(--sky-text-2);
+}
+
+.sky-writing-org-tag {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--sky-s2);
+  color: var(--sky-text-2);
+}
+
+.sky-writing-org-tag[data-tone='merged'] {
+  background: color-mix(in srgb, var(--sky-green) 11%, var(--sky-bg));
+  color: var(--sky-green);
+}
+
+.sky-writing-org-tag[data-tone='tightened'] {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+
+.sky-writing-org-sources {
+  font-size: 13.5px;
+  color: var(--sky-text-2);
+}
+
+.sky-writing-org-sources summary {
+  cursor: pointer;
+  color: var(--sky-dim);
+  font-weight: 500;
+  width: fit-content;
+}
+
+.sky-writing-org-source-list {
+  margin: 8px 0 0;
+  padding: 10px 14px 10px 28px;
+  border-radius: 9px;
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.sky-writing-org-dropped {
+  padding: 14px 16px;
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, var(--sky-action-danger) 28%, var(--sky-border-soft));
+  background: color-mix(in srgb, var(--sky-action-danger) 4%, var(--sky-bg));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sky-writing-org-dropped-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--sky-action-danger);
+}
+
+.sky-writing-org-dropped-hint {
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--sky-text-2);
+}
+
+.sky-writing-org-dropped-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  background: var(--sky-bg);
+  border: 1px solid var(--sky-border-soft);
+}
+
+.sky-writing-org-dropped-text {
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--sky-text);
+  margin-bottom: 3px;
+}
+
+.sky-writing-review-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--sky-border-soft);
+  background: var(--sky-side);
+}
+
+[data-mantine-color-scheme='dark'] .sky-writing-review-footer {
+  background: var(--mantine-color-dark-6);
+}
+
+.sky-writing-review-foot-note {
+  font-size: 13.5px;
+  color: var(--sky-text-2);
+}
+
+.sky-writing-preview-prose {
+  font-size: 16.5px;
+  line-height: 1.66;
+  color: var(--sky-text);
+}
+
+.sky-writing-preview-prose h1 {
+  margin: 0 0 12px;
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.sky-writing-preview-prose h2 {
+  margin: 22px 0 8px;
+  font-size: 17.5px;
+  font-weight: 640;
+}
+
+.sky-writing-preview-prose ul {
+  margin: 4px 0 12px;
+  padding-left: 22px;
+}
+
+.sky-writing-preview-prose li {
+  margin-bottom: 6px;
+}
+
+/* ── Block-aware Rendered Markdown Redline ── */
+.sky-writing-redline {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 16px;
+  line-height: 1.66;
+  color: var(--sky-text);
+}
+
+.sky-writing-redline-h1 {
+  margin: 0 0 4px;
+  font-size: 21px;
+  font-weight: 650;
+}
+
+.sky-writing-redline-h2 {
+  margin: 12px 0 2px;
+  font-size: 17px;
+  font-weight: 640;
+}
+
+.sky-writing-redline-eq {
+  color: var(--sky-text-2);
+  max-width: 72ch;
+}
+
+.sky-writing-redline-block {
+  padding: 8px 12px;
+  border-radius: 9px;
+  max-width: 74ch;
+  overflow-wrap: anywhere;
+}
+
+.sky-writing-redline-removed {
+  background: var(--sky-action-danger-soft);
+  border-left: 3px solid var(--sky-action-danger);
+}
+
+.sky-writing-redline-added {
+  background: color-mix(in srgb, var(--sky-green) 11%, var(--sky-bg));
+  border-left: 3px solid var(--sky-green);
+}
+
+.sky-writing-redline-mod {
+  background: color-mix(in srgb, var(--sky-accent) 4.5%, var(--sky-bg));
+  border-left: 3px solid color-mix(in srgb, var(--sky-accent) 45%, var(--sky-border-soft));
+}
+
+.sky-writing-redline-collapse {
+  width: fit-content;
+  border: 1px dashed var(--sky-border-soft);
+  background: var(--sky-side);
+  color: var(--sky-dim);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 520;
+  padding: 6px 14px;
+  border-radius: 999px;
+  margin: 4px 0;
+  cursor: pointer;
+}
+
+.sky-writing-redline-collapse:hover:not(:disabled) {
+  color: var(--sky-text);
+  border-color: var(--sky-dim);
+}
+
+/* ── History Tab + Native Right Sidebar Rail (.sky-rail) ── */
+.sky-writing-rail {
+  background: var(--sky-side);
+  padding: 18px 18px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sky-writing-rail-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--sky-border-soft);
+}
+
+.sky-writing-rail-top .sky-rail-sec-h {
+  margin: 0;
+}
+
+.sky-writing-rail-order {
+  font-size: 12px;
+  color: var(--sky-dim);
+}
+
+.sky-writing-rail-close {
+  display: none;
+}
+
+.sky-writing-rail-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--sky-text-2);
+}
+
+.sky-writing-rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sky-writing-rail-ver {
+  width: 100%;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.sky-writing-rail-ver:hover {
+  background: var(--sky-hover);
+}
+
+.sky-writing-rail-ver[aria-current='true'] {
+  background: var(--sky-card);
+  border-color: var(--sky-border-soft);
+  box-shadow: var(--sky-card-shadow);
+}
+
+.sky-writing-rail-ver[aria-current='true'] .sky-writing-rail-ver-num {
+  color: var(--sky-accent);
+}
+
+.sky-writing-rail-ver-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sky-writing-rail-ver-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--sky-text);
+}
+
+.sky-writing-current-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+
+.sky-writing-rail-ver-when {
+  font-size: 12px;
+  color: var(--sky-dim);
+  white-space: nowrap;
+}
+
+.sky-writing-rail-ver-title {
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--sky-text);
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+
+.sky-writing-rail-ver-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sky-dim);
+}
+
+.sky-writing-rail-delta {
+  display: inline-flex;
+  gap: 6px;
+  font-family: var(--mantine-font-family-monospace);
+  font-weight: 550;
+}
+
+.sky-writing-rail-delta .pos {
+  color: var(--sky-green);
+}
+
+.sky-writing-rail-delta .neg {
+  color: var(--sky-action-danger);
+}
+
+.sky-writing-rail-foot {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--sky-border-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--sky-dim);
+}
+
+.sky-writing-history-card {
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--sky-card-radius);
+  background: var(--sky-bg);
+  box-shadow: var(--sky-card-shadow);
+  overflow: hidden;
+}
+
+.sky-writing-history-head {
+  padding: 18px 26px 16px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  background: var(--sky-side);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+[data-mantine-color-scheme='dark'] .sky-writing-history-head {
+  background: var(--mantine-color-dark-6);
+}
+
+.sky-writing-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.sky-writing-history-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 630;
+  letter-spacing: -0.015em;
+  color: var(--sky-text);
+}
+
+.sky-writing-history-sub {
+  margin: 3px 0 0;
+  font-size: 14px;
+  color: var(--sky-text-2);
+}
+
+.sky-writing-history-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sky-writing-versions-btn {
+  display: none;
+}
+
+.sky-writing-history-summary {
+  padding: 10px 14px;
+  border-radius: 11px;
+  background: var(--sky-bg);
+  border: 1px solid var(--sky-border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sky-writing-history-summary-text {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--sky-text);
+}
+
+.sky-writing-history-highlights {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sky-writing-compare-wrap {
+  min-width: 0;
+  flex: 1 1 280px;
+  max-width: 440px;
+}
+
+.sky-writing-history-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 26px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  background: color-mix(in srgb, var(--sky-side) 45%, var(--sky-bg));
+}
+
+.sky-writing-history-body {
+  padding: 24px 30px 28px;
+}
+
+@media (max-width: 1180px) {
+  .sky-writing-rail[data-narrow-open='false'] {
+    display: none;
+  }
+
+  .sky-writing-rail-order {
+    display: none;
+  }
+
+  .sky-writing-rail-close {
+    display: inline-flex;
+  }
+
+  .sky-writing-versions-btn {
+    display: inline-flex;
+  }
 }
 
 /* ── Learning tab sections & inline merge preview ── */
@@ -1048,5 +1784,15 @@
 
   .sky-writing-settings .sky-set-ctl .mantine-Select-root {
     width: 100%;
+  }
+
+  .sky-writing-review-head,
+  .sky-writing-review-subbar,
+  .sky-writing-review-body,
+  .sky-writing-review-footer,
+  .sky-writing-history-head,
+  .sky-writing-history-subbar,
+  .sky-writing-history-body {
+    padding-inline: 16px;
   }
 }

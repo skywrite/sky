@@ -1,12 +1,20 @@
 import { Button, Checkbox, Select, Textarea } from '@mantine/core'
-import { useState } from 'react'
-import type { VoiceLesson, VoiceRules } from '#lib/writingVoice/types.ts'
+import { useMemo, useState } from 'react'
+import type {
+  VoiceLesson,
+  VoiceOrganizePreview,
+  VoiceRules,
+  VoiceRulesSaveMeta,
+  VoiceRulesVersion,
+} from '#lib/writingVoice/types.ts'
 import type { ToolAssignment } from '#universal/ai/toolAssignments.ts'
 import { MarkdownField } from '../editor/markdownEditor.tsx'
 import { toolHref } from '../settings/models/routes.ts'
 import { Block, codePill, Row } from '../settings/settingsBlocks.tsx'
 import { inPlace } from '../shell/inPlace.ts'
+import { OrganizeReviewCard } from './OrganizeReviewCard.tsx'
 import { writingStyleHref } from './routes.ts'
+import { countGuideStructure } from './rulesDiff.ts'
 import { writingVoiceRequest } from './voiceApi.ts'
 import type { VoiceStatus } from './writingVoice.tsx'
 
@@ -77,6 +85,24 @@ function CheckIcon() {
   )
 }
 
+function UndoIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m8 4-5 5 5 5 M3 9h12a5.5 5.5 0 0 1 0 11h-5" />
+    </svg>
+  )
+}
+
 export function StyleGuideTab({
   status,
   rules,
@@ -122,18 +148,35 @@ export function StyleGuideTab({
   const [seedError, setSeedError] = useState('')
   const [seedProposals, setSeedProposals] = useState<SeedProposal[] | null>(null)
   const [seedSummary, setSeedSummary] = useState('')
+  const [seedSources, setSeedSources] = useState<string[]>([])
+
+  // Organize & compact state
+  const [organizing, setOrganizing] = useState(false)
+  const [organizePreview, setOrganizePreview] = useState<VoiceOrganizePreview | null>(null)
+  const [undoOrganize, setUndoOrganize] = useState<{ previousVersionId: string; summary: string } | null>(null)
+  const [undoing, setUndoing] = useState(false)
 
   const dirty = Boolean(status && normalizeRules(rules) !== normalizeRules(status.rules.text))
   const hasConflict = Boolean(status && rulesRevision && status.rules.revision !== rulesRevision)
+  const guideStats = useMemo(() => countGuideStructure(rules), [rules])
+  const needsCleanup = Boolean(
+    status && !status.isDefaultRules && !organizePreview && guideStats.rules >= 8 && guideStats.headings === 0,
+  )
+
   const learningHref = writingStyleHref('learning')
+  const historyHref = writingStyleHref('history')
   const connectionsHref = '/settings/connections'
 
   const go = (href: string) => (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (navigate) inPlace(event, () => navigate(href))
   }
 
-  const saveRules = async (nextText: string, message: string) => {
-    if (!status || saving) return
+  const saveRules = async (
+    nextText: string,
+    message: string,
+    meta?: VoiceRulesSaveMeta,
+  ): Promise<VoiceRules | null> => {
+    if (!status || saving) return null
     setSaving(true)
     setError('')
     setNote('')
@@ -141,13 +184,72 @@ export function StyleGuideTab({
       const saved = await writingVoiceRequest<VoiceRules>('/rules', 'PUT', {
         text: nextText,
         revision: rulesRevision,
+        ...meta,
       })
       await onRulesSaved(saved)
       setNote(message)
+      return saved
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : 'Style Guide could not be saved.')
+      return null
     } finally {
       setSaving(false)
+    }
+  }
+
+  const startOrganize = async () => {
+    if (!status || organizing || saving) return
+    if (dirty) {
+      setError('Save your current Style Guide edits before running Organize & compact.')
+      return
+    }
+    setOrganizing(true)
+    setError('')
+    setNote('')
+    setUndoOrganize(null)
+    try {
+      const preview = await writingVoiceRequest<VoiceOrganizePreview>('/organize', 'POST', {})
+      setOrganizePreview(preview)
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'Sky could not organize your Style Guide right now.')
+    } finally {
+      setOrganizing(false)
+    }
+  }
+
+  const applyOrganize = async (proposedText: string, meta: VoiceRulesSaveMeta) => {
+    const previousVersionId = status?.currentVersion?.id
+    const saved = await saveRules(proposedText, '', meta)
+    if (!saved) return
+    setOrganizePreview(null)
+    const afterStats = countGuideStructure(saved.text)
+    if (previousVersionId) {
+      setUndoOrganize({
+        previousVersionId,
+        summary: `Style Guide organized into ${afterStats.headings} ${afterStats.headings === 1 ? 'heading' : 'headings'} (${afterStats.rules} ${afterStats.rules === 1 ? 'rule' : 'rules'}).`,
+      })
+    } else {
+      setNote('Organized Style Guide applied.')
+    }
+  }
+
+  const handleUndoOrganize = async () => {
+    if (!undoOrganize || !status || undoing) return
+    setUndoing(true)
+    setError('')
+    try {
+      const result = await writingVoiceRequest<{ rules: VoiceRules; version: VoiceRulesVersion }>(
+        `/history/${encodeURIComponent(undoOrganize.previousVersionId)}/restore`,
+        'POST',
+        { revision: status.rules.revision },
+      )
+      await onRulesSaved(result.rules)
+      setUndoOrganize(null)
+      setNote('Reverted Style Guide (the organized version stays saved in History).')
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'Sky could not undo the organize step.')
+    } finally {
+      setUndoing(false)
     }
   }
 
@@ -165,6 +267,7 @@ export function StyleGuideTab({
         return
       }
       setSeedProposals(result.rules.map((rule, index) => ({ ...rule, id: `seed-${index}`, checked: true })))
+      setSeedSources(result.sources)
       setSeedSummary(
         result.sources.length
           ? `Suggested from ${result.sampleCount} recent sent ${result.sampleCount === 1 ? 'message' : 'messages'} (${result.sources.join(', ')})`
@@ -184,11 +287,24 @@ export function StyleGuideTab({
     const selected = seedProposals.filter((item) => item.checked)
     if (!selected.length) return
     const merged = appendStarterRules(rules, selected)
-    await saveRules(
+    const origin = seedSources.length ? `from ${seedSources.join(' & ')}` : 'from writing samples'
+    const topics = selected
+      .map((item) => item.scope)
+      .slice(0, 3)
+      .join(', ')
+    const saved = await saveRules(
       merged,
       `Added ${selected.length} starter ${selected.length === 1 ? 'rule' : 'rules'} to your Style Guide.`,
+      {
+        source: 'seeded',
+        title: `Added ${selected.length} starter ${selected.length === 1 ? 'rule' : 'rules'} ${origin}`,
+        summary: `Topics: ${topics}.`,
+        highlights: selected.map((item) => `${item.scope}: ${item.text}`),
+      },
     )
+    if (!saved) return
     setSeedProposals(null)
+    setSeedSources([])
     setPasteText('')
     setSeedMode('idle')
   }
@@ -212,7 +328,7 @@ export function StyleGuideTab({
     ...model.choices,
   ]
 
-  const backgroundSelectOptions = model.choices.some((choice) => choice.value === model.profile)
+  const outboxSelectOptions = model.choices.some((choice) => choice.value === model.profile)
     ? model.choices
     : [{ value: model.profile, label: `Unavailable configuration: ${model.profile}`, disabled: true }, ...model.choices]
 
@@ -253,7 +369,30 @@ export function StyleGuideTab({
         </p>
       )}
 
-      {status?.isDefaultRules && (
+      {undoOrganize && !organizePreview && (
+        <div className="sky-writing-undo-banner" role="status">
+          <span className="sky-writing-undo-left">
+            <CheckIcon />
+            <span>{undoOrganize.summary}</span>
+          </span>
+          <div className="sky-writing-undo-actions">
+            <a href={historyHref} onClick={go(historyHref)} className="sky-writing-nudge-link">
+              View diff in History →
+            </a>
+            <Button
+              size="compact-sm"
+              leftSection={<UndoIcon />}
+              loading={undoing}
+              disabled={undoing}
+              onClick={() => void handleUndoOrganize()}
+            >
+              Undo
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {status?.isDefaultRules && !organizePreview && (
         <section className="sky-writing-cold" aria-label="Start from your real writing">
           <div className="sky-writing-cold-head">
             <div>
@@ -383,7 +522,7 @@ export function StyleGuideTab({
         </section>
       )}
 
-      {pendingCount > 0 && (
+      {pendingCount > 0 && !organizePreview && (
         <div className="sky-writing-nudge" role="region" aria-label="Pending voice questions">
           <span className="sky-writing-nudge-left">
             <SparkIcon />
@@ -401,58 +540,124 @@ export function StyleGuideTab({
         </div>
       )}
 
-      <section className="sky-writing-guide-card" aria-label="Style Guide">
-        {!status ? (
-          <div className="sky-writing-guide-loading" role="status">
-            Loading your Style Guide…
+      {needsCleanup && (
+        <div className="sky-writing-cleanup-nudge" role="region" aria-label="Organize Style Guide suggestion">
+          <div className="sky-writing-cleanup-left">
+            <SparkIcon />
+            <div>
+              <strong>Your Style Guide has {guideStats.rules} ungrouped rules.</strong>
+              <span className="sky-writing-cleanup-sub">
+                Group them into clear headings and merge overlaps — you’ll review a word-level diff before applying.
+              </span>
+            </div>
           </div>
-        ) : rawMarkdown ? (
-          <Textarea
-            className="sky-writing-guide-raw"
-            aria-label="Your writing rules"
-            value={rules}
-            onChange={(event) => onRulesChange(event.currentTarget.value)}
-            autosize
-            minRows={10}
-            maxRows={26}
-            maxLength={80_000}
-            disabled={saving}
-          />
-        ) : (
-          <MarkdownField
-            key={editorKey}
-            className="sky-writing-guide-editor"
-            initial={rules}
-            label="Your writing rules"
-            disabled={saving}
-            onChange={onRulesChange}
-          />
-        )}
-        <div className="sky-writing-guide-footer">
-          <span className="sky-writing-guide-status">
-            {dirty ? 'Unsaved changes' : <>Saved in {codePill('me/voice/rules.md')}</>}
-          </span>
-          <div className="sky-writing-guide-footer-actions">
-            {hasConflict && (
-              <Button size="compact-sm" disabled={saving} onClick={onReloadRules}>
-                Load updated rules
-              </Button>
-            )}
-            <Button size="compact-sm" disabled={!status || saving} onClick={onToggleRaw}>
-              {rawMarkdown ? 'Rich text' : 'Markdown'}
-            </Button>
-            <Button
-              size="compact-sm"
-              variant="primary"
-              loading={saving}
-              disabled={!status || saving || !dirty}
-              onClick={() => void saveRules(rules, 'Style Guide saved.')}
-            >
-              Save
-            </Button>
-          </div>
+          <Button
+            size="compact-sm"
+            variant="primary"
+            loading={organizing}
+            disabled={organizing || saving || dirty}
+            onClick={() => void startOrganize()}
+          >
+            Organize &amp; compact
+          </Button>
         </div>
-      </section>
+      )}
+
+      {organizePreview ? (
+        <OrganizeReviewCard
+          currentText={status?.rules.text ?? rules}
+          preview={organizePreview}
+          busy={saving}
+          onApply={applyOrganize}
+          onCancel={() => setOrganizePreview(null)}
+        />
+      ) : (
+        <section className="sky-writing-guide-card" aria-label="Style Guide">
+          {!status ? (
+            <div className="sky-writing-guide-loading" role="status">
+              Loading your Style Guide…
+            </div>
+          ) : rawMarkdown ? (
+            <Textarea
+              className="sky-writing-guide-raw"
+              aria-label="Your writing rules"
+              value={rules}
+              onChange={(event) => onRulesChange(event.currentTarget.value)}
+              autosize
+              minRows={10}
+              maxRows={26}
+              maxLength={80_000}
+              disabled={saving || organizing}
+            />
+          ) : (
+            <MarkdownField
+              key={editorKey}
+              className="sky-writing-guide-editor"
+              initial={rules}
+              label="Your writing rules"
+              hint={
+                guideStats.rules > 0
+                  ? `${guideStats.rules} ${guideStats.rules === 1 ? 'rule' : 'rules'} · ${
+                      guideStats.headings > 0
+                        ? `${guideStats.headings} ${guideStats.headings === 1 ? 'heading' : 'headings'}`
+                        : 'No headings yet'
+                    }`
+                  : undefined
+              }
+              disabled={saving || organizing}
+              onChange={onRulesChange}
+            />
+          )}
+          <div className="sky-writing-guide-footer">
+            <span className="sky-writing-guide-status">
+              {dirty ? (
+                'Unsaved changes'
+              ) : (
+                <>
+                  Saved in {codePill('me/voice/rules.md')}
+                  {status?.currentVersion && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <a href={historyHref} onClick={go(historyHref)} className="sky-writing-inline-link">
+                        v{status.currentVersion.version} · History
+                      </a>
+                    </>
+                  )}
+                </>
+              )}
+            </span>
+            <div className="sky-writing-guide-footer-actions">
+              {hasConflict && (
+                <Button size="compact-sm" disabled={saving || organizing} onClick={onReloadRules}>
+                  Load updated rules
+                </Button>
+              )}
+              <Button
+                size="compact-sm"
+                variant="primary-quiet"
+                leftSection={<SparkIcon />}
+                loading={organizing}
+                disabled={!status || saving || organizing || dirty}
+                onClick={() => void startOrganize()}
+              >
+                Organize &amp; compact
+              </Button>
+              <Button size="compact-sm" disabled={!status || saving || organizing} onClick={onToggleRaw}>
+                {rawMarkdown ? 'Rich text' : 'Markdown'}
+              </Button>
+              <Button
+                size="compact-sm"
+                variant="primary"
+                loading={saving}
+                disabled={!status || saving || organizing || !dirty}
+                onClick={() => void saveRules(rules, 'Style Guide saved.')}
+              >
+                Save
+              </Button>
+            </div>
+          </div>
+        </section>
+      )}
 
       <Block head="Model">
         {onChatModelChange && (
@@ -470,10 +675,10 @@ export function StyleGuideTab({
           </Row>
         )}
         <Row
-          label="Replies & background learning"
+          label="Outside chat & background learning"
           sub={
             <>
-              Used for Today replies, writing practice, and learning from your edits. Manage presets under{' '}
+              Used for Today replies and learning from your edits. Manage presets under{' '}
               <a href={toolHref('me_voice')} onClick={go(toolHref('me_voice'))} className="sky-writing-inline-link">
                 AI → Models
               </a>
@@ -487,7 +692,7 @@ export function StyleGuideTab({
             searchable
             allowDeselect={false}
             value={model.profile}
-            data={backgroundSelectOptions}
+            data={outboxSelectOptions}
             onChange={(value) => value && onModelChange(value)}
             disabled={saving || modelBusy}
             nothingFoundMessage="No matching model configurations"

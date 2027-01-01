@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { VoiceEditRecord, VoiceRules } from '#lib/writingVoice/types.ts'
 import type { ToolAssignment } from '#universal/ai/toolAssignments.ts'
 import { inPlace } from '../shell/inPlace.ts'
+import { HistoryTab } from './HistoryTab.tsx'
 import { LearningTab } from './LearningTab.tsx'
 import { WRITING_STYLE_BASE, WRITING_STYLE_VIEWS, writingStyleRoute } from './routes.ts'
 import { StyleGuideTab } from './StyleGuideTab.tsx'
@@ -14,7 +15,7 @@ export { writingVoiceRequest }
 
 const normalizeRules = (text: string) => text.replace(/\n+$/, '')
 
-/** One unresolved question (or recent confirmation / undo strip) at a time, shared by Chat and Today. */
+/** One unresolved question (or recent confirmation / undo strip) at a time, shared by Chat, Today and Outbox. */
 export function WritingVoiceQuestions({
   source,
   refreshKey,
@@ -108,6 +109,8 @@ export function WritingVoiceQuestions({
 export type VoiceStatus = {
   rules: VoiceRules
   isDefaultRules?: boolean
+  historyCount?: number
+  currentVersion?: { id: string; version: number; title: string; created: string } | null
   edits: VoiceEditRecord[]
   compacting: boolean
   compactionError: string | null
@@ -116,6 +119,7 @@ export type VoiceStatus = {
 export function WritingVoicePane({
   path = WRITING_STYLE_BASE,
   navigate,
+  railHost = null,
   model,
   chatModel,
   onModelChange,
@@ -123,6 +127,7 @@ export function WritingVoicePane({
 }: {
   path?: string
   navigate?: (path: string, replace?: boolean) => void
+  railHost?: HTMLElement | null
   model: { profile: string; choices: Array<{ value: string; label: string }> }
   chatModel?: ToolAssignment
   onModelChange: (profile: string) => void
@@ -134,6 +139,7 @@ export function WritingVoicePane({
   const [rules, setRules] = useState('')
   const [rulesRevision, setRulesRevision] = useState('')
   const [editorKey, setEditorKey] = useState(0)
+  const [historyKey, setHistoryKey] = useState(0)
   const [rawMarkdown, setRawMarkdown] = useState(false)
   const [dismissed, setDismissed] = useState<Record<string, { edit: VoiceEditRecord; kind: DismissedEditKind }>>({})
 
@@ -179,6 +185,16 @@ export function WritingVoicePane({
     return () => clearInterval(timer)
   }, [awaiting, reload])
 
+  const handleRulesSaved = async (saved: VoiceRules) => {
+    const changed = saved.text !== rulesRef.current
+    savedTextRef.current = saved.text
+    setRules(saved.text)
+    setRulesRevision(saved.revision)
+    if (changed) setEditorKey((key) => key + 1)
+    setHistoryKey((key) => key + 1)
+    await reload()
+  }
+
   const pendingCount = status?.edits.filter((edit) => !edit.lesson).length ?? 0
 
   return (
@@ -198,6 +214,9 @@ export function WritingVoicePane({
               <span className="sky-writing-tab-badge" aria-label={`${pendingCount} pending`}>
                 {pendingCount}
               </span>
+            )}
+            {tab.id === 'history' && (status?.historyCount ?? 0) > 1 && (
+              <span className="sky-writing-tab-count">{status?.historyCount}</span>
             )}
           </a>
         ))}
@@ -233,14 +252,7 @@ export function WritingVoicePane({
             setRulesRevision(status.rules.revision)
             setEditorKey((key) => key + 1)
           }}
-          onRulesSaved={async (saved: VoiceRules) => {
-            const changed = saved.text !== rulesRef.current
-            savedTextRef.current = saved.text
-            setRules(saved.text)
-            setRulesRevision(saved.revision)
-            if (changed) setEditorKey((key) => key + 1)
-            await reload()
-          }}
+          onRulesSaved={handleRulesSaved}
           onModelChange={onModelChange}
           onChatModelChange={onChatModelChange}
         />
@@ -281,11 +293,23 @@ export function WritingVoicePane({
             )
             void reload().catch(() => {})
           }}
-          onRulesMerged={() => reload(true)}
+          onRulesMerged={async () => {
+            setHistoryKey((key) => key + 1)
+            await reload(true)
+          }}
         />
       )}
 
       {route.view === 'try' && <TryGhostwriterTab onStatusChange={() => reload(true)} />}
+
+      {route.view === 'history' && (
+        <HistoryTab
+          currentRevision={status?.rules.revision ?? rulesRevision}
+          historyKey={historyKey}
+          railHost={railHost}
+          onRestored={handleRulesSaved}
+        />
+      )}
     </div>
   )
 }
