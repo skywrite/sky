@@ -122,8 +122,8 @@ Extraction lists every name the text discusses, and the picker reads the whole t
 would later look it up under.
 The selector also considers how useful the conversation is to each open project, even when nobody names it.
 See [project relevance and eligibility](../../../../lib/notebook/enrich/docs/README.md).
-A name that only comes up along the way is not linked.
-Asking which records a person would use to find the entry limits incidental links while allowing several main subjects.
+A discussion of someone's work, decisions, arguments or responsibilities can earn a link within a broader project topic.
+Passing mentions, citations and suggestions for who might do future work are insufficient on their own.
 The alternatives are described in the [design note](2026-12-02-as-many-links-as-the-entry-is-about.md).
 
 A first name in the transcript resolves to the one matching person named in full in the chat's sources.

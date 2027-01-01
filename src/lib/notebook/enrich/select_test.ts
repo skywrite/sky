@@ -327,6 +327,34 @@ test('a deliberate empty selection stands without another ask', async () => {
   })
 })
 
+test('the selector considers personal contributions within a broader topic', () => {
+  const chat = {
+    ...REQUEST,
+    kind: 'AI chat conversation',
+    body: 'Jane Doe approved the Atlas rollout.',
+    candidates: [{ ref: 'Jane Doe', inText: true, inPrior: false, uses: 0 }],
+  }
+  const rules = buildSelectInstructions(chat)
+  assert({
+    given: 'an ordinary chat about a project',
+    should: 'include personal decisions and responsibilities while excluding passing or hypothetical mentions',
+    actual: [
+      rules.includes('personally decided, did, argued or are responsible for'),
+      rules.includes('even when the main topic is an organization or a project'),
+      rules.includes('Omit mere citations, passing mentions and suggestions for who might do future work'),
+    ],
+    expected: [true, true, true],
+  })
+  assert({
+    given: 'a places-only pass and a comprehensive digest',
+    should: 'retain their separate selection rules',
+    actual: [{ placesOnly: true }, { comprehensive: true }].map((mode) =>
+      buildSelectInstructions({ ...chat, ...mode }).includes('personally decided'),
+    ),
+    expected: [false, false],
+  })
+})
+
 test('a selection asks for what the owner would look the entry up under, with no number', async () => {
   const bars = [REQUEST, { ...REQUEST, comprehensive: true }].map((req) => {
     const text = buildSelectInstructions(req)

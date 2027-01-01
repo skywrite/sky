@@ -191,6 +191,13 @@ export function buildSelectInstructions(req: SelectRequest): string {
       projectInstructions,
     )
   }
+  if (!req.placesOnly && !req.comprehensive) {
+    parts.push(
+      '',
+      'People',
+      'Include a person when a passage discusses what they personally decided, did, argued or are responsible for, even when the main topic is an organization or a project. Omit mere citations, passing mentions and suggestions for who might do future work.',
+    )
+  }
   return parts.join('\n')
 }
 
