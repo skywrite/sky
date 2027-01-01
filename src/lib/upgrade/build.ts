@@ -97,6 +97,7 @@ async function bun(build: Build, task: string, args: string[], signal?: AbortSig
   })
   const env = {
     PATH: [path.dirname(build.bun), '/usr/local/bin', '/usr/bin', '/bin'].join(':'),
+    SKY_PRESERVE_PATH: '1',
     HOME: home,
     XDG_CONFIG_HOME: path.join(home, '.config'),
     XDG_CACHE_HOME: path.join(home, '.cache'),

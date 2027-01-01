@@ -1,9 +1,12 @@
+import { configureBinPath } from '#lib/sys/guessBinDirs.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 import { RELOAD_EXIT_CODE } from '#service/reload.ts'
 import { enterService, failedService, upgrading } from '#service/upgrade.ts'
 import { exit } from '#shared/sys/mod.ts'
 
 export async function startService(local = false) {
+  configureBinPath()
+
   // TODO: figure out why this isn't called
   globalThis.addEventListener('beforeunload', (_event) => {
     console.log('Notebook service is exiting...')

@@ -13,6 +13,7 @@ import helpMessage from '#commands/lib/helpMessage.ts'
 import transformTypedParamsArgs from '#commands/lib/transformTypedParamsArgs/mod.ts'
 import { Command, CommandResult, isError, isFail } from '#commands/mod.ts'
 import * as config from '#config'
+import { configureBinPath } from '#lib/sys/guessBinDirs.ts'
 import { parsedArgs as args } from '#lib/sys/mod.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 import { participate } from '#lib/upgrade/gate.ts'
@@ -23,6 +24,8 @@ import { beginEvent, configureLogging, logger } from '#shared/log.ts'
 import { env, exit } from '#shared/sys/mod.ts'
 import { configureTiming } from '#shared/timing/log.ts'
 import { TimingSpan } from '#shared/timing/mod.ts'
+
+configureBinPath()
 
 // Install before any command module loads, so AI SDK warnings from every
 // command — including ones that call providers directly, bypassing the

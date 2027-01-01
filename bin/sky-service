@@ -2,6 +2,16 @@
 
 export SKY_SUPERVISED=1
 
+# Only find Bun here. Sky's guessBinDirs() needs the original PATH to preserve the caller's choices.
+bun_bin="${SKY_BUN:-}"
+if [[ -z "$bun_bin" ]]; then
+    fallback="${BUN_INSTALL:-$HOME/.bun}/bin:$HOME/.local/bin:$HOME/.bin:/opt/homebrew/bin:/usr/local/bin"
+    bun_bin=$(PATH="${PATH:+$PATH:}$fallback" command -v bun) || {
+        echo "bun could not be found. Exiting."
+        exit 1
+    }
+fi
+
 # A switch can temporarily leave the checkout without working dependencies.
 # Wait outside it, using the previous build's independent recovery program.
 wait_for_sky_upgrade() {
@@ -31,12 +41,11 @@ bootstrap_sky_firmware() {
 # A Linux user unit supervises this launcher. Keep the launcher alive on
 # code refreshes so systemd leaves ongoing worker processes alone.
 if [[ "$OSTYPE" == linux* ]]; then
-    export PATH="$HOME/.bun/bin:$HOME/.bin:$PATH"
     cd "$(dirname "$(readlink -f "$0")")/../src" || exit 1
     while true; do
-        wait_for_sky_upgrade "${SKY_BUN:-bun}" || exit 1
-        bootstrap_sky_firmware "${SKY_BUN:-bun}"
-        "${SKY_BUN:-bun}" --env-file=.env run commands/all/service/start.ts
+        wait_for_sky_upgrade "$bun_bin" || exit 1
+        bootstrap_sky_firmware "$bun_bin"
+        "$bun_bin" --env-file=.env run commands/all/service/start.ts
         status=$?
         if [[ $status != 3 ]]; then exit "$status"; fi
     done
@@ -56,16 +65,6 @@ cleanup () {
 }
 
 trap cleanup EXIT
-
-
-## launchd doesn't source shell profiles, so include Bun and Homebrew tools
-export PATH="$HOME/.bun/bin:$HOME/.bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-
-if ! command -v bun &> /dev/null
-then
-  echo "bun could not be found. Exiting."
-  exit 1
-fi
 
 # Derive repo root from this script's real location: bin/sky-service → repo/
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -90,9 +89,9 @@ while :; do
   STDERR_LOG="$LOG_DIR/$TIMESTAMP.stderr.log"
   echo "Sky service logs: $STDOUT_LOG"
 
-  wait_for_sky_upgrade bun >> "$STDOUT_LOG" 2>> "$STDERR_LOG" || exit 1
-  bootstrap_sky_firmware bun >> "$STDOUT_LOG" 2>> "$STDERR_LOG"
-  bun --env-file=.env run commands/all/service/start.ts >> "$STDOUT_LOG" 2>> "$STDERR_LOG"
+  wait_for_sky_upgrade "$bun_bin" >> "$STDOUT_LOG" 2>> "$STDERR_LOG" || exit 1
+  bootstrap_sky_firmware "$bun_bin" >> "$STDOUT_LOG" 2>> "$STDERR_LOG"
+  "$bun_bin" --env-file=.env run commands/all/service/start.ts >> "$STDOUT_LOG" 2>> "$STDERR_LOG"
   code=$?
   if [ "$code" -ne "$RELOAD" ]; then
     exit "$code"
