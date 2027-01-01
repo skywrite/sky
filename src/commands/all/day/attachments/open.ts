@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import { Command, CommandResult, dayNoFutureArg } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
 
 const params = {
@@ -34,7 +34,7 @@ export default class DayAttachmentsOpenTask extends Command {
 
     output.log(`\n  Opening ${dir}...\n`)
 
-    await runCommand('open', [dir])
+    await runExecutable('open', [dir])
 
     return CommandResult.success()
   }

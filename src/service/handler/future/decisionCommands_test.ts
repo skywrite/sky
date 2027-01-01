@@ -1,14 +1,14 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { assert, test } from '#test'
 
 test('Future saves a decision by running decisions:create itself, with the fields the page holds', async () => {
   const temp = await mkdtemp(path.join(tmpdir(), 'future-decisions-test-'))
   try {
     // Config is resolved on import, so a child process isolates the notebook.
-    const result = await runCommand(
+    const result = await runExecutable(
       'bun',
       [
         '--eval',
@@ -76,7 +76,7 @@ test('Future adds a look-back as a to-do of the decision’s own category, near 
   const temp = await mkdtemp(path.join(tmpdir(), 'future-decisions-test-'))
   try {
     // Config is resolved on import, so a child process isolates the notebook.
-    const result = await runCommand(
+    const result = await runExecutable(
       'bun',
       [
         '--eval',

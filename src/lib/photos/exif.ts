@@ -10,7 +10,7 @@
 import * as path from 'node:path'
 import sharp from 'sharp'
 import runFfmpeg from '#lib/media/ffmpeg/runFfmpeg.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { isPhotoFile, isVideoFile, needsImageConversion } from './mediaTypes.ts'
 
 export interface ExifTakenTimestamp {
@@ -270,7 +270,7 @@ export function extractExifTakenFromBuffer(buf: Uint8Array): ExifTakenTimestamp 
 async function readCreationViaSips(filePath: string): Promise<ExifTakenTimestamp | null> {
   if (process.platform !== 'darwin') return null
   try {
-    const result = await runCommand('sips', ['-g', 'creation', path.resolve(filePath)], { timeout: 15_000 })
+    const result = await runExecutable('sips', ['-g', 'creation', path.resolve(filePath)], { timeout: 15_000 })
     if (!result.success) return null
     const match = /^\s*creation:\s*(.+)$/m.exec(result.stdout)
     return match?.[1] ? parseExifDateTime(match[1]) : null
@@ -282,7 +282,7 @@ async function readCreationViaSips(filePath: string): Promise<ExifTakenTimestamp
 async function readGpsViaMdls(filePath: string): Promise<ExifGpsCoordinates | null> {
   if (process.platform !== 'darwin') return null
   try {
-    const result = await runCommand(
+    const result = await runExecutable(
       'mdls',
       ['-name', 'kMDItemLatitude', '-name', 'kMDItemLongitude', path.resolve(filePath)],
       { timeout: 15_000 },

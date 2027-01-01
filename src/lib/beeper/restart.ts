@@ -1,7 +1,7 @@
 import * as path from 'node:path'
 import process from 'node:process'
 import { isProcessAlive, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
-import { getDarwinIdleMs, runCommand } from '#lib/sys/mod.ts'
+import { getDarwinIdleMs, runExecutable } from '#lib/sys/mod.ts'
 import { calendarInstant, Instant, instantNow } from '#universal/dates/nbdt/mod.ts'
 import { BEEPER_NOT_RUNNING, BeeperError, beeperInfo } from './client.ts'
 
@@ -70,7 +70,7 @@ export function restartRefusal(lastRestart: string | undefined, lastFinished: st
 }
 
 /** This Mac, as opening and restarting Beeper see it; `run` is replaceable for tests. */
-export function macHost(run: typeof runCommand = runCommand): BeeperAppHost {
+export function macHost(run: typeof runExecutable = runExecutable): BeeperAppHost {
   const lsappinfo = (args: string[]) => run('/usr/bin/lsappinfo', args, { timeout: 5000 })
   return {
     async pid() {

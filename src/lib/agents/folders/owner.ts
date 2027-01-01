@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { missing, readJson, writeJson } from '#lib/jobs/files.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { changed, history, logEvent, now, policy, savePolicy, type Policy } from '../broker/state.ts'
 import { AgentError } from '../host.ts'
 import type { Roots } from '../runtime.ts'
@@ -26,7 +26,7 @@ const choose =
 
 async function nativeFolder() {
   if (process.platform !== 'darwin') throw new AgentError('Open Sky on the owner’s Mac to link a folder.')
-  const result = await runCommand('/usr/bin/osascript', ['-e', choose], { timeout: 120000, maxBuffer: 8192 })
+  const result = await runExecutable('/usr/bin/osascript', ['-e', choose], { timeout: 120000, maxBuffer: 8192 })
   if (result.success && result.stdout) return result.stdout.replace(/\r?\n$/, '')
   if (/\(-128\)\s*$/.test(result.stderr)) return null
   throw new AgentError('Sky could not open the folder picker. Unlock the owner’s Mac and try again.')

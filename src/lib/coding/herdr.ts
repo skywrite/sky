@@ -1,10 +1,7 @@
-import { constants } from 'node:fs'
-import { access } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
-import { runCommand } from '#lib/sys/command.ts'
+import { resolveExecutablePath, runExecutable } from '#lib/sys/executable.ts'
 import {
   DesktopError,
   destination,
@@ -29,26 +26,11 @@ const windowState = z.object({
 })
 const launched = z.object({ terminal: z.string().min(1) })
 
-export async function installed(command: string) {
-  const paths = command.startsWith('/')
-    ? [command]
-    : [
-        join(homedir(), '.local/bin', command),
-        ...['/opt/homebrew/bin', '/usr/local/bin', ...(process.env.PATH ?? '').split(':')]
-          .filter((p) => p.startsWith('/'))
-          .map((p) => join(p, command)),
-      ]
-  for (const path of paths)
-    if (
-      await access(path, constants.X_OK).then(
-        () => true,
-        () => false,
-      )
-    )
-      return path
+export async function installed(name: string) {
+  return (await resolveExecutablePath(name)) ?? undefined
 }
 
-export function herdrDesktop(local: string, code: string, deps = { installed, run: runCommand }): CodingDesktop {
+export function herdrDesktop(local: string, code: string, deps = { installed, run: runExecutable }): CodingDesktop {
   const preferences = join(local, 'coding', 'destination.json')
   // A one-off launch still updates the last destination, independently of the defaults set in Settings.
   const defaultsFile = join(local, 'coding', 'review-defaults.json')

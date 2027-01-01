@@ -1,13 +1,13 @@
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
 import { createBuildReader } from './build.ts'
 
 async function git(dir: string, ...args: string[]) {
-  const result = await runCommand('git', ['-C', dir, ...args], {
+  const result = await runExecutable('git', ['-C', dir, ...args], {
     env: {
       GIT_AUTHOR_NAME: 'Jane Doe',
       GIT_AUTHOR_EMAIL: 'jane@example.com',

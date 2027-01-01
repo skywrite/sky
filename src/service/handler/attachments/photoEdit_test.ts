@@ -5,7 +5,7 @@ import * as path from 'node:path'
 import process from 'node:process'
 import sharp from 'sharp'
 import type { FaceDetectionEngine } from '#lib/photos/faces/onnxEngine.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { assert, test } from '#test'
 import { rectAfterEdit, type UnitRect } from '#universal/photos/edit.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
@@ -458,7 +458,7 @@ test(
       await mkdir(notesDir, { recursive: true })
       await writeFile(path.join(notesDir, 'park.md'), '---\ntitle: Park Day\nattachments:\n  - file: beach.heic\n---\n')
       const sips = async (...args: string[]) => {
-        const result = await runCommand('sips', args, { timeout: 30_000 })
+        const result = await runExecutable('sips', args, { timeout: 30_000 })
         if (!result.success) throw new Error(result.stderr)
         return result.stdout
       }

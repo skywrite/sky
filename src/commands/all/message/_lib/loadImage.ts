@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { exists } from '#shared/fs/mod.ts'
 
 const HEIC_EXTENSIONS = new Set(['.heic', '.heif'])
@@ -32,7 +32,7 @@ export async function loadImageForAI(filePath: string): Promise<LoadedImage> {
   const tempDir = await mkdtemp(path.join(tmpdir(), 'sky-heic-'))
   try {
     const outPath = path.join(tempDir, `${path.basename(filePath, ext)}.png`)
-    const result = await runCommand('sips', ['-s', 'format', 'png', filePath, '--out', outPath])
+    const result = await runExecutable('sips', ['-s', 'format', 'png', filePath, '--out', outPath])
     if (!result.success || !(await exists(outPath))) {
       const detail = (result.stderr || result.stdout).trim()
       throw new Error(

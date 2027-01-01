@@ -8,7 +8,7 @@ import { Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { DIR_CODE, DIR_CODE_SERVICES, DIR_USER_SERVICES, DIR_SKY_LOCAL, SKY_CONFIG_PATH } from '#config'
 import { installSystemdUnit } from '#lib/services/systemd.ts'
-import { isCommandAvailable } from '#lib/sys/mod.ts'
+import { hasExecutable } from '#lib/sys/mod.ts'
 import { activeDayStartCommands, operatingTimezone } from '#shared/config/loader.ts'
 import { exists, readDir, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import { buildManifest } from './cli/_commandsManifest.ts'
@@ -273,7 +273,7 @@ export default class InitCommand extends Command {
     // Detect agent-slack and its default workspace for slack:* commands
     s.start('Detecting agent-slack CLI...')
     let slackWorkspace = preservedSlackWorkspace
-    if (!headless && (await isCommandAvailable('agent-slack'))) {
+    if (!headless && (await hasExecutable('agent-slack'))) {
       const whoami = await runAgentSlack(['auth', 'whoami'])
       const parsed = whoami.success ? parseWhoami(whoami.stdout) : undefined
       const detected = parsed?.defaultWorkspaceUrl ?? parsed?.workspaceUrls[0]

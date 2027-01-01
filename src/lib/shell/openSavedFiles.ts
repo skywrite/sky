@@ -5,7 +5,7 @@ import open from 'open'
 import { chatHref } from '#lib/notebook/chatPage.ts'
 import { conversationKeys, joinsDays, messageHref } from '#lib/notebook/messagePage.ts'
 import openEditor from '#lib/shell/openEditor.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { loadSkyConfig, openSavedIn } from '#shared/config/loader.ts'
 import type { OpenSavedTarget, SkyConfig } from '#shared/config/types.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
@@ -26,8 +26,8 @@ export interface OpenSavedFilesOptions {
   platform?: NodeJS.Platform
   /** Config loader override for tests (defaults to loadSkyConfig). */
   loadConfig?: () => Pick<SkyConfig, 'dir' | 'editor' | 'openSavedIn' | 'server'>
-  /** Command runner override for tests (defaults to runCommand). */
-  run?: typeof runCommand
+  /** Executable runner override for tests (defaults to runExecutable). */
+  run?: typeof runExecutable
   /** Cross-platform URL opener override for tests (defaults to open). */
   openUrl?: (url: string) => Promise<unknown>
   /** Editor opener override for tests (defaults to openEditor). */
@@ -174,7 +174,7 @@ export async function openSavedFiles(
   const urls = await browserUrls(relativePaths, baseDir, port)
   const platform = options.platform ?? process.platform
   if (platform === 'darwin') {
-    const run = options.run ?? runCommand
+    const run = options.run ?? runExecutable
     const result = await run('open', urls, { timeout: 10_000 })
     if (!result.success) {
       throw new Error(result.stderr.trim() || 'Could not open Explorer browser tabs.')

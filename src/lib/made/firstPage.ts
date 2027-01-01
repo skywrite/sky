@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, rename, rm, stat } from 'node:fs/promises'
 import * as path from 'node:path'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 
 /** Draws a PDF's first page into a PNG at `out`; false when it could not. */
 export type FirstPageRenderer = (pdf: string, out: string) => Promise<boolean>
@@ -11,7 +11,7 @@ const WIDTH = 900
 /** macOS draws a PDF's first page itself. Elsewhere there is no picture, and the page shows the kind's mark. */
 export const sipsFirstPage: FirstPageRenderer = async (pdf, out) =>
   process.platform === 'darwin' &&
-  (await runCommand('sips', ['-s', 'format', 'png', '--resampleWidth', String(WIDTH), pdf, '--out', out])).success
+  (await runExecutable('sips', ['-s', 'format', 'png', '--resampleWidth', String(WIDTH), pdf, '--out', out])).success
 
 /**
  * A picture of a PDF's first page, for the look at a made PDF. Pictures are Sky's own cache under

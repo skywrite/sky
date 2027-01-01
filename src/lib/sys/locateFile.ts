@@ -9,7 +9,7 @@
 
 import { stat } from 'node:fs/promises'
 import * as path from 'node:path'
-import { runCommand } from './command.ts'
+import { runExecutable } from './executable.ts'
 
 /** What the browser knows about a dropped file. */
 export interface FileFacts {
@@ -52,7 +52,7 @@ export function whereWord(filePath: string, homeDir = ''): string {
 }
 
 async function spotlightHits(name: string): Promise<string[]> {
-  const result = await runCommand('mdfind', ['-name', name])
+  const result = await runExecutable('mdfind', ['-name', name])
   if (!result.success) return []
   const normalized = name.normalize('NFC')
   return result.stdout

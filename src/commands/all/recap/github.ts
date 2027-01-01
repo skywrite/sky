@@ -4,7 +4,7 @@ import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod
 import enrichRecap from '#lib/notebook/enrich/enrichRecap.ts'
 import readRecapCuration from '#lib/notebook/recap/readRecapCuration.ts'
 import openEditor from '#lib/shell/openEditor.ts'
-import { isCommandAvailable } from '#lib/sys/command.ts'
+import { hasExecutable } from '#lib/sys/executable.ts'
 import { RecapDocument } from '#shared/models/mod.ts'
 import { actionKindRel } from '#shared/nbfs/mod.ts'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
@@ -65,7 +65,7 @@ export default class RecapGithubTask extends Command {
     const { output } = context
     const { day, dryRun, noEditor, rel, noAutoTag, noAutoRel } = args
 
-    if (!(await isCommandAvailable('gh'))) {
+    if (!(await hasExecutable('gh'))) {
       return CommandResult.fail('gh CLI not found. Install GitHub CLI and run: gh auth login')
     }
 

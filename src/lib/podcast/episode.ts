@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import type { PodcastHost, PodcastVoice } from '#universal/ai/podcastVoices.ts'
 import type { PodcastScript } from './script.ts'
 import { preferredPodcastVoices, type SpeakPart, speakPart } from './speak.ts'
@@ -54,7 +54,7 @@ const BIT_RATE = '64000'
  */
 export const compressToM4a: Compress = async (wav, target, signal) => {
   if (process.platform !== 'darwin') return false
-  const run = await runCommand('afconvert', ['-f', 'm4af', '-d', 'aac', '-b', BIT_RATE, wav, target], {
+  const run = await runExecutable('afconvert', ['-f', 'm4af', '-d', 'aac', '-b', BIT_RATE, wav, target], {
     signal,
     timeout: 5 * 60_000,
   })

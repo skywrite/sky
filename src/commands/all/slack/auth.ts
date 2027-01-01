@@ -3,7 +3,7 @@ import { restoreSlackAccess, slackAuthStatus } from '#commands/all/slack/lib/aut
 import { Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { SLACK_WORKSPACE } from '#config'
-import { isCommandAvailable } from '#lib/sys/mod.ts'
+import { hasExecutable } from '#lib/sys/mod.ts'
 
 const params = {
   check: Flag.bool('Check saved access without authentication prompts or browser imports'),
@@ -46,7 +46,7 @@ export default class SlackAuthCommand extends Command {
   async run({ args, context }: CommandArgs<Params>): Promise<CommandResult<Result>> {
     const { output } = context
 
-    if (!(await isCommandAvailable('agent-slack'))) {
+    if (!(await hasExecutable('agent-slack'))) {
       return CommandResult.fail(
         'agent-slack CLI not found on PATH. Install it from https://github.com/stablyai/agent-slack, then re-run sky init.',
       )

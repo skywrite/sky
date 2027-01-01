@@ -66,7 +66,7 @@ import {
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import { createSecret, updateEntry } from '#lib/secrets/marshal.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
-import { isCommandAvailable, runCommand } from '#lib/sys/mod.ts'
+import { hasExecutable, runExecutable } from '#lib/sys/mod.ts'
 import { KNOWN_PROVIDERS } from '#shared/ai/models.ts'
 import {
   checkPastedTypeSafeKey,
@@ -196,7 +196,7 @@ function googleSetup(secrets: SecretsProvider): ConnectionsHost['google']['setup
 }
 
 async function slackStatus(selectedWorkspace?: string): Promise<SlackStatus> {
-  if (!(await isCommandAvailable('agent-slack'))) return { installed: false }
+  if (!(await hasExecutable('agent-slack'))) return { installed: false }
   const status = await slackAuthStatus(selectedWorkspace)
   if (!status.ok) return { installed: true, ...status }
   const workspace = status.url ?? SLACK_WORKSPACE ?? null
@@ -213,7 +213,7 @@ async function slackStatus(selectedWorkspace?: string): Promise<SlackStatus> {
 }
 
 async function slackReconnect(workspace?: string): Promise<SlackStatus> {
-  if (!(await isCommandAvailable('agent-slack'))) return { installed: false }
+  if (!(await hasExecutable('agent-slack'))) return { installed: false }
   const restored = await restoreSlackAccess(workspace)
   if (!restored.ok) return { installed: true, ...restored }
   return slackStatus(workspace)
@@ -487,7 +487,7 @@ function macMessagesConnection(): NonNullable<ConnectionsHost['macMessages']> {
     status: () => macMessagesStatus(),
     async openSettings() {
       if (process.platform !== 'darwin') return false
-      const result = await runCommand('/usr/bin/open', [
+      const result = await runExecutable('/usr/bin/open', [
         'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
       ])
       return result.success

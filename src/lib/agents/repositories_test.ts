@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { writeJson } from '#lib/jobs/files.ts'
-import { runCommand } from '#lib/sys/command.ts'
+import { runExecutable } from '#lib/sys/executable.ts'
 import { assert, test } from '#test'
 import { repositories, repositoryAction, type RepositoryAction } from './repositories.ts'
 
@@ -14,7 +14,7 @@ test('A repository copy has no remote and only the approved tree can reach a new
   const archive = join(local, 'guest.tar')
   const env = { HOME: home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
   async function run(program: string, args: string[]) {
-    const result = await runCommand(program, args, { env })
+    const result = await runExecutable(program, args, { env })
     if (!result.success) throw new Error(result.stderr)
     return result.stdout
   }
@@ -100,8 +100,8 @@ test('A repository preview is bound to the agent, base tree and exact changes', 
     const root = join(local, 'repositories')
     const bare = join(root, id, 'base')
     await mkdir(bare, { recursive: true })
-    await runCommand('git', ['init', '--bare', bare])
-    const base = (await runCommand('git', ['-C', bare, 'write-tree'])).stdout.trim()
+    await runExecutable('git', ['init', '--bare', bare])
+    const base = (await runExecutable('git', ['-C', bare, 'write-tree'])).stdout.trim()
     await writeJson(join(root, 'connections.json'), [{ name: 'example/atlas', id, base, branch: 'main', sent: {} }])
     const diff = (text: string) => `diff --git a/hello.txt b/hello.txt
 new file mode 100644

@@ -5,7 +5,7 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { z } from 'zod'
 import { withProcessLock } from '#lib/jobs/files.ts'
-import { getCommandPath, runCommand } from '#lib/sys/mod.ts'
+import { resolveExecutablePath, runExecutable } from '#lib/sys/mod.ts'
 import { CredentialError, credentialCall } from './errors.ts'
 
 export interface OnePasswordAccount {
@@ -22,7 +22,7 @@ const MAC_RELEASES = {
 const SIGNATURE =
   '=anchor apple generic and identifier "com.1password.op" and certificate leaf[subject.OU] = "2BUA8C4S2C"'
 const MAX_DOWNLOAD = 40 * 1024 * 1024
-type Runner = typeof runCommand
+type Runner = typeof runExecutable
 
 export interface DesktopDiscoveryOptions {
   helperDir: string
@@ -63,13 +63,13 @@ async function download(url: string): Promise<Uint8Array> {
 
 /** Installs privately on an explicit Connect only; never changes PATH or runs a system installer. */
 export async function ensureOnePasswordCli(options: DesktopDiscoveryOptions): Promise<string> {
-  const run = options.run ?? runCommand
+  const run = options.run ?? runExecutable
   const platform = options.platform ?? process.platform
   const arch = options.arch ?? process.arch
   const verify = async (file: string) =>
     platform !== 'darwin' ||
     (await run('/usr/bin/codesign', ['--verify', '--strict', '-R', SIGNATURE, file], { timeout: 10000 })).success
-  const found = await (options.findCli ?? (() => getCommandPath('op')))()
+  const found = await (options.findCli ?? (() => resolveExecutablePath('op')))()
   if (found && (await verify(found))) return found
   if (platform !== 'darwin' || (arch !== 'arm64' && arch !== 'x64')) throw new CredentialError('helper-unavailable')
   const release = MAC_RELEASES[arch]
@@ -138,7 +138,7 @@ export function parseOnePasswordAccounts(raw: string): OnePasswordAccount[] {
 /** Account discovery uses the official helper; secret operations stay on the passkey-preserving SDK. */
 export async function discoverOnePasswordAccounts(options: DesktopDiscoveryOptions): Promise<OnePasswordAccount[]> {
   return credentialCall(async () => {
-    const run = options.run ?? runCommand
+    const run = options.run ?? runExecutable
     if ((options.platform ?? process.platform) === 'darwin') {
       if (
         !(await present('/Applications/1Password.app')) &&

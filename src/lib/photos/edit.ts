@@ -10,7 +10,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import sharp from 'sharp'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { changesPicture, cropPixels, isWholePicture, type PhotoEdit, turnedSize } from '#universal/photos/edit.ts'
 import { isPhotoFile } from './mediaTypes.ts'
 
@@ -87,7 +87,7 @@ async function editedPicture(inputPath: string, edit: PhotoEdit) {
 }
 
 async function sips(args: string[]): Promise<void> {
-  const result = await runCommand('sips', args, { timeout: SIPS_TIMEOUT_MS })
+  const result = await runExecutable('sips', args, { timeout: SIPS_TIMEOUT_MS })
   if (!result.success) throw new Error(result.stderr.trim() || 'macOS could not convert this photo.')
 }
 

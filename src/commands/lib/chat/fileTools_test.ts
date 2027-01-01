@@ -14,7 +14,7 @@ import { toolModelMessageSchema } from 'ai'
 import { strToU8, zipSync } from 'fflate'
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import { extractSlackMessageAttachments } from '#commands/all/slack/read/lib/slackImages.ts'
-import { isCommandAvailable } from '#lib/sys/command.ts'
+import { hasExecutable } from '#lib/sys/executable.ts'
 import { exists, makeTempDir, readDir, readTextFile } from '#shared/fs/mod.ts'
 import { type AttachmentRead, conversationAttachmentReads } from '#shared/models/Chat/attachmentReads.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
@@ -161,7 +161,7 @@ test('read_file opens exact Slack originals and retains separate copies of names
     })
     const doc = await chat.execute(inputs[0], { toolCallId: 'word' })
     const model = await chat.toModelOutput({ toolCallId: 'word', output: doc })
-    const canConvert = await isCommandAvailable('textutil')
+    const canConvert = await hasExecutable('textutil')
     assert({
       given: 'a Slack DOCX with no local path',
       should: 'keep the exact original and hand converted text and provenance to the model when textutil is available',

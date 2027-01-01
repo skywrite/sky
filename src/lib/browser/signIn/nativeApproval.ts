@@ -1,5 +1,5 @@
 import process from 'node:process'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import type { SignInApproval } from './broker.ts'
 import type { NativeAuthenticationApproval } from './nativeAuthentication.ts'
 
@@ -18,11 +18,11 @@ async function runApproval(
   args: string[],
   seconds: number,
   signal: AbortSignal | undefined,
-  execute: typeof runCommand,
+  execute: typeof runExecutable,
 ): Promise<string> {
   if (signal?.aborted) return ''
   if (process.platform !== 'darwin') throw new NativeApprovalError()
-  let result: Awaited<ReturnType<typeof runCommand>>
+  let result: Awaited<ReturnType<typeof runExecutable>>
   try {
     result = await execute('/usr/bin/osascript', ['-e', script, ...args], {
       signal,
@@ -78,7 +78,7 @@ const SESSION = dialogScript(`
 export function nativeRunApproval(
   objective: string,
   signal?: AbortSignal,
-  execute: typeof runCommand = runCommand,
+  execute: typeof runExecutable = runExecutable,
 ): SignInApproval {
   return {
     ...nativeSignInApproval(objective, signal, execute),
@@ -103,7 +103,7 @@ export function nativeSignInApproval(
   objective: string,
   signal?: AbortSignal,
   /** Local test seam, never accepted by the worker protocol or an HTTP request. */
-  execute: typeof runCommand = runCommand,
+  execute: typeof runExecutable = runExecutable,
 ): SignInApproval {
   const run = (script: string, args: string[]) => runApproval(script, args, 120, signal, execute)
   return {
@@ -134,7 +134,7 @@ export function nativeAuthenticationApproval(
   objective: string,
   signal?: AbortSignal,
   /** Local test seam, never accepted by the worker protocol or an HTTP request. */
-  execute: typeof runCommand = runCommand,
+  execute: typeof runExecutable = runExecutable,
 ): NativeAuthenticationApproval {
   const ask = async (message: string, buttons: string[], seconds = 120): Promise<string> => {
     // An AppleScript `if` clears implicit `result`; keep the dialog record for the button read.

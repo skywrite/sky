@@ -5,7 +5,7 @@ import * as readline from 'node:readline'
 import colors from 'picocolors'
 import { ArgOrFlag, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { exists, outputFile, readDir, readTextFile, walk } from '#shared/fs/mod.ts'
 import PersonDocument from '#shared/models/Person/mod.ts'
 import { generatePersonHierarchyPath } from '../lib/create.ts'
@@ -292,7 +292,7 @@ async function prepareMoves(files: string[], peopleOldDir: string, peopleDir: st
  */
 async function openInVSCode(paths: string[]): Promise<void> {
   if (paths.length === 0) return
-  await runCommand('code', paths)
+  await runExecutable('code', paths)
 }
 
 /**

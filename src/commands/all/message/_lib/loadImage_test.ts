@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
 import { loadImageForAI, mediaTypeFromExt } from './loadImage.ts'
@@ -63,7 +63,7 @@ test('loadImageForAI converts HEIC to PNG', async (t) => {
     const pngPath = path.join(dir, 'source.png')
     const heicPath = path.join(dir, 'photo.HEIC')
     await writeFile(pngPath, TINY_PNG)
-    const made = await runCommand('sips', ['-s', 'format', 'heic', pngPath, '--out', heicPath])
+    const made = await runExecutable('sips', ['-s', 'format', 'heic', pngPath, '--out', heicPath])
     if (!made.success) return t.skip(`sips could not create HEIC fixture: ${made.stderr}`)
 
     const loaded = await loadImageForAI(heicPath)

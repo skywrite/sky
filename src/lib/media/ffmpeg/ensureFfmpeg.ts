@@ -1,4 +1,4 @@
-import { isCommandAvailable } from '#lib/sys/mod.ts'
+import { hasExecutable } from '#lib/sys/mod.ts'
 
 export type FfmpegBinary = 'ffmpeg' | 'ffprobe'
 
@@ -14,7 +14,7 @@ export type FfmpegBinary = 'ffmpeg' | 'ffprobe'
  * pipeline that has already transcribed or written something.
  */
 export default async function ensureFfmpeg(binary: FfmpegBinary = 'ffmpeg'): Promise<void> {
-  if (await isCommandAvailable(binary)) return
+  if (await hasExecutable(binary)) return
 
   throw new Error(`${binary} is required but was not found on your PATH. Install it with: brew install ffmpeg`)
 }

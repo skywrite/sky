@@ -1,6 +1,4 @@
-import * as path from 'node:path'
-import { DIR_HOME } from '#config'
-import { getCommandPath, runCommandJSON } from '#lib/sys/mod.ts'
+import { runExecutableJSON } from '#lib/sys/mod.ts'
 
 export type Location = {
   latitude: number
@@ -8,15 +6,13 @@ export type Location = {
 }
 
 /**
- * Fetch location using the device-location command
+ * Fetch location using the device-location executable
  * This is faster and doesn't require QR code/mobile phone
  *
- * @returns Location data or null if command not available or fails
+ * @returns Location data or null if the executable is unavailable or fails
  */
 export async function fetchDeviceLocation(): Promise<Location | null> {
-  // launchd doesn't load the shell profile that puts the local install on PATH.
-  const command = (await getCommandPath('device-location')) ?? path.join(DIR_HOME, '.local/bin/device-location')
-  const locationData = await runCommandJSON<Location>(command, ['--json'])
+  const locationData = await runExecutableJSON<Location>('device-location', ['--json'])
 
   if (!locationData || typeof locationData.latitude !== 'number' || typeof locationData.longitude !== 'number') {
     return null

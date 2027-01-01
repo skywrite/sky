@@ -10,7 +10,7 @@ import { ReviewPrivacyError } from '#lib/involvement/privacy.ts'
 import { version } from '#lib/involvement/protocol.ts'
 import { reviewer } from '#lib/involvement/reviewer.ts'
 import { skyProject } from '#lib/involvement/sky.ts'
-import { runCommand } from '#lib/sys/command.ts'
+import { runExecutable } from '#lib/sys/executable.ts'
 import { involvementPeer } from '../../service/handler/agents/bridge.ts'
 import { defaultTrashDir, trashFile } from '../../service/handler/attachments/keep.ts'
 
@@ -147,7 +147,7 @@ export function reviewProtocol(
 // same installed Codex binary to enforce read-only execution. No shell,
 // guest-supplied command, raw output in the transcript or unsandboxed retry.
 export async function checkReview(codex: string, folder: string, signal: AbortSignal) {
-  const result = await runCommand(
+  const result = await runExecutable(
     codex,
     [
       'sandbox',

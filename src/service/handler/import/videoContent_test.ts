@@ -10,7 +10,7 @@ import CommandService from '#commands/lib/core/CommandService.ts'
 import { CommandResult } from '#commands/mod.ts'
 import * as config from '#config'
 import { probeMedia, runFfmpeg } from '#lib/media/ffmpeg/mod.ts'
-import { isCommandAvailable } from '#lib/sys/mod.ts'
+import { hasExecutable } from '#lib/sys/mod.ts'
 import * as settings from '#shared/config/loader.ts'
 import VideoDocument from '#shared/models/Video/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
@@ -20,7 +20,7 @@ import { createTestHttpApp } from '../httpTestHelpers.ts'
 import { createImportHost } from './createImportHost.ts'
 import { startArgs } from './startArgs.ts'
 
-const available = (await isCommandAvailable('ffmpeg')) && (await isCommandAvailable('ffprobe'))
+const available = (await hasExecutable('ffmpeg')) && (await hasExecutable('ffprobe'))
 
 async function makeVideo(file: string) {
   await runFfmpeg('ffmpeg', [

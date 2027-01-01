@@ -2,14 +2,14 @@
  * Detect user idle time via macOS IOKit HIDIdleTime
  */
 
-import { runCommand } from './command.ts'
+import { runExecutable } from './executable.ts'
 
 /**
  * Get milliseconds since last keyboard/mouse/trackpad input (macOS only).
- * Returns null if the command fails (e.g. not on macOS).
+ * Returns null if ioreg fails or is unavailable.
  */
 export async function getDarwinIdleMs(): Promise<number | null> {
-  const result = await runCommand('/usr/sbin/ioreg', ['-c', 'IOHIDSystem', '-d', '4'])
+  const result = await runExecutable('/usr/sbin/ioreg', ['-c', 'IOHIDSystem', '-d', '4'])
   if (!result.success) return null
 
   const match = result.stdout.match(/"HIDIdleTime"\s*=\s*(\d+)/)
@@ -36,9 +36,9 @@ export function parseDarwinWakeMs(stdout: string): number | null {
  * Get when the Mac last woke from sleep, in epoch milliseconds (macOS only).
  * A closed Mac wakes itself in the background every few minutes, and those wakes count: the time of the
  * latest one is what tells a key press made since from an idle timer that merely stopped while asleep.
- * Returns null if the command fails (e.g. not on macOS) or the Mac is mid-wake.
+ * Returns null if sysctl fails, is unavailable or the Mac is mid-wake.
  */
 export async function getDarwinWakeMs(): Promise<number | null> {
-  const result = await runCommand('/usr/sbin/sysctl', ['-n', 'kern.sleeptime', 'kern.waketime'])
+  const result = await runExecutable('/usr/sbin/sysctl', ['-n', 'kern.sleeptime', 'kern.waketime'])
   return result.success ? parseDarwinWakeMs(result.stdout) : null
 }

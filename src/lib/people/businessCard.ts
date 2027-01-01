@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { aiModel } from '#shared/ai/models.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 import { exists } from '#shared/fs/mod.ts'
@@ -100,7 +100,17 @@ export async function normalizeCardPhoto(
     const input = path.join(dir, 'card.heic')
     const output = path.join(dir, 'card.jpg')
     await writeFile(input, bytes)
-    const run = await runCommand('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '88', input, '--out', output])
+    const run = await runExecutable('sips', [
+      '-s',
+      'format',
+      'jpeg',
+      '-s',
+      'formatOptions',
+      '88',
+      input,
+      '--out',
+      output,
+    ])
     if (!run.success || !(await exists(output))) {
       throw new Error('Could not convert this HEIC photo. Try taking or exporting it as JPG or PNG.')
     }

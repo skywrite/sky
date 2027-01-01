@@ -31,7 +31,7 @@ const BANNED_APIS = [
     name: 'Deno.writeTextFile',
     suggestion: "import { writeTextFile } from '#shared/fs/mod.ts'",
   },
-  { pattern: /Deno\.Command/, name: 'Deno.Command', suggestion: "import { runCommand } from '#lib/sys/mod.ts'" },
+  { pattern: /Deno\.Command/, name: 'Deno.Command', suggestion: "import { runExecutable } from '#lib/sys/mod.ts'" },
   { pattern: /Deno\.stat/, name: 'Deno.stat', suggestion: "import { stat } from 'node:fs/promises'" },
   { pattern: /Deno\.lstat/, name: 'Deno.lstat', suggestion: "import { lstat } from 'node:fs/promises'" },
   {
@@ -127,7 +127,7 @@ async function checkFile(filePath: string): Promise<Violation[]> {
     filePath.includes('_shared-ts/fs/readTextFile.ts') ||
     filePath.includes('_shared-ts/fs/writeTextFile.ts') ||
     filePath.includes('_shared-ts/fs/watch.ts') ||
-    filePath.includes('lib/sys/command.ts') ||
+    filePath.includes('lib/sys/executable.ts') ||
     filePath.includes('lint/banned-apis.ts')
   ) {
     return violations

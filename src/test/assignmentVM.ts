@@ -10,7 +10,7 @@ import { findSmolvm, smolvm, vmName } from '#lib/agents/runtime.ts'
 import { stopTemporaryMachine } from '#lib/agents/shutdown.ts'
 import type { TerminalHarness } from '#lib/agents/terminal/mod.ts'
 import { terminalResult } from '#lib/agents/terminal/outcome.ts'
-import { runCommand } from '#lib/sys/command.ts'
+import { runExecutable } from '#lib/sys/executable.ts'
 import { getProfile, roleProfile } from '#shared/ai/models.ts'
 
 const reply = z.object({
@@ -40,7 +40,7 @@ export async function withEvaluationVM<T>(
   let startAttempted = false
   try {
     const script = fileURLToPath(new URL('./assignmentGuest.ts', import.meta.url))
-    const build = await runCommand(process.execPath, ['build', '--target=bun', script, '--outfile=' + bundle])
+    const build = await runExecutable(process.execPath, ['build', '--target=bun', script, '--outfile=' + bundle])
     if (!build.success) throw new Error('Cannot bundle the guest worker. ' + build.stderr.slice(-400))
     await mkdir(state)
     await vm.command(

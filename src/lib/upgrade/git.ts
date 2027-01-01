@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import * as path from 'node:path'
-import { runCommand } from '#lib/sys/command.ts'
+import { runExecutable } from '#lib/sys/executable.ts'
 
 const MAIN = 'refs/remotes/origin/main'
 export const lookupTimeoutMs = 15_000
@@ -14,7 +14,7 @@ export function git(dir: string, args: string[], timeout = 30_000, signal?: Abor
     )
   )
     throw new Error('Run Sky outside Git hooks and without overrides for the checkout or index.')
-  return runCommand('git', ['-C', dir, '--no-replace-objects', '-c', 'core.hooksPath=/dev/null', ...args], {
+  return runExecutable('git', ['-C', dir, '--no-replace-objects', '-c', 'core.hooksPath=/dev/null', ...args], {
     timeout,
     signal,
     maxBuffer: 32 * 1024 * 1024,

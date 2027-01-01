@@ -1,4 +1,4 @@
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 
 /**
  * Asks a question in a small native macOS dialog and reports what the person
@@ -101,6 +101,6 @@ export function parsePromptOutput(code: number, output: string): SkyPromptRespon
 }
 
 export default async function skyPrompt(opts: SkyPromptOptions = {}): Promise<SkyPromptResponse> {
-  const { code, stdout } = await runCommand(GUI_PROMPT, promptArgs(opts))
+  const { code, stdout } = await runExecutable(GUI_PROMPT, promptArgs(opts))
   return parsePromptOutput(code, stdout)
 }

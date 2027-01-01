@@ -9,7 +9,7 @@ import { CommandPlatform } from '#commands/mod.ts'
 import * as config from '#config'
 import { audioContainerFromHeader } from '#lib/media/audioHeader.ts'
 import { runFfmpeg } from '#lib/media/ffmpeg/mod.ts'
-import { isCommandAvailable } from '#lib/sys/mod.ts'
+import { hasExecutable } from '#lib/sys/mod.ts'
 import * as settings from '#shared/config/loader.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -18,7 +18,7 @@ import { createTestHttpApp } from '../httpTestHelpers.ts'
 import { createImportHost } from './createImportHost.ts'
 import type { ImportJob } from './jobs.ts'
 
-const available = (await isCommandAvailable('ffmpeg')) && (await isCommandAvailable('ffprobe'))
+const available = (await hasExecutable('ffmpeg')) && (await hasExecutable('ffprobe'))
 
 async function world() {
   const root = await mkdtemp('/tmp/sky-audio-contents-')

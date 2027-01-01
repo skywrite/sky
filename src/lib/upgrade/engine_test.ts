@@ -7,7 +7,7 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
@@ -908,7 +908,7 @@ test('Independent recovery handles an interrupted write and a lost acknowledgmen
         await rename(path.join(install.notebook, newName), path.join(snapshotDir(install, record.id), 'retired-0'))
         await writeJson(pausePath(install.root), { ...pause, owner: 2147483647 })
         await note(install.home, '.sky/config.jsonc', JSON.stringify({ timezone: 'Invalid/Timezone' }))
-        const result = await runCommand(process.execPath, ['--no-env-file', rescueFile(install.root), '--service'], {
+        const result = await runExecutable(process.execPath, ['--no-env-file', rescueFile(install.root), '--service'], {
           env: { HOME: install.home },
         })
         assert({

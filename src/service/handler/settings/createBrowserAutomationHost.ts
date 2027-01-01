@@ -8,7 +8,7 @@ import { nativeBrowserAvailable } from '#lib/browser/signIn/nativeBrowser.ts'
 import { connectOnePassword } from '#lib/credentials/connect.ts'
 import { CredentialError } from '#lib/credentials/errors.ts'
 import { discoverOnePasswordAccounts } from '#lib/credentials/onePasswordDesktop.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { BrowserAutomationHost } from './browserAutomation/host.ts'
 
 export function createBrowserAutomationHost(): BrowserAutomationHost {
@@ -23,7 +23,7 @@ export function createBrowserAutomationHost(): BrowserAutomationHost {
       return provider.listAllContainers()
     },
     openOnePasswordSettings: async () => {
-      const result = await runCommand('open', ['onepassword://settings/developer'])
+      const result = await runExecutable('open', ['onepassword://settings/developer'])
       if (!result.success) throw new CredentialError('unavailable')
     },
     prepareNativeBrowser: async (applePasswords) => {
@@ -39,7 +39,7 @@ export function createBrowserAutomationHost(): BrowserAutomationHost {
     },
     openAutofillSettings: async () => {
       if (process.platform !== 'darwin') throw new CredentialError('unsupported')
-      const result = await runCommand('/usr/bin/open', [
+      const result = await runExecutable('/usr/bin/open', [
         'x-apple.systempreferences:com.apple.Passwords-Settings.extension',
       ])
       if (!result.success) throw new CredentialError('unavailable')

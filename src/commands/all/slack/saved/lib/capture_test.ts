@@ -22,7 +22,7 @@ test('openInSlack keeps the workspace and thread from the captured source link',
   const reply = row()
   reply.item.message = { thread_ts: '1749999999.000100' }
   reply.link += '?thread_ts=1749999999.000100&cid=C0123ABCDEF'
-  const open = spyOn(sys, 'runCommand').mockResolvedValue({ success: true, code: 0, stdout: '', stderr: '' })
+  const open = spyOn(sys, 'runExecutable').mockResolvedValue({ success: true, code: 0, stdout: '', stderr: '' })
   try {
     await openInSlack([reply], stubOutput([]), {}, 0)
     assert({

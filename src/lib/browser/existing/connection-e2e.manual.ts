@@ -8,7 +8,7 @@ import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type Browser, type BrowserContext, chromium } from 'playwright'
 import { SensitiveValue } from '#lib/credentials/SensitiveValue.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
 import { browserSessionForPage } from '../persistentContext.ts'
@@ -83,7 +83,7 @@ let result = ["sky": counts.map { $0["sky"]! }.max() ?? 0,
 print(String(data: try JSONSerialization.data(withJSONObject: result), encoding: .utf8)!)
 `,
   )
-  const result = await runCommand(
+  const result = await runExecutable(
     'swift',
     ['-module-cache-path', path.join(root, 'swift-cache'), script, String(pid)],
     {
@@ -150,7 +150,7 @@ test(
       ])
       const key = path.join(root, 'key.pem')
       const cert = path.join(root, 'cert.pem')
-      const generated = await runCommand(
+      const generated = await runExecutable(
         'openssl',
         [
           'req',

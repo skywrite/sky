@@ -1,6 +1,6 @@
 import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 
 export type RevealPlatform = 'darwin' | 'win32' | 'linux'
 
@@ -51,11 +51,11 @@ export async function showInFileManager(
   absolutePath: string,
   options: {
     platform?: NodeJS.Platform
-    exec?: typeof runCommand
+    exec?: typeof runExecutable
   } = {},
 ): Promise<{ ok: true; label: string } | { ok: false; message: string }> {
   const platform = options.platform ?? process.platform
-  const exec = options.exec ?? runCommand
+  const exec = options.exec ?? runExecutable
   const label = revealLabelFor(platform)
   const spec = revealCommandFor(absolutePath, platform)
 

@@ -16,7 +16,7 @@ import * as path from 'node:path'
 import { Hono } from 'hono'
 import { copyFileDedup } from '#lib/notebook/attachments.ts'
 import { photoHistoryDir } from '#lib/photos/history.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { readTextFile, walk } from '#shared/fs/mod.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
@@ -107,7 +107,7 @@ function contentTypeOf(name: string): string {
 
 /** The Finder, on the folder — or on the file, selected in its folder. */
 async function openInFinder(target: string, kind: 'file' | 'folder'): Promise<void> {
-  const run = await runCommand('open', kind === 'file' ? ['-R', target] : [target])
+  const run = await runExecutable('open', kind === 'file' ? ['-R', target] : [target])
   if (!run.success) throw new Error(run.stderr.trim() || 'the Finder did not open')
 }
 

@@ -1,4 +1,4 @@
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import type { SlackCommandResult, SlackCredentials } from './connection.ts'
 
 // The third-party loader consults Keychain even with SLACK_TOKEN set. Deny both
@@ -18,7 +18,7 @@ export function runProtectedSlack(
   credentials: SlackCredentials,
   env: Record<string, string>,
   platform = process.platform,
-  run = runCommand,
+  run = runExecutable,
 ): Promise<SlackCommandResult> {
   const childEnv = {
     ...env,

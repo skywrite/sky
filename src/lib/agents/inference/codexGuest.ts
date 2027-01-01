@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { runCommand } from '#lib/sys/command.ts'
+import { runExecutable } from '#lib/sys/executable.ts'
 import { PROFILES } from '#shared/ai/defaultProfiles.ts'
 import { codexPreset } from '#universal/ai/codex.ts'
 import { EFFORTS, effortLabel } from '#universal/ai/effort.ts'
@@ -11,11 +11,12 @@ export type CodexSetup =
   | { state: 'ready'; label: string }
 
 // Run outside the registration lock, as the guest user. The relay remains independent of the
-// installed guest checkout. Even a guest already running the first Codex adapter can connect.
+// installed guest checkout. Keep the guest import compatible with the first Codex adapter,
+// which exports the executable runner as runCommand.
 const check = `
 import { readSkyConfigFile } from '/home/sky/sky-app/src/_shared-ts/config/loader.ts'
 import { sharedFetch } from '/home/sky/sky-app/src/_shared-ts/ai/sharedInference.ts'
-import { runCommand } from '/home/sky/sky-app/src/lib/sys/command.ts'
+import { runCommand as runExecutable } from '/home/sky/sky-app/src/lib/sys/command.ts'
 import { managedGuest } from '/home/sky/sky-app/src/lib/agents/managedGuest.ts'
 import { codexModel } from '/home/sky/sky-app/src/lib/agents/terminal/codex.ts'
 import { codexBinary } from '/home/sky/sky-app/src/lib/agents/terminal/codexInstall.ts'
@@ -26,7 +27,7 @@ async function verify() {
     const preset = codexModel()
     step = 'install'
     const binary = await codexBinary(AbortSignal.timeout(310000))
-    if (!(await runCommand(binary, ['--version'], {timeout: 10000})).success) return step
+    if (!(await runExecutable(binary, ['--version'], {timeout: 10000})).success) return step
     step = 'relay'
     const reply = await sharedFetch('/home/sky/.sky/codex.sock')('sky:check-codex', {
       method: 'POST', signal: AbortSignal.timeout(10000)
@@ -48,7 +49,7 @@ export async function prepareGuestCodex(
   binary: string,
   roots: Roots,
   signal: AbortSignal,
-  run = runCommand,
+  run = runExecutable,
 ): Promise<CodexSetup> {
   const reply = await run(
     binary,

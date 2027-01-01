@@ -5,7 +5,7 @@ import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import type { OperationalMonitor } from '#lib/agents/maintenance/health.ts'
 import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
-import { getDarwinIdleMs, getDarwinWakeMs, isCommandAvailable, runCommand } from '#lib/sys/mod.ts'
+import { getDarwinIdleMs, getDarwinWakeMs, hasExecutable, runExecutable } from '#lib/sys/mod.ts'
 import type * as ConfigModule from '#shared/config.ts'
 import { loadSkyConfig } from '#shared/config/loader.ts'
 import { exists } from '#shared/fs/mod.ts'
@@ -36,8 +36,8 @@ export function createReviewRuntime(
     if (id === 'claude-code' && !(await exists(path.join(config.DIR_HOME, '.claude', 'projects'))))
       return 'No Claude Code sessions on this computer.'
     if (id === 'github') {
-      if (!(await isCommandAvailable('gh'))) return 'Install the GitHub CLI to read GitHub activity.'
-      if (!(await runCommand('gh', ['auth', 'status'])).success)
+      if (!(await hasExecutable('gh'))) return 'Install the GitHub CLI to read GitHub activity.'
+      if (!(await runExecutable('gh', ['auth', 'status'])).success)
         return 'Sign in with gh auth login to read GitHub activity.'
     }
   }

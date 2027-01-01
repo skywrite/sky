@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import process from 'node:process'
 import { DIR_CODE, DIR_USER_SERVICES } from '#config'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { exists } from '#shared/fs/mod.ts'
 import type { ServiceStatus } from './types.ts'
 
@@ -41,7 +41,7 @@ export async function installSystemdUnit() {
 }
 
 async function systemctl(...args: string[]) {
-  const result = await runCommand('systemctl', ['--user', ...args])
+  const result = await runExecutable('systemctl', ['--user', ...args])
   if (!result.success)
     throw new Error(
       `Could not manage ${unit}: ${result.stderr.trim() || 'systemctl failed'}. Check your systemd user session or run ${path.join(DIR_CODE, 'bin', 'sky-service')} in the foreground.`,

@@ -1,5 +1,5 @@
 import * as path from 'node:path'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 
 /** Draws a PDF's first pages into `dir`, at most `most` of them; the pictures' paths, in order. */
 export type PdfPagesRenderer = (pdf: string, dir: string, most: number) => Promise<string[]>
@@ -36,7 +36,7 @@ function run(argv) {
 export const macPdfPages: PdfPagesRenderer = async (pdf, dir, most) => {
   if (process.platform !== 'darwin') return []
   const args = ['-l', 'JavaScript', '-e', DRAW_PAGES, pdf, dir, String(most), String(SIDE)]
-  const drawn = await runCommand('osascript', args, { timeout: TIME_LIMIT_MS })
+  const drawn = await runExecutable('osascript', args, { timeout: TIME_LIMIT_MS })
   if (!drawn.success) throw new Error(drawn.stderr.trim() || 'The Mac could not draw this PDF.')
   return Array.from({ length: Number(drawn.stdout.trim()) || 0 }, (_, index) => path.join(dir, `${index + 1}.png`))
 }
@@ -45,7 +45,7 @@ export const macPdfPages: PdfPagesRenderer = async (pdf, dir, most) => {
 export async function macQuickLook(file: string, dir: string): Promise<string[]> {
   if (process.platform !== 'darwin') return []
   const args = ['-t', '-s', String(SIDE), '-o', dir, file]
-  const drawn = await runCommand('qlmanage', args, { timeout: TIME_LIMIT_MS })
+  const drawn = await runExecutable('qlmanage', args, { timeout: TIME_LIMIT_MS })
   return drawn.success && /produced one thumbnail/.test(drawn.stdout)
     ? [path.join(dir, `${path.basename(file)}.png`)]
     : []

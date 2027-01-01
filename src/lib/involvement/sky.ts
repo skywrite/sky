@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { reviewPatch } from '#lib/agents/repositories.ts'
 import { missing } from '#lib/jobs/files.ts'
-import { runCommand } from '#lib/sys/command.ts'
+import { runExecutable } from '#lib/sys/executable.ts'
 import { checkoutHazard, gitText } from '#lib/upgrade/git.ts'
 import { ReviewError } from './owner.ts'
 import { checkReviewText } from './privacy.ts'
@@ -52,7 +52,7 @@ const env = {
   LC_ALL: 'C',
 }
 async function git(dir: string, args: string[], index?: string) {
-  const result = await runCommand(
+  const result = await runExecutable(
     'git',
     ['-C', dir, '--no-replace-objects', '-c', 'core.hooksPath=/dev/null', ...args],
     {

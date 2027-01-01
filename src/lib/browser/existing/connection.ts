@@ -2,7 +2,7 @@ import { createRequire } from 'node:module'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Browser, BrowserContext, CDPSession, Page } from 'playwright'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { resolveDownloadLocations } from '../downloadLocations.ts'
 import { NATIVE_BROWSER } from '../signIn/nativeBrowser.ts'
 import { resolveExtensionProfile } from './profile.ts'
@@ -121,7 +121,7 @@ export async function connectExistingBrowser(
         await restoreWindowIfMinimized(active)
         await active.bringToFront().catch(() => {})
         if (process.platform === 'darwin') {
-          await runCommand('/usr/bin/open', ['-a', executablePath], { timeout: 5000 }).catch(() => {})
+          await runExecutable('/usr/bin/open', ['-a', executablePath], { timeout: 5000 }).catch(() => {})
         }
       }
     }

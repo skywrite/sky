@@ -15,7 +15,7 @@ import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import type { Context } from 'hono'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { parseAttachments } from '#shared/models/Markdown/Document/attachment.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { attachmentCandidates } from '../attachments/mod.ts'
@@ -89,7 +89,7 @@ export function decodeFilePath(value: string): string {
 /** Convert HEIC/HEIF/TIFF to JPEG with macOS `sips`. */
 const convertWithSips = async (input: string, output: string) => {
   if (process.platform !== 'darwin') throw new Error('Image preview conversion requires macOS.')
-  const run = await runCommand('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '88', input, '--out', output])
+  const run = await runExecutable('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '88', input, '--out', output])
   if (!run.success) throw new Error(run.stderr.trim() || 'Could not convert this image.')
 }
 

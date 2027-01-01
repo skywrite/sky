@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { DIR_STATE, SLACK_WORKSPACE } from '#config'
 import { KeychainAccess } from '#lib/secrets/keychainAccess.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { calendarInstant, instantNow } from '#universal/dates/nbdt/mod.ts'
 import { SlackConnection, type SlackCredentialConfig, type SlackCommandResult } from './connection.ts'
 import { runProtectedSlack } from './protectedProcess.ts'
@@ -59,7 +59,7 @@ export const slackConnection = new SlackConnection({
   // The sole unrestricted launch is a deliberate browser import. No token is
   // passed in argv or copied to Sky's configuration, logs or pause state.
   importBrave: () =>
-    runCommand('agent-slack', ['auth', 'import-brave'], {
+    runExecutable('agent-slack', ['auth', 'import-brave'], {
       env: { ...agentSlackEnv(), AGENT_SLACK_KEYCHAIN_TIMEOUT_MS: '120000', AGENT_SLACK_NO_UPDATE_CHECK: '1' },
       timeout: 180_000,
       killSignal: 'SIGKILL',

@@ -12,7 +12,7 @@ import type { MoneyStore } from '#lib/money/store.ts'
 import { ensureReminderExpungeAutomation } from '#lib/nbfs/reminderExpungeSetup.ts'
 import { podcastSampleWav } from '#lib/podcast/sample.ts'
 import { speakSample } from '#lib/podcast/speak.ts'
-import { isCommandAvailable } from '#lib/sys/mod.ts'
+import { hasExecutable } from '#lib/sys/mod.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 import { createWritingLessons } from '#lib/writingVoice/runtime.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
@@ -131,7 +131,7 @@ export function createSettingsHost(money?: MoneyStore): SettingsRoutesOptions {
       else if (readSkyConfigFile()?.parsed.ai?.toolAssignments?.[id] !== undefined) removeConfigValue(path)
     },
     editors: async () => {
-      const present = await Promise.all(EDITOR_CANDIDATES.map(async (c) => ((await isCommandAvailable(c)) ? c : null)))
+      const present = await Promise.all(EDITOR_CANDIDATES.map(async (c) => ((await hasExecutable(c)) ? c : null)))
       const editors = present.filter((c): c is string => c !== null)
       const configured = loadSkyConfig().editor
       if (configured && !editors.includes(configured)) editors.unshift(configured)

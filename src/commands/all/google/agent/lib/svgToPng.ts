@@ -3,6 +3,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
 import { CHROMIUM_PATHS } from '#lib/google/browserSession.ts'
+import { resolveExecutablePath } from '#lib/sys/executable.ts'
 import { exists, makeTempDir } from '#shared/fs/mod.ts'
 
 // Rasterizes agent-authored SVG into PNG background art using whatever the
@@ -11,8 +12,6 @@ import { exists, makeTempDir } from '#shared/fs/mod.ts'
 // QuickLook always exists on macOS as the last resort.
 
 const execFileAsync = promisify(execFile)
-
-const RSVG_PATHS = ['/opt/homebrew/bin/rsvg-convert', '/usr/local/bin/rsvg-convert', '/usr/bin/rsvg-convert']
 
 const QLMANAGE_PATH = '/usr/bin/qlmanage'
 
@@ -45,9 +44,8 @@ export interface SvgRenderer {
 }
 
 export async function findSvgRenderer(): Promise<SvgRenderer | null> {
-  for (const binary of RSVG_PATHS) {
-    if (await exists(binary)) return { kind: 'rsvg', binary }
-  }
+  const rsvg = await resolveExecutablePath('rsvg-convert')
+  if (rsvg) return { kind: 'rsvg', binary: rsvg }
   for (const binary of CHROMIUM_PATHS) {
     if (await exists(binary)) return { kind: 'chromium', binary }
   }

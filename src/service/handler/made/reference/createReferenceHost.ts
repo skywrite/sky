@@ -13,7 +13,7 @@ import { linkOf, referenceView, type ReferenceView, sourceOfLink } from '#lib/ma
 import { madeSlug } from '#lib/made/store.ts'
 import { copyFileDedup, safeAttachmentName, sha256File } from '#lib/notebook/attachments.ts'
 import { imageCreationStamp } from '#lib/notebook/imageName.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import { isRelativeAttachmentPath } from '#shared/models/Markdown/Document/attachment.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
@@ -98,7 +98,7 @@ export function createReferenceHost(config: ReferenceHostConfig, options: Refere
   const trashDir = options.trashDir ?? defaultTrashDir(config.DIR_USER_DATA)
   const reveal =
     options.reveal ??
-    (async (file: string) => process.platform === 'darwin' && (await runCommand('open', ['-R', file])).success)
+    (async (file: string) => process.platform === 'darwin' && (await runExecutable('open', ['-R', file])).success)
 
   const changes = new Map<string, { undo: () => Promise<boolean>; expires: number }>()
   /** Remember how to take a change back. Answers with the token that does it. */

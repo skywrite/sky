@@ -7,7 +7,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import process from 'node:process'
 import sharp from 'sharp'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { assert, test } from '#test'
 import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
@@ -283,7 +283,7 @@ test(
         const photo = path.join(notesDir, 'kite.heic')
         const jpeg = path.join(notesDir, 'kite-source.jpg')
         await writeFile(jpeg, await quartersJpeg())
-        const made = await runCommand('sips', ['-s', 'format', 'heic', jpeg, '--out', photo], { timeout: 30_000 })
+        const made = await runExecutable('sips', ['-s', 'format', 'heic', jpeg, '--out', photo], { timeout: 30_000 })
         if (!made.success) throw new Error(made.stderr)
         const original = await readFile(photo)
 
@@ -324,7 +324,7 @@ test(
               ),
             ),
           stillHeic: /format: heic/.test(
-            (await runCommand('sips', ['-g', 'format', photo], { timeout: 30_000 })).stdout,
+            (await runExecutable('sips', ['-g', 'format', photo], { timeout: 30_000 })).stdout,
           ),
         }
 

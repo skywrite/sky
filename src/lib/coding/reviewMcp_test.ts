@@ -1,12 +1,12 @@
 import { spyOn } from 'bun:test'
 import { reviewTools } from '#lib/involvement/discussion.ts'
-import * as commands from '#lib/sys/command.ts'
+import * as executables from '#lib/sys/executable.ts'
 import { assert, test } from '#test'
 import { checkReview, reviewProtocol } from './reviewMcp.ts'
 
 test('Verification always runs the fixed project check under the read-only Codex sandbox', async () => {
   const invocations: string[][] = []
-  const run = spyOn(commands, 'runCommand').mockImplementation(async (program, args = []) => {
+  const run = spyOn(executables, 'runExecutable').mockImplementation(async (program, args = []) => {
     invocations.push([program, ...args])
     return { success: false, code: 1, stdout: 'private detail', stderr: '$ tsc --noEmit\nprivate diagnostic' }
   })

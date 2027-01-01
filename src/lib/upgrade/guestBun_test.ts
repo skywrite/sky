@@ -3,7 +3,7 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 import { writeJson } from '#lib/jobs/files.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { assert, test } from '#test'
 import { build, prepare } from './build.ts'
 import { manualRollback } from './engine.ts'
@@ -160,7 +160,7 @@ test(
             )
             const switched = versionOf(active)
             await writeJson(pausePath(install.root), { ...pause, owner: 2147483647 })
-            const rescue = await runCommand(
+            const rescue = await runExecutable(
               process.execPath,
               ['--no-env-file', rescueFile(install.root), '--service'],
               {

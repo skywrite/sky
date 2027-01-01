@@ -1,8 +1,7 @@
-import { access, lstat, readFile, realpath } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { lstat, readFile, realpath } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { agentRoots } from '#config'
-import { getCommandPath, runCommand } from '#lib/sys/command.ts'
+import { resolveExecutablePath, runExecutable } from '#lib/sys/executable.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
 import { plans, resources, sameMachine, type Resources, type MachineSample } from './resources.ts'
 import type { AgentAction } from './types.ts'
@@ -23,12 +22,7 @@ export interface Operation {
 }
 
 export async function findSmolvm() {
-  const file = (await getCommandPath('smolvm')) || path.join(homedir(), '.local/bin/smolvm')
-  if (!path.isAbsolute(file)) return null
-  return access(file, 1).then(
-    () => file,
-    () => null,
-  )
+  return resolveExecutablePath('smolvm')
 }
 
 export async function checkFolder(dir: string) {
@@ -182,7 +176,7 @@ export function checkMachine(current: MachineInfo, port: number, mounts: string[
 
 export function smolvm(binary: string, dir: string) {
   const run = async (args: string[], timeout = 30_000) => {
-    const result = await runCommand(binary, ['--state-dir', dir, ...args], {
+    const result = await runExecutable(binary, ['--state-dir', dir, ...args], {
       timeout,
       maxBuffer: 4 * 1024 * 1024,
     })

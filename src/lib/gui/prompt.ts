@@ -1,4 +1,4 @@
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 
 export enum GuiPromptResponseStatus {
   Error,
@@ -19,7 +19,7 @@ export default async function prompt(
   question: string,
   opts: GuiPromptOptions = { defaultAnswer: '' },
 ): Promise<GuiPromptResponse> {
-  const { code, stdout: output } = await runCommand('gui-prompt', [question, opts.defaultAnswer ?? ''])
+  const { code, stdout: output } = await runExecutable('gui-prompt', [question, opts.defaultAnswer ?? ''])
   if (code !== 0) return { status: GuiPromptResponseStatus.Error, answer: '' }
 
   let [statusText, answer] = output.split(': ')

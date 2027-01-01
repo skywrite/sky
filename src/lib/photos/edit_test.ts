@@ -3,7 +3,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import process from 'node:process'
 import sharp from 'sharp'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { assert, test } from '#test'
 import { PhotoEditRefused, photoEditSupport, renderPhotoEdit } from './edit.ts'
 import { extractExifMetadataFromBuffer } from './exif.ts'
@@ -274,7 +274,7 @@ test(
     const dir = await mkdtemp(path.join(os.tmpdir(), 'sky-photo-edit-heic-test-'))
     try {
       const sips = async (...args: string[]) => {
-        const result = await runCommand('sips', args, { timeout: 30_000 })
+        const result = await runExecutable('sips', args, { timeout: 30_000 })
         if (!result.success) throw new Error(result.stderr)
         return result.stdout
       }

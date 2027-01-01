@@ -330,12 +330,14 @@ for (const fail of [false, true]) {
     const w = await world('caf')
     await writeFile(path.join(w.sourceDir, 'memo.m4a'), 'Existing audio')
     const conversions: string[] = []
-    const command = spyOn(sys, 'runCommand').mockImplementation(async (name, args = []) => {
-      if (name === 'ffmpeg') {
-        const target = args.at(-1)!
-        conversions.push(target)
-        await writeFile(target, 'Converted mock audio')
-      } else if (name !== 'which') throw new Error(`Unexpected command: ${name}`)
+    const lookup = spyOn(sys, 'resolveExecutablePath').mockImplementation(async (name) =>
+      name === 'ffmpeg' ? '/mock/bin/ffmpeg' : null,
+    )
+    const convert = spyOn(sys, 'runExecutable').mockImplementation(async (name, args = []) => {
+      if (name !== '/mock/bin/ffmpeg') throw new Error(`Unexpected executable: ${name}`)
+      const target = args.at(-1)!
+      conversions.push(target)
+      await writeFile(target, 'Converted mock audio')
       return { success: true, code: 0, stdout: '', stderr: '' }
     })
     const transcribe = spyOn(transcription, 'transcribeWithOpenAI').mockImplementation(async (_data, _name, opts) => {
@@ -388,7 +390,8 @@ for (const fail of [false, true]) {
       })
     } finally {
       transcribe.mockRestore()
-      command.mockRestore()
+      convert.mockRestore()
+      lookup.mockRestore()
       await w.close()
     }
   })

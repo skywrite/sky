@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeJson } from '#lib/jobs/files.ts'
-import { runCommand } from '#lib/sys/command.ts'
+import { runExecutable } from '#lib/sys/executable.ts'
 import { findSmolvm, runningMachine, vmName } from '../runtime.ts'
 import { installTools } from './flox.ts'
 import { installRequest, parseInventory, parsePlan, reviewReason, type RuntimeVersions } from './policy.ts'
@@ -35,7 +35,7 @@ export async function idle(port: number) {
 // A SmolVM guest boots its bundled kernel. Installing an Ubuntu kernel cannot update it.
 async function releases(): Promise<RuntimeVersions> {
   const binary = await findSmolvm()
-  const current = binary && (await runCommand(binary, ['--version'], { timeout: 5000 }))
+  const current = binary && (await runExecutable(binary, ['--version'], { timeout: 5000 }))
   const versions: RuntimeVersions = {
     smolvm: current && current.success ? current.stdout.trim().replace(/^smolvm /, '') : 'Unknown',
   }

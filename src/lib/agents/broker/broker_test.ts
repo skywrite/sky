@@ -9,7 +9,7 @@ import CommandService from '#commands/lib/core/CommandService.ts'
 import * as appConfig from '#config'
 import { assignmentActions } from '#lib/agents/work/assignmentActions.ts'
 import { createMoneyStore, MoneyError } from '#lib/money/store.ts'
-import { runCommand } from '#lib/sys/command.ts'
+import { runExecutable } from '#lib/sys/executable.ts'
 import { createChatHost } from '#service/handler/chat/createSession.ts'
 import { moneyRows } from '#service/handler/needsYou/money.ts'
 import * as configLoader from '#shared/config/loader.ts'
@@ -1699,7 +1699,7 @@ test('Browser form discovery matches submit types, broker chat omits purchasing,
 test('guest.sh installs ripgrep and fd-find with fd symlink, hardens permissions, and passes bash syntax check', async () => {
   const scriptPath = new URL('../guest.sh', import.meta.url).pathname
   const script = await readFile(scriptPath, 'utf8')
-  const syntax = await runCommand('/bin/bash', ['-n', scriptPath])
+  const syntax = await runExecutable('/bin/bash', ['-n', scriptPath])
   assert({
     given: 'the Ubuntu guest setup script',
     should: 'install ripgrep and fd-find with fd symlink, lock down /home/sky and .sky permissions, and pass bash -n',

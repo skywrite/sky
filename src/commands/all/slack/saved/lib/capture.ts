@@ -8,7 +8,7 @@ import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
 import type { CommandService } from '#commands/mod.ts'
 import { DIR_BASE, DIR_STATE_SLACK_DMS } from '#config'
 import { readOptional } from '#lib/jobs/files.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { slackMessageId } from '#shared/models/Message/slack/write.ts'
 import { resolveTimeRef } from '#shared/nbfs/mod.ts'
 import { type LaterRowContext, renderLaterRow } from './list.ts'
@@ -193,7 +193,7 @@ export async function openInSlack(
   output.log('')
   output.log(`Opening ${rows.length} in Slack (the last stays on screen):`)
   for (const [index, row] of rows.entries()) {
-    await runCommand('open', [row.link])
+    await runExecutable('open', [row.link])
     for (const line of renderLaterRow(row, index, context)) output.log(line)
     if (delayMs > 0) await delay(delayMs)
   }

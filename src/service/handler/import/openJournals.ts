@@ -1,7 +1,7 @@
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 
 /** Launch each saved journal through the OS so browser popup limits do not drop results. */
-export async function openJournals(files: string[], port: number, run = runCommand): Promise<void> {
+export async function openJournals(files: string[], port: number, run = runExecutable): Promise<void> {
   const paths = [...new Set(files)]
   if (!paths.length || paths.some((file) => file.split('/').some((part) => !part || part === '.' || part === '..')))
     throw new Error('There are no valid saved journals to open.')

@@ -10,7 +10,7 @@ import { aboutOf, attemptView, type MadeReportView, viewOf } from '#lib/made/rep
 import { madeDir, MadeStore } from '#lib/made/store.ts'
 import type { MadeEntry, MadeKind } from '#lib/made/types.ts'
 import { safeAttachmentName } from '#lib/notebook/attachments.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { dayAttachmentsDir, fetchNow, isActionPath, parseTimePath } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -183,7 +183,7 @@ export function createMadeHost(
   const today = options.today ?? (() => notebookToday(config.DIR_TIME))
   const reveal =
     options.reveal ??
-    (async (file: string) => process.platform === 'darwin' && (await runCommand('open', ['-R', file])).success)
+    (async (file: string) => process.platform === 'darwin' && (await runExecutable('open', ['-R', file])).success)
 
   const firstPage =
     options.firstPage ?? ((pdf: string) => firstPagePng(pdf, path.join(madeDir(config.DIR_STATE), 'previews')))

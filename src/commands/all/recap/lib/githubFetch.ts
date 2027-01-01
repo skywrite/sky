@@ -1,5 +1,5 @@
 import mapLimit from '#commands/all/slack/lib/mapLimit.ts'
-import { runCommand } from '#lib/sys/command.ts'
+import { runExecutable } from '#lib/sys/executable.ts'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
 import type { ScanWindow } from './codingSession.ts'
 import {
@@ -24,7 +24,7 @@ export interface FetchOptions {
 }
 
 async function ghJsonLines<T>(args: string[]): Promise<T[]> {
-  const result = await runCommand('gh', args)
+  const result = await runExecutable('gh', args)
   if (!result.success) {
     const endpoint = args.find((arg) => arg.includes('/')) ?? args.join(' ')
     throw new Error(`gh ${endpoint} failed: ${result.stderr.trim() || result.stdout.trim()}`)
@@ -36,7 +36,7 @@ async function ghJsonLines<T>(args: string[]): Promise<T[]> {
 }
 
 export async function fetchLogin(): Promise<string> {
-  const result = await runCommand('gh', ['api', 'user', '--jq', '.login'])
+  const result = await runExecutable('gh', ['api', 'user', '--jq', '.login'])
   if (!result.success) {
     throw new Error(`gh api user failed — is gh authenticated? ${result.stderr.trim()}`)
   }

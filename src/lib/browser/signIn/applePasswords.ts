@@ -1,7 +1,7 @@
 import { createHash, createPublicKey, verify } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 
 export const APPLE_PASSWORDS_ID = 'pejdijmoenmkgeppbflobdenhhabjlaj'
 const LIMIT = 16 * 1024 * 1024
@@ -109,14 +109,14 @@ export async function unpackAppleExtension(archive: string, directory: string): 
   const zip = verifyAppleExtension(await readFile(archive))
   const file = path.join(directory, 'apple-passwords.zip')
   await writeFile(file, zip, { mode: 0o600 })
-  const entries = await runCommand('/usr/bin/unzip', ['-Z1', file], { timeout: 10000, maxBuffer: 1024 * 1024 })
+  const entries = await runExecutable('/usr/bin/unzip', ['-Z1', file], { timeout: 10000, maxBuffer: 1024 * 1024 })
   if (
     !entries.success ||
     entries.stdout.split('\n').some((entry) => entry.startsWith('/') || entry.split('/').includes('..'))
   )
     throw new Error('Invalid extension archive')
   const extension = path.join(directory, 'apple-passwords')
-  const result = await runCommand('/usr/bin/ditto', ['-xk', file, extension], { timeout: 10000 })
+  const result = await runExecutable('/usr/bin/ditto', ['-xk', file, extension], { timeout: 10000 })
   if (!result.success) throw new Error('Apple Passwords could not be prepared')
   return extension
 }

@@ -41,8 +41,7 @@ test('day:start with an old startup list records the device location only in day
       if (name === 'day:location') return DayLocation
       throw new Error(`Unexpected command: ${name}`)
     })
-    const lookup = spyOn(sys, 'getCommandPath').mockResolvedValue(null)
-    const device = spyOn(sys, 'runCommandJSON').mockResolvedValue({ latitude: 48.85837, longitude: 2.294481 })
+    const device = spyOn(sys, 'runExecutableJSON').mockResolvedValue({ latitude: 48.85837, longitude: 2.294481 })
     const components = [
       { short_name: 'FR', long_name: 'France', types: ['country'] },
       { short_name: 'Paris', long_name: 'Paris', types: ['locality'] },
@@ -61,7 +60,7 @@ test('day:start with an old startup list records the device location only in day
       })
       const saved = await readDay(day, config.DIR_TIME)
       assert({
-        given: 'retired startup commands and a service PATH without the device helper',
+        given: 'retired startup commands and an available device helper',
         should: 'start the day, locate the device once, and save the place without creating data files',
         actual: {
           started: result.ok && Boolean(saved.started),
@@ -74,7 +73,7 @@ test('day:start with an old startup list records the device location only in day
         expected: {
           started: true,
           commands: ['day:meeting:check', 'day:location'],
-          device: [path.join(config.DIR_HOME, '.local/bin/device-location')],
+          device: ['device-location'],
           requests: ['/heartbeat/wake', '/maps/api/geocode/json'],
           location: 'places/FR/Paris',
           data: false,
@@ -83,7 +82,6 @@ test('day:start with an old startup list records the device location only in day
     } finally {
       fetch.mockRestore()
       device.mockRestore()
-      lookup.mockRestore()
       command.mockRestore()
       run.mockRestore()
     }

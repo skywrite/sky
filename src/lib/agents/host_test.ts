@@ -19,7 +19,7 @@ import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeJson } from '#lib/jobs/files.ts'
 import { jobFile, type JobRecord } from '#lib/jobs/mod.ts'
-import * as commands from '#lib/sys/command.ts'
+import * as executables from '#lib/sys/executable.ts'
 import { trashAgent } from '#service/handler/agents/remove.ts'
 import { createAboutMeHost } from '#service/handler/settings/createAboutMeHost.ts'
 import { readSkyConfigFile } from '#shared/config/loader.ts'
@@ -722,7 +722,12 @@ test('Trash waits for the VM disks even after SmolVM forgets the worker', { time
     } finally {
       await disk.close()
     }
-    const scan = spyOn(commands, 'runCommand').mockResolvedValue({ success: false, code: 1, stdout: '', stderr: '' })
+    const scan = spyOn(executables, 'runExecutable').mockResolvedValue({
+      success: false,
+      code: 1,
+      stdout: '',
+      stderr: '',
+    })
     try {
       const unverified = await failure(() => remove(missing))
       assert({

@@ -3,7 +3,7 @@ import * as path from 'node:path'
 import type { CommandArgs, CommandDescription } from '#commands/lib/commands.d.ts'
 import { Command, CommandResult } from '#commands/mod.ts'
 import skyPrompt, { GUI_PROMPT, GUI_PROMPT_INSTALL, SkyPromptStatus } from '#lib/gui/sky-prompt.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { hasExecutable, runExecutable } from '#lib/sys/mod.ts'
 import { readDir, rename } from '#shared/fs/mod.ts'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
 import { REGEX_YMD_EXACT } from '#universal/dates/mod.ts'
@@ -21,9 +21,7 @@ export default class UtilDesktopRenameTask extends Command {
   async run(commandArgs: CommandArgs): Promise<CommandResult> {
     const { config, output } = commandArgs.context
 
-    // The dialog has to be on the PATH of whatever runs this command — for a launchd job that is not the shell's PATH
-    const { code } = await runCommand('which', [GUI_PROMPT])
-    if (code !== 0) {
+    if (!(await hasExecutable(GUI_PROMPT))) {
       return CommandResult.error(`${GUI_PROMPT} not found in PATH. ${GUI_PROMPT_INSTALL}`)
     }
 
@@ -113,7 +111,7 @@ export default class UtilDesktopRenameTask extends Command {
 
         case SkyPromptStatus.Action3: {
           // Into the Mac's Trash, where the Finder's Put Back still works; `-s` makes a failed move a non-zero exit
-          const trashed = await runCommand(TRASH, ['-s', srcPath])
+          const trashed = await runExecutable(TRASH, ['-s', srcPath])
           if (trashed.success) {
             output.log(`Trashed ${entry.name}`)
           } else {

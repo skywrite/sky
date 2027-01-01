@@ -1,8 +1,8 @@
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import type { ServiceListStatus } from '../types.ts'
 
 export default async function list(): Promise<ServiceListStatus[]> {
-  const { stdout } = await runCommand('launchctl', ['list'])
+  const { stdout } = await runExecutable('launchctl', ['list'])
 
   const output = stdout.trim()
 

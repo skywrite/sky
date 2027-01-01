@@ -1,4 +1,4 @@
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { runProtectedSlack, SLACK_SANDBOX_PROFILE } from './protectedProcess.ts'
@@ -40,7 +40,7 @@ test(
   },
   async () => {
     // Help reads no credentials even if the profile regresses. Never lock or query a real keychain in tests.
-    const result = await runCommand('/usr/bin/sandbox-exec', [
+    const result = await runExecutable('/usr/bin/sandbox-exec', [
       '-p',
       SLACK_SANDBOX_PROFILE,
       '/bin/sh',

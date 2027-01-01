@@ -1,6 +1,6 @@
-import { runCommand } from './command.ts'
+import { runExecutable } from './executable.ts'
 
 export default async function fetchLocalHostName(): Promise<string> {
-  const { stdout } = await runCommand('scutil', ['--get', 'LocalHostName'])
+  const { stdout } = await runExecutable('scutil', ['--get', 'LocalHostName'])
   return stdout
 }

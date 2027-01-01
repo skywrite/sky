@@ -1,4 +1,4 @@
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import ensureFfmpeg, { type FfmpegBinary } from './ensureFfmpeg.ts'
 
 export interface RunFfmpegOptions {
@@ -20,7 +20,7 @@ export interface RunFfmpegOptions {
  * and failing.
  *
  * ffmpeg signals trouble by exit code and explains it on stderr, so a bare
- * `runCommand` leaves every caller writing the same "did it work, and if not
+ * `runExecutable` leaves every caller writing the same "did it work, and if not
  * what did it say" branch, and leaves each one free to forget the check.
  * Errors here reach someone at a terminal, so the message leads with the
  * caller's `describe` and falls back to the exit code only when ffmpeg said
@@ -44,7 +44,7 @@ export default async function runFfmpeg(
   // stops one forgotten flag from turning a one-line failure into fifteen. Both
   // options are last-wins, so a caller that wants the detail can pass its own
   // `-v` after these.
-  const result = await runCommand(binary, ['-hide_banner', '-v', 'error', ...args], {
+  const result = await runExecutable(binary, ['-hide_banner', '-v', 'error', ...args], {
     ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
   })

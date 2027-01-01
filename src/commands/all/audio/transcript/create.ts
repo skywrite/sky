@@ -5,7 +5,7 @@ import colors from 'picocolors'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { extractAudio, probeMedia, type MediaInfo } from '#lib/media/ffmpeg/mod.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { resolveExecutablePath, runExecutable } from '#lib/sys/mod.ts'
 import { loadSkyConfig } from '#shared/config/loader.ts'
 import { exists, writeTextFile } from '#shared/fs/mod.ts'
 import { transcribeAudio } from './lib/audio.ts'
@@ -219,8 +219,8 @@ export default class AudioTranscriptCreateTask extends Command {
         return CommandResult.error(err as Error)
       }
     } else if (media?.formatName?.split(',').includes('caf')) {
-      const ffmpegCheck = await runCommand('which', ['ffmpeg'])
-      if (!ffmpegCheck.success) {
+      const ffmpeg = await resolveExecutablePath('ffmpeg')
+      if (!ffmpeg) {
         return CommandResult.fail('ffmpeg is required to convert .caf files. Install with: brew install ffmpeg')
       }
 
@@ -229,7 +229,7 @@ export default class AudioTranscriptCreateTask extends Command {
       await mkdir(run.dir, { recursive: true })
       tempConvertedFile = path.join(run.dir, 'audio.m4a')
       output.log(colors.gray(`Converting .caf → .m4a...`))
-      const result = await runCommand('ffmpeg', ['-i', inputFile, '-y', '-c:a', 'aac', '-q:a', '2', tempConvertedFile])
+      const result = await runExecutable(ffmpeg, ['-i', inputFile, '-y', '-c:a', 'aac', '-q:a', '2', tempConvertedFile])
       if (!result.success) {
         await unlink(tempConvertedFile).catch(() => {})
         return CommandResult.fail(`ffmpeg conversion failed: ${result.stderr}`)

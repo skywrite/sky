@@ -1,6 +1,6 @@
 export { default as args } from './args.ts'
 export { default as parsedArgs } from './parsedArgs.ts'
-export * from './command.ts'
+export * from './executable.ts'
 export * from './systemTimezone.ts'
 export { getDarwinIdleMs, getDarwinWakeMs } from './idle.ts'
 export { openFdCount } from './openFdCount.ts'

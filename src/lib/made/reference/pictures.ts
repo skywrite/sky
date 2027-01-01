@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import sharp from 'sharp'
 import { z } from 'zod'
 import { atomicWrite } from '#lib/jobs/files.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import { plainName } from '../recordFiles.ts'
 import type { Painter } from './painter.ts'
@@ -42,7 +42,7 @@ async function readable(file: string): Promise<string> {
   } catch (error) {
     const out = `${file}.jpg`
     if (process.platform !== 'darwin') throw error
-    const { success } = await runCommand('sips', ['-s', 'format', 'jpeg', file, '--out', out])
+    const { success } = await runExecutable('sips', ['-s', 'format', 'jpeg', file, '--out', out])
     if (!success) throw error
     return out
   }

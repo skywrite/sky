@@ -12,7 +12,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { revealLabelFor, showInFileManager } from '#lib/photos/reveal.ts'
 import slugify from '#lib/string/slugify.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { readDir } from '#shared/fs/mod.ts'
 import type Document from '#shared/models/Markdown/Document/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
@@ -419,7 +419,7 @@ export async function revealExplorerTarget(
   const platform = options.platform ?? process.platform
   const label = revealLabelFor(platform)
   if (isDirectory && platform === 'darwin') {
-    const res = await runCommand('open', [target]).catch((err) => ({
+    const res = await runExecutable('open', [target]).catch((err) => ({
       success: false,
       code: 1,
       stdout: '',

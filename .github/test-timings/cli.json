@@ -738,7 +738,7 @@
     "lib/sys/idle_test.ts": 1,
     "lib/sys/locateFile_test.ts": 3,
     "lib/sys/openFdCount_test.ts": 0,
-    "lib/sys/runCommand_test.ts": 131,
+    "lib/sys/runExecutable_test.ts": 131,
     "lib/sys/systemTimezone_test.ts": 104,
     "lib/tailscale/identity_test.ts": 1,
     "lib/terminal/renderSlack_test.ts": 1,

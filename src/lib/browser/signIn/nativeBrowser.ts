@@ -1,4 +1,4 @@
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 
 // Keep browser selection explicit. Never attach to, or copy, an everyday browser profile.
 export const NATIVE_BROWSER = {
@@ -9,7 +9,7 @@ export const NATIVE_BROWSER = {
 
 export async function nativeBrowserAvailable(): Promise<boolean> {
   if (process.platform !== 'darwin') return false
-  const signature = await runCommand(
+  const signature = await runExecutable(
     '/usr/bin/codesign',
     [
       '--verify',
@@ -20,7 +20,7 @@ export async function nativeBrowserAvailable(): Promise<boolean> {
     { timeout: 10000 },
   )
   if (!signature.success) return false
-  const entitlements = await runCommand(
+  const entitlements = await runExecutable(
     '/usr/bin/codesign',
     ['-d', '--entitlements', ':-', '/Applications/Brave Browser.app'],
     { timeout: 10000 },

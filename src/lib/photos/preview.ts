@@ -6,7 +6,7 @@ import sharp from 'sharp'
 import ensureFfmpeg from '#lib/media/ffmpeg/ensureFfmpeg.ts'
 import probeMedia from '#lib/media/ffmpeg/probeMedia.ts'
 import runFfmpeg from '#lib/media/ffmpeg/runFfmpeg.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
 import { isPhotoFile, isVideoFile, needsImageConversion } from './mediaTypes.ts'
 
@@ -93,7 +93,7 @@ async function convertViaSips(
   const args = ['-s', 'format', 'jpeg', '-s', 'formatOptions', '88']
   if (maxDimension && maxDimension > 0) args.push('-Z', String(maxDimension))
   args.push(path.resolve(input), '--out', output)
-  const result = await runCommand('sips', args, {
+  const result = await runExecutable('sips', args, {
     timeout: options.timeoutMs ?? DEFAULT_MEDIA_TIMEOUT_MS,
     ...(options.signal ? { signal: options.signal } : {}),
   })
@@ -421,7 +421,7 @@ export async function extractVideoAudioExcerpt(
     const workDir = await mkdtemp(path.join(os.tmpdir(), 'sky-media-audio-'))
     const outPath = path.join(workDir, 'clip.mp3')
     try {
-      const result = await runCommand(
+      const result = await runExecutable(
         'ffmpeg',
         [
           '-hide_banner',

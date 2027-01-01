@@ -2,7 +2,7 @@ import { open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
-import { runCommand } from '#lib/sys/command.ts'
+import { runExecutable } from '#lib/sys/executable.ts'
 import { vmName, type machine } from './runtime.ts'
 
 type VM = Pick<ReturnType<typeof machine>, 'command' | 'inspect'>
@@ -34,7 +34,7 @@ export async function verifyDisksClosed(state: string) {
   for (const pause of [0, 250, 500]) {
     if (pause) await delay(pause)
     const signal = AbortSignal.timeout(5000)
-    const { code, stdout, stderr } = await runCommand(lsof, args, { signal })
+    const { code, stdout, stderr } = await runExecutable(lsof, args, { signal })
     const processes = stdout.split(/^p/m)
     const self = processes.find((entry) => entry.startsWith(process.pid + '\n'))
     if (signal.aborted || ![0, 1].includes(code) || stderr || !self?.includes('\nf' + probe.fd + '\ntDIR\n'))

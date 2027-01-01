@@ -3,7 +3,7 @@ import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { hash, readJson, writeJson } from '#lib/jobs/files.ts'
-import { runCommand } from '#lib/sys/command.ts'
+import { runExecutable } from '#lib/sys/executable.ts'
 import { readableWorkstreamId, workstreamIdentityTime } from '#lib/workstreams/identities.ts'
 import { logEvent } from './broker/state.ts'
 import { AgentError } from './host.ts'
@@ -73,7 +73,7 @@ async function git(dir: string, args: string[], message: string) {
     )
   )
     throw new AgentError('Start Sky outside Git hooks to manage agent repositories.')
-  const result = await runCommand('git', ['-C', dir, ...gitOptions, ...args], {
+  const result = await runExecutable('git', ['-C', dir, ...gitOptions, ...args], {
     env: gitEnv,
     timeout: 120000,
     maxBuffer: 4 * 1024 * 1024,
@@ -110,7 +110,7 @@ async function transfer(dir: string, repo: Repository, command: Command) {
     const base = join(dir, 'base')
     const files = await readdir(base)
     const optional = ['packed-refs', 'shallow'].filter((file) => files.includes(file))
-    const tar = await runCommand('tar', ['-cf', archive, '-C', base, 'HEAD', 'objects', 'refs', ...optional], {
+    const tar = await runExecutable('tar', ['-cf', archive, '-C', base, 'HEAD', 'objects', 'refs', ...optional], {
       env: { COPYFILE_DISABLE: '1' },
       timeout: 120000,
     })
@@ -193,7 +193,7 @@ async function prepareCommit(dir: string, repo: Repository, tree: string, title:
 }
 
 async function draft(repo: Repository, branch: string, title: string) {
-  const result = await runCommand(
+  const result = await runExecutable(
     'gh',
     [
       'api',

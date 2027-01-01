@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { withCodexServer, type CodexRpc } from '#lib/coding/codexServer.ts'
 import { installed } from '#lib/coding/herdr.ts'
 import { isolatedWorkerEnv } from '#lib/jobs/mod.ts'
-import { runCommand } from '#lib/sys/command.ts'
+import { runExecutable } from '#lib/sys/executable.ts'
 import { cachedCodex, codexBinary, CodexInstallError } from '../terminal/codexInstall.ts'
 
 const credentials = z.object({ authMethod: z.literal('chatgpt'), authToken: z.string().min(1).nullish() })
@@ -75,7 +75,7 @@ const platform = {
   find: localBinary,
   install: (signal: AbortSignal) => codexBinary(signal, undefined, { platform: 'darwin' }),
   open: async (url: string, signal: AbortSignal) =>
-    (await runCommand('/usr/bin/open', [url], { timeout: 10_000, signal })).success,
+    (await runExecutable('/usr/bin/open', [url], { timeout: 10_000, signal })).success,
 }
 
 /** The browser and localhost callback are both on the Mac. No login URL or CLI frame enters Sky's web client. */

@@ -10,7 +10,7 @@
 
 import { readFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { isCommandAvailable, runCommand } from '#lib/sys/command.ts'
+import { hasExecutable, runExecutable } from '#lib/sys/executable.ts'
 
 /** Sent as a native PDF file part */
 export const PDF_EXTENSIONS: ReadonlySet<string> = new Set(['.pdf'])
@@ -143,17 +143,17 @@ async function readAsText(filePath: string, sniffBinary: boolean): Promise<TextR
 
 /** Convert docx, doc, rtf, odt, pages to plain text via macOS textutil */
 async function convertWithTextutil(filePath: string): Promise<TextResult> {
-  const result = await runCommand('textutil', ['-convert', 'txt', '-stdout', filePath])
+  const result = await runExecutable('textutil', ['-convert', 'txt', '-stdout', filePath])
   if (!result.success) return { success: false, error: `textutil failed: ${result.stderr}` }
   return { success: true, text: result.stdout }
 }
 
 /** Convert pptx, keynote to plain text via pandoc */
 async function convertWithPandoc(filePath: string): Promise<TextResult> {
-  if (!(await isCommandAvailable('pandoc'))) {
+  if (!(await hasExecutable('pandoc'))) {
     return { success: false, error: 'pandoc is not installed. Install with: brew install pandoc' }
   }
-  const result = await runCommand('pandoc', [filePath, '-t', 'plain'])
+  const result = await runExecutable('pandoc', [filePath, '-t', 'plain'])
   if (!result.success) return { success: false, error: `pandoc failed: ${result.stderr}` }
   return { success: true, text: result.stdout }
 }

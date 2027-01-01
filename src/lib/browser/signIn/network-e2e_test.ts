@@ -5,7 +5,7 @@ import { createServer as createHttpsServer } from 'node:https'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import type { Page } from 'playwright'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { assert, test } from '#test'
 import { useSharedBrowser } from './e2eTestHelpers.ts'
 import { guardBrowserRequests } from './network.ts'
@@ -25,7 +25,7 @@ function sharedTls() {
     const directory = await mkdtemp(path.join(tmpdir(), 'sky-redirect-tls-'))
     const key = path.join(directory, 'key.pem')
     const cert = path.join(directory, 'cert.pem')
-    const generated = await runCommand(
+    const generated = await runExecutable(
       'openssl',
       [
         'req',

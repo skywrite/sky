@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
 import { DIR_SKY_LOCAL } from '#config'
-import { runCommand } from '#lib/sys/command.ts'
+import { runExecutable } from '#lib/sys/executable.ts'
 import type { TerminalProgress } from './mod.ts'
 
 // Platform packages published by @openai/codex. Verify npm dist.integrity before extracting any files.
@@ -38,12 +38,12 @@ export async function codexBinary(
   {
     root = tools,
     arch = process.arch,
-    run = runCommand,
+    run = runExecutable,
     platform = 'linux',
   }: {
     root?: string
     arch?: string
-    run?: typeof runCommand
+    run?: typeof runExecutable
     platform?: Platform
   } = {},
 ) {

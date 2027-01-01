@@ -1,37 +1,29 @@
-import { constants } from 'node:fs'
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, platform, tmpdir } from 'node:os'
 import * as path from 'node:path'
-import { getCommandPath, runCommand } from '#lib/sys/mod.ts'
+import { resolveExecutablePath, runExecutable } from '#lib/sys/mod.ts'
 import type { AudioTranscriptionOptions } from './audio.ts'
 import { isLocalMacWhisperModel, type MacWhisperModel, type MacWhisperModels } from './models.ts'
 import type { Transcription } from './transcribe.ts'
 
 export interface MacWhisperHost {
   cli: () => Promise<string>
-  run: typeof runCommand
+  run: typeof runExecutable
 }
 
-const host: MacWhisperHost = { cli: findMacWhisperCli, run: runCommand }
+const host: MacWhisperHost = { cli: findMacWhisperCli, run: runExecutable }
 
-/** Services need not inherit the shell's PATH; a normal app install already includes mw. */
+/** The app bundles mw even when the user hasn't installed its command-line tool. */
 export async function findMacWhisperCli(): Promise<string> {
   if (platform() !== 'darwin') throw new Error('MacWhisper requires Sky to run on a Mac.')
   const candidates = [
     '/Applications/MacWhisper.app/Contents/MacOS/mw',
     path.join(homedir(), 'Applications/MacWhisper.app/Contents/MacOS/mw'),
-    '/usr/local/bin/mw',
-    '/opt/homebrew/bin/mw',
-    await getCommandPath('mw'),
+    'mw',
   ]
   for (const candidate of candidates) {
-    if (!candidate) continue
-    try {
-      await access(candidate, constants.X_OK)
-      return candidate
-    } catch {
-      // Try the next supported install location.
-    }
+    const file = await resolveExecutablePath(candidate)
+    if (file) return file
   }
   throw new Error(
     'Install or update MacWhisper on the Mac running Sky. In MacWhisper Settings → Advanced, install the command-line tool if Sky still cannot find it.',
@@ -60,7 +52,7 @@ export function parseMacWhisperModels(output: string): MacWhisperModel[] {
 async function installedModels(
   cli: string,
   signal: AbortSignal | undefined,
-  run: typeof runCommand,
+  run: typeof runExecutable,
 ): Promise<MacWhisperModel[]> {
   const result = await run(cli, ['models', 'list'], { signal, timeout: 15000, killSignal: 'SIGINT' })
   signal?.throwIfAborted()

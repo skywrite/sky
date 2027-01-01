@@ -1,4 +1,4 @@
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 
 /** This Mac on the owner's tailnet: the name the owner's other devices reach it by, and the owner's login. */
 export interface Tailnet {
@@ -30,13 +30,16 @@ export function readTailnet(status: TailscaleStatus): Tailnet | null {
   return host && login ? { host, login } : null
 }
 
-type Run = typeof runCommand
+type Run = typeof runExecutable
 
 /**
  * Asks Tailscale who this Mac is at most once a minute. Missing, not running, or unreadable all read as
  * no tailnet, so nothing reaches Sky through it until Tailscale answers.
  */
-export function tailnetIdentity(run: Run = runCommand, now = () => performance.now()): () => Promise<Tailnet | null> {
+export function tailnetIdentity(
+  run: Run = runExecutable,
+  now = () => performance.now(),
+): () => Promise<Tailnet | null> {
   let reading: { at: number; tailnet: Promise<Tailnet | null> } | null = null
   const ask = async (): Promise<Tailnet | null> => {
     for (const command of COMMANDS) {

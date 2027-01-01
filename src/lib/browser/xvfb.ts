@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { access } from 'node:fs/promises'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
+import { resolveExecutablePath } from '#lib/sys/executable.ts'
 
 export interface VirtualDisplay {
   /** X11 display identifier (e.g. `:99`), or undefined when running natively on macOS or headless fallback. */
@@ -35,16 +36,7 @@ async function pathExists(filePath: string): Promise<boolean> {
 }
 
 export async function findXvfbBinary(): Promise<string | null> {
-  const candidates = ['/usr/bin/Xvfb', '/usr/local/bin/Xvfb']
-  for (const candidate of candidates) {
-    if (await pathExists(candidate)) return candidate
-  }
-  const pathEnv = process.env.PATH ?? ''
-  for (const dir of pathEnv.split(':').filter(Boolean)) {
-    const full = `${dir}/Xvfb`
-    if (await pathExists(full)) return full
-  }
-  return null
+  return resolveExecutablePath('Xvfb')
 }
 
 /** Pick the first X11 display number >= startDisplay with neither a lock file nor a unix socket. */

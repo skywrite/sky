@@ -1,5 +1,5 @@
 import process from 'node:process'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { assert, test } from '#test'
 import {
   NativeApprovalError,
@@ -12,7 +12,7 @@ const macOnly = { ignore: process.platform !== 'darwin' }
 const origin = 'https://atlas.example'
 
 /** Run the production AppleScript with synthetic UI responses and no foreground activation or vault access. */
-function dialogReply(body: string): typeof runCommand {
+function dialogReply(body: string): typeof runExecutable {
   return async (command, args = [], options) => {
     const script = args[1]
     const substituted = script
@@ -20,7 +20,7 @@ function dialogReply(body: string): typeof runCommand {
       .replace(/(?:display dialog|choose from list) [^\n]+/, 'my syntheticReply(argv)')
     if (substituted === script || /display dialog|choose from list/.test(substituted))
       throw new Error('The synthetic dialog must replace the entire native UI command')
-    return runCommand(
+    return runExecutable(
       command,
       [args[0], `${substituted}\non syntheticReply(argv)\n${body}\nend syntheticReply`, ...args.slice(2)],
       options,
@@ -94,7 +94,7 @@ test(
         return [error instanceof NativeApprovalError, (error as Error).message]
       }
     }
-    const unavailable: typeof runCommand = async () => {
+    const unavailable: typeof runExecutable = async () => {
       throw new Error('synthetic-private-metadata')
     }
     const results = await Promise.all([
@@ -116,7 +116,7 @@ test(
 test('aborting a native prompt cannot grant approval or become a dialog crash', macOnly, async () => {
   const controller = new AbortController()
   let calls = 0
-  const execute: typeof runCommand = async () => {
+  const execute: typeof runExecutable = async () => {
     calls++
     controller.abort()
     return { success: true, code: 0, stdout: '1Password login', stderr: '' }

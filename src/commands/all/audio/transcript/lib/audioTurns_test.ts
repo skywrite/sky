@@ -37,9 +37,12 @@ test('audio conversation retries reuse completed turns and preserve boundaries w
     creationTime: null,
     capturedAt: null,
   })
-  const command = spyOn(sys, 'runCommand').mockImplementation(async (name, args = []) => {
-    if (name === 'ffmpeg') await copyFile(args[1], args.at(-1)!)
-    else if (name !== 'which') throw new Error(`Unexpected command: ${name}`)
+  const lookup = spyOn(sys, 'resolveExecutablePath').mockImplementation(async (name) =>
+    name === 'ffmpeg' ? '/mock/bin/ffmpeg' : null,
+  )
+  const convert = spyOn(sys, 'runExecutable').mockImplementation(async (name, args = []) => {
+    if (name !== '/mock/bin/ffmpeg') throw new Error(`Unexpected executable: ${name}`)
+    await copyFile(args[1], args.at(-1)!)
     return { success: true, code: 0, stdout: '', stderr: '' }
   })
   const recognized: string[] = []
@@ -130,7 +133,8 @@ test('audio conversation retries reuse completed turns and preserve boundaries w
   } finally {
     child.mockRestore()
     recognize.mockRestore()
-    command.mockRestore()
+    convert.mockRestore()
+    lookup.mockRestore()
     runOptions.mockRestore()
     probe.mockRestore()
     await rm(root, { recursive: true, force: true })

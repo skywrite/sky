@@ -10,6 +10,7 @@ import { lstat, mkdir, readFile, readlink, realpath, rm, symlink, writeFile } fr
 import * as path from 'node:path'
 import { buildManifest } from '#commands/all/cli/_commandsManifest.ts'
 import { DIR_CODE, DIR_CODE_SRC } from '#config'
+import { resolveExecutablePath } from '#lib/sys/executable.ts'
 import { disabledMarker, EXTENSIONS_DIR, type InstalledExtension, listInstalled } from './installed.ts'
 import { authorHandle, readManifest } from './manifest.ts'
 
@@ -183,7 +184,7 @@ async function isLink(p: string): Promise<boolean> {
 }
 
 async function installWithBun(dir: string): Promise<{ ok: boolean; detail: string }> {
-  const bun = Bun.which('bun') ?? process.execPath
+  const bun = (await resolveExecutablePath('bun')) ?? process.execPath
   const proc = Bun.spawn([bun, 'install'], { cwd: dir, stdout: 'pipe', stderr: 'pipe', env: process.env })
   const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()])
   const code = await proc.exited

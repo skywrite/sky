@@ -3,7 +3,7 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { appActivity } from '#lib/agents/appActivity.ts'
 import { writeJson } from '#lib/jobs/files.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
 import { fixture, problem } from './fixtures.ts'
@@ -37,7 +37,7 @@ test('an update cut off by a crash lets the service start, even when its process
     await prepareRescue(root)
     const { pid: owner, boot } = leftover
     await writeJson(pausePath(root), { id: randomUUID(), owner, boot, service: true, test: null })
-    const start = await runCommand(process.execPath, ['--no-env-file', rescueFile(root), '--service'], {
+    const start = await runExecutable(process.execPath, ['--no-env-file', rescueFile(root), '--service'], {
       env: { HOME: home },
       timeout: 10_000,
     })
