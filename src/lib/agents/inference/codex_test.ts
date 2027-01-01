@@ -250,7 +250,9 @@ test('A Codex response without a media type streams immediately and preserves it
 
 test('Only a real Codex event can substitute for a missing Content-Type', async () => {
   const frame = 'data: ' + created + '\n\n'
-  const reply = (text: string, init?: ResponseInit) => relay(async () => new Response(Buffer.from(text), init))
+  // Hono's Response defaults to text/plain when an earlier server test has installed it globally.
+  const reply = (text: string, init?: ResponseInit) =>
+    relay(async () => new Response(Buffer.from(text), { headers: {}, ...init }))
   const invalid = await Promise.all([
     reply('<html>private page</html>\n\n' + frame),
     reply('{"error":"private error"}'),
