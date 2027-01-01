@@ -899,7 +899,7 @@ function Canvas() {
                 <SidebarIcon name="projects" />
                 <span>Projects</span>
               </button>
-              {agent && (
+              {agent ? (
                 <a
                   className="sky-thread sky-side-primary"
                   data-active={guestWork}
@@ -910,36 +910,23 @@ function Canvas() {
                   <SidebarIcon name="agents" />
                   <span>Work</span>
                 </a>
-              )}
-              {!agent && (
-                <>
-                  <button
-                    type="button"
-                    className="sky-thread sky-side-primary"
-                    data-active={isAgents}
-                    aria-current={isAgents ? 'page' : undefined}
-                    aria-description={agentRequests ? pendingRequests : undefined}
-                    onClick={() => navigate('/agents')}
-                  >
-                    <SidebarIcon name="agents" />
-                    <span>Agents</span>
-                    {agentRequests > 0 && (
-                      <span className="sky-agent-request-count" aria-hidden="true" title={pendingRequests}>
-                        {agentRequests}
-                      </span>
-                    )}
-                  </button>
-                  <a
-                    className="sky-thread sky-side-primary"
-                    data-active={isApps}
-                    aria-current={isApps ? 'page' : undefined}
-                    href="/apps"
-                    onClick={(event) => inPlace(event, () => navigate('/apps'))}
-                  >
-                    <SidebarIcon name="apps" />
-                    <span>Apps</span>
-                  </a>
-                </>
+              ) : (
+                <button
+                  type="button"
+                  className="sky-thread sky-side-primary"
+                  data-active={isAgents}
+                  aria-current={isAgents ? 'page' : undefined}
+                  aria-description={agentRequests ? pendingRequests : undefined}
+                  onClick={() => navigate('/agents')}
+                >
+                  <SidebarIcon name="agents" />
+                  <span>Agents</span>
+                  {agentRequests > 0 && (
+                    <span className="sky-agent-request-count" aria-hidden="true" title={pendingRequests}>
+                      {agentRequests}
+                    </span>
+                  )}
+                </button>
               )}
             </>
           )}
