@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import process from 'node:process'
-import { createInterface } from 'node:readline'
+import { StringDecoder } from 'node:string_decoder'
 import { z } from 'zod'
 
 const frame = z.object({
@@ -24,6 +24,23 @@ export interface CodexRpc {
   next: () => Promise<z.infer<typeof frame>>
 }
 
+// JSONL uses LF only. Bun's readline also splits on Unicode separators inside JSON strings.
+export async function* codexLines(input: AsyncIterable<Uint8Array>) {
+  const decoder = new StringDecoder('utf8')
+  let pending = ''
+  for await (const chunk of input) {
+    const lines = decoder.write(chunk).split('\n')
+    lines[0] = pending + lines[0]
+    pending = lines.pop()!
+    for (const part of lines) {
+      const line = part.endsWith('\r') ? part.slice(0, -1) : part
+      if (line) yield line
+    }
+  }
+  pending += decoder.end()
+  if (pending) yield pending
+}
+
 /** A private stdio session. The host only asks for auth. Only the guest starts threads.
  * Never put protocol messages (including auth responses) or CLI diagnostics in an error. */
 export async function withCodexServer<T>(
@@ -36,8 +53,7 @@ export async function withCodexServer<T>(
 ): Promise<T> {
   signal.throwIfAborted()
   const child = spawn(binary, ['app-server', ...flags], { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'ignore'] })
-  const lines = createInterface({ input: child.stdout })
-  const input = lines[Symbol.asyncIterator]()
+  const input = codexLines(child.stdout)
   let active: { threadId: string; turnId: string } | undefined
   let stopped = false
   const terminate = (reason: NodeJS.Signals = 'SIGTERM') => {
@@ -52,7 +68,7 @@ export async function withCodexServer<T>(
   const stop = () => {
     if (stopped) return
     stopped = true
-    lines.close()
+    child.stdout.destroy()
     if (signal.aborted && active && child.stdin.writable) {
       // Give Codex a chance to cancel its own PTYs before terminating the process group.
       child.stdin.end(JSON.stringify({ method: 'turn/interrupt', id: 'interrupt', params: active }) + '\n')
@@ -71,7 +87,7 @@ export async function withCodexServer<T>(
     child.stdin.write(JSON.stringify(message) + '\n')
   }
   const next = async () => {
-    const entry = await input.next()
+    const entry = await input.next().catch(() => ({ done: true as const }))
     signal.throwIfAborted()
     if (entry.done) throw new CodexServerClosed('Codex disconnected. Check the CLI installation and retry.')
     try {
