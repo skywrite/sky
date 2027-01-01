@@ -77,6 +77,51 @@ export const SeedRulesSchema = z.object({
   rules: z.array(LessonSchema).max(8),
 })
 
+export const OrganizedRuleSchema = z.object({
+  kind: z.enum(['kept', 'moved', 'tightened', 'merged']),
+  text: Text.max(1600),
+  changeNote: Text.max(400),
+  sources: z.array(Text.max(1600)).max(12),
+})
+
+export const OrganizedSectionSchema = z.object({
+  heading: Text.max(120),
+  rules: z.array(OrganizedRuleSchema).min(1).max(30),
+})
+
+export const DroppedRuleSchema = z.object({
+  original: Text.max(1600),
+  reason: Text.max(400),
+})
+
+export const OrganizeRulesSchema = z.object({
+  title: Text.max(160),
+  summary: Text.max(600),
+  sections: z.array(OrganizedSectionSchema).min(1).max(12),
+  dropped: z.array(DroppedRuleSchema).max(20),
+})
+
+export const RulesVersionSourceSchema = z.enum(['initial', 'manual', 'learning', 'seeded', 'organized', 'restored'])
+
+export const RulesVersionSchema = z.object({
+  id: Text.max(40),
+  version: z.number().int().min(1),
+  created: Text,
+  source: RulesVersionSourceSchema,
+  title: Text.max(200),
+  summary: z.string().max(800).optional(),
+  highlights: z.array(Text.max(400)).max(12).optional(),
+  text: z.string().max(80_000),
+  revision: Text.max(128),
+})
+
+export const RulesSaveMetaSchema = z.object({
+  source: RulesVersionSourceSchema.optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  summary: z.string().trim().min(1).max(800).optional(),
+  highlights: z.array(z.string().trim().min(1).max(400)).max(12).optional(),
+})
+
 export type VoiceQuestion = z.infer<typeof QuestionSchema>
 export type VoiceLesson = z.infer<typeof LessonSchema>
 export type VoiceEditInput = z.input<typeof EditInputSchema>
@@ -91,6 +136,17 @@ export type VoiceDraft = WrittenText & { rulesRevision: string }
 export type VoiceWriter = (input: VoiceDraftInput) => Promise<VoiceDraft>
 export type VoiceCompaction = z.infer<typeof CompactionSchema>
 export type VoiceSeedRules = z.infer<typeof SeedRulesSchema>
+export type VoiceOrganizedRule = z.infer<typeof OrganizedRuleSchema>
+export type VoiceOrganizedSection = z.infer<typeof OrganizedSectionSchema>
+export type VoiceDroppedRule = z.infer<typeof DroppedRuleSchema>
+export type VoiceOrganizePlan = z.infer<typeof OrganizeRulesSchema>
+export type VoiceOrganizePreview = VoiceOrganizePlan & {
+  rulesRevision: string
+  proposedText: string
+}
+export type VoiceRulesVersionSource = z.infer<typeof RulesVersionSourceSchema>
+export type VoiceRulesVersion = z.infer<typeof RulesVersionSchema>
+export type VoiceRulesSaveMeta = z.infer<typeof RulesSaveMetaSchema>
 export type VoiceCompactPreview = VoiceCompaction & {
   rulesRevision: string
   editRevisions: Record<string, string>

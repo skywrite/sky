@@ -138,6 +138,26 @@ test('Every writing-voice operation uses arrays accepted by the Anthropic struct
   const seed = { rules: [{ scope: 'Status updates', text: 'Lead with the outcome in the first sentence.' }] }
   response = seed
   const generatedSeed = await writer.seed!('', [{ medium: 'Email', text: 'The Atlas draft is ready for review.' }])
+  const organized = {
+    title: 'Grouped rules under Core Voice',
+    summary: 'Organized existing writing preferences into one clear section.',
+    sections: [
+      {
+        heading: 'Core Voice',
+        rules: [
+          {
+            kind: 'tightened' as const,
+            text: '**Openings:** Lead with the outcome directly.',
+            changeNote: 'Tightened opening rule.',
+            sources: ['Open directly with the update.'],
+          },
+        ],
+      },
+    ],
+    dropped: [],
+  }
+  response = organized
+  const generatedOrganize = await writer.organize!('# Writing rules\n\n- Open directly with the update.\n')
   response = { draft: 'The Atlas draft is ready.' }
   const generatedDraft = await writer.draft({
     meaning: 'The Atlas draft is ready.',
@@ -146,15 +166,25 @@ test('Every writing-voice operation uses arrays accepted by the Anthropic struct
     examples: [answered],
   })
   assert({
-    given: 'the production question, lesson, compaction, seed, and draft schemas pass through the provider adapter',
+    given:
+      'the production question, lesson, compaction, seed, organize, and draft schemas pass through the provider adapter',
     should: 'return usable results with two choices and no unsupported arrays, including nested compaction arrays',
-    actual: [rejected, generatedQuestion, generatedLesson, generatedCompaction, generatedSeed, generatedDraft.draft],
+    actual: [
+      rejected,
+      generatedQuestion,
+      generatedLesson,
+      generatedCompaction,
+      generatedSeed,
+      generatedOrganize,
+      generatedDraft.draft,
+    ],
     expected: [
-      [true, false, false, false, false, false],
+      [true, false, false, false, false, false, false],
       question,
       lesson,
       compaction,
       seed,
+      organized,
       'The Atlas draft is ready.',
     ],
   })

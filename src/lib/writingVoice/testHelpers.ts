@@ -35,6 +35,47 @@ export const intelligence: VoiceIntelligence = {
       text: `Keep ${sample.medium.toLowerCase()} messages direct and concise.`,
     })),
   }),
+  organize: async (rules) => {
+    const bullets = rules
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('- '))
+      .map((line) => line.slice(2).trim())
+    const kept = bullets.length
+      ? bullets.slice(0, 4).map((text, index) => ({
+          kind: (index === 0 ? 'tightened' : 'moved') as 'tightened' | 'moved',
+          text,
+          changeNote: index === 0 ? 'Tightened wording while preserving the exact preference.' : 'Grouped under Email.',
+          sources: [text],
+        }))
+      : [
+          {
+            kind: 'tightened' as const,
+            text: '**Direct voice:** State the point clearly and avoid filler.',
+            changeNote: 'Condensed default opening guidance into one concise rule.',
+            sources: ['Use natural, direct language.'],
+          },
+        ]
+    return {
+      title: 'Grouped rules under Core Voice and Email',
+      summary: 'Organized existing writing preferences into clear headings without dropping concrete rules.',
+      sections: [
+        {
+          heading: 'Core Voice',
+          rules: kept.slice(0, 1),
+        },
+        ...(kept.length > 1
+          ? [
+              {
+                heading: 'Email',
+                rules: kept.slice(1),
+              },
+            ]
+          : []),
+      ],
+      dropped: [],
+    }
+  },
 }
 
 export async function voiceFixture(

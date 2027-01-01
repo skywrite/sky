@@ -1,18 +1,21 @@
 import * as path from 'node:path'
 import { atomicWrite, readOptional, withLock } from '#lib/jobs/files.ts'
 import { apiErrorMessage } from '#shared/models/Chat/ChatEngine/turnErrorMessage.ts'
+import { assembleOrganizedRules } from './changeSummary.ts'
 import { createVoiceIntelligence, type VoiceIntelligence } from './intelligence.ts'
 import { DEFAULT_VOICE_RULES, WritingVoiceStore } from './store.ts'
 import {
   CompactionSchema,
   DraftInputSchema,
   MAX_WRITING_CHARS,
+  OrganizeRulesSchema,
   SeedRulesSchema,
   WritingVoiceError,
   type VoiceCompactPreview,
   type VoiceDraft,
   type VoiceDraftInput,
   type VoiceEditRecord,
+  type VoiceOrganizePreview,
   type VoiceSeedRules,
 } from './types.ts'
 
@@ -152,6 +155,22 @@ export class WritingVoice {
     return SeedRulesSchema.parse(await this.intelligence.seed(rules.text, cleaned))
   }
 
+  /** Propose a cleaned-up, heading-grouped version of the Style Guide without saving anything. */
+  async organize(): Promise<VoiceOrganizePreview> {
+    if (!this.intelligence.organize)
+      throw new WritingVoiceError('Organizing writing rules is unavailable right now.', 503)
+    const rules = await this.store.rules()
+    if (rules.text.trim().length < 40)
+      throw new WritingVoiceError('Add a few writing rules before organizing your Style Guide.')
+    const plan = OrganizeRulesSchema.parse(await this.intelligence.organize(rules.text))
+    const proposedText = assembleOrganizedRules(plan)
+    return {
+      ...plan,
+      rulesRevision: rules.revision,
+      proposedText,
+    }
+  }
+
   /** The rules write records what it took. Marking the drafts, then dropping that record, can always be finished later. */
   private async finishFolding(lessons: VoiceLessons): Promise<void> {
     const { folding } = await this.store.rules()
@@ -186,16 +205,22 @@ export class WritingVoice {
   }
 
   async status() {
-    const [rules, edits, raw] = await Promise.all([
+    const [rules, edits, history, raw] = await Promise.all([
       this.store.rules(),
       this.lessons?.edits() ?? [],
+      this.store.history(),
       readOptional(path.join(this.store.stateDir, 'compaction.json')),
     ])
     const state = raw ? (JSON.parse(raw) as { error?: string | null }) : null
     const isDefaultRules = rules.text.trim() === DEFAULT_VOICE_RULES.trim()
+    const latest = history[0]
     return {
       rules,
       isDefaultRules,
+      historyCount: history.length,
+      currentVersion: latest
+        ? { id: latest.id, version: latest.version, title: latest.title, created: latest.created }
+        : null,
       edits,
       compacting: maintenance.has(this.store.dir),
       compactionError: state?.error ?? null,

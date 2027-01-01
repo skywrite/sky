@@ -5,13 +5,25 @@ import { atomicWrite, FileError, hash, missing, readOptional, withLock } from '#
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import {
+  describeFoldChange,
+  describeRestoreChange,
+  describeRulesDiff,
+  insertLessonsIntoRules,
+  resolveSaveDescription,
+} from './changeSummary.ts'
+import {
   CompactionSchema,
   EditId,
+  RulesVersionSchema,
   WritingVoiceError,
   type VoiceCompaction,
   type VoiceEditRecord,
   type VoiceRules,
+  type VoiceRulesSaveMeta,
+  type VoiceRulesVersion,
 } from './types.ts'
+
+const MAX_HISTORY_VERSIONS = 100
 
 export const DEFAULT_VOICE_RULES = `# Writing rules
 
@@ -84,15 +96,155 @@ export class WritingVoiceStore {
     await this.writeRules(doc, doc.markdown)
   }
 
-  async saveRules(text: string, revision: string): Promise<VoiceRules> {
+  async saveRules(text: string, revision: string, meta?: VoiceRulesSaveMeta): Promise<VoiceRules> {
     if (text.length > 80_000) throw new WritingVoiceError('Keep your writing rules under 80,000 characters.')
     return this.lock(async () => {
       const current = await this.rulesDocument()
       if (current.revision !== revision)
         throw new WritingVoiceError('Your writing rules changed. Reload before saving.', 409)
+      const beforeText = current.doc.markdown
       await this.writeRules(current.doc, text)
-      return this.rules()
+      const saved = await this.rulesDocument()
+      if (beforeText !== saved.doc.markdown) {
+        const desc = resolveSaveDescription(beforeText, saved.doc.markdown, meta)
+        await this.recordVersionUnlocked(beforeText, current.revision, saved.doc.markdown, saved.revision, desc)
+      }
+      return {
+        text: saved.doc.markdown,
+        revision: saved.revision,
+        folding: z.array(EditId).parse(saved.doc.yaml.folding ?? []),
+      }
     })
+  }
+
+  /** Read saved snapshots of `rules.md` (newest first), seeding a baseline and capturing external file edits. */
+  async history(): Promise<VoiceRulesVersion[]> {
+    return this.lock(async () => {
+      const current = await this.rulesDocument()
+      const entries = await this.syncHistoryUnlocked(current.doc.markdown, current.revision)
+      return [...entries].reverse()
+    })
+  }
+
+  /** Restore a prior snapshot by ID, recording the restoration as a new snapshot without erasing history. */
+  async restoreVersion(id: string, revision: string): Promise<{ rules: VoiceRules; version: VoiceRulesVersion }> {
+    return this.lock(async () => {
+      const current = await this.rulesDocument()
+      if (current.revision !== revision)
+        throw new WritingVoiceError('Your writing rules changed. Reload before restoring.', 409)
+      const entries = await this.syncHistoryUnlocked(current.doc.markdown, current.revision)
+      const target = entries.find((entry) => entry.id === id)
+      if (!target) throw new WritingVoiceError('That Style Guide version could not be found.', 404)
+      const beforeText = current.doc.markdown
+      await this.writeRules(current.doc, target.text)
+      const saved = await this.rulesDocument()
+      const desc = describeRestoreChange(target)
+      const recorded = await this.recordVersionUnlocked(
+        beforeText,
+        current.revision,
+        saved.doc.markdown,
+        saved.revision,
+        {
+          source: 'restored',
+          ...desc,
+        },
+      )
+      return {
+        rules: {
+          text: saved.doc.markdown,
+          revision: saved.revision,
+          folding: z.array(EditId).parse(saved.doc.yaml.folding ?? []),
+        },
+        version: recorded,
+      }
+    })
+  }
+
+  private historyFile(): string {
+    return path.join(this.stateDir, 'rules-history.json')
+  }
+
+  private async readHistoryUnlocked(): Promise<VoiceRulesVersion[]> {
+    const raw = await readOptional(this.historyFile())
+    if (!raw) return []
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      return z.array(RulesVersionSchema).parse(parsed)
+    } catch {
+      return []
+    }
+  }
+
+  private async writeHistoryUnlocked(entries: VoiceRulesVersion[]): Promise<void> {
+    const trimmed =
+      entries.length <= MAX_HISTORY_VERSIONS ? entries : [entries[0]!, ...entries.slice(-(MAX_HISTORY_VERSIONS - 1))]
+    await atomicWrite(this.historyFile(), `${JSON.stringify(trimmed, null, 2)}\n`)
+  }
+
+  private async syncHistoryUnlocked(currentText: string, currentRevision: string): Promise<VoiceRulesVersion[]> {
+    const entries = await this.readHistoryUnlocked()
+    if (!entries.length) {
+      const isDefault = currentText.trim() === DEFAULT_VOICE_RULES.trim()
+      const baseline: VoiceRulesVersion = {
+        id: 'v1',
+        version: 1,
+        created: this.clock(),
+        source: 'initial',
+        title: isDefault ? 'Default Style Guide' : 'Baseline Style Guide',
+        summary: isDefault
+          ? 'Sky’s default writing guide before personalization.'
+          : 'Baseline snapshot recorded automatically when Style Guide history started.',
+        text: currentText,
+        revision: currentRevision,
+      }
+      await this.writeHistoryUnlocked([baseline])
+      return [baseline]
+    }
+    const latest = entries.at(-1)!
+    if (latest.text !== currentText) {
+      const desc = describeRulesDiff(latest.text, currentText, 'Edited outside Sky')
+      const nextVersion = latest.version + 1
+      const external: VoiceRulesVersion = {
+        id: `v${nextVersion}`,
+        version: nextVersion,
+        created: this.clock(),
+        source: 'manual',
+        title: desc.title,
+        summary: desc.summary,
+        highlights: desc.highlights,
+        text: currentText,
+        revision: currentRevision,
+      }
+      const next = [...entries, external]
+      await this.writeHistoryUnlocked(next)
+      return next
+    }
+    return entries
+  }
+
+  private async recordVersionUnlocked(
+    beforeText: string,
+    beforeRevision: string,
+    afterText: string,
+    afterRevision: string,
+    meta: { source: VoiceRulesVersion['source']; title: string; summary?: string; highlights?: string[] },
+  ): Promise<VoiceRulesVersion> {
+    const entries = await this.syncHistoryUnlocked(beforeText, beforeRevision)
+    const latest = entries.at(-1)!
+    const nextVersion = latest.version + 1
+    const entry: VoiceRulesVersion = {
+      id: `v${nextVersion}`,
+      version: nextVersion,
+      created: this.clock(),
+      source: meta.source,
+      title: meta.title,
+      ...(meta.summary ? { summary: meta.summary } : {}),
+      ...(meta.highlights?.length ? { highlights: meta.highlights } : {}),
+      text: afterText,
+      revision: afterRevision,
+    }
+    await this.writeHistoryUnlocked([...entries, entry])
+    return entry
   }
 
   private async writeRules(doc: Document, text: string, folding?: string[]): Promise<void> {
@@ -136,12 +288,20 @@ export class WritingVoiceStore {
       const current = await this.rulesDocument()
       if (current.revision !== rules.revision)
         throw new WritingVoiceError('Your rules changed during compaction. Try again.', 409)
-      const additions = parsed.lessons.map((lesson) => `- **${lesson.scope}:** ${lesson.text}`).join('\n\n')
-      const text = additions ? `${rules.text.trimEnd()}\n\n${additions}\n` : rules.text
+      const beforeText = current.doc.markdown
+      const text = insertLessonsIntoRules(rules.text, parsed.lessons)
       if (text.length > 80_000)
         throw new WritingVoiceError('Review and shorten your writing rules before compacting more lessons.')
       const receipts = [...new Set([...rules.folding, ...ids])]
       await this.writeRules(current.doc, text, receipts)
+      if (text !== beforeText) {
+        const saved = await this.rulesDocument()
+        const desc = describeFoldChange(parsed, edits.length)
+        await this.recordVersionUnlocked(beforeText, current.revision, saved.doc.markdown, saved.revision, {
+          source: 'learning',
+          ...desc,
+        })
+      }
       return receipts
     })
   }

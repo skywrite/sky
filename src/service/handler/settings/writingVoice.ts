@@ -4,7 +4,13 @@ import { z } from 'zod'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import type { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
 import { fetchRecentSentSamples, type SentWritingSample } from '#lib/writingVoice/sentSamples.ts'
-import { CompactionSchema, DraftInputSchema, EditInputSchema, WritingVoiceError } from '#lib/writingVoice/types.ts'
+import {
+  CompactionSchema,
+  DraftInputSchema,
+  EditInputSchema,
+  RulesSaveMetaSchema,
+  WritingVoiceError,
+} from '#lib/writingVoice/types.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 
 const ReviewedCompactSchema = CompactionSchema.extend({
@@ -55,9 +61,19 @@ export function createWritingVoiceRoutes(
   app.get('/', async (c) => c.json(await voice.status()))
   app.get('/edits', async (c) => c.json({ edits: await learning.edits(c.req.query('source')) }))
   app.put('/rules', async (c) => {
-    const input = z.object({ text: z.string().max(80_000), revision: z.string() }).parse(await c.req.json())
-    return c.json(await voice.store.saveRules(input.text, input.revision))
+    const input = RulesSaveMetaSchema.extend({
+      text: z.string().max(80_000),
+      revision: z.string(),
+    }).parse(await c.req.json())
+    const { text, revision, ...meta } = input
+    return c.json(await voice.store.saveRules(text, revision, meta))
   })
+  app.get('/history', async (c) => c.json({ versions: await voice.store.history() }))
+  app.post('/history/:id/restore', async (c) => {
+    const input = z.object({ revision: z.string() }).parse(await c.req.json())
+    return c.json(await voice.store.restoreVersion(c.req.param('id'), input.revision))
+  })
+  app.post('/organize', async (c) => c.json(await runWithUsageSource('me:voice:compact', () => voice.organize())))
   app.post('/draft', async (c) => {
     const input = DraftInputSchema.parse(await c.req.json())
     return c.json(await runWithUsageSource('me:voice:draft', () => voice.draft(input, c.req.raw.signal)))

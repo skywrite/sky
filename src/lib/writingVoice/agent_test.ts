@@ -401,3 +401,56 @@ test('seed extracts starter rules, status tracks default rules, and cleanEmailSa
     await f.dispose()
   }
 })
+
+test('organize proposes grouped headings without writing, and history tracks edits and non-destructive restores', async () => {
+  const f = await voiceFixture()
+  try {
+    const start = await f.store.rules()
+    const custom = await f.store.saveRules(
+      `${start.text.trimEnd()}\n\n- **Openings:** Lead with the decision.\n\n- **Sign-offs:** Close colleague emails with "Thanks,".\n`,
+      start.revision,
+    )
+    const preview = await f.voice.organize()
+    const applied = await f.store.saveRules(preview.proposedText, preview.rulesRevision, {
+      source: 'organized',
+      title: preview.title,
+      summary: preview.summary,
+    })
+    const versionsBeforeRestore = await f.store.history()
+    const staleRestore = await failure(f.store.restoreVersion('v2', custom.revision))
+    const restored = await f.store.restoreVersion('v2', applied.revision)
+    const versionsAfterRestore = await f.store.history()
+
+    assert({
+      given: 'a manual save, an organize preview and apply, a stale restore attempt, and a valid restore',
+      should:
+        'record concrete descriptions in newest-first history, reject stale restores, and restore non-destructively as a new version',
+      actual: [
+        preview.sections.map((s) => s.heading),
+        versionsBeforeRestore.map((v) => [v.id, v.source]),
+        versionsBeforeRestore[1]!.title.includes('Openings'),
+        staleRestore.includes('changed'),
+        restored.version.id,
+        restored.version.source,
+        restored.rules.text === custom.text,
+        versionsAfterRestore.length,
+      ],
+      expected: [
+        ['Core Voice', 'Email'],
+        [
+          ['v3', 'organized'],
+          ['v2', 'manual'],
+          ['v1', 'initial'],
+        ],
+        true,
+        true,
+        'v4',
+        'restored',
+        true,
+        4,
+      ],
+    })
+  } finally {
+    await f.dispose()
+  }
+})

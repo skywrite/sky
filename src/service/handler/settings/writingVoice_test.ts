@@ -225,3 +225,75 @@ test('Writing voice HTTP supports merge preview, reviewed compaction, and rule s
     await f.dispose()
   }
 })
+
+test('Writing voice HTTP supports organizing rules, reading version history, and restoring snapshots', async () => {
+  const f = await voiceFixture()
+  try {
+    const app = createWritingVoiceRoutes(f.drafts)
+    const initial = await f.store.rules()
+    await f.store.saveRules(`${initial.text.trimEnd()}\n\n- **Email openings:** Lead with the ask.\n`, initial.revision)
+
+    const organizeRes = await app.request('/organize', { method: 'POST' })
+    const plan = await organizeRes.json()
+    const applyRes = await app.request('/rules', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: plan.proposedText,
+        revision: plan.rulesRevision,
+        source: 'organized',
+        title: plan.title,
+        summary: plan.summary,
+      }),
+    })
+    const saved = await applyRes.json()
+
+    const historyRes = await app.request('/history')
+    const { versions } = await historyRes.json()
+
+    const restoreMissing = await app.request('/history/v99/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: saved.revision }),
+    })
+    const restoreRes = await app.request('/history/v2/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: saved.revision }),
+    })
+    const restored = await restoreRes.json()
+
+    assert({
+      given: 'organize preview, metadata-annotated rules save, history fetch, missing restore, and valid restore',
+      should: 'serve organized sections, record rich history entries, and restore earlier versions safely',
+      actual: [
+        organizeRes.status,
+        plan.sections.length >= 1,
+        applyRes.status,
+        historyRes.status,
+        versions.map((v: { id: string; source: string }) => [v.id, v.source]),
+        restoreMissing.status,
+        restoreRes.status,
+        restored.version.id,
+        restored.version.source,
+      ],
+      expected: [
+        200,
+        true,
+        200,
+        200,
+        [
+          ['v3', 'organized'],
+          ['v2', 'manual'],
+          ['v1', 'initial'],
+        ],
+        404,
+        200,
+        'v4',
+        'restored',
+      ],
+    })
+  } finally {
+    await f.dispose()
+  }
+})

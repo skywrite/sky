@@ -9,12 +9,14 @@ import { writingVoiceModel } from './model.ts'
 import {
   CompactionSchema,
   LessonSchema,
+  OrganizeRulesSchema,
   QuestionSchema,
   SeedRulesSchema,
   type VoiceCompaction,
   type VoiceDraftInput,
   type VoiceEdit,
   type VoiceLesson,
+  type VoiceOrganizePlan,
   type VoiceQuestion,
   type VoiceSeedRules,
   type WrittenText,
@@ -34,6 +36,7 @@ export interface VoiceIntelligence {
   learn: (edit: VoiceEdit) => Promise<VoiceLesson>
   compact: (rules: string, edits: VoiceEdit[]) => Promise<VoiceCompaction>
   seed?: (rules: string, samples: readonly { medium: string; text: string }[]) => Promise<VoiceSeedRules>
+  organize?: (rules: string) => Promise<VoiceOrganizePlan>
 }
 
 const PROMPTS = {
@@ -42,6 +45,7 @@ const PROMPTS = {
   learn: new URL('./prompts/learn.prompt.md', import.meta.url).pathname,
   compact: new URL('./prompts/compact.prompt.md', import.meta.url).pathname,
   seed: new URL('./prompts/seed.prompt.md', import.meta.url).pathname,
+  organize: new URL('./prompts/organize.prompt.md', import.meta.url).pathname,
 }
 
 async function voicePrompt(kind: keyof typeof PROMPTS, input: unknown) {
@@ -72,5 +76,6 @@ export function createVoiceIntelligence(model: () => ResolvedModel = writingVoic
     learn: (edit) => ask('learn', LessonSchema, edit),
     compact: (rules, examples) => ask('compact', CompactionSchema, { rules, examples }),
     seed: (rules, samples) => ask('seed', SeedRulesSchema, { rules, samples }),
+    organize: (rules) => ask('organize', OrganizeRulesSchema, { rules }),
   }
 }
