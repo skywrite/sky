@@ -70,14 +70,17 @@ test(
       if (challenge) return new Response('private page', { headers: { 'content-type': 'text/html' } })
       const body = JSON.parse(String(init.body))
       seen.push(body.model + '/' + body.reasoning.effort)
-      if (seen.length === 1)
-        return stream({
+      if (seen.length === 1) {
+        const response = stream({
           type: 'function_call',
           name: 'exec_command',
           arguments: JSON.stringify({ cmd: 'printf atlas' }),
           call_id: 'call_1',
           id: 'fc_1',
         })
+        response.headers.delete('content-type')
+        return response
+      }
       if (seen.length === 2 && !JSON.stringify(body.input.at(-1)).includes('atlas'))
         throw new Error('Missing tool output.')
       if (seen.length === 2)
@@ -123,7 +126,7 @@ test(
       const thread = await saved()
       const second = await run()
       assert({
-        given: 'one checked turn and a resumed turn with no tool observations',
+        given: 'a tool call streamed without Content-Type and a resumed turn with no tool observations',
         should: 'require fresh verification and preserve the native thread',
         actual: [
           first.outcome,

@@ -1,3 +1,5 @@
+import { z } from 'zod'
+import { dataOf, EVENT_END } from '#shared/ai/llm/serverSentEvents.ts'
 import { providerCode, providerField, type CodexDiagnostic } from './codexDiagnostic.ts'
 
 type Reply = Extract<CodexDiagnostic, { kind: 'response' }>
@@ -12,8 +14,70 @@ function format(headers: Headers): Reply['format'] {
   return 'other'
 }
 
+const opening = z.object({
+  type: z.enum(['response.created', 'response.in_progress', 'response.completed']),
+  response: z.object({ id: z.string().min(1) }),
+})
+
+async function startsWithResponse(reader: ReadableStreamDefaultReader<Uint8Array>) {
+  const decoder = new TextDecoder()
+  let remaining = 64 * 1024
+  let pending = ''
+  while (remaining > 0) {
+    const { value, done } = await reader.read()
+    if (done) return false
+    const chunk = value.subarray(0, remaining)
+    remaining -= chunk.length
+    const piece = decoder.decode(chunk, { stream: true })
+    pending += piece
+    if (pending.startsWith('<') || pending.startsWith('{') || pending.startsWith('[')) return false
+    if (!piece.includes('\n')) continue
+    const blocks = pending.split(EVENT_END)
+    pending = blocks.pop()!
+    for (const block of blocks) {
+      const lines = block.split(/\r?\n/).filter((line) => line && !line.startsWith(':'))
+      if (!lines.length) continue
+      if (lines.some((line) => !/^(data|event|id|retry):/.test(line))) return false
+      const data = dataOf(block)
+      if (!data) return false
+      try {
+        const first = opening.safeParse(JSON.parse(data)).data
+        return !!first && lines.every((line) => !line.startsWith('event:') || line.slice(6).trim() === first.type)
+      } catch {
+        return false
+      }
+    }
+  }
+  return false
+}
+
+/** Codex can return a valid Responses stream without Content-Type. Inspect only
+ * the first event on a second branch so the CLI gets the exact original bytes. */
+export async function codexStream(response: Response, signal: AbortSignal) {
+  if (!response.ok || !response.body || response.headers.get('cf-mitigated') === 'challenge') return
+  const type = format(response.headers)
+  if (type === 'stream') return response.body
+  if (type !== 'missing') return
+
+  signal.throwIfAborted()
+  const [probe, original] = response.body.tee()
+  const reader = probe.getReader()
+  // A single branch's cancellation can wait for the other branch to finish.
+  const cancel = () => void reader.cancel().catch(() => {})
+  signal.addEventListener('abort', cancel, { once: true })
+  let accepted = false
+  try {
+    accepted = await startsWithResponse(reader)
+    if (accepted) return original
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    cancel()
+    if (!accepted) void original.cancel().catch(() => {})
+  }
+}
+
 // Only inspect small, complete JSON errors. A stalled or oversized error page
-// must not hold up the handoff. Never sample a successful event stream.
+// must not hold up the handoff.
 async function errorFields(body: ReadableStream<Uint8Array>) {
   const reader = body.getReader()
   const bytes = new Uint8Array(8192)
@@ -52,7 +116,8 @@ export async function responseDiagnostic(response: Response): Promise<CodexDiagn
   if (response.headers.get('cf-mitigated') === 'challenge') reply.challenge = true
   if (!response.body) reply.empty = true
   else if (response.body.locked) return reply
-  else if (reply.format === 'json') Object.assign(reply, await errorFields(response.body))
+  else if (reply.format === 'json' || (response.status >= 400 && reply.format === 'missing'))
+    Object.assign(reply, await errorFields(response.body))
   else void response.body.cancel().catch(() => {})
   return reply
 }

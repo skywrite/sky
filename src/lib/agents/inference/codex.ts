@@ -4,7 +4,7 @@ import { codexPreset } from '#universal/ai/codex.ts'
 import { isEffort } from '#universal/ai/effort.ts'
 import { diagnosticHeader, type CodexDiagnostic, type CodexRelayFailure } from './codexDiagnostic.ts'
 import { signIn } from './codexLogin.ts'
-import { responseDiagnostic, transportDiagnostic } from './codexResponse.ts'
+import { codexStream, responseDiagnostic, transportDiagnostic } from './codexResponse.ts'
 import { checkIsolation, deniedResponse, type Call, type Reserve } from './policy.ts'
 import { failure, rejected, type ModelFailure } from './rejection.ts'
 
@@ -169,11 +169,11 @@ export async function forwardCodex(
       let response: Response
       try {
         response = await network(endpoint, options)
+        const stream = await codexStream(response, signal)
+        if (stream) return new Response(stream, { headers: { 'content-type': 'text/event-stream' } })
       } catch (error) {
         return fail(unavailable, transportDiagnostic(error))
       }
-      if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream'))
-        return new Response(response.body, { headers: { 'content-type': 'text/event-stream' } })
       if (response.status === 401 && !refreshed) {
         void response.body?.cancel().catch(() => {})
         refreshed = true

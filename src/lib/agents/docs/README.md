@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 # Agent setup
@@ -746,6 +746,9 @@ The Mac’s Codex app server supplies the active ChatGPT login over private pipe
 Only the guest app server starts threads or executes tools.
 Sky signs requests for the fixed Codex Responses endpoint on the Mac.
 The guest receives the response stream. It never receives the login, account headers or a reusable API key.
+Codex can omit `Content-Type` on a valid stream.
+For a successful reply without that header, the relay checks the first event within 64 KiB and forwards the original
+bytes, including that event. Requiring the header alone caused Sky to turn valid replies into 502s and switch to Pi.
 
 The grant covers the VM. Any process running as the guest user can consume its quota with valid requests.
 The model API sharing switch is independent. The daily request limit covers both channels, including retries.

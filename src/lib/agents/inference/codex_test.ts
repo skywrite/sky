@@ -20,15 +20,16 @@ const payload = {
   stream: true,
   store: false,
   tool_choice: 'auto',
-  parallel_tool_calls: true,
+  parallel_tool_calls: false,
   input: [
     {
       type: 'additional_tools',
+      role: 'developer',
       tools: [{ type: 'namespace', name: 'functions', tools: [{ type: 'function', name: 'check' }] }],
     },
     { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Check the build.' }] },
   ],
-  reasoning: { effort: 'high' },
+  reasoning: { effort: 'high', context: 'all_turns' },
 }
 function call(changes: object = {}, url = 'sky:codex'): Call {
   return {
@@ -205,6 +206,121 @@ function relay(network: () => Promise<Response>, observe?: (report: CodexRelayFa
     observe,
   )
 }
+
+const created = JSON.stringify({ type: 'response.created', response: { id: 'resp_sample' } })
+
+test('A Codex response without a media type streams immediately and preserves its original bytes', async () => {
+  const encoder = new TextEncoder()
+  const opening = ': keep-alive\r\n\r\nevent: response.created\r\ndata: ' + created + '\r\n\r\n'
+  const next = 'data: {"type":"response.output_text.delta","delta":"café"}\n\n'
+  const first = encoder.encode(opening + next)
+  const split = first.indexOf(0xc3) + 1
+  let upstream!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      upstream = controller
+      for (const byte of first.subarray(0, opening.length - 1)) controller.enqueue(Uint8Array.of(byte))
+      controller.enqueue(first.subarray(opening.length - 1, split))
+    },
+  })
+  let reports = 0
+  const result = await relay(
+    async () => new Response(body, { headers: { 'set-cookie': 'private-cookie', [diagnosticHeader]: 'spoof' } }),
+    async () => {
+      reports++
+    },
+  )
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of result.body!) {
+    chunks.push(chunk)
+    size += chunk.length
+    if (result.ok && size === split) {
+      upstream.enqueue(first.subarray(split))
+      upstream.close()
+    }
+  }
+  assert({
+    given: 'a split first event, a partial second event in the same chunk and a still-open response',
+    should: 'release the prefix before completion, pass the rest exactly once and strip upstream headers',
+    actual: [result.status, Object.fromEntries(result.headers), Buffer.concat(chunks).equals(first), reports],
+    expected: [200, { 'content-type': 'text/event-stream' }, true, 0],
+  })
+})
+
+test('Only a real Codex event can substitute for a missing Content-Type', async () => {
+  const frame = 'data: ' + created + '\n\n'
+  const reply = (text: string, init?: ResponseInit) => relay(async () => new Response(Buffer.from(text), init))
+  const invalid = await Promise.all([
+    reply('<html>private page</html>\n\n' + frame),
+    reply('{"error":"private error"}'),
+    reply('data: not-json\n\n' + frame),
+    reply('data: {"type":"response.created"}\n\n'),
+    reply('event: error\n\n'),
+    reply('event: error\n' + frame),
+    reply('data: ' + created),
+    reply(': ' + 'a'.repeat(80_000) + '\n\n' + frame),
+    reply(frame, { headers: { 'content-type': 'text/html' } }),
+    reply(frame, { headers: { 'cf-mitigated': 'challenge' } }),
+    reply(frame, { status: 429 }),
+  ])
+  const good = await reply(frame + 'x'.repeat(80_000))
+  const issue = await reply(
+    JSON.stringify({ error: { code: 'unsupported_value', param: 'reasoning', message: 'private error' } }),
+    { status: 400 },
+  )
+  assert({
+    given: 'invalid, oversized or truncated openings, a challenge, a 429 and a large chunk starting with valid data',
+    should: 'check only the first event, reject misleading bodies and preserve the HTTP failure',
+    actual: [
+      invalid.map((r) => r.status),
+      good.status,
+      (await good.text()).length,
+      issue.status,
+      readCodexDiagnostic(issue.headers),
+      (await issue.text()).includes('private error'),
+    ],
+    expected: [
+      [...Array(10).fill(502), 429],
+      200,
+      frame.length + 80_000,
+      400,
+      { kind: 'response', status: 400, format: 'missing', code: 'unsupported_value', field: 'reasoning' },
+      false,
+    ],
+  })
+})
+
+test('Cancelling before or after Codex stream recognition closes the upstream body', async () => {
+  const stopped = new AbortController()
+  const reading = Promise.withResolvers<void>()
+  let cancelled = 0
+  const source = (text: string) =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(Buffer.from(text))
+      },
+      pull() {
+        reading.resolve()
+      },
+      cancel() {
+        cancelled++
+      },
+    })
+  const waiting = (async () => new Response(source(': waiting\n\n'))) as unknown as typeof fetch
+  const pending = forwardCodex(call(), stopped.signal, async () => true, waiting, login)
+  await reading.promise
+  stopped.abort(new Error('Paused'))
+  const paused = await pending.catch((error) => error.message)
+  const started = await relay(async () => new Response(source('data: ' + created + '\n\n')))
+  await started.body?.cancel()
+  assert({
+    given: 'a pause during a keep-alive and a downstream disconnect after the first event',
+    should: 'propagate cancellation in both directions without reporting a provider failure',
+    actual: [paused, started.status, cancelled],
+    expected: ['Paused', 200, 2],
+  })
+})
 
 test('Codex Activity retains the actual upstream response behind a relay 502', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'sky-relay-'))
