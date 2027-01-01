@@ -49,6 +49,7 @@ import { ResearchTracker } from './research.ts'
 import { stoppedReply, stoppedToolMessages, untilAborted } from './stop.ts'
 import { streamRetryMiddleware, temporary, waitedEnough } from './streamRetry.ts'
 import { observeTools, ToolProgress, type ToolExecutionEvent } from './toolExecution.ts'
+import { toolSenders } from './toolSenders.ts'
 import { apiErrorMessage } from './turnErrorMessage.ts'
 import { WorkingContext } from './workingContext.ts'
 
@@ -471,6 +472,11 @@ export default class ChatEngine {
   /** A detached copy of the full history for restart recovery. */
   snapshotMessages(): ModelMessage[] {
     return structuredClone(this.messages) as unknown as ModelMessage[]
+  }
+
+  /** Collect names without copying attachments or exposing the model history to enrichment. */
+  get senderNames(): string[] {
+    return toolSenders(this.messages)
   }
 
   /**

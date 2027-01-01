@@ -46,6 +46,7 @@ import Document from '#shared/models/Markdown/Document/mod.ts'
 import { relWithReasons } from '#shared/models/Markdown/Document/relationships.ts'
 import { availableToLegacyReaders, loadMemories, type MemoryEntry } from '#shared/models/Memory/mod.ts'
 import { applyMemoryOps, memoryRevisions, type MemoryOp, type MemoryOpOutcome } from '#shared/models/Memory/write.ts'
+import { parseSlackConversation } from '#shared/models/Message/slack/parse.ts'
 import {
   applyPersonFacts,
   type ApplyPersonFactsInput,
@@ -209,6 +210,14 @@ const NESTED_PERSON_PATH_RE = /^(?:people|people-old)\/\d{4}\/[^/]+\/([^/]+)\.md
 const PROJECT_OVERVIEW_RE =
   /^projects\/(?:open|closed|completed|archived|paused|backlog)(?:\/\d{4})?\/([^/]+)\/_project\/overview\.md$/i
 
+function notebookMarkdown(baseDir: string, file: string) {
+  if (typeof file !== 'string') return
+  const absolute = path.resolve(baseDir, file)
+  const relative = path.relative(baseDir, absolute).replaceAll('\\', '/')
+  if (relative.startsWith('../') || path.isAbsolute(relative) || !/\.md$/i.test(relative)) return
+  return { absolute, relative }
+}
+
 /**
  * Canonicalize explicit notebook reads into Sky's standard `rel` spellings:
  * - dated records -> `YYYY-MM-DD/...`
@@ -224,17 +233,9 @@ export async function canonicalReadRefs(
   const out: string[] = []
   const seen = new Set<string>()
   for (const file of paths ?? []) {
-    const absolute = path.resolve(baseDir, file)
-    const relative = path.relative(baseDir, absolute).replaceAll('\\', '/')
-    if (
-      absolute === self ||
-      !relative ||
-      relative === '..' ||
-      relative.startsWith('../') ||
-      path.isAbsolute(relative) ||
-      !/\.md$/i.test(relative)
-    )
-      continue
+    const record = notebookMarkdown(baseDir, file)
+    if (!record || record.absolute === self) continue
+    const { absolute, relative } = record
 
     let ref: string | undefined
     const timeRef = documentTimeRef(relative, baseDir)
@@ -343,35 +344,53 @@ export async function collapseMessageThreadRefs(
   return refs.filter((_, index) => !drop.has(index))
 }
 
+export interface ChatPartySources {
+  /** Original notebook paths explicitly read by tools. These also join rel on their own. */
+  readPaths?: readonly string[]
+  /** Full names from messages the chat read in Slack or screenshots. */
+  senderNames?: readonly string[]
+}
+
 /**
- * The people on the records a session read: the who/from/to of every
- * document its context shipped to the model, as the documents spell them.
- * A bare name in the chat most likely means one of them. Cut documents were
- * never read. Profiles name no parties, and must not count: a lookup by
- * first name reads several namesakes' profiles, which says nothing about
- * which one the chat means. A record's bare first name says no more than
- * the chat's own, so only full names count. An unreadable record adds no
- * one.
+ * Full names from retrieved records and explicit reads can settle a bare name
+ * in the chat. A profile lookup can return several namesakes, so ignore profile
+ * names. Cut records count only if the chat also opened them explicitly.
  */
-export async function readParties(contextLog: ContextTurnLog[], baseDir: string): Promise<string[]> {
+export async function readParties(
+  contextLog: ContextTurnLog[],
+  baseDir: string,
+  { readPaths = [], senderNames = [] }: ChatPartySources = {},
+): Promise<string[]> {
   const read = new Set<string>()
+  const add = (file: string) => {
+    const record = notebookMarkdown(baseDir, file)
+    if (record) read.add(record.absolute)
+  }
   for (const entry of contextLog) {
     for (const record of [...(entry.universe ?? []), ...(entry.diff ?? []), ...(entry.added ?? [])]) {
-      if (!record.cut) read.add(record.path)
+      if (record && !record.cut) add(record.path)
     }
   }
+  for (const file of readPaths) add(file)
   const parties = await Promise.all(
     [...read].map(async (file) => {
+      const names: string[] = []
       try {
-        const { yaml } = Document.fromMarkdown(await readTextFile(path.join(baseDir, file)))
+        const { yaml, markdown } = Document.fromMarkdown(await readTextFile(file))
         // Most records join names with commas; some list them in YAML
-        return partyNames([yaml.who, yaml.from, yaml.to].flat().filter((v): v is string => typeof v === 'string'))
+        names.push(
+          ...partyNames([yaml.who, yaml.from, yaml.to].flat().filter((v): v is string => typeof v === 'string')),
+        )
+        if (yaml.medium === 'Slack') {
+          for (const message of parseSlackConversation(markdown).messages) names.push(message.author)
+        }
       } catch {
-        return []
+        // Keep any frontmatter names even if a saved Slack conversation could not be parsed.
       }
+      return names
     }),
   )
-  return [...new Set(parties.flat())].filter((name) => name.split(/\s+/).length > 1)
+  return [...new Set([...parties.flat(), ...senderNames])].filter((name) => /\S\s+\S/.test(name))
 }
 
 // -----------------------------------------------------------------------------
@@ -429,7 +448,7 @@ export function chatFilePath(input: {
 // Save
 // -----------------------------------------------------------------------------
 
-export interface SaveChatInput {
+export interface SaveChatInput extends ChatPartySources {
   /** Continuation and tool activity live in the chat's log, alongside its statistics. */
   continuation?: ChatRecovery
   /**
@@ -477,8 +496,6 @@ export interface SaveChatInput {
    * wrote a note is about that note.
    */
   createdPaths?: readonly string[]
-  /** Original notebook paths explicitly read by tools; factual relationships, even with auto-rel disabled. */
-  readPaths?: readonly string[]
   /**
    * Records the host knows this chat is about, as rel references (`decisions/<Name>`). A chat opened on a
    * record is about that record, whatever it read: they join rel as facts on every save.
@@ -622,7 +639,7 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
   // and profile facts alike. The whole log, as for document refs below: a
   // branch's bare name can mean someone on a record its parent read.
   const contextNames: Promise<string[]> =
-    (wantRel && !appendRel) || wantPeople ? readParties(input.contextLog, baseDir) : Promise.resolve([])
+    (wantRel && !appendRel) || wantPeople ? readParties(input.contextLog, baseDir, input) : Promise.resolve([])
   const chooseRel = async () => {
     if (!wantRel) return undefined
     if (!appendRel) return enricher.chooseRel({ ...relSubject, contextNames: await contextNames })

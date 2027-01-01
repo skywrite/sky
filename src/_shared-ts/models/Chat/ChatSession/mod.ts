@@ -68,6 +68,7 @@ import { turnCuts, turnErrors } from '../ChatStore/recovery.ts'
 import {
   canonicalReadRefs,
   chatFilePath,
+  type ChatPartySources,
   collapseMessageThreadRefs,
   createdRefs,
   needsSummary,
@@ -434,6 +435,14 @@ export default class ChatSession {
     return [...this.createdDocuments]
   }
 
+  private get readPaths(): string[] {
+    return this.notebookReads.map((read) => read.path)
+  }
+
+  get partySources(): ChatPartySources {
+    return { readPaths: this.readPaths, senderNames: this.engine.senderNames }
+  }
+
   get externalArtifactLinks(): Array<{ url: string; title: string }> {
     return [...this.externalFiles.entries()].map(([url, title]) => ({ url, title }))
   }
@@ -469,11 +478,7 @@ export default class ChatSession {
     const selfPath = this.resumeSession?.filePath ?? ''
     const [about, reads] = await Promise.all([
       this.opts.about?.().catch(() => []),
-      canonicalReadRefs(
-        this.notebookReads.map((read) => read.path),
-        this.opts.baseDir,
-        selfPath,
-      ),
+      canonicalReadRefs(this.readPaths, this.opts.baseDir, selfPath),
     ])
     const combined = [
       ...(artifactRelEntries(this.externalFiles, this.enrichment.rel) ?? []),
@@ -1392,7 +1397,7 @@ export default class ChatSession {
       externalFiles: this.externalFiles,
       attachments: [...this.attachments.values()],
       createdPaths: [...this.createdDocuments],
-      readPaths: this.notebookReads.map((read) => read.path),
+      ...this.partySources,
       aboutRefs: await this.opts.about?.().catch(() => []),
       enrichment:
         this.enrichment.dirty ||

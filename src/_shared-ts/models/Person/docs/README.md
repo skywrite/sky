@@ -1,6 +1,6 @@
 ---
 created: 2026-08-29
-updated: 2026-12-24
+updated: 2027-01-01
 ---
 
 # Person profiles — what the AI may write, and how it must read
@@ -200,13 +200,10 @@ every op skips writes nothing.
 Chat (`ai:chat`). The user is the speaker.
 
 - A full name in the text pins its profile.
-- A bare first name first checks the records the chat read. When exactly
-  one namesake is named in full in the `who:`/`from:`/`to:` of a document
-  the context shipped, that one rides alone, whatever the scores say. A
-  bare name on a record names no one, and the records never add a profile
-  the text doesn't mention. Added 2026-10-11, after a chat about the
-  previous night's dinner with Sam put the user's top-scored Sam on the
-  table instead of the Sam who was there.
+- A bare first name first checks the full names from the
+  [chat's sources](../../Chat/docs/README.md#relationships-to-records-discussed-in-the-chat).
+  When exactly one namesake matches, only that profile enters the prompt, regardless of interaction scores.
+  The transcript must still mention the person.
 - Otherwise a bare first name resolves by interaction score. The leader
   rides alone when it scores `SCORE_DOMINANCE` (3×) the runner-up. Below
   that the top `PER_HANDLE_LIMIT` (2) ride and the model judges.
@@ -244,8 +241,7 @@ pipeline's box reads it too, so the two never disagree.
 `ai:chat` (`Chat/ChatStore/save.ts`) and `meeting:new`. Both print the 👤
 lines through `formatPersonOpLine`. The chat's context log records the
 outcomes. `meeting:new` passes the confirmed who/rel as anchors; the chat
-passes none, only the full names on the records its context shipped
-(`contextNames`) — the same list its rel resolves bare names against.
+supplies the same identity hints (`contextNames`) used for relationship suggestions.
 
 ## Open
 

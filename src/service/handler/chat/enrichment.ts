@@ -9,7 +9,7 @@ import { autoTagMessage } from '#lib/notebook/enrich/autoTag.ts'
 import { mergeDocumentRel, resolveDocumentRel } from '#lib/notebook/enrich/documentRel.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import type { ModelChoice } from '#shared/ai/models.ts'
-import { readParties } from '#shared/models/Chat/ChatStore/save.ts'
+import { type ChatPartySources, readParties } from '#shared/models/Chat/ChatStore/save.ts'
 import type { ContextTurnLog } from '#shared/models/Chat/document/ContextLog/mod.ts'
 import { userSpeakerLabel } from '#shared/models/Chat/document/mod.ts'
 import { universeOf } from '#shared/models/Chat/document/resume.ts'
@@ -39,7 +39,7 @@ export interface ChatMetadataView {
   turns: number
 }
 
-export interface LiveChatEnrichInput {
+export interface LiveChatEnrichInput extends ChatPartySources {
   turns: ConversationMessage[]
   summary: string
   contextLog: ContextTurnLog[]
@@ -69,7 +69,7 @@ export const defaultLiveChatEnricher: LiveChatEnricher = async (input) => {
   const subject = { from: userSpeakerLabel(), summary: input.summary, body: transcript }
   const relSubject = { ...subject, body: buildPersonTranscript(input.turns), existingRel: input.existingRel }
   try {
-    const contextNames = await readParties(input.contextLog, input.baseDir)
+    const contextNames = await readParties(input.contextLog, input.baseDir, input)
     const [rawTags, entityRel, docRel] = await Promise.all([
       autoTagMessage(subject, { ...CHAT_ENRICH, model }).catch(() => undefined),
       autoRelMessage({ ...relSubject, contextNames }, { ...CHAT_ENRICH, model }).catch(() => undefined),

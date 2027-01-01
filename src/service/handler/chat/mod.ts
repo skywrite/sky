@@ -1143,6 +1143,7 @@ export function createChatRoutes(
     const shouldRunModel = Boolean(thread.saves && options.liveEnrich)
     const turnsSnapshot = [...ownTurns]
     const contextLogSnapshot = [...thread.session.contextLog]
+    const partySources = shouldRunModel ? thread.session.partySources : undefined
     thread.enriching = shouldRunModel
     thread.updatedAt = ++tick
     // Hold graceful service reloads until enrichment finishes snapshotting; never blocks chat turns.
@@ -1164,6 +1165,7 @@ export function createChatRoutes(
             turns: turnsSnapshot,
             summary: titleOf(thread) ?? '',
             contextLog: contextLogSnapshot,
+            ...partySources,
             baseDir,
             today: thread.session.startTime.plainDate.ymd,
             existingRel: [...thread.session.enrichmentState.rel],

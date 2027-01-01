@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 # Chat model — the pieces under every chat host
@@ -126,29 +126,19 @@ A name that only comes up along the way is not linked.
 Asking which records a person would use to find the entry limits incidental links while allowing several main subjects.
 The alternatives are described in the [design note](2026-12-02-as-many-links-as-the-entry-is-about.md).
 
-A bare first name resolves among the people on the records the chat read
-before interaction scores decide. When exactly one namesake appears by full
-name in the `who:`/`from:`/`to:` of a document the context shipped, rel
-names that person; otherwise the score rule applies as before. Profiles the
-chat read do not count: a lookup by first name reads several namesakes'
-profiles. Neither does a bare first name on a record. Added 2026-10-11,
-after a chat about yesterday's meeting with Sam linked the user's top-scored
-Sam instead of the Sam who was there. Profile facts read the same list
-([Person docs](../../Person/docs/README.md#who-rides-the-prompt)).
+A first name in the transcript resolves to the one matching person named in full in the chat's sources.
+With zero or multiple matches, the usual interaction score rule applies.
+Live and final enrichment use `who:`, `from:` and `to:` on records supplied by retrieval or opened explicitly,
+authors in saved Slack conversations, and structured senders from Slack reads and screenshot dialogue.
+Profile names are excluded because a lookup can return several namesakes.
+These names only disambiguate people the transcript mentions.
+[Profile facts](../../Person/docs/README.md#who-rides-the-prompt) use the same hints.
 
-Tag choice runs on a stronger model than the fast role: run twice over the
-same fifty chats, the fast role picked the same tag set for 42% of them, the
-balanced role for 61%
-([narrative](2026-10-10-enrichment-stability-before-accuracy.md)). Since
-2026-11-30 it runs on Opus, as every capture's tags and rel do since
-2026-12-15 (`OPUS` in `ai/models.ts`): of seven models run over the same chats Opus 5.5 tied for the most
-accurate tag pick and repeated its rel pick on every chat
-([narrative](2026-11-30-nobody-waits-on-filing.md)).
-The choice names the Opus profile, not the reasoning role, so repointing that
-role does not move filing.
-Subject extraction runs on it too. Opus listed fewer names while the prompt
-asked for one to three subjects; asked for every name, it offered more of the
-links the owner had filed by hand than the fast role did.
+Web chats use `chat-enrichment` (Balanced by default) during the conversation.
+Save & close uses `chat-enrichment-final` (Reasoning by default).
+Each task's model handles tags, subject extraction and link selection for that pass.
+See the comparisons of [tag stability](2026-10-10-enrichment-stability-before-accuracy.md)
+and [filing accuracy](2026-11-30-nobody-waits-on-filing.md).
 The owner and their own company are never linked (`lib/notebook/enrich/owner.ts`).
 None of the current models accept a sampling temperature, so consistency has to
 come from the model and from what it is allowed to answer.

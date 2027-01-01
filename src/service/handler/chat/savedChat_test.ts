@@ -6,7 +6,12 @@ import { exists, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import ChatSession from '#shared/models/Chat/ChatSession/mod.ts'
 import { chatAutosaveFilename, isThreadSnapshot, listChatAutosaves } from '#shared/models/Chat/ChatStore/autosave.ts'
 import { loadResumeSession } from '#shared/models/Chat/ChatStore/mod.ts'
-import { canonicalReadRefs, collapseMessageThreadRefs, saveChat } from '#shared/models/Chat/ChatStore/save.ts'
+import {
+  canonicalReadRefs,
+  collapseMessageThreadRefs,
+  readParties,
+  saveChat,
+} from '#shared/models/Chat/ChatStore/save.ts'
 import ChatDocument from '#shared/models/Chat/document/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -162,10 +167,16 @@ test('HTTP chat routes run live progressive enrichment, preserve manual edits, r
   const chatLogDir = path.join(baseDir, '.logs')
   const sourceLinks = chatSourceLinks(path.join(baseDir, '.source-links'))
   await mkdir(timeDir, { recursive: true })
+  const meeting = 'time/2026/W05/01-27/actions/meetings/11-00_Sync.md'
+  const meetingRef = '2026-01-27/actions/meetings/11-00_Sync'
+  await mkdir(path.dirname(path.join(baseDir, meeting)), { recursive: true })
+  await writeTextFile(path.join(baseDir, meeting), '---\nwho: Jane Doe\n---\n\n# Sync\n')
   const day = new PlainDate('2026-01-27')
   const start = new PlainDateTime('2026-01-27 14:12')
 
   let liveCalls = 0
+  let liveNames: string[] = []
+  let finalNames: string[] | undefined
   let resolveLive!: () => void
   const liveDone = new Promise<void>((r) => {
     resolveLive = r
@@ -188,8 +199,9 @@ test('HTTP chat routes run live progressive enrichment, preserve manual edits, r
       choices: () => [{ name: 'fast', label: 'Fast', provider: 'Test', roles: ['Chat'], contextWindow: 20_000 }],
       resolve: (name) => ({ model: { model: {} as never }, profile: { model: name, preset: name } }),
     },
-    liveEnrich: async () => {
+    liveEnrich: async (input) => {
       liveCalls++
+      liveNames = await readParties(input.contextLog, input.baseDir, input)
       queueMicrotask(resolveLive)
       return {
         tags: ['product/launch', 'weak-live-tag'],
@@ -203,7 +215,10 @@ test('HTTP chat routes run live progressive enrichment, preserve manual edits, r
       enricher: {
         summarize: async () => 'Atlas Live Enrich',
         chooseTags: async () => 'product/launch; release-management',
-        chooseRel: async () => ['projects/Atlas', 'Sam Rivera'],
+        chooseRel: async ({ contextNames }) => {
+          finalNames = contextNames
+          return ['projects/Atlas', 'Sam Rivera']
+        },
         writeSummary: async () => ({ title: 'Atlas Live Enrich', text: '- Reviewed Atlas rollout.' }),
       },
     },
@@ -226,13 +241,31 @@ test('HTTP chat routes run live progressive enrichment, preserve manual edits, r
         },
         ambient: { today: { date: '2026-01-27', dayOfWeek: 'Tuesday' }, health: [], prices: [] },
         systemPrompt: async () => 'System',
-        tools: async () => ({ tools: {}, toolApproval: {} }),
+        tools: async (hooks) => {
+          hooks.onReadDocuments([meeting])
+          return { tools: {}, toolApproval: {} }
+        },
         approvalHandler: async () => ({ approved: false, reason: 'test' }),
         autosavePath: null,
         fetchContext: async () => [],
         invokeModel: async (args) => {
-          args.sink.write('Atlas reply.')
-          return { text: '', content: [], steps: [], responseMessages: [] }
+          const text = 'Sam approved the rollout.'
+          const call = { toolName: 'read_image', toolCallId: 'image' }
+          const output = {
+            type: 'json',
+            value: { success: true, dialogue: [{ sender: 'Sam Rivera', text: 'Approved.' }] },
+          }
+          args.sink.write(text)
+          return {
+            text,
+            content: [],
+            steps: [],
+            responseMessages: [
+              { role: 'assistant', content: [{ type: 'tool-call', ...call, input: {} }] },
+              { role: 'tool', content: [{ type: 'tool-result', ...call, output }] },
+              { role: 'assistant', content: text },
+            ],
+          }
         },
         now: async () => start,
         onSaved: async (saved) => {
@@ -283,7 +316,7 @@ test('HTTP chat routes run live progressive enrichment, preserve manual edits, r
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         tags: ['my-manual-tag', 'weak-live-tag', 'kept-by-me'],
-        rel: ['orgs/Northwind-Labs', 'projects/Atlas', 'Weak Entity'],
+        rel: ['orgs/Northwind-Labs', 'projects/Atlas', 'Weak Entity', meetingRef],
       }),
     })
 
@@ -305,6 +338,13 @@ test('HTTP chat routes run live progressive enrichment, preserve manual edits, r
     // Live threads list stays empty after viewing /chat/saved
     const listAfterRead = (await (await app.request('/chat')).json()) as { threads: unknown[] }
 
+    const names = ['Jane Doe', 'Sam Rivera']
+    assert({
+      given: 'an explicit meeting read and a screenshot sender with no background retrieval',
+      should: 'let live and final enrichment resolve the same people without linking every participant',
+      actual: { liveNames, finalNames },
+      expected: { liveNames: names, finalNames: names },
+    })
     assert({
       given: 'a live chat with progressive enrichment, manual edits, and final reasoning reconciliation',
       should:
@@ -322,10 +362,10 @@ test('HTTP chat routes run live progressive enrichment, preserve manual edits, r
       expected: {
         liveCalls: 1,
         liveTags: ['my-manual-tag', 'product/launch', 'weak-live-tag'],
-        liveRel: ['orgs/Northwind-Labs', 'projects/Atlas', 'Weak Entity'],
+        liveRel: ['orgs/Northwind-Labs', 'projects/Atlas', 'Weak Entity', meetingRef],
         enrichedTurn: 1,
         savedTags: ['my-manual-tag', 'kept-by-me', 'release-management'],
-        savedRel: ['orgs/Northwind-Labs', 'projects/Atlas', 'Sam Rivera'],
+        savedRel: ['orgs/Northwind-Labs', 'projects/Atlas', 'Sam Rivera', meetingRef],
         sourceRedirect: chatHref(relPath),
         liveThreadsAfterViewingSaved: 0,
       },

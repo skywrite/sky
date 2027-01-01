@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, spyOn } from 'bun:test'
 import { mkdir } from 'node:fs/promises'
 import * as path from 'node:path'
+import { candidatesFromPaths, normalizeEntityName, resolveMention } from '#lib/notebook/enrich/resolve.ts'
 import * as errorLog from '#shared/ai/errorLog.ts'
 import { exists, makeTempDir, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import { memoryRevision, type MemoryEntry } from '#shared/models/Memory/mod.ts'
@@ -13,7 +14,7 @@ import ChatDocument, { setUserSpeakerLabel } from '../document/mod.ts'
 import type { ConversationMessage } from '../type.d.ts'
 import { chatLogPath, readChatLog } from './logFile.ts'
 import { loadResumeSession } from './mod.ts'
-import { chatFilename, type EnrichSubject, type SaveEnricher, saveChat } from './save.ts'
+import { chatFilename, type EnrichSubject, readParties, type SaveEnricher, saveChat } from './save.ts'
 
 // The failures these tests provoke on purpose stay out of the person's real AI error log.
 let quiet: { mockRestore(): void } | undefined
@@ -1493,6 +1494,35 @@ test('saveChat - rel hears who was on the records the chat read', async () => {
     should: 'hand the rel chooser the parties of the records it read, each once',
     actual: contextNames,
     expected: ['Michael Vance', 'Jane Doe', 'Sam Rivera', 'Alex Kim'],
+  })
+})
+
+test('an explicitly opened Slack conversation can settle a first name without overriding ambiguity', async () => {
+  const root = await tmpNotebook()
+  const notebook = path.join(root, 'notebook')
+  await mkdir(notebook)
+  const slack = path.join(notebook, 'Atlas.md')
+  await writeTextFile(
+    slack,
+    '---\nmedium: Slack\nfrom: Jane Doe\nto: "#atlas"\n---\n\n## Conversation\n\n### 2026-01-27 09:00 - **Sam Rivera**\n\nSam Carter suggested a demo.\n',
+  )
+  await writeTextFile(path.join(root, 'outside.md'), '---\nwho: Sam Carter\n---\n')
+  const log: ContextTurnLog[] = [{ turn: 1, queries: [], universe: [{ path: 'Atlas.md', tokens: 300, cut: 'floor' }] }]
+  const resolve = async (readPaths: string[], senderNames: string[] = []) => {
+    const names = await readParties(log, notebook, { readPaths, senderNames })
+    return resolveMention('Sam', 'person', {
+      index: {
+        candidates: candidatesFromPaths(['people/Sam-Carter.md', 'people/Sam-Rivera.md']),
+        canResolve: () => true,
+      },
+      contextNames: new Set(names.map(normalizeEntityName)),
+    })
+  }
+  assert({
+    given: 'a cut record, an explicit read with a named author, then another sender with the same first name',
+    should: 'resolve only the unambiguous author, ignoring names in the body and outside the notebook',
+    actual: [await resolve([]), await resolve([slack, '../outside.md']), await resolve(['Atlas.md'], ['Sam Carter'])],
+    expected: [undefined, 'Sam Rivera', undefined],
   })
 })
 
