@@ -140,9 +140,7 @@ export const DIR_WORKSTREAMS = workstreamStoragePaths({ DIR_BASE, DIR_STATE }).d
 
 export const DIR_DATA = path.join(DIR_BASE, 'data')
 export const DIR_DATA_ASSETS = path.join(DIR_DATA, 'assets')
-export const DIR_DATA_LOCATION = path.join(DIR_DATA, 'location')
 export const DIR_DATA_TRACKING = path.join(DIR_DATA, 'tracking')
-export const DIR_DATA_WEATHER = path.join(DIR_DATA, 'weather')
 
 export const DIR_PLACES_LOCATIONS = path.join(DIR_PLACES, 'locations')
 export const DIR_PROJECTS_OPEN = path.join(DIR_PROJECTS, 'open')

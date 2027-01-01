@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-24
+updated: 2027-01-01
 ---
 
 # Commands
@@ -29,7 +29,7 @@ sky day:todo:pull                # pull the next item off your Next list
 sky day:todo:move-next           # push unfinished todos to tomorrow
 sky day:commitments:move-next    # push unfinished commitments to tomorrow
 sky day:reminders:add "Renew passport"
-sky day:location                 # set location from the device, or a phone via QR code
+sky day:location                 # save the device's location in day.md, or use --mobile for a phone
 sky day:unsummarized             # list earlier days without a summary
 ```
 
@@ -197,7 +197,6 @@ sky secrets:set / :get / :list   # secrets in the OS keychain
 sky nbfs:migrate                 # migrate an older notebook layout (dry-run by default)
 sky util:now                     # current notebook time
 sky util:tz:convert "3pm ET in Tokyo"
-sky util:weather                 # record weather at your location
 sky util:desktop:sweep           # move desktop files into the day's attachments folder
 sky markdown:orphans             # files on disk the index doesn't know about
 sky day:attachments:check        # attachments nothing references anymore

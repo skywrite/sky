@@ -1,4 +1,6 @@
-import { isCommandAvailable, runCommandJSON } from '#lib/sys/mod.ts'
+import * as path from 'node:path'
+import { DIR_HOME } from '#config'
+import { getCommandPath, runCommandJSON } from '#lib/sys/mod.ts'
 
 export type Location = {
   latitude: number
@@ -12,16 +14,9 @@ export type Location = {
  * @returns Location data or null if command not available or fails
  */
 export async function fetchDeviceLocation(): Promise<Location | null> {
-  // Check if device-location command is available
-  const isAvailable = await isCommandAvailable('device-location')
-
-  if (!isAvailable) {
-    return null
-  }
-
-  // Run device-location command and parse JSON output
-  // The command outputs: {"latitude":60.102,"longitude":-149.436,...}
-  const locationData = await runCommandJSON<Location>('device-location', ['--json'])
+  // launchd doesn't load the shell profile that puts the local install on PATH.
+  const command = (await getCommandPath('device-location')) ?? path.join(DIR_HOME, '.local/bin/device-location')
+  const locationData = await runCommandJSON<Location>(command, ['--json'])
 
   if (!locationData || typeof locationData.latitude !== 'number' || typeof locationData.longitude !== 'number') {
     return null

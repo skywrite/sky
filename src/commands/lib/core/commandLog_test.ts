@@ -64,7 +64,7 @@ test('a headless dispatch records no parent', () => {
 })
 
 test("nested runs stay at info so an automator's work is not hidden", () => {
-  const records = capture({ command: 'util:weather', parent: 'automate:daily', depth: 3 }, (run) =>
+  const records = capture({ command: 'day:location', parent: 'automate:daily', depth: 3 }, (run) =>
     run.finish({ status: 'success' }),
   )
   assert({

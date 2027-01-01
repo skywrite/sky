@@ -6,6 +6,30 @@ import { assert, test } from '#test'
 import { loadSkyConfig, trashImportedOriginals } from './loader.ts'
 import { setConfigValue } from './write.ts'
 
+test('day startup ignores retired CSV commands in older configurations', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'sky-start-config-'))
+  const file = path.join(dir, 'config.jsonc')
+  try {
+    const defaults = loadSkyConfig(file).commands.day.start
+    const load = async (start: string[]) => {
+      await writeFile(file, JSON.stringify({ commands: { day: { start } } }))
+      return loadSkyConfig(file).commands.day.start
+    }
+    assert({
+      given: 'a missing config, a custom startup list and a list containing only retired commands',
+      should: 'keep the other commands in order and respect an empty list',
+      actual: [
+        defaults,
+        await load(['custom:prepare', 'util:weather', 'prices:all:fetch', 'util:location', 'day:sr:update']),
+        await load(['util:weather', 'util:location']),
+      ],
+      expected: [['day:sr:update', 'prices:all:fetch'], ['custom:prepare', 'prices:all:fetch', 'day:sr:update'], []],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('agent mode requires a display identity and is independent of headless operation', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'sky-agent-config-'))
   const file = path.join(dir, 'config.jsonc')

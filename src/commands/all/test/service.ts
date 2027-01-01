@@ -51,7 +51,7 @@ export default class TestServiceTask extends Command {
 
     // Demonstrate 4: Task with argument overrides
     output.log('4. Running task with custom arguments (coming soon)')
-    output.log('   Example: tasks.run("util:location", { mobile: false })')
+    output.log('   Example: tasks.run("day:location", { mobile: false })')
     output.log('')
 
     output.log('✓ CommandService demonstration complete!')

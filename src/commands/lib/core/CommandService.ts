@@ -112,9 +112,9 @@ type CommandBatch<Names extends readonly string[]> = {
  *      │  └─ Creates: CommandService { context: B, args: { when: '2024-01-15', category: 'pending' } }
  *      │     └─ sr-update execution (isolated state)
  *      │
- *      └─ calls run('weather', { detailed: true })
- *         └─ Creates: CommandService { context: C, args: { when: '2024-01-15', detailed: true } }
- *            └─ weather execution (isolated state)
+ *      └─ calls run('day:location', { mobile: false })
+ *         └─ Creates: CommandService { context: C, args: { when: '2024-01-15', mobile: false } }
+ *            └─ day:location execution (isolated state)
  * ```
  *
  * ## Performance Notes
@@ -246,7 +246,7 @@ export default class CommandService {
    * }
    *
    * // Unregistered task - use generic for result type
-   * const result = await tasks.run<'util:location', LocationData>('util:location')
+   * const result = await tasks.run<'custom:report', ReportData>('custom:report')
    * ```
    */
   // Overload 1: Registered task - fully typed params and result.
@@ -348,9 +348,8 @@ export default class CommandService {
    * @example
    * ```typescript
    * const results = await tasks.runParallel([
-   *   ['prices:fetch-crypto'],
-   *   ['util:weather', { detailed: true }],
-   *   ['util:location', { mobile: false }],
+   *   ['util:timezone'],
+   *   ['day:unsummarized'],
    * ])
    *
    * // Check for failures

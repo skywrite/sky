@@ -1,6 +1,6 @@
 ---
 created: 2026-08-11
-updated: 2026-12-25
+updated: 2027-01-01
 ---
 
 # Dependencies
@@ -35,7 +35,7 @@ If you never run those commands, you never need the tool.
 | **ffmpeg** (with ffprobe) | `audio:transcript:create` for new audio and video recordings, plus web app video poster frames, duration/QuickTime capture metadata, multi-frame keyframe and short-clip audio extraction for video descriptions, and `moment:new --from-media` | `brew install ffmpeg` (`apt install ffmpeg` on Linux, `winget install Gyan.FFmpeg` on Windows) |
 | **pandoc** | `summary:doc` on `.pptx` and `.keynote` files | `brew install pandoc` |
 | **agent-slack** | [Slack](#slack) session recovery, drafts and CLI exports | [stablyai/agent-slack](https://github.com/stablyai/agent-slack) |
-| **device-location** | `util:location`, `day:location`, and the location lookup inside `day:start` | [skywrite/DeviceLocation](https://github.com/skywrite/DeviceLocation) |
+| **device-location** | `day:location` and the location lookup inside `day:start` | [skywrite/DeviceLocation](https://github.com/skywrite/DeviceLocation) |
 | **gui-prompt** | the dialog in `util:desktop:rename` | [skywrite/gui-prompt](https://github.com/skywrite/gui-prompt) |
 | **librsvg** | `google:agent` background art | `brew install librsvg` |
 | A Chromium-family browser | `browser:task` and `google:*` browser automation | Brave, Chrome, Chromium, or Edge in `/Applications`, or Playwright's bundled Chromium (`bunx --no-install playwright install chromium` from `src/`; add `--with-deps` on Linux) |

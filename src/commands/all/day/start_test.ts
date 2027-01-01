@@ -6,14 +6,89 @@ import CommandService from '#commands/lib/core/CommandService.ts'
 import { CommandResult } from '#commands/mod.ts'
 import { ensureDay } from '#lib/nbfs/mod.ts'
 import * as streaks from '#lib/streaks/mod.ts'
-import { outputFile, readTextFile } from '#shared/fs/mod.ts'
+import * as sys from '#lib/sys/mod.ts'
+import { loadSkyConfig } from '#shared/config/loader.ts'
+import { exists, outputFile, readTextFile } from '#shared/fs/mod.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
 import { dayFile, readDay, writeDay } from '#shared/nbfs/mod.ts'
 import notebookTimeOf from '#shared/nbfs/notebookTimeOf.ts'
 import { assert, test } from '#test'
 import { Instant, PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { withDayNotebook } from './_testNotebook.ts'
+import DayLocation from './location.ts'
 import DayStart from './start.ts'
+
+test('day:start with an old startup list records the device location only in day.md', async () => {
+  await withDayNotebook(async (notebook) => {
+    const { config } = notebook.context
+    const file = path.join(config.DIR_BASE, 'config.jsonc')
+    await outputFile(file, JSON.stringify({ commands: { day: { start: ['util:weather', 'util:location'] } } }))
+    const data = path.join(config.DIR_BASE, 'data')
+    const context = notebook.context.fork({
+      config: {
+        ...config,
+        HEADLESS: false,
+        DIR_DATA: data,
+        DAY_START_COMMANDS: loadSkyConfig(file).commands.day.start,
+      },
+    })
+    const tasks = new CommandService(context)
+    const execute = tasks.run.bind(tasks)
+    const run = spyOn(tasks, 'run').mockImplementation(async (name, overrides) =>
+      name === 'day:meeting:check' ? CommandResult.success() : execute(name, overrides),
+    )
+    const command = spyOn(tasks, 'get').mockImplementation(async (name) => {
+      if (name === 'day:location') return DayLocation
+      throw new Error(`Unexpected command: ${name}`)
+    })
+    const lookup = spyOn(sys, 'getCommandPath').mockResolvedValue(null)
+    const device = spyOn(sys, 'runCommandJSON').mockResolvedValue({ latitude: 48.85837, longitude: 2.294481 })
+    const components = [
+      { short_name: 'FR', long_name: 'France', types: ['country'] },
+      { short_name: 'Paris', long_name: 'Paris', types: ['locality'] },
+    ]
+    const fetch = spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('Unexpected request'))
+      .mockResolvedValueOnce(new Response())
+      .mockResolvedValueOnce(Response.json({ results: [{ address_components: components }] }))
+    try {
+      const day = new PlainDate('2033-01-01')
+      const result = await new DayStart().run({
+        ...notebook,
+        context,
+        tasks,
+        args: { day, tz: 'UTC', journal: false, skipLocation: false },
+      })
+      const saved = await readDay(day, config.DIR_TIME)
+      assert({
+        given: 'retired startup commands and a service PATH without the device helper',
+        should: 'start the day, locate the device once, and save the place without creating data files',
+        actual: {
+          started: result.ok && Boolean(saved.started),
+          commands: run.mock.calls.map(([name]) => name),
+          device: device.mock.calls.map(([file]) => file),
+          requests: fetch.mock.calls.map(([url]) => new URL(String(url)).pathname),
+          location: saved.location,
+          data: await exists(data),
+        },
+        expected: {
+          started: true,
+          commands: ['day:meeting:check', 'day:location'],
+          device: [path.join(config.DIR_HOME, '.local/bin/device-location')],
+          requests: ['/heartbeat/wake', '/maps/api/geocode/json'],
+          location: 'places/FR/Paris',
+          data: false,
+        },
+      })
+    } finally {
+      fetch.mockRestore()
+      device.mockRestore()
+      lookup.mockRestore()
+      command.mockRestore()
+      run.mockRestore()
+    }
+  })
+})
 
 test('day:start in a headless notebook uses the calendar boundary even on a manual start', async () => {
   await withDayNotebook(async (notebook) => {

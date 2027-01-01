@@ -39,12 +39,12 @@ export interface CommandArgs<T = Record<string, any>> {
    * @example
    * ```typescript
    * // Run a single subtask
-   * await tasks.run('util:location', { mobile: false })
+   * await tasks.run('day:location', { mobile: false })
    *
    * // Run multiple tasks in parallel
    * await tasks.runParallel([
-   *   ['prices:fetch-crypto'],
-   *   ['util:weather', { detailed: true }],
+   *   ['util:timezone'],
+   *   ['day:unsummarized'],
    * ])
    *
    * // Run tasks sequentially (stops on first failure)

@@ -9,7 +9,7 @@ import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod
 import { DIR_CODE, DIR_CODE_SERVICES, DIR_USER_SERVICES, DIR_SKY_LOCAL, SKY_CONFIG_PATH } from '#config'
 import { installSystemdUnit } from '#lib/services/systemd.ts'
 import { isCommandAvailable } from '#lib/sys/mod.ts'
-import { operatingTimezone } from '#shared/config/loader.ts'
+import { activeDayStartCommands, operatingTimezone } from '#shared/config/loader.ts'
 import { exists, readDir, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import { buildManifest } from './cli/_commandsManifest.ts'
 import { parseWhoami } from './slack/cli/lib/agent-slack/mod.ts'
@@ -199,7 +199,9 @@ export default class InitCommand extends Command {
           slack?: { workspace?: string }
         }
         if (Array.isArray(parsed.commands?.dirs)) preservedCommandDirs = parsed.commands.dirs
-        if (Array.isArray(parsed.commands?.day?.start)) preservedStartCommands = parsed.commands.day.start
+        if (Array.isArray(parsed.commands?.day?.start)) {
+          preservedStartCommands = activeDayStartCommands(parsed.commands.day.start)
+        }
         if (typeof parsed.slack?.workspace === 'string') preservedSlackWorkspace = parsed.slack.workspace
       } catch {}
     }

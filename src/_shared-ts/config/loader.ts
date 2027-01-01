@@ -95,6 +95,11 @@ function canonicalizePath(p: string): string {
   }
 }
 
+// Older startup lists name the retired CSV commands. Either missing command would block day:start.
+export function activeDayStartCommands(commands: string[]): string[] {
+  return commands.filter((command) => command !== 'util:weather' && command !== 'util:location')
+}
+
 function defaults(): SkyConfig {
   return {
     version: 1,
@@ -109,7 +114,7 @@ function defaults(): SkyConfig {
     commands: {
       dirs: [],
       day: {
-        start: ['day:sr:update', 'prices:all:fetch', 'util:weather'],
+        start: ['day:sr:update', 'prices:all:fetch'],
       },
     },
     bins: {},
@@ -281,7 +286,9 @@ export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
     }
     if (parsed.categories) config.categories = parsed.categories
     if (parsed.commands?.dirs) config.commands.dirs = parsed.commands.dirs.map(expandTilde)
-    if (parsed.commands?.day?.start) config.commands.day.start = parsed.commands.day.start
+    if (Array.isArray(parsed.commands?.day?.start)) {
+      config.commands.day.start = activeDayStartCommands(parsed.commands.day.start)
+    }
     if (parsed.bins) config.bins = { ...config.bins, ...parsed.bins }
     if (parsed.slack?.workspace) config.slack.workspace = parsed.slack.workspace
     const forYou = { ...SLACK_FOR_YOU_DEFAULTS }

@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-23
+updated: 2027-01-01
 ---
 
 # Installing Sky
@@ -326,9 +326,7 @@ ls ~/Sky
 
 ## 8. Start your first day
 
-New installations start with the built-in recurring task update.
-Older configurations may try to run `prices:all:fetch` or `util:weather` without the required tools or location.
-If these prevent startup, use the following list in `~/.sky/config.jsonc`.
+New installations use the following startup list in `~/.sky/config.jsonc`.
 
 ```jsonc
 "commands": {
@@ -336,12 +334,13 @@ If these prevent startup, use the following list in `~/.sky/config.jsonc`.
 }
 ```
 
-Add this property inside the top-level object, with a comma between properties.
-If `commands` already exists, add `day` inside it and preserve the other settings.
-Keep any existing custom startup list.
+If an older configuration runs `prices:all:fetch` and you don't have that command installed,
+remove it from `commands.day.start`.
+Keep any other custom startup commands you use.
 
 Start the day with recurring tasks, scheduled items, and reminders.
 Skip the optional location lookup on this first run.
+On later runs, `day:location` can save the place in `day.md`.
 
 ```bash
 sky day:start --skip-location

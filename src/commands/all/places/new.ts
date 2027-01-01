@@ -1,11 +1,11 @@
 import * as path from 'node:path'
 import { ArgOrFlag, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
+import { fetchGoogleGeocode } from '#lib/location/fetchGoogleGeocode.ts'
 import openEditor from '#lib/shell/openEditor.ts'
 import { exists, outputFile } from '#shared/fs/mod.ts'
 import { PlaceDocument, PLACE_TYPES } from '#shared/models/Place/mod.ts'
 import type { PlaceCreateInput } from '#shared/models/Place/mod.ts'
-import { fetchGoogleGeocode } from '../util/location/fetchGoogleGeocode.ts'
 import { assembleGoogleAddressComponents } from './_google.ts'
 import { resolveMapsUrlToCoords } from './_maps.ts'
 

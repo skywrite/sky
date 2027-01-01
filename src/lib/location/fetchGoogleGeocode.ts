@@ -1,6 +1,3 @@
-// TEMPORARY until Deno can fix its Node.js compatibilty
-// and I can use google-maps-services-js
-
 export async function fetchGoogleGeocode(lat: number, lng: number, apiKey: string): Promise<Record<string, any>> {
   // add &fields=address_components to narrow down fields
   const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${apiKey}`
@@ -23,8 +20,6 @@ export interface GoogleAddressResult {
   subcity: string // e.g. Manhattan in NYC
   zip?: string
   address: string
-  latitude?: number // not returned yet
-  longitude?: number // not returned yet
 }
 
 export function assembleGoogleAddressComponents(addressComponents: GoogleAddressComponent[]): GoogleAddressResult {

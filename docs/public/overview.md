@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-23
+updated: 2027-01-01
 ---
 
 # Overview
@@ -141,7 +141,7 @@ See [Notebook time](nbfs.md#notebook-time) for how Sky assigns timestamps to day
 ~/Sky/
   time/                            # every day, filed by year / week / day
   ai/                              # the assistant's own space: memory/ holds its cross-session notes
-  data/                            # tracking data, weather, location history
+  data/                            # tracking data and asset prices
   decisions/                       # decision records
   goals/                           # personal and professional goals
   ideas/                           # idea capture
