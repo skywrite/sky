@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-23
+updated: 2027-01-01
 ---
 
 # Architecture
@@ -111,6 +111,45 @@ discovered exactly like the built-ins. External commands import the public
 `@skywrite/*` packages rather than the `#`-prefixed private aliases, which only resolve
 inside `src/`.
 
+## External executables
+
+A **command** such as `day:location` runs through Sky's command system.
+An **executable** such as `device-location` or `ffmpeg` is a program the operating system starts.
+The `sky` launcher is itself an executable.
+
+Import the [executable helpers](../../src/lib/sys/executable.ts) from `#lib/sys/mod.ts` in Sky or
+`@skywrite/core/sys` in an extension.
+
+| Helper | Result |
+|---|---|
+| `resolveExecutablePath('ffmpeg')` | The first matching absolute path, or `null` if no executable is available. Also accepts an absolute path to check. |
+| `hasExecutable('ffmpeg')` | A boolean for callers that only need to check availability. |
+| `runExecutable('ffmpeg', ['-version'])` | A result with `success`, `code`, `stdout` and `stderr`. Check `success` even when the process could not start. |
+| `runExecutableJSON('device-location', ['--json'])` | Parsed stdout, or `null` if the process fails or the output is invalid JSON. |
+
+Pass arguments separately.
+Sky runs the executable directly without shell expansion.
+When you need the exact file you checked, pass the path returned by `resolveExecutablePath` to `runExecutable`.
+
+### How Sky builds PATH
+
+A background service can start without a shell profile.
+At startup the CLI and service use [`guessBinDirs()`](../../src/lib/sys/guessBinDirs.ts) to keep existing absolute
+directories from the inherited `PATH` in order, then append the active Sky checkout's `bin` directory and common
+user, package manager and system directories.
+Sky skips missing directories and duplicates.
+The helpers search the current `PATH` without changing it or repeating the startup scan.
+Windows lookup also respects `PATHEXT`.
+
+Sky preserves Node versions selected by nvm and pyenv shims already on `PATH`.
+It never scans nvm installations or adds pyenv shims itself.
+The service starts in Sky's checkout, where guessing a Node version or reading a different `.python-version`
+could silently change the runtime.
+
+Child processes inherit this search order.
+An explicit child `PATH` takes precedence.
+Upgrade rehearsals set `SKY_PRESERVE_PATH=1` to keep their restricted search path intact.
+
 ## The service
 
 `src/service/` serves the web app at `http://127.0.0.1:9999/` by default.
@@ -149,7 +188,7 @@ Subpath imports, configured in `src/package.json`:
 ```typescript
 import * as config from '#config'
 import { readTextFile } from '#shared/fs/mod.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { Command, CommandResult } from '#commands/mod.ts'
 ```
 

@@ -30,6 +30,12 @@ Headless mode skips automatic editor launches.
 None of these ship with macOS. Each is needed by specific commands, listed below.
 If you never run those commands, you never need the tool.
 
+The CLI and background service check their inherited `PATH` first, then
+[common installation directories](architecture.md#how-sky-builds-path) such as `~/.local/bin`.
+For tools such as `device-location` and `gui-prompt`, this lets the service find a local install even when
+launchd skips your shell profile.
+If you create a new bin directory while the service is running, restart the service so it picks up the directory.
+
 | Tool | Needed by | Install |
 |---|---|---|
 | **ffmpeg** (with ffprobe) | `audio:transcript:create` for new audio and video recordings, plus web app video poster frames, duration/QuickTime capture metadata, multi-frame keyframe and short-clip audio extraction for video descriptions, and `moment:new --from-media` | `brew install ffmpeg` (`apt install ffmpeg` on Linux, `winget install Gyan.FFmpeg` on Windows) |
@@ -64,12 +70,9 @@ only a signed app bundle can request, so a plain CLI cannot ask for coordinates.
 Without it, `--mobile` still works — that path gets a fix from your phone over a
 QR code and needs nothing installed.
 
-**gui-prompt** is a native dialog that asks a question and prints the answer;
-`util:desktop:rename` is its only caller. Its `install.sh` compiles the Swift
-source with `swiftc`, so Apple's Command Line Tools are needed once, at install
-time — the binary itself needs nothing beyond macOS. Put it in a directory on the
-PATH of whatever runs the command: a launchd job does not read your shell
-profile, so a directory added only in `.zshrc` is invisible to it.
+**gui-prompt** is a native dialog that asks a question and prints the answer for `util:desktop:rename`.
+Its `install.sh` compiles Swift source with `swiftc`, so you need Apple's Command Line Tools at install time.
+The executable itself needs only macOS.
 
 **librsvg** is the preferred SVG renderer but not the only one. If it is missing,
 `google:agent` falls back to a Chromium-family browser, then to `qlmanage`, and
@@ -77,9 +80,10 @@ only fails if all three are absent.
 
 ### Failure behavior
 
-Most of these fail with a message naming the tool and how to get it. Two do not,
-and are worth knowing about before you go debugging:
+Most features name the missing tool and explain how to install it.
+These cases can be harder to diagnose.
 
+- `day:start` continues if it cannot record a location. Run `sky day:location` to try again and see any error.
 - `person:move:bulk` discards the result of its `code` call, so a missing `code`
   CLI means the review step silently does nothing.
 - The VS Code *Open with Editor* command fails opaquely when Editor is absent.

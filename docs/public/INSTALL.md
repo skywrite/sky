@@ -110,7 +110,10 @@ Sky's exact tested/default Bun version is **1.5.0**.
 The root [`.bun-version`](../../.bun-version) pins the runtime, and the root
 [`package.json`](../../package.json) mirrors it with `"packageManager": "bun@1.5.0"`.
 CI reads `.bun-version`; local installs should use the same version.
-These declarations do not switch the installed runtime: Sky's launchers use `bun` on `PATH`.
+The CLI uses the `bun` on your shell's `PATH`.
+The service launcher uses `SKY_BUN` when set.
+Otherwise it searches its inherited `PATH` first, then common Bun install directories.
+Once Bun starts, [Sky adds more directories](architecture.md#how-sky-builds-path) for the tools it runs.
 Version bumps must keep both declarations and these install instructions in sync, after comparing startup performance
 against the current pin.
 

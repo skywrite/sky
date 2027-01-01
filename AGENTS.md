@@ -1,6 +1,6 @@
 ---
 created: 2026-04-12
-updated: 2026-12-30
+updated: 2027-01-01
 ---
 
 # AGENTS.md
@@ -38,7 +38,8 @@ The root [`.bun-version`](.bun-version) pins the runtime, and the root
 [`package.json`](package.json) mirrors it with `"packageManager": "bun@1.5.0"`.
 CI reads `.bun-version`; keep both declarations in sync.
 Verify `bun --version` matches the pin before installing dependencies or running checks.
-These declarations do not switch the installed runtime: Sky's launchers use `bun` on `PATH`.
+The CLI uses `bun` on `PATH`.
+The service launcher honors `SKY_BUN` when set.
 
 Treat a Bun version bump as explicit upgrade work, with startup performance measured against the current pin first.
 Keep the version declarations in sync with the [pinned install instructions](docs/public/INSTALL.md#1-install-bun).
@@ -349,7 +350,7 @@ Use subpath imports with `#` prefix (configured in `package.json`):
 ```typescript
 import * as config from '#config'
 import { readTextFile } from '#shared/fs/mod.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { runExecutable } from '#lib/sys/mod.ts'
 import { Command, CommandResult } from '#commands/mod.ts'
 ```
 
@@ -386,9 +387,12 @@ import { readFile, writeFile } from 'node:fs/promises'
 
 ### Process/System Operations
 
+Use **command** for Sky commands such as `day:start` and **executable** for external programs such as `ffmpeg`.
+Use the [shared executable helpers](docs/public/architecture.md#external-executables) for lookup and execution.
+
 ```typescript
 import { env, exit } from '#shared/sys/mod.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { hasExecutable, resolveExecutablePath, runExecutable, runExecutableJSON } from '#lib/sys/mod.ts'
 ```
 
 ### General Conventions
