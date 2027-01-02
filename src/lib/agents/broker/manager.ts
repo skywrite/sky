@@ -5,6 +5,7 @@ import { viewQuery, type ViewQuery } from '#lib/datasets/protocol.ts'
 import { readJson } from '#lib/jobs/files.ts'
 import { AGENTS_FOLDER } from '#shared/config/roots.ts'
 import { AgentError, type AgentsHost } from '../host.ts'
+import { defaultSharing, ownerFiles } from '../notebookProtocol.ts'
 import { findSmolvm, runningMachine, type Roots } from '../runtime.ts'
 import { launchBroker, type Binding } from '../software/connection.ts'
 import { connectAccount, forget } from './accounts.ts'
@@ -54,6 +55,7 @@ export function createBrokerManager(
     roots: config.agentRoots(key),
     binary,
     ...(moneyDir ? { moneyDir } : {}),
+    ownerNotebookDir: config.DIR_BASE,
     ...(config.DIR_BASE &&
       config.DIR_USER_DATA && { datasetRoots: { DIR_BASE: config.DIR_BASE, DIR_USER_DATA: config.DIR_USER_DATA } }),
   })
@@ -211,6 +213,27 @@ export function createBrokerManager(
           })
         }
       }
+      if (command.action === 'notebook') {
+        // Notebook permissions do not invalidate independent, pending approvals.
+        const previous = state.notebook ?? defaultSharing
+        if (command.version !== previous.version) throw new AgentError(changed)
+        state.notebook = { ...previous, [command.document]: command.shared, version: previous.version + 1 }
+        await saveChanges()
+        await logEvent(
+          local,
+          'policy',
+          'complete',
+          'Owner notebook · ' + ownerFiles[command.document] + (command.shared ? ' shared' : ' withheld'),
+          undefined,
+          {
+            actor: 'owner',
+            operation: command.shared ? 'notebook.grant' : 'notebook.revoke',
+            permission: command.shared ? 'read' : 'off',
+            policyVersion: state.version,
+          },
+        )
+        return
+      }
       if (command.action === 'settings') {
         if (command.version !== state.version) throw new AgentError(changed)
         const settings = command.settings
@@ -356,13 +379,14 @@ export function createBrokerManager(
     const notice = await fallback(key, b.registration)
     return host.withAgent(key, async (record) => {
       if (record.registration !== b.registration) throw new AgentError(changed)
-      const { version, settings, grants, pending, folders, calendars } = await policy(local, b.registration)
+      const { version, settings, grants, pending, folders, calendars, notebook } = await policy(local, b.registration)
       const accounts = visible(await registry(owner), b)
       return {
         version,
         settings,
         folderCount: folders?.length ?? 0,
         calendarCount: calendars?.length ?? 0,
+        notebook: notebook ?? defaultSharing,
         grants: grants.filter((g) => accounts.some((a) => a.id === g.account)),
         pending: pending.filter(
           ({ request }) => request.op !== 'send' || accounts.some((a) => a.id === request.account),

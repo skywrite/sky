@@ -21,7 +21,8 @@
 import * as path from 'node:path'
 import { jsonSchema } from 'ai'
 import type CommandService from '#commands/lib/core/CommandService.ts'
-import { DIR_PEOPLE, DIR_PEOPLE_OLD, notebookRoots, type NotebookScope } from '#shared/config.ts'
+import { createOwnerNotebook } from '#lib/agents/ownerNotebook.ts'
+import { DIR_PEOPLE, DIR_PEOPLE_OLD, type NotebookScope } from '#shared/config.ts'
 import { parseNotebookScope } from '#shared/config/notebookRoots.ts'
 import { exists, walkToArray } from '#shared/fs/mod.ts'
 import ContextAssembler from '#shared/models/AI/ContextAssembler/mod.ts'
@@ -41,7 +42,7 @@ import {
 } from '#shared/models/DomainCollection/query/normalize.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
-import { OwnerNotebook, OwnerUnavailable } from '#shared/models/Markdown/Store/owner.ts'
+import { type OwnerNotebook, OwnerUnavailable } from '#shared/models/Markdown/Store/owner.ts'
 import truncate from '#shared/strings/truncate.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { fitDocumentPages } from './documents.ts'
@@ -128,7 +129,7 @@ export function createResearchTools(opts: ResearchToolsOptions) {
   let storePromise: Promise<MarkdownStore> | null = null
   const getSelfStore = () => (storePromise ??= (opts.loadStore ?? (() => MarkdownStore.buildFromAll()))())
 
-  const owner = opts.owner?.notebook ?? new OwnerNotebook(notebookRoots('owner'))
+  const owner = opts.owner?.notebook ?? createOwnerNotebook()
   const ownerPages: DocumentPageFetcher =
     opts.owner?.fetchPages ?? ((requests) => fetchDocumentPages(requests, 'ai:research', 'owner'))
   // Qualify citations so even a follow-up read with only the returned path cannot land on self.
@@ -144,7 +145,8 @@ export function createResearchTools(opts: ResearchToolsOptions) {
   const scopeField = {
     type: 'string',
     enum: ['self', 'owner'],
-    description: 'Your own notebook (self, default) or the read-only shared owner notebook.',
+    description:
+      'Self (default) is your own notebook. Owner is the read-only notebook shared by your human owner. Look up their identity in owner:me/about.md.',
   } as const
   const invalidScope = { success: false, error: 'Choose a single notebook scope, self or owner.' }
 

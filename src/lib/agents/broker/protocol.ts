@@ -4,6 +4,7 @@ import { datasetAction, type DatasetChange, type DatasetResult } from '#lib/data
 import { cardAction, type CardSummary } from '#lib/money/cardProtocol.ts'
 import { folderAction, type Resource, type Entry, type FolderChange } from '../folders/protocol.ts'
 import { codexDiagnostic, describeCodexDiagnostic, type CodexRelayFailure } from '../inference/codexDiagnostic.ts'
+import type { NotebookSharing, NotebookView } from '../notebookProtocol.ts'
 
 const line = z
   .string()
@@ -155,6 +156,7 @@ export const action = z.discriminatedUnion('op', [
   ...brokerToolAction.options,
   ...cardAction.options,
   harnessFallback,
+  z.strictObject({ op: z.literal('notebook.snapshot') }),
   z.strictObject({ op: z.literal('dataset'), request: datasetAction }),
   z.strictObject({ op: z.literal('calendar'), request: calendarAction }),
   z.strictObject({ op: z.literal('calendar.preview'), timezone: searchInput.shape.timezone }),
@@ -164,6 +166,13 @@ export type External = z.infer<typeof send> | z.infer<typeof form> | FolderChang
 const registration = z.string().min(1).max(128)
 const base = { registration }
 export const ownerCommand = z.discriminatedUnion('action', [
+  z.strictObject({
+    ...base,
+    action: z.literal('notebook'),
+    document: z.enum(['about', 'soul']),
+    shared: z.boolean(),
+    version: z.number().int(),
+  }),
   z.strictObject({ ...base, action: z.literal('settings'), settings: preferences, version: z.number().int() }),
   z.strictObject({
     ...base,
@@ -194,7 +203,11 @@ export type Review = {
 }
 // The Mac allocates traces. A guest may report a chat turn for cross-reference
 // only. It cannot select a trace, grant, actor, outcome, or approval.
-export const turnRequest = z.strictObject({ turn: z.uuid(), request: action })
+// A successful lookup must never act as a receipt for work when review.status reconciles a turn.
+export const turnRequest = z.strictObject({
+  turn: z.uuid(),
+  request: action.refine((input) => input.op !== 'notebook.snapshot'),
+})
 export type ActivityFacts = {
   codex?: CodexRelayFailure
   trace?: string
@@ -238,6 +251,7 @@ export type Available = Pick<Account, 'id' | 'provider' | 'label'> & Permissions
 export type Result = {
   payment?: CardSummary
   calendar?: CalendarResult
+  notebook?: NotebookView
   dataset?: DatasetResult
   diagnostic?: import('../diagnostic.ts').Diagnostic
   ok: boolean
@@ -265,6 +279,7 @@ export type Report = {
   grants: Grant[]
   pending: Review[]
   folderCount?: number
+  notebook?: NotebookSharing
   calendarCount?: number
   activity: Activity[]
   fallback?: Pick<Activity, 'id' | 'at' | 'detail'>

@@ -7,11 +7,13 @@ import { sharing, view as collectionHref } from '../../collections/api.ts'
 import { DatasetResources } from '../../datasets/DatasetResources.tsx'
 import { CalendarList } from '../../settings/CalendarList.tsx'
 import { LinkedFolders } from '../LinkedFolders.tsx'
+import { OwnerNotebookSettings } from './OwnerNotebookSettings.tsx'
 import { SettingsSheet } from './SettingsSheet.tsx'
-import type { WithoutRegistration } from './useAgentSettingsData.ts'
+import type { useBrokerData, WithoutRegistration } from './useAgentSettingsData.ts'
 
 export function KnowledgeSettings({
   agent,
+  broker,
   ready,
   collections,
   collectionsLoaded,
@@ -25,6 +27,7 @@ export function KnowledgeSettings({
   onToast,
 }: {
   agent: AgentSummary
+  broker: ReturnType<typeof useBrokerData>
   ready: boolean
   collections: CollectionSummary[]
   collectionsLoaded: boolean
@@ -72,10 +75,11 @@ export function KnowledgeSettings({
       <div className="sky-as-pane-head">
         <div>
           <h2>Resources</h2>
-          <p>Choose the datasets, calendars, folders, collections and repositories {agent.name} can use.</p>
+          <p>Choose what {agent.name} can read and which resources it can use.</p>
         </div>
       </div>
 
+      <OwnerNotebookSettings name={agent.name} broker={broker} />
       <LinkedFolders key={agent.registration} agent={agent} />
       <section className="sky-as-block" aria-label="Datasets">
         <div className="sky-as-block-head">Datasets</div>

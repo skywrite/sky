@@ -64,7 +64,11 @@ export function AgentSettings({
   }, [section, agent.name])
 
   const onHub = section === null
-  const broker = useBrokerData(agent, onHub || section === 'accounts' || section === 'security', showToast)
+  const broker = useBrokerData(
+    agent,
+    onHub || section === 'accounts' || section === 'security' || section === 'resources',
+    showToast,
+  )
   const inference = useInferenceData(agent, onHub || section === 'models', showToast)
   const software = useSoftwareData(agent, onHub || section === 'software' || section === 'machine', showToast)
   const usage = useMachineUsage(agent, onHub || section === 'machine')
@@ -126,6 +130,7 @@ export function AgentSettings({
           {section === 'resources' && (
             <KnowledgeSettings
               agent={agent}
+              broker={broker}
               ready={ready}
               collections={collections.collections}
               collectionsLoaded={collections.loaded}

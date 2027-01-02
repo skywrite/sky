@@ -6,6 +6,7 @@ import { readJson, withProcessLockAt, writeJson } from '#lib/jobs/files.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import type { Grant as FolderGrant } from '../folders/files.ts'
 import { AgentError } from '../host.ts'
+import { notebookSharing, type NotebookSharing } from '../notebookProtocol.ts'
 import type { Binding } from '../software/connection.ts'
 import {
   preferences,
@@ -41,6 +42,7 @@ export type Policy = {
   grants: Grant[]
   folders?: FolderGrant[]
   calendars?: CalendarGrant[]
+  notebook?: NotebookSharing
   pending: Review[]
   requests: number[]
   pollRequests?: number[]
@@ -53,6 +55,9 @@ export async function policy(local: string, registration: string, required = fal
   if (!data) return { registration, settings: { ...defaults }, version: 0, grants: [], pending: [], requests: [] }
   if (data.registration !== registration) throw new AgentError(changed)
   data.settings = preferences.parse(data.settings)
+  // Older policies have no notebook preferences. A present but damaged record must never restore defaults.
+  if (data.notebook !== undefined)
+    data.notebook = notebookSharing.safeParse(data.notebook).data ?? { about: false, soul: false, version: 0 }
   return data
 }
 

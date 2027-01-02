@@ -76,6 +76,7 @@ export function notebookPaths(scope: NotebookScope, DIR_BASE: string, DIR_USER_D
     DIR_TIME,
     DIR_TRACKING,
     FILE_ABOUT_ME: path.join(DIR_ME, 'about.md'),
+    FILE_SOUL: path.join(DIR_ME, 'soul.md'),
     DIR_DAY_ATTACHMENTS: path.join(DIR_USER_DATA, 'attachments'),
     DIR_FILES,
     DIR_FILES_PEOPLE: path.join(DIR_FILES, 'people'),

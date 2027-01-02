@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-29
+updated: 2027-01-01
 ---
 
 # Notebook time and the notebook filesystem
@@ -133,7 +133,7 @@ Directory layout alone provides no access control.
 ### Notebook scopes inside an agent
 
 `notebookRoots()` and `notebookRoots('self')` use the agent's configured notebook and portable data roots.
-`notebookRoots('owner')` describes a read-only view under a single mount in the guest.
+`notebookRoots('owner')` describes a read-only view under `~/Sky-Owner/` in the guest.
 Keeping the same relative paths lets a document and its attachments use the ordinary notebook conventions.
 
 | Contents | Default self path | Owner path |
@@ -142,8 +142,10 @@ Keeping the same relative paths lets a document and its attachments use the ordi
 | Day attachments | `~/Sky-Data/attachments/` | `~/Sky-Owner/Sky-Data/attachments/` |
 | Entity files | `~/Sky-Data/files/` | `~/Sky-Owner/Sky-Data/files/` |
 
-Resolving these paths neither creates a mount nor grants access.
-The mount must expose only the files shared with this agent.
+These are logical paths. Resolving them neither creates a mount nor grants access.
+Managed agents can already read [shared owner documents](../../src/service/docs/README.md#shared-owner-documents)
+through the broker without a filesystem mount.
+Any mount must expose only the files shared with this agent.
 Owner lookup skips legacy attachment mirrors and never supplies dataset, calendar or application state access.
 See [scoped notebook requests](../../src/service/docs/README.md#scoped-notebook-requests) for the read API.
 

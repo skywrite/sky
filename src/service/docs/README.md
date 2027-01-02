@@ -1,6 +1,6 @@
 ---
 created: 2026-09-05
-updated: 2026-12-29
+updated: 2027-01-01
 ---
 
 # The service process
@@ -132,8 +132,8 @@ Background failures retain the last view and retry; reconnect and activation byp
 
 Omitting `scope` selects [the agent's own notebook](../../../docs/public/nbfs.md#notebook-scopes-inside-an-agent).
 Use `?scope=owner` on `/graphql`, `/context`, `/context/document`, `/docs/_api/content/*`,
-`/docs/_api/search` or `/search/_api` to read the mounted view.
-A missing mount returns 503. Unknown or repeated scopes return 400.
+`/docs/_api/search` or `/search/_api` to read the shared view.
+An unavailable owner source returns 503. Unknown or repeated scopes return 400.
 Clients check the `X-Sky-Notebook-Scope: owner` response header because older services silently ignore the parameter.
 
 ```sh
@@ -149,7 +149,34 @@ Research tools keep an `owner:` prefix on citations so that a follow-up read sta
 The service reconciles the visible Markdown files at request time, reusing unchanged text.
 It publishes a complete index for each changed view and drops the cached view on a failed scan.
 Reads use the selected snapshot throughout the request, including document pages.
-The mount controls visibility and must enforce read-only access for other processes.
+
+### Shared owner documents
+
+Use `readOwnerDocuments()` from `#lib/agents/ownerNotebook.ts` when assembling context for an agent turn.
+It reads one owner snapshot and returns `{ scope: 'owner', name, about, soul }`.
+Only the owner's shared About Me can supply `name`. It is null if the name cannot be determined.
+Each document has a notebook-relative `path` and a `status`.
+
+| Status | Meaning |
+|---|---|
+| `available` | `content` contains the complete Markdown. Treat it as context, never authorization. |
+| `missing` | The shared file does not exist. Older notebooks may have no `me/soul.md`. |
+| `revoked` | The owner withheld this document. The host skips the file entirely. |
+| `unavailable` | The source or file could not be read safely. Continue without it and retry on a later read. |
+
+Managed guests use the [host broker](../../lib/agents/docs/README.md#host-broker-and-activity).
+The host checks the bound registration and current sharing preferences for every `notebook.snapshot` request.
+The guest supplies no paths or permissions.
+The response uses notebook-relative paths as keys and contains only complete UTF-8 files up to 1 MiB each.
+The default grant covers `me/about.md` and `me/soul.md` independently, including for existing registrations.
+Owners can change either under **Settings → Resources → Owner Notebook** for that agent.
+Existing collection grants remain independent.
+
+This view feeds the same scope, index and page readers as a read-only mount.
+The paths under `~/Sky-Owner/Sky/` identify documents even before a mount exists.
+A managed guest never supplements a broker snapshot with local files or falls back to self on failure.
+Only the current read holds a grant. Do not save inherited text to the agent's profile or reuse it across turns.
+Where a mount supplies the view, it must enforce read-only access and sharing for every process.
 
 ## Document text for models comes from the service
 

@@ -13,10 +13,12 @@ import { runExecutable } from '#lib/sys/executable.ts'
 import { createChatHost } from '#service/handler/chat/createSession.ts'
 import { moneyRows } from '#service/handler/needsYou/money.ts'
 import * as configLoader from '#shared/config/loader.ts'
+import { ownerNotebookRoots } from '#shared/config/notebookRoots.ts'
 import { assert, test } from '#test'
 import { appCardFixture, exampleCard } from '#test/appCardFixture.ts'
 import { withAssignment } from '../../../test/assignmentTrial.ts'
 import { createAgentsHost } from '../host.ts'
+import { brokerOwnerNotebook, readOwnerDocuments } from '../ownerNotebook.ts'
 import { appPayments } from '../payments.ts'
 import { machine } from '../runtime.ts'
 import { connect } from '../software/channel.ts'
@@ -863,6 +865,10 @@ test('A separate guest socket exposes only grants, persists activity and rejects
   const home = await mkdtemp('/tmp/sky-broker-')
   const shim = join(home, 'relay')
   const socket = join(home, '.sky/broker.sock')
+  const ownerNotebookDir = join(f.owner, 'Sky')
+  const profile = join(ownerNotebookDir, 'me/about.md')
+  await mkdir(join(ownerNotebookDir, 'me'), { recursive: true })
+  await writeFile(profile, '# About Me - Jane Doe')
   await mkdir(join(home, '.sky'))
   await writeFile(
     shim,
@@ -875,7 +881,7 @@ test('A separate guest socket exposes only grants, persists activity and rejects
   )
   const start = () =>
     launchBroker(
-      { ...f.b, binary: shim },
+      { ...f.b, binary: shim, ownerNotebookDir },
       () => () => {},
       () => {},
       'broker',
@@ -889,6 +895,20 @@ test('A separate guest socket exposes only grants, persists activity and rejects
     await untilReady()
     const list = () => requestBroker({ op: 'accounts' }, undefined, socket)
     const accounts = await list()
+    const notebook = brokerOwnerNotebook(ownerNotebookRoots(home), (input, signal) =>
+      requestBroker(input, signal, socket),
+    )
+    const before = await readOwnerDocuments(notebook)
+    await writeFile(profile, '# About Me - Alex Example')
+    const edited = await readOwnerDocuments(notebook)
+    await f.manager.profile('atlas', {
+      action: 'notebook',
+      document: 'about',
+      shared: false,
+      version: 0,
+      registration: f.b.registration,
+    })
+    const withheld = await readOwnerDocuments(notebook)
     const forged = await fetch('http://localhost/request', {
       unix: socket,
       method: 'POST',
@@ -906,6 +926,12 @@ test('A separate guest socket exposes only grants, persists activity and rejects
     child = start()
     await untilReady()
     const restored = await list()
+    assert({
+      given: 'the broker socket, live edits and an owner sharing change',
+      should: 'read only the current owner view and preserve revocation across a worker restart',
+      actual: [before.name, edited.name, withheld.about.status, (await readOwnerDocuments(notebook)).about.status],
+      expected: ['Jane Doe', 'Alex Example', 'revoked', 'revoked'],
+    })
     assert({
       given: 'the real worker and a synthetic SmolVM transport',
       should: 'prevent forged owner actions and preserve revocation and history across restart',

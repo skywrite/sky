@@ -16,6 +16,7 @@ import { AgentError, type AgentsHost } from '../host.ts'
 import type { Binding } from '../software/connection.ts'
 import { openSession } from './accounts.ts'
 import { browser, webDecision } from './browser.ts'
+import { projectNotebook } from './notebook.ts'
 import {
   action,
   fallbackDetail,
@@ -56,6 +57,7 @@ function usesPollBudget(input: Action): boolean {
   return (
     input.op === 'harness.fallback' ||
     input.op === 'accounts' ||
+    input.op === 'notebook.snapshot' ||
     (input.op === 'folders' && input.changes !== undefined) ||
     input.op === 'review.status' ||
     input.op === 'payments.status' ||
@@ -118,7 +120,7 @@ function authorize(
     Action,
     | FolderAction
     | CardAction
-    | { op: 'review.status' | 'calendar' | 'calendar.preview' | 'dataset' | 'harness.fallback' }
+    | { op: 'notebook.snapshot' | 'review.status' | 'calendar' | 'calendar.preview' | 'dataset' | 'harness.fallback' }
   >,
 ) {
   if (state.settings.paused) throw new AgentError('Broker access is paused.')
@@ -418,6 +420,27 @@ export function broker(
               throw new AgentError('Could not read the checkout contact. Check this agent’s settings in Money.')
             throw new AgentError('Payment status could not be verified. Check the existing request before continuing.')
           }
+        }
+        if (input.op === 'notebook.snapshot') {
+          source = 'work'
+          operation = facts.operation = input.op
+          detail = 'Read shared owner documents'
+          if (state.settings.paused) {
+            facts.permission = 'paused'
+            throw new AgentError('Broker access is paused.')
+          }
+          if (!b.ownerNotebookDir) throw new AgentError('The owner notebook is unavailable.')
+          const notebook = await projectNotebook(b.ownerNotebookDir, state.notebook).catch(() => {
+            throw new AgentError('The owner notebook is unavailable. Check its location in the owner’s Sky.')
+          })
+          await logEvent(local, source, 'complete', detail, undefined, {
+            ...facts,
+            actor: 'agent',
+            permission: 'read',
+            resultCount: Object.values(notebook).filter((doc) => doc.status === 'available').length,
+            evidence: 'confirmed',
+          })
+          return { result: { ok: true, notebook, message: 'Owner notebook lookup complete.' } }
         }
         if (input.op === 'dataset') {
           source = 'work'

@@ -16,8 +16,8 @@ export function assignmentLimits(configFile?: string) {
   return { ...budgetDefaults, ...(saved.success ? saved.data : plans.Standard.work) }
 }
 
-// A headless installation or an agent name alone must never authorize guest-only operations.
-export function managedGuest(): boolean {
+/** Choose the VM transport even while the guest identity is being provisioned or upgraded. */
+export function managedGuestInstallation(): boolean {
   const uid = process.getuid?.()
   return (
     process.platform === 'linux' &&
@@ -27,7 +27,11 @@ export function managedGuest(): boolean {
     DIR_BASE === '/home/sky/Sky' &&
     DIR_USER_DATA === '/home/sky/Sky-Data' &&
     existsSync('/usr/local/bin/sky-boot') &&
-    existsSync('/etc/sky-agent.conf') &&
-    Boolean(agentIdentity(readSkyConfigFile()?.parsed.agent))
+    existsSync('/etc/sky-agent.conf')
   )
+}
+
+// A headless installation or an agent name alone must never authorize guest-only operations.
+export function managedGuest(): boolean {
+  return managedGuestInstallation() && Boolean(agentIdentity(readSkyConfigFile()?.parsed.agent))
 }

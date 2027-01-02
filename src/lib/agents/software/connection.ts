@@ -12,6 +12,8 @@ export interface Binding {
   roots: Roots
   /** Private owner money directory (`DIR_USER_DATA/money`) for mediated purchasing operations. */
   moneyDir?: string
+  /** Host-only notebook root. Guest messages cannot choose this path. */
+  ownerNotebookDir?: string
   datasetRoots?: import('#lib/datasets/providers/source.ts').Roots
 }
 

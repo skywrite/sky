@@ -140,7 +140,10 @@ export function useBrokerData(agent: AgentSummary, enabled: boolean, onToast?: (
     signInUrl,
     busy,
     send,
-    reload: poll.reload,
+    reload: useCallback(() => {
+      setActionError('')
+      poll.reload()
+    }, [poll.reload]),
   }
 }
 

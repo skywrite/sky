@@ -243,13 +243,13 @@ export default class MarkdownStore {
    */
   static async buildFromAll(roots = config.notebookRoots()): Promise<MarkdownStore> {
     if (roots.scope === 'owner') {
-      const { OwnerNotebook } = await import('./owner.ts')
-      return (await new OwnerNotebook(roots).snapshot()).store
+      const { createOwnerNotebook } = await import('#lib/agents/ownerNotebook.ts')
+      return (await createOwnerNotebook(roots).snapshot()).store
     }
     return MarkdownStore.build(storeConfig(roots))
   }
 
-  /** Start with the same path routing, but let the mount supply the exact set of readable files. */
+  /** Start with the same path routing, but let the owner source supply the exact set of readable files. */
   static async emptyFor(roots: config.NotebookRoots, markdownDirs: string[]): Promise<MarkdownStore> {
     const dirs = storeConfig(roots, markdownDirs)
     return new MarkdownStore(
