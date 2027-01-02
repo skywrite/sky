@@ -1,10 +1,10 @@
 import { ActionIcon, Button, Loader, Menu, Modal } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { renderChatMarkdown } from '../chat/chatMarkdown.ts'
+import { BuilderComposer } from '../conversation/BuilderComposer.tsx'
 import { BuilderInterview } from '../conversation/BuilderInterview.tsx'
 import { ObjectHistory } from '../conversation/ObjectHistory.tsx'
-import { DictationInput } from '../day/DictationInput.tsx'
 import { useEntryDictation } from '../day/useEntryDictation.ts'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
@@ -27,74 +27,6 @@ function renderMarkdown(raw: string): string | null {
 
 function messageHtml(text: string) {
   return <RenderedHtml className="sky-rendered" html={renderChatMarkdown(text)} />
-}
-
-function Composer({
-  name,
-  value,
-  placeholder,
-  label,
-  disabled,
-  canSend,
-  autoFocus,
-  dictation,
-  onChange,
-  onSend,
-}: {
-  name: string
-  value: string
-  placeholder: string
-  label: string
-  disabled: boolean
-  canSend: boolean
-  autoFocus?: boolean
-  dictation: ReturnType<typeof useEntryDictation>
-  onChange: (text: string) => void
-  onSend: () => void
-}) {
-  const inputRef = useRef<HTMLTextAreaElement>(null)
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault()
-      if (canSend && !disabled && !dictation.active) onSend()
-    }
-  }
-  return (
-    <div
-      className="sky-composer-shell sky-auto-composer-shell"
-      onClick={(event) => {
-        if (!disabled && !dictation.active && !(event.target as Element).closest('button, a, textarea')) {
-          inputRef.current?.focus()
-        }
-      }}
-    >
-      <div className="sky-composer-row sky-auto-composer-row">
-        <DictationInput
-          inputRef={inputRef}
-          dictation={dictation}
-          field={{ name, text: value, setText: onChange, limit: 20000 }}
-          variant="unstyled"
-          classNames={{ root: 'sky-input-root', input: 'sky-auto-composer-input' }}
-          aria-label={label}
-          placeholder={placeholder}
-          minRows={1}
-          maxRows={9}
-          autoFocus={autoFocus}
-          disabled={disabled}
-          onKeyDown={onKeyDown}
-        />
-        <ActionIcon
-          variant="primary"
-          aria-label="Continue"
-          title="Enter to send · Shift+Enter for a new line"
-          disabled={disabled || dictation.active || !canSend}
-          onClick={onSend}
-        >
-          ↑
-        </ActionIcon>
-      </div>
-    </div>
-  )
 }
 
 export function NewAutomationFlow({
@@ -280,9 +212,9 @@ export function NewAutomationFlow({
         </div>
       ) : data.step === 'intro' ? (
         <div className="sky-scroll">
-          <div className="sky-auto-prompt-stage">
-            <h1 className="sky-auto-prompt-title">What should Sky take care of?</h1>
-            <Composer
+          <div className="sky-builder-prompt-stage">
+            <h1 className="sky-builder-prompt-title">What should Sky take care of?</h1>
+            <BuilderComposer
               name="description"
               value={data.request}
               placeholder="Describe what you want done and when…"
@@ -581,8 +513,8 @@ export function NewAutomationFlow({
 
             {!thinking && (
               <div className="sky-composer-zone">
-                <div className="sky-composer sky-auto-reply-composer">
-                  <Composer
+                <div className="sky-composer sky-builder-reply-composer">
+                  <BuilderComposer
                     name="reply"
                     value={data.answer}
                     placeholder="Revise a detail or reply…"

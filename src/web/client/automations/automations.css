@@ -141,56 +141,6 @@ a.sky-auto-row-link:hover .sky-auto-name {
   font-size: 16px;
 }
 
-.sky-auto-prompt-stage {
-  max-width: 720px;
-  margin: clamp(80px, 20vh, 180px) auto 0;
-  padding: 0 32px 64px;
-  display: flex;
-  flex-direction: column;
-}
-
-.sky-auto-prompt-title {
-  margin: 0 0 28px;
-  font-size: clamp(28px, 3.6vw, 36px);
-  font-weight: 630;
-  letter-spacing: -0.036em;
-  line-height: 1.2;
-  text-align: center;
-}
-
-.sky-auto-composer-shell {
-  border-radius: 20px;
-}
-
-.sky-auto-composer-row {
-  align-items: flex-end;
-  padding: 8px 10px 8px 18px;
-  gap: 6px;
-}
-
-.sky-auto-composer-row .sky-entry-writing {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  box-shadow: none;
-}
-
-.sky-auto-composer-row .sky-entry-input {
-  align-items: flex-end;
-}
-
-.sky-auto-composer-input {
-  font-size: 18px;
-  line-height: 1.5;
-  color: var(--sky-text);
-  padding: 6px 0;
-}
-
-.sky-auto-composer-input::placeholder {
-  color: var(--sky-dim);
-}
-
 .sky-auto-prompt-error {
   margin-top: 18px;
   display: flex;
@@ -205,11 +155,6 @@ a.sky-auto-row-link:hover .sky-auto-name {
 .sky-auto-interview {
   margin-top: 24px;
   padding-bottom: 24px;
-}
-
-.sky-auto-reply-composer {
-  max-width: 764px;
-  padding-inline: 48px;
 }
 
 .sky-auto-notice {
@@ -400,15 +345,6 @@ a.sky-auto-row-link:hover .sky-auto-name {
 @media (max-width: 900px) {
   .sky-auto-flow-head {
     padding: 14px 16px 8px;
-  }
-
-  .sky-auto-prompt-stage {
-    margin-top: clamp(44px, 14vh, 100px);
-    padding: 0 16px 40px;
-  }
-
-  .sky-auto-reply-composer {
-    padding-inline: 16px;
   }
 }
 
