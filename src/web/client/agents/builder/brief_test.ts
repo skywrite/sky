@@ -5,8 +5,20 @@ import { interviewReply, interviewRequest, nextReply, type InterviewReply } from
 import { examples, sampleIdeas, topics } from '#lib/agents/outcomes.ts'
 import { defaultWorkPolicy } from '#lib/agents/workPolicy.ts'
 import { assert, test } from '#test'
-import { answer, blank, build, choose, interviewInput, manualBrief, type Draft, type Turn } from './brief.ts'
-import { migrate } from './draft.ts'
+import {
+  answer,
+  blank,
+  build,
+  choose,
+  draftAt,
+  editBrief,
+  interviewInput,
+  manualBrief,
+  restoreProposal,
+  type Draft,
+  type Turn,
+} from './brief.ts'
+import { currentStep, migrate } from './draft.ts'
 import { identityInput, withIdentity } from './identity.ts'
 import { missingAccess, resourceNeeds } from './resources.ts'
 
@@ -99,6 +111,67 @@ test('typed or dictated answers qualify suggestions, with no implicit selection'
     should: 'keep the unprocessed answer for manual review',
     actual: manualBrief(d).responsibilities.includes(turn.text),
     expected: true,
+  })
+})
+
+test('the visible brief follows the turn and restoring it only rolls back the conversation', () => {
+  const revised = {
+    ...proposal,
+    question: '',
+    choices: [],
+    brief: { ...proposal.brief, role: 'Archivist', success: 'Every paper is indexed.' },
+  }
+  const draft: Draft = {
+    ...blank(['atlas']),
+    outcome: description,
+    turns: [
+      { reply: proposal, selected: ['Papers'], text: 'Focus on recent work.' },
+      { reply: revised, selected: [], text: '' },
+    ],
+    edits: { success: 'Include a link for each citation.' },
+    photoRevision: 4,
+    checkFirst: true,
+  }
+  const earlier = draftAt(draft, 1)
+  const restored = restoreProposal(draft, 0)
+  const unlocked = editBrief(draft, 'success')
+  assert({
+    given: 'a complete brief, a custom success criterion and a saved selection',
+    should: 'keep the reply field available and pair each turn with its own proposal and the owner’s current choices',
+    actual: [
+      currentStep(draft, 1, ''),
+      currentStep(draft, 'review', '?step=1'),
+      currentStep(draft, 'review', ''),
+      currentStep(restored, 0, '?step=1'),
+      build(earlier, report).brief.role,
+      build(draft, report).brief.role,
+      build(restored, report).brief.success,
+      build(unlocked, report).brief.success,
+      answer(earlier.turns[0]!),
+      answer(restored.turns[0]!),
+      restored.turns.length,
+      restored.photoRevision,
+      restored.selection,
+      restored.checkFirst,
+      interviewInput(restored, 0, false),
+    ],
+    expected: [
+      1,
+      1,
+      'review',
+      0,
+      proposal.brief.role,
+      revised.brief.role,
+      draft.edits.success,
+      revised.brief.success,
+      'Papers\nFocus on recent work.',
+      '',
+      1,
+      4,
+      draft.selection,
+      true,
+      { description, exchanges: [], finish: false },
+    ],
   })
 })
 

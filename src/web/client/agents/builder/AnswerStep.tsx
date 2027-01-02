@@ -1,6 +1,6 @@
-import { maxExchanges, suggestedAnswers } from '#lib/agents/interview.ts'
+import { suggestedAnswers } from '#lib/agents/interview.ts'
 import { BuilderInterview } from '../../conversation/BuilderInterview.tsx'
-import { answer, choose, revisionQuestion, type Draft, type Turn } from './brief.ts'
+import { answer, choose, type Draft, type Turn } from './brief.ts'
 
 export function AnswerStep({
   draft,
@@ -20,8 +20,8 @@ export function AnswerStep({
   edit: (step: number | 'outcome') => void
 }) {
   const turns = draft.turns.slice(0, count)
-  const current = pending ? undefined : turns.pop()
-  const prompt = (turn: Turn, at: number) => turn.reply.question || (at < maxExchanges ? revisionQuestion : '')
+  const last = turns.at(-1)
+  const current = pending && last && answer(last) ? undefined : turns.pop()
   const choices = current ? suggestedAnswers(current.reply.choices) : []
   return (
     <BuilderInterview
@@ -29,23 +29,40 @@ export function AnswerStep({
       request={{ text: draft.outcome.trim(), label: 'Change description', edit: () => edit('outcome') }}
       disabled={busy}
       exchanges={turns.map((turn, i) => ({
-        prompt: prompt(turn, i),
+        prompt: turn.reply.question ? (
+          <>
+            <p>{turn.reply.reflection}</p>
+            {turn.reply.question}
+          </>
+        ) : (
+          turn.reply.reflection
+        ),
         answer: answer(turn),
         edit: () => edit(i),
       }))}
       question={
-        current && {
-          prompt: prompt(current, turns.length),
-          multiple: current.reply.multiple,
-          choices:
-            current.reply.multiple || !current.text.trim() || choices.includes(current.text)
-              ? choices.map((value) => ({ value, label: value }))
-              : [],
-          selected: current.reply.multiple ? current.selected : [current.text],
-          choose: (choice) =>
-            current.reply.multiple ? change({ ...current, selected: choose(current, choice) }) : send(choice),
-        }
+        current && current.reply.question
+          ? {
+              context: <p>{current.reply.reflection}</p>,
+              prompt: current.reply.question,
+              multiple: current.reply.multiple,
+              choices:
+                current.reply.multiple || !current.text.trim() || choices.includes(current.text)
+                  ? choices.map((value) => ({ value, label: value }))
+                  : [],
+              selected: current.reply.multiple ? current.selected : [current.text],
+              choose: (choice) =>
+                current.reply.multiple ? change({ ...current, selected: choose(current, choice) }) : send(choice),
+            }
+          : undefined
       }
-    />
+    >
+      {current && !current.reply.question && (
+        <div className="sky-turn">
+          <div className="sky-who">sky</div>
+          <div className="sky-body">{current.reply.reflection}</div>
+        </div>
+      )}
+    </BuilderInterview>
   )
 }

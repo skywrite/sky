@@ -12,7 +12,8 @@ The builder suggests **Automations** for scheduled work and **Chat** for a singl
 Both paths open an editable draft. Taking either path does not send a message, schedule work or create an agent.
 
 Type a description or use the [same dictation field as to-dos](../../../service/handler/day/docs/README.md).
-A starter example begins the interview immediately.
+**Need inspiration?** opens examples and notebook suggestions.
+A starter example begins the conversation immediately.
 **From my notebook** looks for repeated topics across distinct indexed entries on this computer.
 Choosing a notebook suggestion puts its proposed wording in the editor for review.
 Supporting excerpts stay on the owner’s Sky.
@@ -21,14 +22,17 @@ Each turn uses **Settings → AI → Models → By Task → Agent builder**, whi
 This setting controls setup questions and the brief independently of the new agent’s own model.
 Sky sends only the description, the questions and answers so far, and a finish flag to the interview model.
 Tapping a single reply sends it immediately.
-For a question with checkboxes, **Continue** submits the selections and any typed or dictated details together.
-Enter adds a line in either interview editor. Command+Enter or Ctrl+Enter submits.
+For a question with checkboxes, **Send** submits the selections and any typed or dictated details together.
+Enter sends and Shift+Enter adds a line, as in Automations.
 Each turn proposes a complete brief and can ask one follow-up about a consequential gap.
 If the work is clear but the intended result is missing, ask how the owner would recognize a good result in context.
 Use a result the owner has already described without asking them to repeat it.
-**Setup Progress** shows what the model understood, the current topic and likely follow-ups.
-The topics can change as the owner answers. They never gate creation or grant access.
-**Review now** uses the current proposal or incorporates a pending answer before review.
+**Agent Brief** shows the proposal for the current turn beside the conversation or in a drawer on smaller screens.
+Keep the conversation open for corrections even when Sky has no more questions.
+Restoring an earlier proposal resumes the conversation at that turn and leaves direct edits and access choices intact.
+The proposal number counts interview turns, while the saved session revision also covers changes such as photo uploads.
+**Review agent setup** appears below Sky’s reply when the brief is ready.
+**Review now** lets the owner finish early. Both include any pending answer before review.
 Review replaces the conversation. **Back to interview** restores it without another model call.
 Manual edits to the brief take precedence over later proposals.
 Sky retries an incomplete response or a temporary service failure once within the original deadline.
@@ -571,7 +575,7 @@ See [Calendar](../../calendar/docs/README.md) for identity, broker permissions a
 
 ### Linked Folders
 
-When the interview identifies a local folder, it pauses for **Link folder** and resumes at the next question or review.
+When the interview identifies a local folder, it offers **Link folder** alongside the conversation or before direct review.
 **Set up later** keeps the folder visible in **Required Resources** without asking again.
 The model can suggest file operations, but only the owner chooses a folder and sets permissions.
 For optional access use **New Agent → Settings & Access** or **Settings → Resources** on the owner's Mac.

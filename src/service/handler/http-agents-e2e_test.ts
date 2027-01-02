@@ -1453,7 +1453,7 @@ test(
 
 test(
   {
-    name: 'Local files prompt for a folder before the next question or review and never imply a grant',
+    name: 'Local files offer a folder alongside the next question or before direct review and never imply a grant',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 60000,
   },
@@ -1538,7 +1538,7 @@ test(
         given: 'an interview waiting for a local folder, revisited through history and reload',
         should: 'restore the step without opening a native picker, requesting a name or repeating the interview',
         actual: [await page.title(), interview.length, identities.length, picks],
-        expected: ['sky · Link Folder · New Agent', 1, 0, 0],
+        expected: ['sky · Catalog researcher · New Agent', 1, 0, 0],
       })
       await button('Link folder').click()
       await button('Link folder').click()
@@ -1551,9 +1551,22 @@ test(
         .getByText('Ask', { exact: true })
         .click()
       await picker.getByRole('button', { name: 'Add folder' }).click()
-      await button('Continue').click()
       await main.getByRole('heading', { name: question }).waitFor()
       await button('Ask me').click()
+      const liveBrief = main.getByRole('complementary', { name: 'Agent Brief' })
+      await liveBrief.getByText('v2', { exact: true }).waitFor()
+      assert({
+        given: 'the last answer and a partial folder selection',
+        should: 'keep the folder and missing permissions visible without generating an identity or creating an agent',
+        actual: [
+          await liveBrief.getByText(/Still needed/).innerText(),
+          await main.getByRole('textbox', { name: 'Your answer' }).isVisible(),
+          identities.length,
+          rows.length,
+        ],
+        expected: ['Atlas samples · Still needed · Move or rename', true, 0, 0],
+      })
+      await button('Review agent setup').click()
       await main.getByRole('heading', { name: 'Meet Marcus' }).waitFor()
       await main.getByText('Required Resources').waitFor()
       await main.getByText('Atlas samples').waitFor()
@@ -1692,11 +1705,6 @@ test(
         question: 'Who should review a story before publication?',
         choices: ['Editorial', 'Communications'],
         multiple: true,
-        progress: {
-          settled: [{ label: 'Responsibility', detail: 'Choose stories and prepare announcements.' }],
-          current: 'Reviewers',
-          remaining: ['Escalation'],
-        },
         brief: {
           name: 'Avery',
           role: 'Press relations',
@@ -1737,13 +1745,7 @@ test(
               choices: answered ? [] : ['Only me', 'The whole team'],
               question: answered ? '' : reply.question,
               reflection: answered ? 'I have enough for a first draft.' : reply.reflection,
-              progress: answered
-                ? {
-                    settled: [...reply.progress!.settled, { label: 'Reviewers', detail: input.exchanges[0]!.answer }],
-                    current: '',
-                    remaining: [],
-                  }
-                : reply.progress,
+              brief: answered ? { ...reply.brief, approach: 'Only the owner reviews each story.' } : reply.brief,
             },
           })
         }
@@ -1781,11 +1783,7 @@ test(
               question: 'When should a story be escalated?',
               choices: [],
               multiple: false,
-              progress: {
-                settled: [...reply.progress!.settled, { label: 'Reviewers', detail: input.exchanges[0]!.answer }],
-                current: 'Escalation',
-                remaining: [],
-              },
+              brief: { ...reply.brief, approach: 'Ask Editorial and Communications to review each story.' },
             },
           })
         return route.fulfill({
@@ -1799,6 +1797,13 @@ test(
       await maybeScreenshot(page, 'agent-builder-first.png')
       const previous = sent.length
       const starter = main.locator('.builder-idea').first()
+      assert({
+        given: 'the initial prompt',
+        should: 'keep inspiration collapsed until requested',
+        actual: [await starter.count(), await button('Need inspiration?').isVisible()],
+        expected: [0, true],
+      })
+      await button('Need inspiration?').click()
       await starter.getByRole('button').click()
       await main.getByRole('heading', { name: reply.question }).waitFor()
       assert({
@@ -1866,49 +1871,79 @@ test(
       await button('Back to interview').click()
       await outcome.fill(single)
       const beforeEnter = sent.length
-      await outcome.press('Enter')
+      await outcome.press('Shift+Enter')
       assert({
         given: 'a longer description',
         should: 'allow paragraphs without submitting',
         actual: [await outcome.inputValue(), sent.length],
         expected: [single + '\n', beforeEnter],
       })
-      await outcome.press('Meta+Enter')
-      const progress = main.getByRole('complementary', { name: 'Setup Progress' })
-      await progress.getByText('1 of 3').waitFor()
-      await progress.getByText('Choose stories and prepare announcements.').waitFor()
+      await outcome.press('Enter')
+      const rail = main.getByRole('complementary', { name: 'Agent Brief' })
+      await rail.getByText(reply.brief.outcome).waitFor()
+      await rail.getByText(reply.brief.responsibilities).waitFor()
+      await button('Hide brief').click()
+      await main.getByRole('button', { name: /Agent Brief · v1/ }).click()
+      await rail.getByRole('button', { name: 'Edit what success looks like' }).click()
+      const criteria = rail.getByRole('textbox', { name: 'What success looks like' })
+      await criteria.fill('Confirm every source before drafting.')
+      await rail.getByRole('button', { name: 'Done' }).click()
+      await rail.getByText('Confirm every source before drafting.').waitFor()
       const beforeChoice = sent.length
+      const beforeNames = suggestion
       await button('Only me').click()
-      await button('Back to interview').waitFor()
+      await rail.getByText('v2', { exact: true }).waitFor()
+      await rail.getByText('Only the owner reviews each story.').waitFor()
+      await main.locator('.sky-chat-transcript').getByText(reply.reflection).waitFor()
+      await main.getByText('I have enough for a first draft.').waitFor()
+      const conversation = main.locator('.builder-conversation')
+      const reviewSetup = conversation.getByRole('button', { name: 'Review agent setup', exact: true })
       assert({
-        given: 'one complete reply submitted with a single click',
-        should: 'send it once, then replace the transcript, composer and progress with the editable brief',
+        given: 'Sky’s reply that the brief is ready',
+        should: 'offer one next step in the conversation and leave the brief panel for editing',
+        actual: [
+          await reviewSetup.isVisible(),
+          await rail.getByRole('button', { name: /^Review/ }).count(),
+          await button('Review now').count(),
+        ],
+        expected: [true, 0, 0],
+      })
+      assert({
+        given: 'a complete reply submitted with a single click after a direct edit',
+        should: 'keep the conversation, editable brief and local wording together until explicit review',
         actual: [
           sent.length - beforeChoice,
           sent.at(-1),
           await main.locator('.sky-chat-transcript, .sky-composer-shell, .sky-plan-panel').count(),
+          await rail.getByText('Confirm every source before drafting.').isVisible(),
+          suggestion - beforeNames,
+          rows.length,
         ],
         expected: [
           1,
           { description: single, exchanges: [{ question: reply.question, answer: 'Only me' }], finish: false },
+          3,
+          true,
+          0,
           0,
         ],
       })
-      await button('Back to interview').click()
-      await progress.getByText('2 of 2').waitFor()
+      await maybeScreenshot(page, 'agent-builder-ready.png')
+      await page.reload()
+      await rail.getByText('Confirm every source before drafting.').waitFor()
       await main.locator('.sky-bubble-text').filter({ hasText: 'Only me' }).waitFor()
-      await button('Review now').click()
+      await reviewSetup.click()
       await button('Back to interview').waitFor()
       assert({
-        given: 'returning to a complete interview and reviewing it again',
-        should: 'reuse the answers and proposal without another model request',
+        given: 'a reload and an explicit review of the current draft',
+        should: 'reuse the answers and proposal without another interview',
         actual: sent.length,
         expected: beforeChoice + 1,
       })
       await button('Back to interview').click()
       await main.getByRole('textbox', { name: 'Your answer' }).fill('Review the wording as well.')
       await next.click()
-      await button('Back to interview').waitFor()
+      await rail.getByText('v3', { exact: true }).waitFor()
       assert({
         given: 'a correction after reviewing the agent',
         should: 'keep the full submitted exchange and include the new direction',
@@ -1918,24 +1953,41 @@ test(
           { question: 'What would you like to change?', answer: 'Review the wording as well.' },
         ],
       })
-      await button('Back to interview').click()
+      await rail.getByText('Earlier proposals (2)').click()
+      await rail.getByRole('button', { name: 'Restore', exact: true }).last().click()
+      await page.getByRole('button', { name: 'Restore proposal' }).click()
+      await rail.getByText('v1', { exact: true }).waitFor()
+      await page.reload()
+      await button('Only me').waitFor()
+      await rail.getByText(reply.brief.approach).waitFor()
+      assert({
+        given: 'restoring the first proposal and reloading',
+        should: 'resume the original question without replaying it or losing manual edits',
+        actual: [
+          sent.length,
+          await rail.getByText('Confirm every source before drafting.').isVisible(),
+          await main.locator('.sky-bubble-text').count(),
+        ],
+        expected: [beforeChoice + 2, true, 1],
+      })
+      await rail.getByRole('button', { name: 'Use Sky’s suggestion' }).click()
       await button('Change description').click()
       await outcome.fill('Complete description')
       await next.click()
+      await rail.getByText(reply.brief.outcome).waitFor()
+      await reviewSetup.click()
       await main.getByRole('heading', { name: 'Meet Avery', exact: true }).waitFor()
       const finished = sent.length
       const oldStep = new URL(page.url())
       oldStep.searchParams.set('step', '0')
       await page.goto(oldStep.href)
-      await main.getByRole('heading', { name: 'Meet Avery', exact: true }).waitFor()
-      await page.waitForURL((url) => url.searchParams.get('step') === 'review')
+      await rail.getByText(reply.brief.outcome).waitFor()
       assert({
-        given: 'an old link to a question that the new brief no longer needs',
-        should: 'show the finished brief without another model request',
-        actual: sent.length,
-        expected: finished,
+        given: 'a link to a ready proposal with no question',
+        should: 'still allow a correction without another model request',
+        actual: [sent.length, await main.getByRole('textbox', { name: 'Your answer' }).isVisible()],
+        expected: [finished, true],
       })
-      await button('Back to interview').click()
       await button('Change description').click()
       await outcome.fill('Prepare a new brief directly')
       await button('Review now').click()
@@ -1949,7 +2001,6 @@ test(
       await button('Back to interview').click()
       await button('Change description').click()
       await outcome.fill('')
-      await button('Hide ideas').click()
       await button('Need inspiration?').click()
       await button('From my notebook').click()
       await button('Why suggest Build our reputation in the press?').click()
@@ -1970,12 +2021,12 @@ test(
       await button('Communications').click()
       const notes = main.getByRole('textbox', { name: 'Your answer' })
       await notes.fill('Include the author.')
-      await notes.press('Enter')
+      await notes.press('Shift+Enter')
       await notes.pressSequentially('Check the date.')
       await maybeScreenshot(page, 'agent-builder-expanded.png')
       await notes.press('Control+Enter')
       await main.getByRole('heading', { name: 'When should a story be escalated?' }).waitFor()
-      await progress.getByText('2 of 3').waitFor()
+      await rail.getByText('v2', { exact: true }).waitFor()
       await maybeScreenshot(page, 'agent-builder-followup.png')
       await page.goBack()
       await button('Editorial').waitFor()
@@ -2049,19 +2100,35 @@ test(
       await page.reload()
       await notes.waitFor()
       await maybeScreenshot(page, 'agent-builder-interview-mobile.png')
-      await main.getByRole('button', { name: /Setup Progress/ }).click()
-      const panel = page.getByRole('dialog', { name: /Setup Progress/ })
-      await panel.getByText('Escalation', { exact: true }).waitFor()
+      await main.getByRole('button', { name: /Agent Brief/ }).click()
+      const panel = page.getByRole('dialog', { name: /Agent Brief/ })
+      await panel.getByText(reply.brief.responsibilities).waitFor()
+      await maybeScreenshot(page, 'agent-brief-mobile.png')
+      await panel.getByRole('button', { name: 'Edit responsibility' }).click()
+      await panel.getByRole('textbox', { name: 'Responsibility' }).fill('Focus on local stories.')
+      await maybeScreenshot(page, 'agent-brief-edit-mobile.png')
+      assert({
+        given: 'the brief on a phone',
+        should: 'keep editing in the drawer and leave review in the conversation without horizontal overflow',
+        actual: [
+          await panel.getByRole('button', { name: 'Done' }).isVisible(),
+          await panel.getByRole('button', { name: /^Review/ }).count(),
+          await panel.locator('.builder-brief').evaluate((el) => el.scrollWidth <= el.clientWidth),
+        ],
+        expected: [true, 0, true],
+      })
+      await panel.getByRole('button', { name: 'Cancel' }).click()
+      await panel.getByText(reply.brief.outcome).waitFor()
       await page.keyboard.press('Escape')
       await panel.waitFor({ state: 'hidden' })
       assert({
         given: 'a saved interview on a phone',
         should: 'restore an open question without spending another request',
         actual: [await page.title(), sent.length, await main.evaluate((e) => e.scrollWidth <= e.clientWidth)],
-        expected: ['sky · Clarify Press relations · New Agent', count, true],
+        expected: ['sky · Press relations · New Agent', count, true],
       })
       await notes.fill('Escalate missing sources.')
-      await button('Review now').click()
+      await conversation.getByRole('button', { name: 'Review now' }).click()
       await button('Edit name and role').waitFor()
       assert({
         given: 'an early review with details in the answer box',
@@ -2109,7 +2176,9 @@ test(
       await identity.getByRole('button', { name: 'Close', exact: true }).last().click()
       const beforeRevisit = sent.length
       await button('Back to interview').click()
-      await button('Review now').click()
+      await reviewSetup.waitFor()
+      await maybeScreenshot(page, 'agent-builder-ready-mobile.png')
+      await reviewSetup.click()
       await main.getByRole('heading', { name: 'Meet Atlas', exact: true }).waitFor()
       assert({
         given: 'returning to the conversation after editing the agent name',

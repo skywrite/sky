@@ -109,10 +109,10 @@ export function OutcomeStep({
   children: ReactNode
   busy: boolean
 }) {
-  const [open, expand] = useState(true)
+  const [open, expand] = useState(false)
   return (
     <>
-      <h1>What would you like to hand off?</h1>
+      <h1 className="sky-builder-prompt-title">What would you like to hand off?</h1>
       {children}
       {!busy && !value.trim() && (
         <div className="builder-inspiration">

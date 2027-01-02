@@ -138,13 +138,8 @@ export function currentStep(d: Draft, saved: Step, search = location.search): St
   if (step === 'review') return 'review'
   if (step === 'folder' && d.turns.length) return 'folder'
   if (step === 'interview' && d.turns.length) return 'interview'
-  if (/^\d+$/.test(step)) {
-    const turn = d.turns[Number(step)]
-    if (turn)
-      return turn.reply.question || turn.reply.destination !== 'agent' || d.turns[Number(step) + 1]
-        ? Number(step)
-        : 'review'
-  }
+  // Browser history can point past the end after restoring a previous proposal.
+  if (/^\d+$/.test(step) && d.turns.length) return Math.min(Number(step), d.turns.length - 1)
   return 'outcome'
 }
 

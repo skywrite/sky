@@ -7,13 +7,17 @@ import type { AgentsReport } from '#lib/agents/types.ts'
 import { CollectionSelection } from '../collections/CollectionSelection.tsx'
 import { useEntryDictation } from '../day/useEntryDictation.ts'
 import { taskHref } from '../settings/models/routes.ts'
+import { inPlace } from '../shell/inPlace.ts'
+import { useKeyboardFrame } from '../shell/useKeyboardFrame.ts'
 import { AnswerStep } from './builder/AnswerStep.tsx'
 import {
   answer,
   build,
   downloadBrief,
+  draftAt,
   interviewInput,
   manualBrief,
+  restoreProposal,
   type Draft,
   type Step,
   type Turn,
@@ -264,7 +268,7 @@ function Page({
 }) {
   const [discard, open] = useState(false)
   const [failure, fail] = useState(initialFailure)
-  const compact = useMediaQuery('(max-width: 1179px)')
+  const compact = useMediaQuery('(max-width: 1120px)')
   const [drawer, toggleDrawer] = useState(false)
   const [storageError, warn] = useState('')
   const [identityError, setIdentityError] = useState('')
@@ -277,11 +281,13 @@ function Page({
   const dictation = useEntryDictation({ endpoint: '/agents/_api/dictation' }, step !== 'review' && step !== 'folder')
   const locked = busy || pending || saving || photo.uploading || dictation.active
   const query = new URLSearchParams(search)
-  const plan = build(draft, report)
   const { outcome, turns } = draft
   const count = step === 'interview' ? turns.length : typeof step === 'number' ? step + 1 : 0
   const turn = turns[count - 1]
+  const visible = turn ? draftAt(draft, count) : draft
+  const plan = build(visible, report)
   const reviewing = step === 'review'
+  useKeyboardFrame(!reviewing && step !== 'folder' && !drawer)
   const progressOpen = compact ? drawer : !folded
   const value = turn ? answer(turn) : outcome.trim()
   const invalid = value.length > (turn ? 2000 : 4000)
@@ -298,7 +304,7 @@ function Page({
             ? 'Automation'
             : path === 'chat'
               ? 'Single task'
-              : 'Clarify ' + turn.reply.brief.role
+              : plan.fields.role.trim() || 'Agent Brief'
           : ''
   useEffect(() => {
     document.title = 'sky · ' + (title ? title + ' · ' : '') + 'New Agent'
@@ -316,7 +322,7 @@ function Page({
     if (reviewing) {
       const last = turns.at(-1)
       if (!last) return move('outcome')
-      return move(last.reply.question || last.reply.destination !== 'agent' ? turns.length - 1 : 'interview')
+      return move(turns.length - 1)
     }
     move(count > 1 ? count - 2 : 'outcome')
   }
@@ -361,11 +367,11 @@ function Page({
   }
   const offerFolder = (input: Draft) =>
     !input.folderDeferred && !input.folders?.length && resourceNeeds(input).has('folder')
-  const replyStep = (input: Draft): Step => {
+  const replyStep = (input: Draft, finish: boolean): Step => {
     const reply = input.turns[count]!.reply
-    if (reply.destination !== 'agent') return count
+    if (!finish || reply.destination !== 'agent') return count
     if (count === input.turns.length - 1 && offerFolder(input)) return 'folder'
-    return reply.question ? count : 'review'
+    return 'review'
   }
   const run = async (work: (signal: AbortSignal) => Promise<void>) => {
     if (locked || controller.current) return
@@ -446,7 +452,7 @@ function Page({
   const advance = async (finish = false, choice?: string) => {
     if (locked || controller.current || invalid) return
     if (finish && turn && !value) {
-      return review({ ...draft, turns: turns.slice(0, count) })
+      return review(visible)
     }
     if (!value && !choice) return
     const current =
@@ -458,8 +464,8 @@ function Page({
     if (choice) update(current)
     const cached = current.turns[count]
     if (cached && (!finish || (!cached.reply.question && cached.reply.destination === 'agent'))) {
-      const to = replyStep(current)
-      if (to === 'review' && !current.identity) return review(current)
+      const to = replyStep(current, finish)
+      if (to === 'review') return review(draftAt(current, count + 1))
       return move(to)
     }
     return run(async (signal) => {
@@ -490,12 +496,19 @@ function Page({
       const { trace, ...reply } = result
       const next: Turn = { reply, trace, text: '', selected: [] }
       const answered = { ...current, turns: [...current.turns.slice(0, count), next] }
-      await proceed(answered, replyStep(answered), signal)
+      await proceed(answered, replyStep(answered, finish), signal)
     })
   }
   const handOver = (to: 'chat' | 'automation') => {
     const { description, exchanges } = interviewInput(draft, Math.max(0, count - 1), false)
     handoff(to, [description, ...exchanges.map(({ question, answer }) => question + '\n' + answer)].join('\n\n'))
+  }
+  const restore = (index: number) => {
+    const data = restoreProposal(draft, index)
+    void checkpoint({ data, step: index }, () => {
+      change(data)
+      move(index)
+    })
   }
   const manual = () => {
     const current = { ...draft, turns: turns.slice(0, count) }
@@ -508,11 +521,16 @@ function Page({
       true,
     )
   }
-  const reviewNow = (
-    <button className="builder-link" disabled={locked || invalid} onClick={() => void advance(true)}>
-      Review now
-    </button>
-  )
+  const reviewNow =
+    turn && !turn.reply.question ? (
+      <Button variant="primary" size="sm" disabled={locked || invalid} onClick={() => void advance(true)}>
+        Review agent setup
+      </Button>
+    ) : (
+      <button className="builder-link" disabled={locked || invalid} onClick={() => void advance(true)}>
+        Review now
+      </button>
+    )
   const notice = (
     <>
       {invalid && (
@@ -556,7 +574,7 @@ function Page({
     />
   )
   return (
-    <div className="sky-builder" data-review={reviewing || undefined}>
+    <div className="sky-builder agent-builder" data-review={reviewing || undefined}>
       <header className="sky-head sky-chat-head">
         {reviewing ? (
           <Button size="sm" className="sky-chat-back" disabled={locked} onClick={back} aria-label="Back to interview">
@@ -564,10 +582,23 @@ function Page({
           </Button>
         ) : (
           <>
-            <Button size="sm" className="sky-chat-back" disabled={locked} onClick={() => navigate(AGENTS_HREF)}>
+            <Button
+              component="a"
+              size="sm"
+              className="sky-chat-back"
+              disabled={locked}
+              href={AGENTS_HREF}
+              onClick={(event) =>
+                inPlace(event, () => {
+                  if (locked) return
+                  if (currentSession() && outcome.trim() && !storageError) exit()
+                  else navigate(AGENTS_HREF)
+                })
+              }
+            >
               ‹ Agents
             </Button>
-            <div className="sky-title">New Agent</div>
+            {turn && <div className="sky-title">{title}</div>}
           </>
         )}
         {!!outcome.trim() && (
@@ -649,30 +680,9 @@ function Page({
           />
           <CodexLogin step={codex.step} cancel={codex.cancel} />
         </div>
-      ) : path && turn ? (
-        <div className="sky-scroll builder-page">
-          <div className="builder-question">
-            <h1>{path === 'automation' ? 'This sounds like a routine' : 'This sounds like a single task'}</h1>
-            <p>{turn.reply.reflection}</p>
-            <p className="builder-hint">Your request will open as an editable draft. Nothing will run or be sent.</p>
-            <footer className="builder-pair">
-              <div className="builder-links">
-                <button className="builder-link" onClick={back}>
-                  Back
-                </button>
-                <button className="builder-link" disabled={locked} onClick={() => void review(draft)}>
-                  {pending ? 'Preparing the brief…' : 'Continue with agent'}
-                </button>
-              </div>
-              <Button variant="primary" onClick={() => handOver(path)}>
-                {path === 'automation' ? 'Set up automation' : 'Open in Chat'}
-              </Button>
-            </footer>
-          </div>
-        </div>
       ) : !turn && !pending ? (
-        <div className="sky-scroll builder-page">
-          <div className="builder-question builder-intro">
+        <div className="sky-scroll">
+          <div className="sky-builder-prompt-stage builder-question builder-intro">
             <OutcomeStep
               value={outcome}
               change={changeText}
@@ -685,27 +695,22 @@ function Page({
               <CollectionSelection value={draft.selection} change={(selection) => update({ ...draft, selection })} />
             )}
             {notice}
-            {value && !failure && <div className="builder-shortcut">{reviewNow}</div>}
+            {value && !failure && (
+              <div className="builder-pair builder-shortcut">
+                <button className="builder-link" disabled={locked || invalid} onClick={manual}>
+                  Configure manually
+                </button>
+                {reviewNow}
+              </div>
+            )}
           </div>
         </div>
       ) : (
         <div className="sky-split">
           <div className="sky-split-main">
-            {turn && (compact || folded) && (
-              <div className="builder-pair builder-collapsed">
-                <button
-                  className="builder-link"
-                  aria-expanded={progressOpen}
-                  onClick={() => (compact ? toggleDrawer(true) : fold(false))}
-                >
-                  Setup Progress ›
-                </button>
-                {reviewNow}
-              </div>
-            )}
             <div className="sky-chat-viewport">
               <div className="sky-scroll" ref={transcript}>
-                <div className="sky-col">
+                <div className="sky-col builder-conversation">
                   <AnswerStep
                     draft={draft}
                     count={count}
@@ -715,7 +720,55 @@ function Page({
                     send={(choice) => void advance(false, choice)}
                     edit={move}
                   />
-                  {turn && !pending && count <= maxExchanges && composer}
+                  {path && turn && !pending && (
+                    <section className="builder-suggestion">
+                      <h2>{path === 'automation' ? 'This sounds like a routine' : 'This sounds like a single task'}</h2>
+                      <p>Your request will open as an editable draft. Nothing will run or be sent.</p>
+                      <div className="builder-links">
+                        <Button variant="primary" size="sm" disabled={locked} onClick={() => handOver(path)}>
+                          {path === 'automation' ? 'Set up automation' : 'Open in Chat'}
+                        </Button>
+                        <button className="builder-link" disabled={locked} onClick={() => void advance(true)}>
+                          Continue with agent
+                        </button>
+                        <button className="builder-link" disabled={locked} onClick={back}>
+                          Back
+                        </button>
+                      </div>
+                    </section>
+                  )}
+                  {turn && !path && !pending && offerFolder(visible) && (
+                    <div className="builder-folder-offer">
+                      <LinkedFolders
+                        name={plan.brief.name || 'your agent'}
+                        draft={draft.folders ?? []}
+                        needs={resourceNeeds(visible)}
+                        change={(folders) => change({ ...draft, folders })}
+                        disabled={locked}
+                      />
+                      <button
+                        className="builder-link"
+                        disabled={locked}
+                        onClick={() => change({ ...draft, folderDeferred: true })}
+                      >
+                        Set up later
+                      </button>
+                    </div>
+                  )}
+                  {turn && !pending && ((!path && !failure) || compact || folded) && (
+                    <div className="builder-links">
+                      {!path && !failure && reviewNow}
+                      {(compact || folded) && (
+                        <button
+                          className="builder-link"
+                          aria-expanded={progressOpen}
+                          onClick={() => (compact ? toggleDrawer(true) : fold(false))}
+                        >
+                          Agent Brief · v{count}
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {pending && (
                     <div className="builder-links">
                       <span role="status">
@@ -730,17 +783,20 @@ function Page({
                 </div>
               </div>
             </div>
+            {turn && count <= maxExchanges && composer}
             {count > maxExchanges && (
-              <div className="builder-limit">Review the brief to edit it or change an earlier answer.</div>
+              <div className="builder-limit">You can edit the brief directly or change an earlier answer.</div>
             )}
           </div>
           {turn && progressOpen && (
             <SetupProgress
-              reply={turn.reply}
+              draft={visible}
+              plan={plan}
+              change={(next) => change({ ...next, turns })}
+              restore={restore}
               compact={!!compact}
               close={() => (compact ? toggleDrawer(false) : fold(true))}
-              review={() => void advance(true)}
-              disabled={locked || invalid}
+              busy={locked}
             />
           )}
         </div>

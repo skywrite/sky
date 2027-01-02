@@ -26,11 +26,6 @@ const next = {
   resources: [],
   reflection: 'You need help tracking suppliers.',
   question: 'Which suppliers?',
-  progress: {
-    settled: [{ label: 'Approvals', detail: 'The owner decides.' }],
-    current: 'Suppliers',
-    remaining: ['Reporting'],
-  },
   choices: ['All suppliers', 'Critical suppliers'],
   multiple: false,
   destination: 'agent',
@@ -66,17 +61,7 @@ test('the interview model receives the full conversation, producing a complete d
       result.question,
       result.progress,
     ],
-    expected: [
-      1,
-      1,
-      true,
-      12,
-      [[{ type: 'text', text: JSON.stringify(input) }]],
-      0,
-      brief,
-      '',
-      { ...next.progress, current: '', remaining: [] },
-    ],
+    expected: [1, 1, true, 12, [[{ type: 'text', text: JSON.stringify(input) }]], 0, brief, '', undefined],
   })
 })
 
@@ -132,16 +117,16 @@ test('invalid structured output gets one recovery attempt, unusable suggestions 
   const result = await tailor({ ...input, finish: false }, new AbortController().signal, { model })
   assert({
     given: 'an incomplete first response followed by duplicate and oversized choices',
-    should: 'make one fresh attempt, keep the progress and only show usable choices',
+    should: 'make one fresh attempt, keep the brief and only show usable choices',
     actual: [
       model.doGenerateCalls.length,
       result.trace.attempts,
       JSON.stringify(model.doGenerateCalls[1]?.prompt).includes('private incomplete response'),
       result.question,
-      result.progress,
+      result.brief,
       result.choices,
     ],
-    expected: [2, 2, false, next.question, next.progress, ['All suppliers']],
+    expected: [2, 2, false, next.question, next.brief, ['All suppliers']],
   })
 })
 

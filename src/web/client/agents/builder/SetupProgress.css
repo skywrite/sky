@@ -1,0 +1,73 @@
+.builder-brief {
+  overflow-wrap: anywhere;
+  color: var(--sky-text);
+}
+.builder-brief .builder-brief-profile {
+  align-items: flex-start;
+  margin-bottom: 24px;
+}
+.builder-brief-profile > div,
+.builder-brief-history .builder-pair > div {
+  flex: 1;
+  min-width: 0;
+}
+.builder-brief .builder-brief-profile h2 {
+  font-size: 22px;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  margin: 0;
+}
+.builder-brief .builder-brief-profile p {
+  margin: 4px 0 0;
+}
+.builder-brief .builder-name {
+  margin: -6px 0 22px;
+}
+.builder-brief .builder-pair {
+  gap: 10px;
+}
+.builder-brief .builder-link {
+  font-size: 15px;
+}
+.builder-brief .builder-pair > .builder-link:not(:hover, :focus-visible) {
+  color: var(--sky-text-2);
+}
+.builder-brief .builder-preview h2,
+.builder-brief .builder-brief-resources h2 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+.builder-brief .builder-preview .sky-body,
+.builder-brief .builder-preview .sky-body p,
+.builder-brief p {
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+}
+.builder-brief .sky-journal-editor-tools {
+  flex-wrap: wrap;
+}
+.builder-brief .sky-journal-writer .sky-wysiwyg {
+  font-size: 16px;
+}
+.builder-brief-resources,
+.builder-brief-history {
+  border-top: 1px solid var(--sky-border-soft);
+  padding-top: 18px;
+  margin-top: 22px;
+}
+.builder-brief-history {
+  font-size: 15px;
+}
+.builder-brief-history summary {
+  cursor: pointer;
+  color: var(--sky-text-2);
+}
+.builder-brief-history .builder-pair {
+  margin-top: 16px;
+}
+.builder-brief-history p {
+  margin: 4px 0 0;
+}

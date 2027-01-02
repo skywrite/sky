@@ -11,7 +11,7 @@ import { AgentPortrait } from '../AgentPortrait.tsx'
 import { LinkedFolders } from '../LinkedFolders.tsx'
 import { photoAccept } from '../pictures.ts'
 import { ResourceFields } from '../ResourceFields.tsx'
-import { downloadBrief, type Draft, type Plan } from './brief.ts'
+import { approvalSummary, downloadBrief, type Draft, type Plan } from './brief.ts'
 import { BriefPreview } from './BriefPreview.tsx'
 import { resourceNeeds } from './resources.ts'
 
@@ -238,9 +238,7 @@ export function ReviewStep({
       <button className="builder-review-row" disabled={busy} onClick={() => setPanel('approval')}>
         Your Approval
         <span>
-          {draft.checkFirst ? 'Check the approach with me before starting. ' : ''}
-          {draft.finalReview ? 'Review the final result. ' : 'Finish verified work independently. '}
-          {approval || 'Set review expectations'}
+          {approvalSummary(draft)} {approval || 'Set review expectations'}
         </span>
       </button>
       <button className="builder-review-row" disabled={busy} onClick={() => setPanel('brief')}>
@@ -295,7 +293,14 @@ export function ReviewStep({
           </div>
         ) : (
           panel && (
-            <BriefPreview key={panel} approvalOnly={panel === 'approval'} plan={plan} change={setField} busy={busy} />
+            <BriefPreview
+              key={panel}
+              approvalOnly={panel === 'approval'}
+              plan={plan}
+              draft={draft}
+              change={change}
+              busy={busy}
+            />
           )
         )}
         {panel === 'name' && identityError && <p role="alert">{identityError}</p>}

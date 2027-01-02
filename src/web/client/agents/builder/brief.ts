@@ -48,6 +48,24 @@ export function choose(turn: Turn, choice: string): string[] {
       : [choice]
 }
 
+/** An earlier answer and the brief it produced must always be viewed together. */
+export function draftAt(draft: Draft, count: number): Draft {
+  return count === draft.turns.length ? draft : { ...draft, turns: draft.turns.slice(0, count) }
+}
+
+/** Resume before the next answer, leaving the owner's explicit edits, photo and access choices alone. */
+export function restoreProposal(draft: Draft, index: number): Draft {
+  const turn = draft.turns[index]!
+  return { ...draft, turns: [...draft.turns.slice(0, index), { ...turn, text: '', selected: [] }] }
+}
+
+export function editBrief(draft: Draft, key: keyof Proposal, value?: string): Draft {
+  const edits = { ...draft.edits }
+  if (value === undefined) delete edits[key]
+  else edits[key] = value
+  return { ...draft, edits }
+}
+
 // A manual review is always possible, even without a configured model.
 // Keep the owner's exact words and any answers that couldn't be incorporated by the model.
 export function manualBrief(d: Draft): Proposal {
@@ -75,6 +93,13 @@ export const sections = {
   personality: 'Personality',
 }
 export type Section = keyof typeof sections
+
+export function approvalSummary(draft: Draft) {
+  return (
+    (draft.checkFirst ? 'Check the approach with me before starting. ' : '') +
+    (draft.finalReview ? 'Review the final result.' : 'Finish verified work independently.')
+  )
+}
 
 export function build(d: Draft, report: AgentsReport) {
   const proposal = d.turns.at(-1)?.reply.brief ?? manualBrief(d)

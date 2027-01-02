@@ -74,12 +74,12 @@
   color: var(--sky-dim);
   cursor: default;
 }
-.builder-question,
+.builder-question:not(.sky-builder-prompt-stage),
 .builder-review {
   max-width: 764px;
   margin-inline: auto;
 }
-.builder-question {
+.builder-question:not(.sky-builder-prompt-stage) {
   margin-top: clamp(44px, 9vh, 105px);
 }
 .builder-folder {
@@ -107,10 +107,10 @@
   font-size: 16px;
   line-height: 1.5;
 }
-.builder-intro {
+.project-builder .builder-intro {
   margin-top: clamp(20px, 8vh, 100px);
 }
-.sky-builder .builder-intro h1 {
+.project-builder .builder-intro h1 {
   margin-bottom: 26px;
   font-size: clamp(28px, 4cqw, 36px);
   letter-spacing: -0.04em;
@@ -118,12 +118,12 @@
 .builder-intro .sky-composer {
   padding: 0;
 }
-.sky-builder .sky-composer-row {
+.project-builder .sky-composer-row {
   align-items: end;
   padding-left: 20px;
   gap: 6px;
 }
-.sky-builder .sky-entry-writing {
+.project-builder .sky-entry-writing {
   flex: 1;
   min-width: 0;
   padding: 2px 0;
@@ -160,25 +160,6 @@
   letter-spacing: -0.02em;
   font-weight: 590;
 }
-.builder-answer-actions {
-  display: flex;
-  align-items: flex-end;
-  gap: 20px;
-  max-width: 640px;
-}
-.builder-answer-actions .sky-entry-writing {
-  border-bottom: 1px solid var(--sky-border-soft);
-}
-.builder-answer-actions .sky-entry-writing:focus-within {
-  border-bottom-color: var(--sky-accent);
-}
-.sky-builder .builder-answer-actions textarea {
-  font-size: 16px;
-}
-.builder-answer-actions .sky-button {
-  flex: none;
-  min-width: 120px;
-}
 .builder-answers[data-multiple='true'] {
   flex-direction: column;
   align-items: flex-start;
@@ -214,7 +195,37 @@
   line-height: 1.6;
   white-space: pre-wrap;
 }
-.builder-collapsed,
+.agent-builder .builder-conversation {
+  max-width: 764px;
+  margin-inline: auto;
+  width: 100%;
+}
+.agent-builder .sky-body p + h1 {
+  margin-top: 12px;
+}
+.agent-builder .builder-inspiration:has(> .builder-link) {
+  text-align: center;
+  margin-top: 16px;
+}
+.agent-builder .builder-inspiration > .builder-link {
+  margin: 0;
+  color: var(--sky-text-2);
+}
+.agent-builder .builder-suggestion {
+  border-radius: 14px;
+  padding: 18px 20px;
+  background: var(--sky-side);
+}
+.agent-builder .builder-suggestion h2 {
+  font-size: 18px;
+}
+.agent-builder .builder-suggestion p {
+  font-size: 16px;
+  margin: 6px 0 14px;
+}
+.builder-folder-offer > .builder-link {
+  margin-top: 10px;
+}
 .builder-limit {
   padding: 10px 48px;
 }
@@ -362,8 +373,8 @@
   border-color: var(--sky-accent);
 }
 .sky-builder .sky-plan-panel {
-  width: clamp(310px, 26vw, 390px);
-  flex-basis: clamp(310px, 26vw, 390px);
+  width: clamp(340px, 29vw, 430px);
+  flex-basis: clamp(340px, 29vw, 430px);
 }
 .sky-builder .sky-plan-panel > header {
   padding: 20px 22px 0 28px;
@@ -379,58 +390,15 @@
   color: var(--sky-dim);
   font-size: 15px;
 }
-.builder-progress {
-  padding: 24px 28px;
-  font-size: 16px;
-  overflow-wrap: anywhere;
-}
-.builder-segments {
-  display: flex;
-  gap: 4px;
-}
-.builder-segments span {
-  flex: 1;
-  height: 4px;
-  border-radius: 4px;
-  background: var(--sky-border-soft);
-}
-.builder-segments [data-status='done'] {
-  background: var(--sky-action-primary);
-}
-.builder-progress .sky-plan-steps {
-  border-bottom: 1px solid var(--sky-border-soft);
-  padding-bottom: 16px;
-  margin-block: 22px 18px;
-}
-.builder-progress .sky-plan-steps > li {
-  position: relative;
-  gap: 12px;
-  padding: 14px 0;
-  border: 0;
-  line-height: 1.5;
-}
-.builder-progress li:not(:last-child)::before {
-  content: '';
-  position: absolute;
-  inset: 41px auto -11px 10px;
-  border-left: 1px solid var(--sky-border-soft);
-}
-.builder-progress details {
-  flex: 1;
-  min-width: 0;
-}
-.builder-progress summary,
 .builder-settings summary,
 .builder-review-row {
   list-style: none;
   cursor: pointer;
   font-weight: 500;
 }
-.builder-progress summary::-webkit-details-marker,
 .builder-settings summary::-webkit-details-marker {
   display: none;
 }
-.builder-progress summary::after,
 .builder-settings summary::after,
 .builder-review-row::after {
   content: '';
@@ -442,35 +410,8 @@
   margin: 8px 3px;
   transform: rotate(45deg);
 }
-.builder-progress details[open] summary::after,
 .builder-settings[open] summary::after {
   transform: rotate(135deg);
-}
-.builder-progress li[data-status='working'],
-.builder-progress .sky-plan-mark[data-status='working'] {
-  color: var(--sky-accent);
-  border-color: currentColor;
-  background: transparent;
-}
-.builder-progress .sky-plan-mark[data-status='working']::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.builder-progress li[data-status='pending'] {
-  color: var(--sky-dim);
-}
-.builder-progress details p,
-.builder-progress .builder-link {
-  color: var(--sky-text-2);
-  font-size: 15px;
-  line-height: 1.5;
-  margin: 6px 0 0;
-}
-.builder-progress .builder-link {
-  color: var(--sky-accent);
 }
 .builder-review-page {
   padding-bottom: 0;
@@ -646,7 +587,7 @@
   color: var(--sky-text-2);
 }
 @media (max-height: 790px) {
-  .builder-intro {
+  .project-builder .builder-intro {
     margin-top: clamp(16px, 4vh, 34px);
   }
   .builder-idea {
@@ -691,7 +632,7 @@
     padding-inline: 18px;
     scrollbar-gutter: auto;
   }
-  .sky-builder :is(.sky-composer, .builder-collapsed, .builder-limit) {
+  .sky-builder :is(.sky-composer, .builder-limit) {
     padding-inline: 16px;
   }
   .sky-builder .builder-intro .sky-composer {
@@ -705,7 +646,7 @@
   }
 }
 @container (max-width:600px) {
-  .builder-intro {
+  .project-builder .builder-intro {
     margin-top: clamp(14px, 5vh, 48px);
   }
   .builder-question:not(.builder-intro) {
@@ -730,7 +671,7 @@
     gap: 22px;
     padding-block: 16px;
   }
-  .sky-builder .sky-composer-row {
+  .project-builder .sky-composer-row {
     gap: 0;
     padding-left: 14px;
   }
@@ -774,8 +715,7 @@
   .builder-review .builder-confirm {
     padding: 13px 0;
   }
-  .builder-confirm .builder-pair,
-  .builder-answer-actions {
+  .builder-confirm .builder-pair {
     flex-direction: column;
     align-items: stretch;
     gap: 14px;
