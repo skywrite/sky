@@ -5,9 +5,10 @@ import { addRel, createDecisionChat, decisionThreadId } from '#lib/decisionWizar
 import { createDecisionThinking } from '#lib/decisionWizard/think.ts'
 import type { TrackingStore } from '#lib/tracking/store.ts'
 import type * as ConfigModule from '#shared/config.ts'
+import { dayReviewConfig, loadSkyConfig } from '#shared/config/loader.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { fetchNow } from '#shared/nbfs/mod.ts'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { defaultTrashDir } from '../attachments/keep.ts'
 import { chatSourceLinks } from '../chat/sourceLinks.ts'
 import { createDecisionCommands } from './decisionCommands.ts'
@@ -23,12 +24,12 @@ export function createFutureHost(
   tracking: TrackingStore,
 ): FutureRoutesOptions {
   const timeDir = config.DIR_TIME
-  const today = async () => {
+  const now = async () => {
     try {
-      return (await fetchNow({ timeDir })).plainDateTime.plainDate
+      return (await fetchNow({ timeDir })).plainDateTime
     } catch {
       // A fresh notebook can set its first goal before it has a started day.
-      return PlainDate.today()
+      return new PlainDateTime()
     }
   }
   // Runs are Sky's working state: they stay out of the notebook.
@@ -43,7 +44,7 @@ export function createFutureHost(
     ),
     commands: createDecisionCommands(config, env),
     notebook,
-    today,
+    today: async () => (await now()).plainDate,
     async chatFiledAt(run) {
       const known = await decisionChat.filedAt(run)
       if (known) return known
@@ -71,8 +72,9 @@ export function createFutureHost(
     },
     notebook,
     tracking,
-    today,
+    now,
     () => wizard.list(),
+    () => dayReviewConfig(loadSkyConfig()).autoRefreshSummaries,
   )
   return { store, wizard, review: new DecisionReview(store, undefined, wizard) }
 }

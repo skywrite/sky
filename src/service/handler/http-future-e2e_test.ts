@@ -267,6 +267,48 @@ async function decisionFile(root: string, words: string): Promise<{ file: string
 
 test(
   {
+    name: 'Done Today opens the goal from each entry even after the file moves',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const f = await futureFixture({ goals: false })
+    const { page, origin, errors, waitForTitle, close } = await open(f)
+    try {
+      await f.post('/goals', { title: 'Launch Atlas', category: 'Professional' })
+      await f.post('/goals/Launch-Atlas/close', { ending: 'reached' })
+      await page.goto(`${origin}/${TRACKING_TODAY}`)
+      const dayTitle = 'sky · Tuesday, June 18, 2030 · Day Record'
+      await waitForTitle(dayTitle)
+      const created = page.getByRole('link', { name: 'Created goal · Launch Atlas' })
+      const reached = page.getByRole('link', { name: 'Reached goal · Launch Atlas' })
+      assert({
+        given: 'a Professional goal created and reached on the same day',
+        should: 'link both entries to its permanent page in Future',
+        actual: [await created.getAttribute('href'), await reached.getAttribute('href')],
+        expected: ['/future/goals/Launch-Atlas', '/future/goals/Launch-Atlas'],
+      })
+      await created.click()
+      await waitForTitle('sky · Launch Atlas')
+      await page.goBack()
+      await waitForTitle(dayTitle)
+      await reached.waitFor()
+      await page.goForward()
+      await waitForTitle('sky · Launch Atlas')
+      assert({
+        given: 'a return to the day and forward to the goal',
+        should: 'reopen the same goal without browser errors',
+        actual: [new URL(page.url()).pathname, errors],
+        expected: ['/future/goals/Launch-Atlas', []],
+      })
+    } finally {
+      await close()
+    }
+  },
+)
+
+test(
+  {
     name: 'Future shows each goal, opens a goal, and edits its number, checkpoints and a new goal from the real UI',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 150000,

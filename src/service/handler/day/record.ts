@@ -20,6 +20,7 @@ import { isParticipant } from '#shared/models/Message/mod.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
 import { ACTIONS_DIR, dayFile, isActionPath } from '#shared/nbfs/mod.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { goalHref } from '../../../web/client/future/routes.ts'
 import { editableRow } from './editingText.ts'
 import { planOrder } from './order.ts'
 import { rowRevision } from './organizingText.ts'
@@ -178,6 +179,24 @@ function parseItem(raw: string, category: string | null, list: string, lexer?: L
   const { time, minutes, text: words } = splitItemTime(head.replace(STRUCK, '$1'), list)
   // The strike may wrap only what follows the time: `09:30 > ~~[t](p)~~`.
   let text = words.replace(STRUCK, '$1').trim()
+  // A goal's stable name still opens it after the file moves between active and ended folders.
+  if (time && list.endsWith(' Complete')) {
+    const goal = /^goals\/([^/]+?) -> (Created|Reached|Missed|Dropped|Reopened) \| (.+)$/.exec(text)
+    if (goal) {
+      const [, name, event, title] = goal
+      const link = { title, path: goalHref(name) }
+      return {
+        text: `${event} goal · ${title}`,
+        done,
+        category,
+        time,
+        ...(minutes ? { minutes } : {}),
+        link,
+        list,
+        raw,
+      }
+    }
+  }
   const linked = firstItemLink(lexer ? lexer.inlineTokens(text) : Lexer.lexInline(text))
   const link = linked ? { title: linked.text, path: linked.href } : null
   if (linked) text = text.replace(linked.raw, linked.text).trim()

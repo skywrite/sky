@@ -1,6 +1,6 @@
 ---
 created: 2026-11-21
-updated: 2026-11-22
+updated: 2027-01-01
 ---
 
 # Goals — one file per goal
@@ -96,8 +96,9 @@ They are to-dos on a day, picked with the goal in view.
   To-do priority and voice read the same folder directly.
 - **The Future screen** (`service/handler/future`, `web/client/future`) shows each active goal, where its number
   stands, and the decisions, habits and ideas whose `rel:` names it.
-  It writes only the keys in the table above, a new goal's file, and a goal's ending: closing moves the file to
-  its ending's folder, and reopening moves it back.
+  Closing moves the file to its ending's folder, and reopening moves it back.
+  Creating, closing or reopening a goal also writes a `goals/<name>` entry in the day's matching Complete list.
+  A backdated ending goes on the chosen day unless it is read-only, in which case today's entry includes that date.
 
 ## Older notebooks
 

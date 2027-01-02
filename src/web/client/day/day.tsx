@@ -19,6 +19,7 @@ import { type Kept, KeptToast } from '../attachments/files.tsx'
 import { attachmentThumbHref } from '../attachments/mediaTypes.ts'
 import { chatHref } from '../chat/routes.ts'
 import { fileHref, resolvePath } from '../explorer/explorer.tsx'
+import { futureRouteOf } from '../future/routes.ts'
 import { DocumentImportNotice } from '../import/documentImport.tsx'
 import { type Dragged, DropOverlay, type ImportJob, type MeetingImport, useFileDrop } from '../import/import.tsx'
 import { journalHref } from '../journal/journalRoutes.ts'
@@ -648,8 +649,9 @@ export function Block({
 /** Markdown URLs encode filenames and carry fragments separately from the Explorer file path. */
 function itemHref(item: DayItem, at: string): string {
   const link = item.link?.path ?? ''
-  // First steps and verification to-dos link to Sky pages, not files relative to the day.
-  if (/^\/future\/decisions\/[\w%-]+(?:\/assumptions\/\d+)?$/.test(link)) return link
+  // Goal events, first steps and verification to-dos link directly to Future.
+  const future = futureRouteOf(link)
+  if (future?.goal || future?.decision) return link
   if (item.workstream || /^https?:\/\//i.test(link) || /^\/projects\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(link))
     return link
   const [, encoded, suffix] = /^([^?#]*)(.*)$/.exec(link)!

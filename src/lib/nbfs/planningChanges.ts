@@ -7,6 +7,8 @@ export interface PlanningChange {
   file: string
   before: string | undefined
   after: string | undefined
+  /** A user file being retired can go to the Trash as part of the same write. */
+  remove?: (file: string) => Promise<unknown>
 }
 type Change = PlanningChange
 
@@ -23,7 +25,7 @@ export async function writePlanningChanges(
       if (change.before === change.after) continue
       if ((await readOptional(change.file)) !== change.before)
         throw new ItemEditError('A file changed while saving. Refresh and try again.')
-      if (change.after === undefined) await unlink(change.file)
+      if (change.after === undefined) await (change.remove ?? unlink)(change.file)
       else if (write) {
         // A test writer may fail after writing; inspect its bytes during rollback too.
         attempted.push(change)

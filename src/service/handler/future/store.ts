@@ -1,14 +1,18 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { Marked } from 'marked'
 import { z } from 'zod'
 import type { WizardSummary } from '#lib/decisionWizard/session.ts'
 import { slackEmojiExtension } from '#lib/emoji/mod.ts'
-import { hash } from '#lib/jobs/files.ts'
+import { hash, readOptional } from '#lib/jobs/files.ts'
+import { insertBlock, ItemEditError } from '#lib/nbfs/listBlocks.ts'
+import { type PlanningChange, writePlanningChanges } from '#lib/nbfs/planningChanges.ts'
+import withDayWrite from '#lib/nbfs/withDayWrite.ts'
 import slugify from '#lib/string/slugify.ts'
 import type { TrackingStore } from '#lib/tracking/store.ts'
 import { formatTrackingValue, primaryTrackingColumn, trackingSeries } from '#lib/tracking/values.ts'
-import { readTextFile } from '#shared/fs/mod.ts'
+import { exists, readTextFile } from '#shared/fs/mod.ts'
+import DayDocument from '#shared/models/Day/mod.ts'
 import type DecisionDocument from '#shared/models/Decision/mod.ts'
 import GoalDocument, {
   activeGoalsDir,
@@ -19,7 +23,10 @@ import GoalDocument, {
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import IdeaStore from '#shared/models/Store/IdeaStore/mod.ts'
 import type { TrackingColumn } from '#shared/models/Tracking/mod.ts'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
+import { dayFile } from '#shared/nbfs/mod.ts'
+import { PlainDate, type PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { trashFile } from '../attachments/keep.ts'
 import {
   type FutureCheckpoint,
   type FutureDecision,
@@ -159,15 +166,22 @@ interface Tied {
   habits: Array<{ rel: Set<string>; tie: FutureHabitTie }>
 }
 
+class GoalNameTaken extends FutureError {}
+
 export class FutureStore {
   constructor(
     readonly dirs: FutureDirs,
     readonly notebook: () => FutureNotebook | null,
     readonly tracking: Pick<TrackingStore, 'report'>,
-    readonly today: () => Promise<PlainDate>,
+    private readonly now: () => Promise<PlainDateTime>,
     /** The decision wizards that were started and not finished */
     readonly wizards: () => Promise<WizardSummary[]> = async () => [],
+    private readonly allowSummarizedEdits: () => boolean = () => false,
   ) {}
+
+  async today(): Promise<PlainDate> {
+    return (await this.now()).plainDate
+  }
 
   private ready(): FutureNotebook {
     const notebook = this.notebook()
@@ -513,33 +527,30 @@ export class FutureStore {
   async createGoal(input: unknown): Promise<FutureMutation> {
     const notebook = this.ready()
     const goal = GoalInput.parse(input)
-    const today = await this.today()
+    const now = await this.now()
+    const today = now.plainDate
     // Goals are found by name (`goals/<name>`), so the file is named after the goal, not after the moment.
     const base = slugify(goal.title, { preserveCase: true, suggestedLength: 60 })
     if (!base) throw new FutureError('Give the goal a name with a letter or a number in it.')
-    const text = withYaml(new GoalDocument({}, `# ${goal.title}\n${goal.why ? `\n${goal.why}\n` : ''}`), {
+    const doc = withYaml(new GoalDocument({}, `# ${goal.title}\n${goal.why ? `\n${goal.why}\n` : ''}`), {
       title: goal.title,
       category: goal.category,
       due: goal.due ?? null,
       created: today.ymd,
       updated: today.ymd,
-    }).toMarkdown()
+    })
     const dir = activeGoalsDir(this.dirs.goalsDir)
-    await mkdir(dir, { recursive: true })
     for (let attempt = 1; attempt <= 50; attempt++) {
       const name = attempt === 1 ? base : `${base}-${attempt}`
       // A goal that ended keeps its name too: `goals/<name>` must keep meaning one file.
       if (notebook.goals.find(name)) continue
       const file = path.join(dir, `${name}.md`)
       try {
-        // `wx` refuses a file that is already there, even one that differs only in capitals.
-        await writeFile(file, text, { flag: 'wx' })
+        return await this.saveGoal(notebook, file, doc, 'created', now)
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
+        if (error instanceof GoalNameTaken) continue
         throw error
       }
-      notebook.goals.set(file, text)
-      return { name }
     }
     throw new FutureError(`There are already many goals named "${goal.title}". Give this one a different name.`, 409)
   }
@@ -598,37 +609,40 @@ export class FutureStore {
   async closeGoal(name: string, input: unknown): Promise<FutureMutation> {
     const notebook = this.ready()
     const { ending, ended, note } = CloseInput.parse(input)
-    const today = await this.today()
+    const now = await this.now()
+    const today = now.plainDate
     const day = ended ? new PlainDate(ended) : today
     if (PlainDate.compare(day, today) > 0) throw new FutureError('A goal ends on a day that has already happened.')
     const file = this.active(notebook, name)
     // Read the file itself: the person may have edited it since the notebook was last read.
-    const doc = GoalDocument.fromMarkdown(await readTextFile(file))
+    const before = await readTextFile(file)
+    const doc = GoalDocument.fromMarkdown(before)
     const { number } = await this.number(doc, day)
     const body = note ? `${doc.markdown.trimEnd()}\n\n## How it ended\n\n${note}\n` : doc.markdown
-    const text = withYaml(new GoalDocument(doc.yaml, body), {
+    const closed = withYaml(new GoalDocument(doc.yaml, body), {
       ended: day.ymd,
       final: number?.latest?.text ?? null,
       updated: today.ymd,
-    }).toMarkdown()
+    })
     const to = path.join(endedGoalsDir(this.dirs.goalsDir, ending, day.year), path.basename(file))
-    return this.move(notebook, file, to, text)
+    return this.saveGoal(notebook, to, closed, ending, now, { file, before })
   }
 
   /** Bring an ended goal back to the ones being pursued; what was written about its ending stays in the file. */
   async reopenGoal(name: string): Promise<FutureMutation> {
     const notebook = this.ready()
-    const today = await this.today()
+    const now = await this.now()
     const entry = notebook.goals.find(name)
     if (!entry || !isEnding(goalStatusFromPath(entry.path)))
       throw new FutureError(`"${name}" is not a goal that ended. It may have been renamed or reopened already.`, 404)
-    const text = withYaml(GoalDocument.fromMarkdown(await readTextFile(entry.path)), {
+    const before = await readTextFile(entry.path)
+    const reopened = withYaml(GoalDocument.fromMarkdown(before), {
       ended: null,
       final: null,
-      updated: today.ymd,
-    }).toMarkdown()
+      updated: now.plainDate.ymd,
+    })
     const to = path.join(activeGoalsDir(this.dirs.goalsDir), path.basename(entry.path))
-    return this.move(notebook, entry.path, to, text)
+    return this.saveGoal(notebook, to, reopened, 'reopened', now, { file: entry.path, before })
   }
 
   /** The file's checkpoint lines as written, without the one on `date`; a line Sky cannot read is kept. */
@@ -663,21 +677,80 @@ export class FutureStore {
     return { name: baseName(file) }
   }
 
-  /** Write a goal's file in its new folder, then take the old one away. A file already there is never replaced. */
-  private async move(notebook: FutureNotebook, from: string, to: string, text: string): Promise<FutureMutation> {
-    await mkdir(path.dirname(to), { recursive: true })
-    try {
-      await writeFile(to, text, { flag: 'wx' })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      throw new FutureError(
-        `There is already a file named ${path.basename(to)} in ${this.relative(path.dirname(to))}. Rename one of the two, then try again.`,
-        409,
-      )
-    }
-    await rm(from)
-    notebook.goals.delete(from)
-    notebook.goals.set(to, text)
-    return { name: baseName(to) }
+  /** Publish each change of status together with its Complete entry, then retire the previous file. */
+  private async saveGoal(
+    notebook: FutureNotebook,
+    file: string,
+    doc: GoalDocument,
+    event: 'created' | FutureEnding | 'reopened',
+    now: PlainDateTime,
+    previous?: { file: string; before: string },
+  ): Promise<FutureMutation> {
+    const { root, timeDir, stateDir, trashDir } = this.dirs
+    const name = baseName(file)
+    const title = doc.title.replace(/[\r\n]+/g, ' ')
+    const text = doc.toMarkdown()
+    const date = doc.ended ?? now.plainDate
+    // If the ending day is read-only, record the actual ending date on today's entry.
+    const locked = async (file: string) => !this.allowSummarizedEdits() && (await hasDaySummary(file))
+    const useToday = date.ymd !== now.plainDate.ymd && (await locked(path.join(timeDir, dayFile(date))))
+    const day = useToday ? now.plainDate : date
+    const dayPath = path.join(timeDir, dayFile(day))
+    return withDayWrite({ DIR_BASE: root, DIR_STATE: stateDir }, day.ymd, async () => {
+      if (await locked(dayPath))
+        throw new FutureError(
+          `“${title}” was not saved because ${day.ymd} has a summary. Start a new day and try again.`,
+          409,
+        )
+      const before = await readOptional(dayPath)
+      let record: DayDocument
+      try {
+        record = before === undefined ? DayDocument.createFutureDay(day) : DayDocument.fromMarkdown(before, day)
+        if (record.yamlError) throw new Error(record.yamlError)
+      } catch {
+        throw new FutureError(
+          `“${title}” was not saved. Check the date heading and frontmatter in ${this.relative(dayPath)} and try again.`,
+          409,
+        )
+      }
+      const time = day.ymd === now.plainDate.ymd ? now.time : '12:00'
+      const verb = event[0].toUpperCase() + event.slice(1)
+      const item = `- ${time} > goals/${name} -> ${verb} | ${title}${useToday ? ` (on ${date.ymd})` : ''}`
+      const after = insertBlock(before ?? record.toMarkdown(), `${doc.category} Complete`, item)
+      const changes: PlanningChange[] = [
+        { file, before: undefined, after: text },
+        { file: dayPath, before, after },
+      ]
+      if (previous) {
+        changes.push({
+          ...previous,
+          after: undefined,
+          async remove(source) {
+            try {
+              await trashFile(source, trashDir)
+            } catch {
+              throw new FutureError(
+                `“${title}” was not saved. Sky couldn't move the previous file to the Trash. Check write access and try again.`,
+                409,
+              )
+            }
+          },
+        })
+      }
+      try {
+        await writePlanningChanges(changes)
+      } catch (error) {
+        if (!(error instanceof ItemEditError)) throw error
+        if (await exists(file))
+          throw new GoalNameTaken(
+            `There is already a file named ${path.basename(file)} in ${this.relative(path.dirname(file))}. Rename one of the two, then try again.`,
+            409,
+          )
+        throw new FutureError(`“${title}” was not saved. ${error.message}`, error.status)
+      }
+      if (previous) notebook.goals.delete(previous.file)
+      notebook.goals.set(file, text)
+      return { name }
+    })
   }
 }

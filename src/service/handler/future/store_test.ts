@@ -1,5 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import { TRACKING_TODAY } from '#lib/tracking/testHelpers.ts'
+import { exists } from '#shared/fs/mod.ts'
+import { daySummaryPath } from '#shared/nbfs/daySummary.ts'
+import { dayFile, readDay } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { futureFixture } from './testHelpers.ts'
 
@@ -129,6 +133,139 @@ test('Future: a new goal is one file named after it, and a second by the same na
       should: 'refuse it and say what is missing',
       actual: [blank.status, await blank.json()],
       expected: [400, { message: 'Say what the goal is.' }],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('Future: concurrent goal creations preserve the day and log the name each goal reserved', async () => {
+  const f = await futureFixture({ goals: false })
+  try {
+    const original = '# 2030-06-18\n\n## Personal Complete\n\n- 07:10 > Read a chapter\n  - Keep these notes.\n'
+    const file = await f.tracking.put(path.join('time', dayFile(TRACKING_TODAY)), original)
+    const create = () => f.store.createGoal({ title: 'Visit the park', category: 'Personal' })
+    const goals = await Promise.all([create(), create()])
+    assert({
+      given: 'two simultaneous saves of the same title on a day with nested notes',
+      should: 'keep the notes and append exactly one reference per goal',
+      actual: [goals.map(({ name }) => name).sort(), await readFile(file, 'utf8')],
+      expected: [
+        ['Visit-the-park', 'Visit-the-park-2'],
+        original +
+          '- 08:15 > goals/Visit-the-park -> Created | Visit the park\n' +
+          '- 08:15 > goals/Visit-the-park-2 -> Created | Visit the park\n',
+      ],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('Future: a backdated change leaves a summarized day intact and a summary protects today too', async () => {
+  let refresh = false
+  const f = await futureFixture({ allowSummarizedEdits: () => refresh })
+  try {
+    const ended = '2030-06-01'
+    const past = path.join('time', dayFile(ended))
+    const original = '# 2030-06-01\n'
+    const file = await f.tracking.put(past, original)
+    await f.tracking.put(daySummaryPath(past), '# Summary\n')
+    const closed = await f.post('/goals/Learn-Spanish/close', { ending: 'reached', ended })
+    const today = await readDay(TRACKING_TODAY, f.store.dirs.timeDir)
+    assert({
+      given: 'an ending on a day with a saved summary',
+      should: 'record the original date on today and keep the old record unchanged',
+      actual: [closed.status, today.goalRefs, await readFile(file, 'utf8')],
+      expected: [
+        200,
+        [{ time: '08:15', path: 'goals/Learn-Spanish', title: 'Reached | Learn Spanish (on 2030-06-01)' }],
+        original,
+      ],
+    })
+    await f.tracking.put(daySummaryPath(path.join('time', dayFile(TRACKING_TODAY))), '# Summary\n')
+    const reopened = await f.post('/goals/Learn-Spanish/reopen', {})
+    const created = await f.post('/goals', { title: 'Launch Atlas', category: 'Professional' })
+    assert({
+      given: 'today also has a saved summary',
+      should: 'leave the goal files, their index and the day record unchanged',
+      actual: [
+        reopened.status,
+        created.status,
+        (await f.store.goal('Learn-Spanish')).goal.status,
+        await exists(path.join(f.store.dirs.goalsDir, 'active/Launch-Atlas.md')),
+        (await readDay(TRACKING_TODAY, f.store.dirs.timeDir)).goalRefs,
+      ],
+      expected: [409, 409, 'reached', false, today.goalRefs],
+    })
+    refresh = true
+    const retry = await f.post('/goals/Learn-Spanish/reopen', {})
+    const backdated = await f.post('/goals/Learn-Spanish/close', { ending: 'missed', ended })
+    assert({
+      given: 'automatic summary refresh is enabled before trying again',
+      should: 'allow the reopen today and put the new closing entry on the chosen date',
+      actual: [
+        retry.status,
+        backdated.status,
+        (await readDay(TRACKING_TODAY, f.store.dirs.timeDir)).goalRefs.at(-1)?.title,
+        (await readDay(ended, f.store.dirs.timeDir)).goalRefs,
+      ],
+      expected: [
+        200,
+        200,
+        'Reopened | Learn Spanish',
+        [{ time: '12:00', path: 'goals/Learn-Spanish', title: 'Missed | Learn Spanish' }],
+      ],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('Future: a day with the wrong date cannot silently receive a goal entry', async () => {
+  const f = await futureFixture({ goals: false })
+  try {
+    const original = '# 2030-06-17\n\n## Personal Complete\n- 08:30 > Breakfast\n'
+    const relative = path.join('time', dayFile(TRACKING_TODAY))
+    const file = await f.tracking.put(relative, original)
+    const result = await f.post('/goals', { title: 'Read a book', category: 'Personal' })
+    const { message } = await result.json()
+    assert({
+      given: 'the day heading disagrees with its location',
+      should: 'identify the goal and the day file to fix and leave both untouched',
+      actual: [
+        result.status,
+        message.includes('Read a book') && message.includes(relative),
+        await readFile(file, 'utf8'),
+        await exists(path.join(f.store.dirs.goalsDir, 'active/Read-a-book.md')),
+      ],
+      expected: [409, true, original, false],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('Future: a failed move rolls back the goal and its day entry', async () => {
+  const f = await futureFixture()
+  try {
+    const original = '# 2030-06-18\n\n## Personal Complete\n- 07:10 > Read a chapter\n'
+    const file = await f.tracking.put(path.join('time', dayFile(TRACKING_TODAY)), original)
+    const before = await f.goalFile('Learn-Spanish')
+    await f.tracking.put('.trash', 'A file blocking the Trash directory')
+    const closed = await f.post('/goals/Learn-Spanish/close', { ending: 'missed' })
+    assert({
+      given: 'the previous goal file cannot be retired after writing both new files',
+      should: 'restore the exact day and leave only the active goal',
+      actual: [
+        closed.status,
+        (await closed.json()).message.includes('Trash'),
+        await readFile(file, 'utf8'),
+        await f.goalFile('Learn-Spanish'),
+        await exists(path.join(f.store.dirs.goalsDir, 'missed/2030/Learn-Spanish.md')),
+        (await f.store.goal('Learn-Spanish')).goal.status,
+      ],
+      expected: [409, true, original, before, false, 'active'],
     })
   } finally {
     await f.dispose()
@@ -315,6 +452,19 @@ test('Future: closing a goal files it under how it ended, with the day and where
       ],
       expected: [200, false, true, ['Learn-Spanish', 'Run-a-Marathon', 'Weekly-Long-Runs'], 404],
     })
+    const { timeDir } = f.store.dirs
+    assert({
+      given: 'a backdated close, a reopen and invalid attempts to repeat both changes',
+      should: 'log each successful transition exactly once on the appropriate day with the canonical name',
+      actual: [
+        (await readDay('2030-06-01', timeDir)).allDocumentRefs,
+        (await readDay(TRACKING_TODAY, timeDir)).allDocumentRefs,
+      ],
+      expected: [
+        [{ time: '12:00', path: 'goals/Run-a-Marathon', title: 'Missed | Run a marathon' }],
+        [{ time: '08:15', path: 'goals/Run-a-Marathon', title: 'Reopened | Run a marathon' }],
+      ],
+    })
   } finally {
     await f.dispose()
   }
@@ -335,6 +485,13 @@ test('Future: a goal takes a new date, loses its date, and closes without a numb
     })
 
     await f.post('/goals/Weekly-Long-Runs/close', { ending: 'dropped' })
+    const day = await readDay(TRACKING_TODAY, f.store.dirs.timeDir)
+    assert({
+      given: 'date edits followed by dropping a goal',
+      should: 'log just the status change in Personal Complete',
+      actual: day.lists.find((list) => list.title === 'Personal Complete')?.items,
+      expected: ['08:15 > goals/Weekly-Long-Runs -> Dropped | A long run every week'],
+    })
     const file = await f.goalFile('Weekly-Long-Runs', 'dropped/2030')
     assert({
       given: 'a goal with no number dropped today',

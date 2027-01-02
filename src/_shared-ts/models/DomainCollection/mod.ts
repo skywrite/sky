@@ -505,9 +505,8 @@ export default class DomainCollection {
       }
     }
 
-    // Scan body for decisions/, projects/, and ideas/ inline references
-    // Pattern: HH:MM > decisions/Name -> ... or HH:MM > projects/Name -> ... or HH:MM > ideas/Name -> ...
-    const bodyPattern = /\d{2}:\d{2} > ((?:decisions|projects|ideas)\/[^\s]+) ->/g
+    // Inline day references, e.g. HH:MM > goals/Name -> Created | Title
+    const bodyPattern = /\d{2}:\d{2} > ((?:decisions|projects|ideas|goals)\/\S+) ->/g
     let match
     while ((match = bodyPattern.exec(doc.markdown)) !== null) {
       strings.push(match[1])

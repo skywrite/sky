@@ -45,6 +45,7 @@ export async function futureFixture({
   planning,
   ready = true,
   goals = true,
+  allowSummarizedEdits,
   /** How Sky words an option the person typed in. The real one rewords it; by default the stand-in does not. */
   reword = (text: string) => text,
   assess = async () => ({ calls: [] }),
@@ -54,6 +55,7 @@ export async function futureFixture({
   planning?: Promise<void>
   ready?: boolean
   goals?: boolean
+  allowSummarizedEdits?: () => boolean
   reword?: (text: string) => string
   assess?: typeof reviewCalls
 } = {}) {
@@ -274,8 +276,9 @@ export async function futureFixture({
     },
     () => (ready ? notebook : null),
     tracking.store,
-    today,
+    async () => at(TRACKING_TODAY).plainDateTime,
     () => wizard.list(),
+    allowSummarizedEdits,
   )
   const review = new DecisionReview(store, assess, wizard)
   const app = createFutureRoutes({ store, wizard, review })

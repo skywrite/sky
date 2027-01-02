@@ -160,27 +160,7 @@ export default class DayDocument extends ListDocument {
    * Note: Projects use inline text format, not markdown links.
    */
   get projectRefs(): DocumentRef[] {
-    const refs: DocumentRef[] = []
-
-    // Pattern: HH:MM > projects/ProjectName -> description
-    const pattern = /^(\d{2}:\d{2}) > (projects\/[^\s]+) -> (.+)$/
-
-    for (const list of this.lists) {
-      if (!list.title.endsWith('Complete')) continue
-
-      for (const item of list.items) {
-        const match = item.match(pattern)
-        if (match) {
-          refs.push({
-            time: match[1],
-            path: match[2],
-            title: match[3],
-          })
-        }
-      }
-    }
-
-    return refs
+    return this.inlineRefs(/^(\d{2}:\d{2}) > (projects\/\S+) -> (.+)$/)
   }
 
   /**
@@ -189,11 +169,16 @@ export default class DayDocument extends ListDocument {
    * Note: Decisions use inline text format, not markdown links.
    */
   get decisionRefs(): DocumentRef[] {
+    return this.inlineRefs(/^(\d{2}:\d{2}) > (decisions\/\S+) -> (.+)$/)
+  }
+
+  /** Goal events keep the same reference when the goal closes or reopens. */
+  get goalRefs(): DocumentRef[] {
+    return this.inlineRefs(/^(\d{2}:\d{2}) > (goals\/[^/]+?) -> (.+)$/)
+  }
+
+  private inlineRefs(pattern: RegExp): DocumentRef[] {
     const refs: DocumentRef[] = []
-
-    // Pattern: HH:MM > decisions/DecisionName -> description
-    const pattern = /^(\d{2}:\d{2}) > (decisions\/[^\s]+) -> (.+)$/
-
     for (const list of this.lists) {
       if (!list.title.endsWith('Complete')) continue
 
@@ -212,11 +197,7 @@ export default class DayDocument extends ListDocument {
     return refs
   }
 
-  /**
-   * Extract all document references from Complete sections (meetings, messages, notes, projects, decisions).
-   *
-   * TODO: Consider adding more ref types: videos, goals, journal entries, etc.
-   */
+  /** Extract all document references from Complete sections. */
   get allDocumentRefs(): DocumentRef[] {
     return [
       ...this.meetingRefs,
@@ -225,6 +206,7 @@ export default class DayDocument extends ListDocument {
       ...this.momentRefs,
       ...this.projectRefs,
       ...this.decisionRefs,
+      ...this.goalRefs,
     ]
   }
 
