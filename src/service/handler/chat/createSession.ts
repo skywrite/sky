@@ -16,6 +16,7 @@ import { harvestFileRefs, SessionBlessings } from '#commands/all/ai/chat/lib/app
 import { GmailDraftFiles } from '#commands/all/google/email/draft/lib/attachments.ts'
 import { ApprovalBlocked } from '#commands/lib/AIChatTool.ts'
 import { calendarDraftRefusal } from '#commands/lib/chat/calendarScheduling.ts'
+import { createGoalTool, goalApprovals } from '#commands/lib/chat/createGoal.ts'
 import { FileGrants } from '#commands/lib/chat/fileGrants.ts'
 import { createGmailTrashBatchTool } from '#commands/lib/chat/gmailTrashBatch.ts'
 import { createGroupLookupTool } from '#commands/lib/chat/groupLookup.ts'
@@ -677,6 +678,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
                   return agentMode ? taskTools : { ...taskTools, browser_task }
                 })()
               : {}),
+            create_goal: createGoalTool(config, hooks.onCreatedDocuments),
             send_message: messageTool.tool,
             google_email_trash_batch: trashBatch.tool,
             render_view: createRenderViewTool(
@@ -825,6 +827,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               isBlessed: (_toolName, key) => blessed.has(key),
             }),
             ...datasetApprovals,
+            ...goalApprovals,
             send_message: 'user-approval',
             google_email_trash_batch: 'user-approval',
           },

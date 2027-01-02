@@ -7,6 +7,7 @@ import colors from 'picocolors'
 import { GmailDraftFiles } from '#commands/all/google/email/draft/lib/attachments.ts'
 import { ApprovalBlocked } from '#commands/lib/AIChatTool.ts'
 import { aiEffortFlag } from '#commands/lib/aiParams.ts'
+import { createGoalTool, goalApprovals } from '#commands/lib/chat/createGoal.ts'
 import { FileGrants } from '#commands/lib/chat/fileGrants.ts'
 import { READ_FILE_TOOL } from '#commands/lib/chat/fileTools.ts'
 import { createGmailTrashBatchTool, trashRowLabel } from '#commands/lib/chat/gmailTrashBatch.ts'
@@ -701,6 +702,7 @@ export default class AiChatTask extends Command {
                 context.notebookNow.plainDateTime.toString(),
             }),
             ...notebookTools,
+            create_goal: createGoalTool(config, hooks.onCreatedDocuments),
             send_message: messageTool.tool,
             google_email_trash_batch: trashBatch.tool,
             ...createWritingVoiceTools(createWritingLessons(context.config), {
@@ -733,6 +735,7 @@ export default class AiChatTask extends Command {
               },
             }),
             ...datasetApprovals,
+            ...goalApprovals,
             send_message: 'user-approval',
             google_email_trash_batch: 'user-approval',
           },

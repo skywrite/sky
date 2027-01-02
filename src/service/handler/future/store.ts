@@ -14,6 +14,7 @@ import { formatTrackingValue, primaryTrackingColumn, trackingSeries } from '#lib
 import { exists, readTextFile } from '#shared/fs/mod.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
 import type DecisionDocument from '#shared/models/Decision/mod.ts'
+import { GoalInput, YmdSchema } from '#shared/models/Goal/input.ts'
 import GoalDocument, {
   activeGoalsDir,
   endedGoalsDir,
@@ -80,23 +81,7 @@ const markdown = new Marked({
   },
 }).use(slackEmojiExtension())
 
-export const YmdSchema = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Write the date as YYYY-MM-DD.')
-  .refine((value) => {
-    try {
-      return new PlainDate(value).ymd === value
-    } catch {
-      return false
-    }
-  }, 'That date is not on the calendar.')
-
-const GoalInput = z.object({
-  title: z.string().trim().min(1, 'Say what the goal is.').max(160, 'Keep the goal to one line.'),
-  category: z.enum(['Personal', 'Professional']),
-  why: z.string().trim().max(20_000).default(''),
-  due: YmdSchema.nullish(),
-})
+export { YmdSchema }
 
 const NumberInput = z.object({
   track: z.string().trim().min(1, 'Choose the number to follow.').max(120),

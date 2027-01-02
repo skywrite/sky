@@ -40,6 +40,7 @@ import { serviceDocumentIO } from '#lib/service/documents.ts'
 import { AI_ERROR_LOG_PATH, logAIError } from '#shared/ai/errorLog.ts'
 import type { ModelChoice } from '#shared/ai/models.ts'
 import { exists, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
+import { activeGoalsDir, goalNameFromPath } from '#shared/models/Goal/paths.ts'
 import { unclosedFence } from '#shared/models/Markdown/Document/_stripHtmlComments.ts'
 import { type Attachment, mergeAttachments } from '#shared/models/Markdown/Document/attachment.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
@@ -170,12 +171,16 @@ export const corpusEnricher: SaveEnricher = {
   chooseDayCategory: (subject) => chatDayCategory({ summary: subject.summary, transcript: subject.body }),
 }
 
-/** The time refs of the documents a session created, in rel's extensionless form. */
+/** A goal's reference stays the same when it moves out of the active folder. */
 export function createdRefs(paths: readonly string[] | undefined, baseDir: string): string[] | undefined {
   const refs = (paths ?? [])
-    .map((p) => documentTimeRef(p, baseDir))
+    .map((p) => {
+      const file = notebookMarkdown(baseDir, p)
+      if (file && path.dirname(file.relative) === activeGoalsDir('goals'))
+        return `goals/${goalNameFromPath(file.relative)}`
+      return documentTimeRef(p, baseDir)?.replace(/\.md$/, '')
+    })
     .filter((ref): ref is string => Boolean(ref))
-    .map((ref) => ref.replace(/\.md$/, ''))
   return refs.length ? [...new Set(refs)] : undefined
 }
 

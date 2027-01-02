@@ -87,8 +87,9 @@ They are to-dos on a day, picked with the goal in view.
 
 ## Who reads goals
 
-- **Chat** pins the active goals in every session: `{ goals(where: { status: "active" }) { path } }`.
+- **Chat** pins the active goals in every session with `{ goals(where: { status: "active" }) { path } }`.
   A reached or dropped goal stops riding along but stays searchable.
+  After approval, `create_goal` uses the same save path as the Future screen.
 - **GraphQL** exposes `name`, `title`, `status` and `category`, with `name`, `nameContains`, `titleContains` and
   `status` filters. Name and status are derived from the path there too.
 - **References** use `goals/<name>`, matched without regard to case, wherever the file sits.

@@ -24,6 +24,7 @@ import { apiErrorMessage } from '#shared/models/Chat/ChatEngine/turnErrorMessage
 import { researchContext, type ResearchContext } from '#shared/models/Chat/researchContext.ts'
 import truncate from '#shared/strings/truncate.ts'
 import { CalendarSchedulingTurn, type CalendarSchedulingRun } from './calendarScheduling.ts'
+import { formatGoalApproval } from './createGoal.ts'
 import { pdfDraftModelOutput } from './pdfDrafts.ts'
 
 // -----------------------------------------------------------------------------
@@ -561,9 +562,10 @@ export function sessionKeyToolNames(): string[] {
 }
 
 /**
- * Get the formatApproval function for a tool, if the task class defines one.
+ * Both Chat hosts use the same preview for a tool's approval.
  */
 export function getApprovalFormatter(toolName: string): FormatApprovalFn | undefined {
+  if (toolName === 'create_goal') return formatGoalApproval
   const found = discoveredTools.find((t) => t.toolName === toolName)
   if (!found) return undefined
   return found.commandClass.formatApproval as FormatApprovalFn | undefined

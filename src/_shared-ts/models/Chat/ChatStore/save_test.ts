@@ -1572,17 +1572,18 @@ test('saveChat - profile facts hear the full names on the records the chat read,
 test('saveChat - documents the session created join rel as facts', async () => {
   const timeDir = path.join(await tmpNotebook(), 'time')
   const note = path.join(timeDir, '2026/W05/01-27/actions/notes/09-45_Launch-memo.md')
+  const goal = path.join(timeDir, '../goals/active/Launch-Atlas.md')
   const { report } = await saveNew({
     timeDir,
     autoRel: false,
-    createdPaths: [note, '/elsewhere/not-in-the-notebook.md'],
+    createdPaths: [note, goal, '/elsewhere/goals/active/Other.md'],
   })
   const doc = ChatDocument.fromMarkdown(await readTextFile(report.path))
   assert({
-    given: 'a note the session wrote under the notebook time tree, and a path outside it',
-    should: 'record the note by time ref without any chooser, and ignore the outsider',
+    given: 'a note and a goal created in Chat, plus a goal outside the notebook',
+    should: 'record the time ref and stable goal ref without any chooser and ignore the outsider',
     actual: [...doc.rel],
-    expected: ['2026-01-27/actions/notes/09-45_Launch-memo'],
+    expected: ['2026-01-27/actions/notes/09-45_Launch-memo', 'goals/Launch-Atlas'],
   })
 })
 
