@@ -3,7 +3,7 @@
 import { readdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import { assert, test } from '#test'
-import { maybeScreenshot, ROOT, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+import { maybeScreenshot, readMarkdownFromDisk, ROOT, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 const FIXTURE_FILES: Record<string, string> = {
   'projects/open/Atlas/overview.md':
@@ -176,6 +176,121 @@ test(
           should: 'render without horizontal overflow or browser errors',
           actual: { overflow, errors },
           expected: { overflow: false, errors: [] },
+        })
+      },
+    )
+  },
+)
+
+test(
+  {
+    name: 'explorer - clicking task checkboxes in read mode saves straight to disk and reverts on failure',
+    timeout: 45000,
+  },
+  async (t) => {
+    const checklistPath = 'projects/open/Atlas/checklist.md'
+    const initial = [
+      '---',
+      'title: Launch Checklist',
+      '---',
+      '',
+      '# Launch Checklist',
+      '',
+      '- [ ] Confirm rollout plan',
+      '- [x] Notify Jane Doe',
+      '  - [ ] Share timeline',
+      '',
+      '```md',
+      '- [ ] Example inside fence',
+      '```',
+      '',
+    ].join('\n')
+
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: initial,
+        tempPrefix: 'explorer-checkbox-e2e-',
+        file: checklistPath,
+        store: true,
+      },
+      async ({ page, origin, file, errors }) => {
+        await page.setViewportSize({ width: 1360, height: 900 })
+        await page.goto(`${origin}/explorer/${checklistPath}`)
+
+        const first = page.getByRole('checkbox', { name: 'Confirm rollout plan', exact: true })
+        const second = page.getByRole('checkbox', { name: 'Notify Jane Doe', exact: true })
+        const nested = page.getByRole('checkbox', { name: 'Share timeline', exact: true })
+        await first.waitFor()
+
+        // Click two boxes back-to-back in read mode; saves serialize and persist both toggles.
+        let putCount = 0
+        const twoSaves = new Promise<void>((resolve) => {
+          page.on('response', (res) => {
+            if (res.url().includes('/docs/_api/content/') && res.request().method() === 'PUT' && res.ok()) {
+              putCount += 1
+              if (putCount === 2) resolve()
+            }
+          })
+        })
+        await first.click()
+        await nested.click()
+        await twoSaves
+
+        const savedAfterTwo = await readMarkdownFromDisk(file)
+
+        // Reload and verify checked state matches disk, then uncheck the second item.
+        await page.reload()
+        await first.waitFor()
+        const afterReload = [await first.isChecked(), await second.isChecked(), await nested.isChecked()]
+
+        const uncheckSave = page.waitForResponse(
+          (res) => res.url().includes('/docs/_api/content/') && res.request().method() === 'PUT' && res.ok(),
+        )
+        await second.click()
+        await uncheckSave
+        const savedAfterUncheck = await readMarkdownFromDisk(file)
+        const errorsBeforeRefusal = [...errors]
+
+        // A failed PUT reverts the checkbox and explains why in the header status.
+        await page.route('**/docs/_api/content/**', (route) => {
+          if (route.request().method() === 'PUT') {
+            return route.fulfill({
+              status: 403,
+              json: { message: 'The owner notebook is read-only. No changes were saved.' },
+            })
+          }
+          return route.continue()
+        })
+        await second.click()
+        await page.getByText('The owner notebook is read-only. No changes were saved.').waitFor()
+        const revertedChecked = await second.isChecked()
+        await page.unroute('**/docs/_api/content/**')
+
+        const expectedTwo = initial
+          .replace('- [ ] Confirm rollout plan', '- [x] Confirm rollout plan')
+          .replace('  - [ ] Share timeline', '  - [x] Share timeline')
+        const expectedUnchecked = expectedTwo.replace('- [x] Notify Jane Doe', '- [ ] Notify Jane Doe')
+
+        assert({
+          given:
+            'a markdown checklist opened in read mode, toggled rapidly, reloaded, and tested against a 403 refusal',
+          should:
+            'persist every toggle cleanly without touching code fences, survive reload, and revert with a clear message on failure',
+          actual: {
+            savedAfterTwo,
+            afterReload,
+            savedAfterUncheck,
+            revertedChecked,
+            errorsBeforeRefusal,
+          },
+          expected: {
+            savedAfterTwo: expectedTwo,
+            afterReload: [true, true, true],
+            savedAfterUncheck: expectedUnchecked,
+            revertedChecked: false,
+            errorsBeforeRefusal: [],
+          },
         })
       },
     )

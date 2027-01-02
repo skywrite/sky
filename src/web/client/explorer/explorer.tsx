@@ -25,12 +25,16 @@ import { useOutline } from '../frontmatter/outline.ts'
 import { DocumentRail } from '../frontmatter/Rail.tsx'
 import { useFrontmatter } from '../frontmatter/useFrontmatter.ts'
 import { AUDIO_IMPORT_ACCEPT, useFileDrop } from '../import/import.tsx'
+import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import type { FileRemoval } from '../lib/useFileRemoval.ts'
 import { referenceApi } from '../made/reference/api.ts'
 import { readReferences } from '../made/reference/list.ts'
+import { meetingHref } from '../meetings/route.ts'
+import { messageHref } from '../messages/messageRoute.ts'
 import { inPlace } from '../shell/inPlace.ts'
 import { useRail } from '../shell/rail.ts'
 import { RailToggle } from '../shell/railToggle.tsx'
+import { saveMarkdownCheckbox } from './checkbox.ts'
 import { DirectoryView } from './DirectoryView.tsx'
 import { TOAST_MS, useDirChanges } from './explorerDelete.tsx'
 import { FindBox, type FindRequest, ReplacedToast } from './explorerFind.tsx'
@@ -215,6 +219,7 @@ export function Tree({ file, onOpen }: { file: string; onOpen: (path: string) =>
       <div className="sky-tree">
         <Rows
           dir=""
+          depth={0}
           dirs={dirs}
           open={open}
           file={file}
@@ -230,6 +235,7 @@ export function Tree({ file, onOpen }: { file: string; onOpen: (path: string) =>
 
 function Rows({
   dir,
+  depth,
   dirs,
   open,
   file,
@@ -239,6 +245,7 @@ function Rows({
   onOpenFile,
 }: {
   dir: string
+  depth: number
   dirs: Record<string, Known>
   open: Set<string>
   file: string
@@ -293,9 +300,10 @@ function Rows({
                 </a>
               </div>
               {isOpen && (
-                <div className="sky-tree-children">
+                <div className="sky-tree-children" data-deep={depth >= 3 ? 'true' : undefined}>
                   <Rows
                     dir={entry.path}
+                    depth={depth + 1}
                     dirs={dirs}
                     open={open}
                     file={file}
@@ -345,18 +353,29 @@ function useDoc(
   file: string,
   paused: boolean,
   refreshSeq = 0,
-): { doc: ExplorerDoc | null; listing: ExplorerListing | null; overview: ExplorerOverview | null; missing: boolean } {
+  skipPollRef?: RefObject<boolean>,
+): {
+  doc: ExplorerDoc | null
+  listing: ExplorerListing | null
+  overview: ExplorerOverview | null
+  missing: boolean
+  acknowledgeVersion: (nextVersion: number) => void
+} {
   const [doc, setDoc] = useState<ExplorerDoc | null>(null)
   const [listing, setListing] = useState<ExplorerListing | null>(null)
   const [overview, setOverview] = useState<ExplorerOverview | null>(null)
   const [missing, setMissing] = useState(false)
+  const versionRef = useRef<number | null>(null)
+  const acknowledgeVersion = useCallback((nextVersion: number) => {
+    versionRef.current = nextVersion
+  }, [])
   useEffect(() => {
     // While the editor has the file it does the watching; when it hands back, this reads afresh.
     if (paused) return
     setMissing(false)
     let alive = true
     let shown: 'doc' | 'dir' | 'overview' | null = null
-    let version: number | null = null
+    versionRef.current = null
     let listed = ''
     let overviewSnap = ''
     const read = async (): Promise<ExplorerDoc | null> => {
@@ -386,7 +405,7 @@ function useDoc(
     }
     const showDoc = (body: ExplorerDoc) => {
       shown = 'doc'
-      version = body.version
+      versionRef.current = body.version
       setDoc(body)
       setListing(null)
       setOverview(null)
@@ -431,13 +450,14 @@ function useDoc(
     void resolve()
     const timer = window.setInterval(async () => {
       if (shown === 'doc') {
+        if (skipPollRef?.current) return
         try {
           const r = await fetch(`/docs/_api/content/${encodeSegments(file)}?meta=1`)
-          if (!r.ok || !alive) return
+          if (!r.ok || !alive || skipPollRef?.current) return
           const meta = (await r.json()) as { version: number }
-          if (meta.version === version) return
+          if (meta.version === versionRef.current) return
           const body = await read()
-          if (alive && body) showDoc(body)
+          if (alive && body && !skipPollRef?.current) showDoc(body)
         } catch {
           // The next tick tries again.
         }
@@ -456,8 +476,8 @@ function useDoc(
       alive = false
       window.clearInterval(timer)
     }
-  }, [file, paused, refreshSeq])
-  return { doc, listing, overview, missing }
+  }, [file, paused, refreshSeq, skipPollRef])
+  return { doc, listing, overview, missing, acknowledgeVersion }
 }
 
 // The reader's text size, kept across files and visits.
@@ -652,24 +672,172 @@ function inlineMediaFilesOf(docPath: string, html: string | undefined): Set<stri
   return out
 }
 
+const LEADING_H1_RE = /^\s*(<h1\b[^>]*>[\s\S]*?<\/h1>)\s*/i
+const PLAIN_CODE_LANGS = new Set(['plain', 'plaintext', 'text', 'txt'])
+
+/** Lift a document's opening `<h1>` into the header above metadata so the title leads the page cleanly. */
+function splitLeadingHeading(html: string): { headingHtml: string | null; bodyHtml: string } {
+  const match = LEADING_H1_RE.exec(html)
+  if (!match?.[1]) return { headingHtml: null, bodyHtml: html }
+  return { headingHtml: match[1], bodyHtml: html.slice(match[0].length) }
+}
+
+/** Read a task list item's own text (excluding nested sublists) for its checkbox accessible label. */
+function taskLabelOf(box: HTMLInputElement): string {
+  const container = box.parentElement?.tagName === 'P' ? box.parentElement : box.closest('li')
+  if (!container) return ''
+  let text = ''
+  for (const node of container.childNodes) {
+    if (node instanceof Element && (node.tagName === 'UL' || node.tagName === 'OL')) break
+    text += node.textContent ?? ''
+  }
+  return text.replace(/\s+/g, ' ').trim().slice(0, 120)
+}
+
+/**
+ * Wrap rendered tables and code blocks with Explorer reading chrome (`data-doc-chrome` is skipped by Find)
+ * and optionally enable GFM task checkboxes for direct read-mode toggling.
+ * Runs inside `RenderedBody`'s effect only when `html` changes, keeping browser text selection intact across polls.
+ */
+function enhanceRenderedBody(root: HTMLElement, interactiveCheckboxes: boolean): void {
+  for (const table of root.querySelectorAll('table')) {
+    if (table.parentElement?.classList.contains('sky-table-wrap')) continue
+    const wrap = document.createElement('div')
+    wrap.className = 'sky-table-wrap'
+    table.parentNode?.insertBefore(wrap, table)
+    wrap.appendChild(table)
+  }
+
+  for (const pre of root.querySelectorAll('pre')) {
+    if (pre.parentElement?.classList.contains('sky-code-block')) continue
+    const code = pre.querySelector('code')
+    const rawLang = code ? /(?:^|\s)language-(\S+)/.exec(code.className)?.[1] : undefined
+    const lang = rawLang && !PLAIN_CODE_LANGS.has(rawLang.toLowerCase()) ? rawLang : null
+
+    const block = document.createElement('div')
+    block.className = 'sky-code-block'
+    if (lang) block.dataset.hasLang = 'true'
+
+    const head = document.createElement('div')
+    head.className = lang ? 'sky-code-head' : 'sky-code-float'
+    head.dataset.docChrome = 'true'
+
+    if (lang) {
+      const label = document.createElement('span')
+      label.className = 'sky-code-lang'
+      label.textContent = lang
+      head.appendChild(label)
+    }
+
+    const copyBtn = document.createElement('button')
+    copyBtn.type = 'button'
+    copyBtn.className = 'sky-code-copy'
+    copyBtn.textContent = 'Copy'
+    copyBtn.setAttribute('aria-label', lang ? `Copy ${lang} code` : 'Copy code')
+    head.appendChild(copyBtn)
+
+    pre.parentNode?.insertBefore(block, pre)
+    block.appendChild(head)
+    block.appendChild(pre)
+  }
+
+  if (interactiveCheckboxes) {
+    const boxes = root.querySelectorAll<HTMLInputElement>(
+      'li > input[type="checkbox"][disabled], li > p > input[type="checkbox"][disabled]',
+    )
+    boxes.forEach((box, index) => {
+      box.disabled = false
+      box.dataset.taskIndex = String(index)
+      const label = taskLabelOf(box)
+      if (label && !box.getAttribute('aria-label')) box.setAttribute('aria-label', label)
+    })
+  }
+}
+
 /**
  * The rendered body of a file, its code blocks colored the way the editor colors them (FEN-1).
  * The HTML goes in by hand, once per change: React re-applies `dangerouslySetInnerHTML` on every
  * render of the page, which would strip the coloring again.
  */
-export function RenderedBody({ html, onImageClick }: { html: string; onImageClick?: (src: string) => void }) {
+export function RenderedBody({
+  html,
+  onImageClick,
+  onToggleCheckbox,
+  enhanceBlocks = false,
+}: {
+  html: string
+  onImageClick?: (src: string) => void
+  /** Enable direct toggling of GFM task checkboxes while reading. */
+  onToggleCheckbox?: (index: number, checked: boolean, input: HTMLInputElement) => void
+  /** Wrap tables and code blocks with Explorer's framed containers and Copy controls. */
+  enhanceBlocks?: boolean
+}) {
   const ref = useRef<HTMLDivElement>(null)
+  const onToggleRef = useRef(onToggleCheckbox)
+  onToggleRef.current = onToggleCheckbox
+  const interactiveCheckboxes = Boolean(onToggleCheckbox)
+
   useLayoutEffect(() => {
     const root = ref.current
     if (!root) return
     root.innerHTML = html
     highlightCodeBlocks(root)
-  }, [html])
+    if (enhanceBlocks || interactiveCheckboxes) {
+      if (enhanceBlocks) enhanceRenderedBody(root, interactiveCheckboxes)
+      else {
+        const boxes = root.querySelectorAll<HTMLInputElement>(
+          'li > input[type="checkbox"][disabled], li > p > input[type="checkbox"][disabled]',
+        )
+        boxes.forEach((box, index) => {
+          box.disabled = false
+          box.dataset.taskIndex = String(index)
+          const label = taskLabelOf(box)
+          if (label && !box.getAttribute('aria-label')) box.setAttribute('aria-label', label)
+        })
+      }
+    }
+  }, [html, enhanceBlocks, interactiveCheckboxes])
+
+  useEffect(() => {
+    const root = ref.current
+    if (!root || !interactiveCheckboxes) return
+    const onChange = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof HTMLInputElement) || target.type !== 'checkbox') return
+      const rawIndex = target.dataset.taskIndex
+      if (rawIndex === undefined) return
+      const index = Number(rawIndex)
+      if (!Number.isInteger(index) || index < 0) return
+      onToggleRef.current?.(index, target.checked, target)
+    }
+    root.addEventListener('change', onChange)
+    return () => root.removeEventListener('change', onChange)
+  }, [interactiveCheckboxes])
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
-    if (!onImageClick || event.defaultPrevented || event.button !== 0) return
+    if (event.defaultPrevented || event.button !== 0) return
+    const target = event.target as Element | null
+    const copyBtn = target?.closest<HTMLButtonElement>('button.sky-code-copy')
+    if (copyBtn) {
+      const block = copyBtn.closest('.sky-code-block')
+      const text = block?.querySelector('pre code')?.textContent ?? block?.querySelector('pre')?.textContent ?? ''
+      void navigator.clipboard?.writeText(text).then(
+        () => {
+          copyBtn.textContent = 'Copied'
+          copyBtn.dataset.copied = 'true'
+          window.setTimeout(() => {
+            copyBtn.textContent = 'Copy'
+            delete copyBtn.dataset.copied
+          }, 1600)
+        },
+        () => {
+          // Clipboard unavailable in this context.
+        },
+      )
+      return
+    }
+    if (!onImageClick) return
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     if (window.getSelection()?.toString()) return
-    const target = event.target as Element | null
     const img = target?.closest('img')
     if (!img || img.closest('a[href]')) return
     const src = img.getAttribute('src')
@@ -699,7 +867,12 @@ export function DocView({
   }, [edit, file])
   const [docRefreshSeq, setDocRefreshSeq] = useState(0)
   const editing = file !== '' && editingFile === file
-  const { doc, listing, overview, missing } = useDoc(file, editing, docRefreshSeq)
+  const currentFileRef = useRef(file)
+  currentFileRef.current = file
+  const skipPollRef = useRef(false)
+  const pendingCheckboxesRef = useRef(0)
+  const checkboxSaveChainRef = useRef<Promise<void>>(Promise.resolve())
+  const { doc, listing, overview, missing, acknowledgeVersion } = useDoc(file, editing, docRefreshSeq, skipPollRef)
 
   // Refresh the open directory or overview immediately after creating, trashing, or undoing a file.
   useDirChanges(
@@ -717,8 +890,15 @@ export function DocView({
     if (!canToggleEditing) return
     // Commit a focused property field before the editor is unmounted.
     editButton.current?.focus({ preventScroll: true })
+    if (!editing && pendingCheckboxesRef.current > 0) {
+      const target = file
+      void checkboxSaveChainRef.current.then(() => {
+        if (currentFileRef.current === target) setEditingFile(target)
+      })
+      return
+    }
     setEditingFile((current) => (current === file ? null : file))
-  }, [canToggleEditing, file])
+  }, [canToggleEditing, editing, file])
   useEffect(() => {
     if (!canToggleEditing) return
     const shortcut = (event: KeyboardEvent) => {
@@ -853,10 +1033,19 @@ export function DocView({
   const audioDrop = useFileDrop(canAddAudio, addAudio)
   const outline = useOutline(scrollRef, [doc?.path, doc?.html, editing])
   const segments = file.split('/').filter(Boolean)
+  const rootDir = segments[0] ?? ''
   const name = segments[segments.length - 1]
-  const titleRow = frontmatter.rows.find(
-    (row) => ['summary', 'title', 'name'].includes(row.key) && typeof row.value === 'string' && row.value.trim(),
-  )
+  const titleKeys =
+    rootDir === 'people' ||
+    rootDir === 'people-old' ||
+    rootDir === 'orgs' ||
+    rootDir === 'places' ||
+    rootDir === 'groups'
+      ? ['name', 'title', 'summary']
+      : ['title', 'summary', 'name']
+  const titleRow = titleKeys
+    .map((key) => frontmatter.rows.find((row) => row.key === key && typeof row.value === 'string' && row.value.trim()))
+    .find(Boolean)
   const isTopLevelDir = Boolean(listing && segments.length === 1 && name)
   const title =
     (doc?.path === file || canEditFrontmatter) && titleRow
@@ -894,6 +1083,32 @@ export function DocView({
   }
 
   const copyPath = () => copyAnyPath(file)
+
+  const toggleCheckbox = useCallback(
+    (index: number, checked: boolean, input: HTMLInputElement) => {
+      const targetFile = file
+      if (!targetFile) return
+      pendingCheckboxesRef.current += 1
+      skipPollRef.current = true
+      checkboxSaveChainRef.current = checkboxSaveChainRef.current.then(async () => {
+        try {
+          const { version } = await saveMarkdownCheckbox(targetFile, index, checked)
+          if (currentFileRef.current === targetFile && version !== null) {
+            acknowledgeVersion(version)
+          }
+        } catch (err) {
+          if (input.isConnected && currentFileRef.current === targetFile) {
+            input.checked = !checked
+            say(err instanceof Error ? err.message : 'Could not save checkbox change.')
+          }
+        } finally {
+          pendingCheckboxesRef.current = Math.max(0, pendingCheckboxesRef.current - 1)
+          if (pendingCheckboxesRef.current === 0) skipPollRef.current = false
+        }
+      })
+    },
+    [acknowledgeVersion, file, say],
+  )
 
   const revealDir = async (dirPath: string) => {
     try {
@@ -936,6 +1151,7 @@ export function DocView({
       before: async () => {
         // Commit a focused property, finish every save, then unmount before the file moves.
         editButton.current?.focus({ preventScroll: true })
+        await checkboxSaveChainRef.current
         // Done may already have unmounted the editor with its last save still in flight.
         const pending = editor.current ?? (closedEditor.current?.file === file ? closedEditor.current.handle : null)
         await pending?.savePending()
@@ -944,6 +1160,16 @@ export function DocView({
     })
 
   const isBrowsePage = !missing && !editing && !doc
+  const parentDirs = segments.slice(0, -1)
+  const collapsedDirs = parentDirs.length > 2 ? parentDirs.slice(0, -1) : []
+  const visibleParentDirs = parentDirs.length > 2 ? parentDirs.slice(-1) : parentDirs
+  const convHref = file ? messageHref(file) : null
+  const mtgHref = file && !convHref ? meetingHref(file) : null
+  const dedicatedView = convHref
+    ? { href: convHref, label: 'Conversation view', icon: 'chat' as const }
+    : mtgHref
+      ? { href: mtgHref, label: 'Meeting page', icon: 'calendar' as const }
+      : null
 
   return (
     <div
@@ -954,131 +1180,186 @@ export function DocView({
     >
       <div className="sky-doc-column">
         {!isBrowsePage && (
-          <header className="sky-head">
-            {file ? (
-              <span className="sky-title sky-crumbs">
-                {/* When the path is too long, the directories give way first; the name stays. */}
-                <span className="sky-crumb-dirs">
-                  <a className="sky-crumb" href="/explorer" onClick={(event) => inPlace(event, () => go('/explorer'))}>
-                    Explorer
-                  </a>
-                  <span className="sky-crumb-sep">/</span>
-                  {segments.slice(0, -1).map((segment, i) => (
-                    <Fragment key={i}>
-                      <a className="sky-crumb" href={fileHref(segments.slice(0, i + 1).join('/'))}>
-                        {segment}
-                      </a>
-                      <span className="sky-crumb-sep">/</span>
-                    </Fragment>
-                  ))}
-                </span>
-                <span className="sky-crumb-name">{name}</span>
-              </span>
-            ) : (
-              <span className="sky-title">Explorer</span>
-            )}
-            {/* The buttons belong to a file; a directory's page has none. */}
-            {file && !missing && (editing || doc) && (
-              <nav className="sky-tabs">
-                {editing && status && (
-                  <span className="sky-head-count" data-state={status.kind}>
-                    {status.text}
+          <header className="sky-head sky-doc-head">
+            <div className="sky-doc-head-inner">
+              {file ? (
+                <nav className="sky-title sky-crumbs" aria-label="Breadcrumb">
+                  <span className="sky-crumb-dirs">
+                    <a
+                      className="sky-crumb"
+                      href="/explorer"
+                      onClick={(event) => inPlace(event, () => go('/explorer'))}
+                    >
+                      Explorer
+                    </a>
+                    <span className="sky-crumb-sep">/</span>
+                    {collapsedDirs.length > 0 && (
+                      <>
+                        <Menu position="bottom-start" shadow="md" width={220}>
+                          <Menu.Target>
+                            <button
+                              type="button"
+                              className="sky-crumb sky-crumb-ellipsis"
+                              aria-label="Intermediate folders"
+                              title={parentDirs.join(' / ')}
+                            >
+                              …
+                            </button>
+                          </Menu.Target>
+                          <Menu.Dropdown>
+                            {collapsedDirs.map((segment, i) => {
+                              const target = fileHref(parentDirs.slice(0, i + 1).join('/'))
+                              return (
+                                <Menu.Item
+                                  key={target}
+                                  component="a"
+                                  href={target}
+                                  onClick={(event: MouseEvent<HTMLAnchorElement>) => inPlace(event, () => go(target))}
+                                >
+                                  {segment}
+                                </Menu.Item>
+                              )
+                            })}
+                          </Menu.Dropdown>
+                        </Menu>
+                        <span className="sky-crumb-sep">/</span>
+                      </>
+                    )}
+                    {visibleParentDirs.map((segment, i) => {
+                      const depthIndex = parentDirs.length - visibleParentDirs.length + i
+                      const target = fileHref(parentDirs.slice(0, depthIndex + 1).join('/'))
+                      return (
+                        <Fragment key={target}>
+                          <a className="sky-crumb" href={target} onClick={(event) => inPlace(event, () => go(target))}>
+                            {segment}
+                          </a>
+                          <span className="sky-crumb-sep">/</span>
+                        </Fragment>
+                      )
+                    })}
                   </span>
-                )}
-                {note && <span className="sky-head-count">{note}</span>}
-                {editing && conflict && (
-                  <>
-                    <Button size="sm" variant="primary" onClick={() => editor.current?.reload()}>
-                      Reload disk version
-                    </Button>
-                    <Button size="sm" variant="danger" onClick={() => editor.current?.overwrite()}>
-                      Overwrite disk version
-                    </Button>
-                  </>
-                )}
-                {!editing && <ExtensionFileActions file={file} />}
-                {canAddAudio && (
-                  <FileButton onChange={addAudio} accept={AUDIO_IMPORT_ACCEPT} multiple>
-                    {(props) => (
-                      <Button size="sm" {...props}>
-                        Add audio…
+                  <span className="sky-crumb-name" title={file}>
+                    {name}
+                  </span>
+                </nav>
+              ) : (
+                <span className="sky-title">Explorer</span>
+              )}
+              {/* The buttons belong to a file; a directory's page has none. */}
+              {file && !missing && (editing || doc) && (
+                <nav className="sky-tabs">
+                  {editing && status && (
+                    <span className="sky-head-count" data-state={status.kind}>
+                      {status.text}
+                    </span>
+                  )}
+                  {note && <span className="sky-head-count">{note}</span>}
+                  {editing && conflict && (
+                    <>
+                      <Button size="sm" variant="primary" onClick={() => editor.current?.reload()}>
+                        Reload disk version
                       </Button>
-                    )}
-                  </FileButton>
-                )}
-                <Tooltip
-                  label={`${editing ? 'Done' : 'Edit'} (⌘E)`}
-                  events={{ hover: true, focus: true, touch: false }}
-                >
-                  <Button
-                    ref={editButton}
-                    size="sm"
-                    aria-keyshortcuts="Meta+E"
-                    rightSection={<kbd aria-hidden="true">⌘ E</kbd>}
-                    onClick={toggleEditing}
+                      <Button size="sm" variant="danger" onClick={() => editor.current?.overwrite()}>
+                        Overwrite disk version
+                      </Button>
+                    </>
+                  )}
+                  {!editing && dedicatedView && (
+                    <a
+                      className="sky-doc-view-pill"
+                      href={dedicatedView.href}
+                      onClick={(event) => inPlace(event, () => go(dedicatedView.href))}
+                    >
+                      <ExplorerIcon name={dedicatedView.icon} size={14} />
+                      <span>{dedicatedView.label}</span>
+                    </a>
+                  )}
+                  {!editing && <ExtensionFileActions file={file} />}
+                  {canAddAudio && (
+                    <FileButton onChange={addAudio} accept={AUDIO_IMPORT_ACCEPT} multiple>
+                      {(props) => (
+                        <Button size="sm" {...props}>
+                          Add audio…
+                        </Button>
+                      )}
+                    </FileButton>
+                  )}
+                  <Tooltip
+                    label={`${editing ? 'Done' : 'Edit'} (⌘E)`}
+                    events={{ hover: true, focus: true, touch: false }}
                   >
-                    {editing ? 'Done' : 'Edit'}
-                  </Button>
-                </Tooltip>
-                {!railOpen && <RailToggle open={false} onClick={toggleRail} />}
-                <Menu position="bottom-end" shadow="md" width={220}>
-                  <Menu.Target>
-                    <ActionIcon size="lg" aria-label="More">
-                      ⋯
-                    </ActionIcon>
-                  </Menu.Target>
-                  <Menu.Dropdown>
-                    {!editing && (
-                      <Menu.Item onClick={() => go('/collections?document=' + encodeURIComponent(file))}>
-                        Manage collections
+                    <Button
+                      ref={editButton}
+                      size="sm"
+                      aria-keyshortcuts="Meta+E"
+                      rightSection={<kbd aria-hidden="true">⌘ E</kbd>}
+                      onClick={toggleEditing}
+                    >
+                      {editing ? 'Done' : 'Edit'}
+                    </Button>
+                  </Tooltip>
+                  {!railOpen && <RailToggle open={false} onClick={toggleRail} />}
+                  <Menu position="bottom-end" shadow="md" width={220}>
+                    <Menu.Target>
+                      <ActionIcon size="lg" aria-label="More">
+                        ⋯
+                      </ActionIcon>
+                    </Menu.Target>
+                    <Menu.Dropdown>
+                      {!editing && (
+                        <Menu.Item onClick={() => go('/collections?document=' + encodeURIComponent(file))}>
+                          Manage collections
+                        </Menu.Item>
+                      )}
+                      <Menu.Item
+                        onClick={() => openFind(editing)}
+                        rightSection={
+                          <kbd className="sky-menu-kbd" aria-hidden="true">
+                            ⌘ F
+                          </kbd>
+                        }
+                      >
+                        Find and replace…
                       </Menu.Item>
-                    )}
-                    <Menu.Item
-                      onClick={() => openFind(editing)}
-                      rightSection={
-                        <kbd className="sky-menu-kbd" aria-hidden="true">
-                          ⌘ F
-                        </kbd>
-                      }
-                    >
-                      Find and replace…
-                    </Menu.Item>
-                    <Menu.Item onClick={chatAbout}>Chat about this…</Menu.Item>
-                    {file.endsWith('.md') && <Menu.Item onClick={() => void keepForReuse()}>Keep for reuse</Menu.Item>}
-                    <Menu.Divider />
-                    <Menu.Label>Text size · {Math.round(scale * 100)}%</Menu.Label>
-                    <Menu.Item
-                      closeMenuOnClick={false}
-                      disabled={scale <= SCALE_MIN}
-                      onClick={() => setScale(scale - SCALE_STEP)}
-                    >
-                      Smaller
-                    </Menu.Item>
-                    <Menu.Item
-                      closeMenuOnClick={false}
-                      disabled={scale >= SCALE_MAX}
-                      onClick={() => setScale(scale + SCALE_STEP)}
-                    >
-                      Larger
-                    </Menu.Item>
-                    {scale !== 1 && (
-                      <Menu.Item closeMenuOnClick={false} onClick={() => setScale(1)}>
-                        Default size
+                      <Menu.Item onClick={chatAbout}>Chat about this…</Menu.Item>
+                      {file.endsWith('.md') && (
+                        <Menu.Item onClick={() => void keepForReuse()}>Keep for reuse</Menu.Item>
+                      )}
+                      <Menu.Divider />
+                      <Menu.Label>Text size · {Math.round(scale * 100)}%</Menu.Label>
+                      <Menu.Item
+                        closeMenuOnClick={false}
+                        disabled={scale <= SCALE_MIN}
+                        onClick={() => setScale(scale - SCALE_STEP)}
+                      >
+                        Smaller
                       </Menu.Item>
-                    )}
-                    <Menu.Divider />
-                    <Menu.Item disabled={exporting} onClick={() => void exportPdf()}>
-                      Export PDF
-                    </Menu.Item>
-                    <Menu.Item onClick={() => void copyPath()}>Copy path</Menu.Item>
-                    <Menu.Divider />
-                    <Menu.Item className="sky-menu-danger" disabled={removal.removing} onClick={() => void remove()}>
-                      Delete
-                    </Menu.Item>
-                  </Menu.Dropdown>
-                </Menu>
-              </nav>
-            )}
+                      <Menu.Item
+                        closeMenuOnClick={false}
+                        disabled={scale >= SCALE_MAX}
+                        onClick={() => setScale(scale + SCALE_STEP)}
+                      >
+                        Larger
+                      </Menu.Item>
+                      {scale !== 1 && (
+                        <Menu.Item closeMenuOnClick={false} onClick={() => setScale(1)}>
+                          Default size
+                        </Menu.Item>
+                      )}
+                      <Menu.Divider />
+                      <Menu.Item disabled={exporting} onClick={() => void exportPdf()}>
+                        Export PDF
+                      </Menu.Item>
+                      <Menu.Item onClick={() => void copyPath()}>Copy path</Menu.Item>
+                      <Menu.Divider />
+                      <Menu.Item className="sky-menu-danger" disabled={removal.removing} onClick={() => void remove()}>
+                        Delete
+                      </Menu.Item>
+                    </Menu.Dropdown>
+                  </Menu>
+                </nav>
+              )}
+            </div>
           </header>
         )}
 
@@ -1110,7 +1391,7 @@ export function DocView({
               </p>
             </div>
           ) : editing ? (
-            <article className="sky-doc" style={{ '--sky-doc-scale': scale } as CSSProperties}>
+            <article className="sky-doc sky-explorer-doc" style={{ '--sky-doc-scale': scale } as CSSProperties}>
               <IdentityLine state={frontmatter} file={file} onLeave={() => editor.current?.focusStart()} />
               <Editor
                 file={file}
@@ -1137,19 +1418,37 @@ export function DocView({
               onCopyPath={copyAnyPath}
             />
           ) : doc ? (
-            <article className="sky-doc" style={{ '--sky-doc-scale': scale } as CSSProperties}>
-              <IdentityLine state={frontmatter} file={doc.path} />
-              {doc.html ? (
-                <RenderedBody html={doc.html} onImageClick={openInlineImage} />
-              ) : (
-                <p className="sky-doc-empty">This file is empty.</p>
-              )}
-            </article>
+            (() => {
+              const { headingHtml, bodyHtml } = doc.html
+                ? splitLeadingHeading(doc.html)
+                : { headingHtml: null, bodyHtml: '' }
+              return (
+                <article className="sky-doc sky-explorer-doc" style={{ '--sky-doc-scale': scale } as CSSProperties}>
+                  <header className="sky-doc-header" data-has-title={headingHtml ? 'true' : undefined}>
+                    {headingHtml && <RenderedHtml className="sky-doc-hero" html={headingHtml} />}
+                    <IdentityLine state={frontmatter} file={doc.path} />
+                  </header>
+                  {bodyHtml ? (
+                    <RenderedBody
+                      html={bodyHtml}
+                      onImageClick={openInlineImage}
+                      onToggleCheckbox={toggleCheckbox}
+                      enhanceBlocks
+                    />
+                  ) : !headingHtml ? (
+                    <p className="sky-doc-empty">This file is empty.</p>
+                  ) : null}
+                </article>
+              )
+            })()
           ) : null}
         </div>
       </div>
       {file && !missing && railOpen && (editing || doc) ? (
         <DocumentRail
+          className="sky-explorer-rail"
+          headerTitle="Details"
+          showCopyPath
           state={frontmatter}
           file={file}
           day={doc?.day ?? null}
