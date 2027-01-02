@@ -13,6 +13,7 @@ import { serveChannel } from '../inference/channel.ts'
 import { forwardCodex } from '../inference/codex.ts'
 import { failure, rejected } from '../inference/rejection.ts'
 import * as guest from '../managedGuest.ts'
+import * as soul from '../soul.ts'
 import { codexModel, codexSession, runCodexMigration } from './codex.ts'
 import * as installer from './codexInstall.ts'
 import { codexBinary } from './codexInstall.ts'
@@ -64,11 +65,17 @@ test(
       env: { HOME: cwd },
     })
     const seen: string[] = []
+    const guidance: string[][] = []
     const progress: string[] = []
     let challenge = false
     const network = (async (_url: string, init: RequestInit) => {
       if (challenge) return new Response('private page', { headers: { 'content-type': 'text/html' } })
       const body = JSON.parse(String(init.body))
+      guidance.push(
+        [body.instructions, JSON.stringify(body.input)].map((part) =>
+          (part.match(/sample-preference-\w+/g) ?? []).join(),
+        ),
+      )
       seen.push(body.model + '/' + body.reasoning.effort)
       if (seen.length === 1) {
         const response = stream({
@@ -97,6 +104,9 @@ test(
         forwardCodex(call, signal, reserve, network, async () => ({ token: 'synthetic', account: 'atlas' })),
     )
     const jobs = join(cwd, 'jobs')
+    const principles = spyOn(soul, 'soulForTurn')
+      .mockResolvedValueOnce('sample-preference-first')
+      .mockResolvedValue('sample-preference-next')
     try {
       for (let i = 0; !channel.ready() && i < 100; i++) await delay(10)
       const run = async () =>
@@ -125,6 +135,12 @@ test(
       const saved = () => readFile(join(jobs, 'test/codex/thread.json'), 'utf8')
       const thread = await saved()
       const second = await run()
+      assert({
+        given: 'the notebook changes while the native job is idle',
+        should: 'use current guidance on every model request without adding it to replayed messages',
+        actual: guidance,
+        expected: [...Array(3).fill(['sample-preference-first', '']), ['sample-preference-next', '']],
+      })
       assert({
         given: 'a tool call streamed without Content-Type and a resumed turn with no tool observations',
         should: 'require fresh verification and preserve the native thread',
@@ -155,6 +171,7 @@ test(
       })
       await closeJob('test', jobs)
     } finally {
+      principles.mockRestore()
       channel.stop()
       await rm(cwd, { recursive: true, force: true })
     }
@@ -284,7 +301,7 @@ test(
             undefined,
             undefined,
             folder,
-            'codex',
+            { takeover: 'codex' },
           ),
       )
       const notice = { op: 'harness.fallback', reason: 'rate_limit' }

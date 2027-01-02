@@ -1,7 +1,7 @@
 import * as path from 'node:path'
 import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output } from 'ai'
 import { z } from 'zod'
-import { withAgentAutonomy } from '#lib/agents/autonomyPrompt.ts'
+import { withAgentAutonomy, withAgentOperations } from '#lib/agents/autonomyPrompt.ts'
 import { feedbackPlan, type FeedbackInterpreter } from '#lib/agents/feedback.ts'
 import { requestPlan } from '#lib/agents/requestPlan.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
@@ -19,7 +19,7 @@ import {
 import { cachedInstructions, withOpenAIBreakpoints } from '#shared/ai/promptCache.ts'
 import { DIR_CODE_SRC } from '#shared/config.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
-import { renderPromptFile } from '#shared/prompts/mod.ts'
+import { renderPromptFile, type RenderInput } from '#shared/prompts/mod.ts'
 import { assignmentFor, MODEL_TASKS, taskEffort } from '#universal/ai/tasks.ts'
 import { ActionAssessmentSchema, executionProofs, type ActionAssessment } from './actionOutcome.ts'
 import { agentGenerationSchema } from './generationSchema.ts'
@@ -34,12 +34,16 @@ export const interpretFeedback: FeedbackInterpreter = (context, signal) =>
 
 type PromptTask = Exclude<AgentTaskId, 'broker-auditor'>
 
-export async function instructions(task: PromptTask, proposal = false): Promise<string> {
+async function taskPrompt(task: PromptTask, proposal = false, input: RenderInput = {}): Promise<string> {
   // Read the exact template configured in Settings. Its catalog ID also identifies saved overrides.
   const entry = MODEL_TASKS.find((item) => item.id === task)
   if (!entry || !('prompt' in entry)) throw new Error('Missing agent prompt for ' + task)
   const file = path.join(DIR_CODE_SRC, proposal ? 'lib/workstreams/prompts/initiative.prompt.md' : entry.prompt)
-  const { output } = renderPromptFile(await readPromptFile(file), file, {})
+  return renderPromptFile(await readPromptFile(file), file, input).output
+}
+
+export async function instructions(task: PromptTask, proposal = false): Promise<string> {
+  const output = await taskPrompt(task, proposal)
   if (task === 'agent-turn' || task === 'agent-supervise') return withAgentAutonomy(output)
   return output
 }
@@ -89,7 +93,17 @@ export const assessAssignment: ActionAssessor = (context, signal) =>
 
 export const replyToOwner: typeof import('#lib/agents/agentTurn.ts').replyToOwner = async (...args) =>
   (await import('#lib/agents/agentTurn.ts')).replyToOwner(...args)
-export const turnInstructions = () => instructions('agent-turn')
+
+/** Only the host's tool names and event flags select instructions. Never render tool objects or event payloads. */
+export async function turnBaseInstructions(
+  turn: { chat: boolean; brokerIntent: boolean },
+  tools: readonly string[],
+  configFile?: string,
+) {
+  const available = Object.fromEntries(tools.map((name) => [name, true]))
+  const prompt = await taskPrompt('agent-turn', false, { turn, tools: available })
+  return withAgentOperations(prompt, configFile)
+}
 
 export const Initiative = z.strictObject({
   nextDuty: z

@@ -26,7 +26,7 @@ import { ModelRejection, readFailure, type ModelFailure } from '../inference/rej
 import { proposalInput } from '../maintenance/localSky.ts'
 import { codexHandoff, instructions, interrupted } from './brief.ts'
 import { openJob } from './jobs.ts'
-import { terminalGuest, type TerminalMission, type TerminalProgress } from './mod.ts'
+import { terminalGuest, type TerminalContext, type TerminalMission, type TerminalProgress } from './mod.ts'
 import { incomplete, observedOutcome, reporting, terminalResult, type TerminalResult } from './outcome.ts'
 import { guestTools } from './tools.ts'
 
@@ -71,12 +71,12 @@ export async function runPi(
   signal: AbortSignal,
   progress?: TerminalProgress,
   job?: string,
-  takeover?: 'codex',
+  context?: TerminalContext,
 ) {
   signal.throwIfAborted()
   const connection = codingConnection(getProfile(taskProfile('agent-coding')))
   const folder = job && (await openJob(job))
-  return piSession(connection, homedir(), mission, signal, progress, undefined, folder, takeover)
+  return piSession(connection, homedir(), mission, signal, progress, undefined, folder, context)
 }
 
 // Only the selected provider's inference endpoint can receive a signed request. The SDK
@@ -138,7 +138,7 @@ export async function piSession(
   progress?: TerminalProgress,
   onUsage?: (stats: { tokens: { total: number }; cost: number }) => void,
   folder?: string,
-  takeover?: 'codex',
+  context?: TerminalContext,
 ): Promise<TerminalResult> {
   signal.throwIfAborted()
   const reply = await runSession(connection, signal, {
@@ -147,7 +147,8 @@ export async function piSession(
     folder,
     progress,
     onUsage,
-    brief: (takeover ? codexHandoff + '\n\n' : '') + JSON.stringify(mission),
+    brief: (context?.takeover ? codexHandoff + '\n\n' : '') + JSON.stringify(mission),
+    soul: context?.soul,
     tools: terminalGuest() ? await guestTools(signal) : [],
     finish: { name: 'finish_mission', description: reporting, schema: terminalResult },
   })
@@ -269,6 +270,7 @@ type SessionTask<T> = {
 } & (
   | {
       kind: 'terminal'
+      soul?: TerminalContext['soul']
       review?: 'read' | 'revise'
       verification?: boolean
       folder?: string
@@ -347,7 +349,7 @@ async function runSession<T>(
                 ? verificationInstructions
                 : terminal.review
                   ? reviewInstructions
-                  : await withAgentAutonomy(instructions + ' ' + reporting),
+                  : await withAgentAutonomy(instructions + ' ' + reporting, terminal.soul),
             ],
           }
         : {}),

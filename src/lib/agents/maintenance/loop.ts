@@ -128,7 +128,7 @@ export async function supervise({ identity, inspect, diagnosis, delegate, signal
   )
   const turn = await engine.runTurn({
     abortSignal: signal,
-    instructions: [await withAgentAutonomy(duty), boundaries],
+    instructions: [await withAgentAutonomy(duty, 'universal'), boundaries],
     tools,
     toolApproval: {},
     stopAfterStep: ({ steps }) => {

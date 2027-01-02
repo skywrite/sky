@@ -12,6 +12,7 @@ import { managedGuest, workPolicy } from '../managedGuest.ts'
 import { betweenUpdates } from '../software/activity.ts'
 import { installDescription, requestPackages } from '../software/client.ts'
 import { installRequest } from '../software/policy.ts'
+import type { SoulScope } from '../soul.ts'
 import type { TerminalResult } from './outcome.ts'
 
 export function terminalGuest(): boolean {
@@ -37,12 +38,15 @@ export const terminalMission = z.strictObject({
 
 export type TerminalMission = z.infer<typeof terminalMission>
 export type TerminalProgress = (text: string, observation?: { tool: string; failures: number }) => void
+/** Host-selected context, outside the model's mission and the durable job journal. */
+export type TerminalContext = { soul?: SoulScope; takeover?: 'codex' }
 export type TerminalHarness = (
   mission: TerminalMission,
   signal: AbortSignal,
   progress?: TerminalProgress,
   /** Saves the work under this name until closeJob. Running the same name again continues it. */
   job?: string,
+  context?: TerminalContext,
 ) => Promise<TerminalResult>
 
 export const terminalDescription =
@@ -55,13 +59,13 @@ export const terminalDescription =
   'Never bypass a refusal, access the parent notebook or authorize external actions through this tool. ' +
   'Review the returned evidence and outstanding issues before claiming success. Changes in the VM persist.'
 
-export const delegateToTerminalAgent: TerminalHarness = async (mission, signal, progress, job) => {
+export const delegateToTerminalAgent: TerminalHarness = async (mission, signal, progress, job, context) => {
   if (!terminalGuest()) throw new Error('Terminal delegation requires a managed Sky agent VM.')
   signal.throwIfAborted()
   const harness = readSkyConfigFile()?.parsed.agent?.harness ?? 'pi'
   const run = (harness === 'pi' || harness === 'codex') && delegation(harness)
   if (!run) throw new Error('The configured harness does not support guest assignments.')
-  return betweenUpdates(() => run(terminalMission.parse(mission), signal, progress, job))
+  return betweenUpdates(() => run(terminalMission.parse(mission), signal, progress, job, context))
 }
 
 export async function installPackages(input: unknown, signal?: AbortSignal) {

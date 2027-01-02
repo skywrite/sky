@@ -31,6 +31,7 @@ import { renderChatSystemPrompt } from '#commands/lib/chat/systemPrompt.ts'
 import { createWebTools } from '#commands/lib/chat/webTools.ts'
 import { Command, CommandResult, Flag, whenNBTime } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
+import { soulForTurn } from '#lib/agents/soul.ts'
 import { createTerminalTools } from '#lib/agents/terminal/mod.ts'
 import { chatCalendarTools } from '#lib/calendar/tools.ts'
 import { datasetMessage } from '#lib/datasets/store.ts'
@@ -591,6 +592,7 @@ export default class AiChatTask extends Command {
       },
       producers: contextProducers(tasks),
       ambient: ctx,
+      turnGuidance: () => soulForTurn({ baseDir }),
       systemPrompt: async () => {
         const rendered = await renderChatSystemPrompt({
           config: config as Record<string, unknown>,

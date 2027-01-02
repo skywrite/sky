@@ -43,6 +43,7 @@ import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import { commandNameToToolName } from '#commands/lib/jsonSchema.ts'
 import { EventOutput, type OutputEvent } from '#commands/lib/output/EventOutput.ts'
+import { soulForTurn } from '#lib/agents/soul.ts'
 import { createTerminalTools } from '#lib/agents/terminal/mod.ts'
 import { chatCalendarTools } from '#lib/calendar/tools.ts'
 import { CalendarSchedulerClient } from '#lib/calendarScheduler/client.ts'
@@ -593,6 +594,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
         secrets: context.secrets,
         now: { date: clock.notebookDate, time: clock.notebookTime },
       }),
+      turnGuidance: () => soulForTurn({ baseDir: config.DIR_BASE }),
       systemPrompt: async () => {
         const { prompt } = await renderChatSystemPrompt({
           config: config as Record<string, unknown>,

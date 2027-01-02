@@ -5,7 +5,7 @@ import { contextProducers } from '#commands/lib/chat/producers.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import * as config from '#config'
-import { agentTaskModel, turnInstructions, type AgentWorkContext } from '#lib/agents/work/ai.ts'
+import { agentTaskModel, turnBaseInstructions, type AgentWorkContext } from '#lib/agents/work/ai.ts'
 import type { AssignmentStore } from '#lib/agents/work/store.ts'
 import { brokerCalendarLookup, calendarTools } from '#lib/calendar/tools.ts'
 import { brokerDatasetLookup, datasetApprovals, datasetTools } from '#lib/datasets/tools.ts'
@@ -26,6 +26,7 @@ import type { ChatObserver, ChatProgress } from './chatStream.ts'
 import type { ReadShared } from './collectionSources.ts'
 import { managedGuest } from './managedGuest.ts'
 import { health } from './runtime.ts'
+import { soulForTurn } from './soul.ts'
 import { terminalGuest } from './terminal/mod.ts'
 
 export interface TurnRuntime {
@@ -275,6 +276,7 @@ export async function runAgentSession(
   const today = typeof context.today === 'string' ? new PlainDate(context.today) : PlainDate.today()
   const startTime = new PlainDateTime(runtime?.now ?? today.ymd + ' 00:00')
   const baseDir = runtime?.store.notebookRoot ?? config.DIR_BASE
+  const configFile = runtime?.store.agentConfigFile
   // The worker can start before the notebook server on a fresh boot. Baseline gathering otherwise
   // retries for 90 seconds. Keep the agent's own files, receipts and evidence tools available immediately.
   const notebook = guest && runtime && baseDir === config.DIR_BASE && (await health(config.PORT_SERVER))
@@ -301,9 +303,14 @@ export async function runAgentSession(
     contextTokens: notebook ? 8000 : 0,
     producers: contextProducers(tasks),
     ambient: { today: { date: today.ymd, dayOfWeek: weekdayName(today.ymd) }, health: [], prices: [] },
+    turnGuidance: () => soulForTurn({ baseDir, configFile }),
     systemPrompt: async () =>
       [
-        await turnInstructions(),
+        await turnBaseInstructions(
+          { chat, brokerIntent: chat && guest && !execution && !managedGuest() },
+          Object.keys(tools),
+          configFile,
+        ),
         'Current event: ' + event + '. Use only tools available on this turn.',
         chat ? CHAT_VIEW_INSTRUCTIONS : '',
         chat && execution

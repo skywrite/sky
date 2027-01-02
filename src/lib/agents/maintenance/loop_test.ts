@@ -71,7 +71,7 @@ test('The maintenance supervisor must observe a diagnosis and a verified repair 
       const system = model.doStreamCalls[0]!.prompt.filter((part) => part.role === 'system')
         .map((part) => part.content)
         .join('\n')
-      const guidance = await withAgentAutonomy('')
+      const guidance = await withAgentAutonomy('', 'universal')
       assert({
         given: 'a supervised update repair',
         should: 'include both standing guidance and the specific maintenance restrictions',

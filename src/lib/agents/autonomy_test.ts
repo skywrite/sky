@@ -3523,6 +3523,20 @@ test('A guest acts from its brief and resumes its own files and receipts with no
   const create = spyOn(Object.getPrototypeOf(f.store), 'create').mockRejectedValue(
     new Error('Assignments unavailable.'),
   )
+  const installed = spyOn(guestMode, 'managedGuestInstallation').mockReturnValue(true)
+  const soul = path.join(f.local.DIR_BASE, 'me/soul.md')
+  const owner = 'Preserve the originals.'
+  const initial = 'Mark proofs in pencil.'
+  const revised = 'Mark proofs in ink.'
+  let sharing = true
+  f.broker.mockImplementation(async () => ({
+    ok: true,
+    message: 'Available.',
+    notebook: {
+      'me/about.md': { status: 'revoked' },
+      'me/soul.md': sharing ? { status: 'available', content: owner } : { status: 'revoked' },
+    },
+  }))
   const policy = (initiative: boolean) =>
     writeFile(
       f.identity,
@@ -3535,13 +3549,25 @@ test('A guest acts from its brief and resumes its own files and receipts with no
     )
   try {
     await policy(true)
+    await writeFile(soul, initial)
     const first = await f.tick('09:00')
     await policy(false)
+    sharing = false
+    await writeFile(soul, revised)
     await f.feedback([event('Use blue for the final copy.'), { ...event('Still being saved.'), pending: {} }])
     const second = await f.tick('09:10')
     await f.tick('09:15')
     const context = JSON.stringify(f.model.doStreamCalls[4]?.prompt)
     const memory = JSON.stringify(await agentMemory(f.store))
+    assert({
+      given: 'revoked owner sharing and a local edit between an interruption and the next Heartbeat',
+      should: 'resume with current principles from this agent’s own notebook and keep them out of saved progress',
+      actual: [0, 4].map((index) => {
+        const system = f.model.doStreamCalls[index]?.prompt.find((part) => part.role === 'system')?.content
+        return [owner, initial, revised].filter((value) => system?.includes(value) && !memory.includes(value))
+      }),
+      expected: [[owner, initial], [revised]],
+    })
     const id = terminalRun.mock.calls[0]?.[3]
     const planning = await heartbeatPlanning(
       f.store,
@@ -3596,6 +3622,7 @@ test('A guest acts from its brief and resumes its own files and receipts with no
       ],
     })
   } finally {
+    installed.mockRestore()
     create.mockRestore()
     cleanup.mockRestore()
     terminalRun.mockRestore()

@@ -4,7 +4,7 @@ import {
   gatherGroupEntities,
   gatherPeopleEntities,
 } from '#commands/all/ai/context/_entityContext.ts'
-import { withAgentAutonomy } from '#lib/agents/autonomyPrompt.ts'
+import { withAgentOperations } from '#lib/agents/autonomyPrompt.ts'
 import { LEGAL_REVIEW_CHAT_INSTRUCTIONS } from '#lib/legalReview/chat.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { WRITING_VOICE_CHAT_INSTRUCTIONS } from '#lib/writingVoice/tools.ts'
@@ -79,22 +79,23 @@ export async function renderChatSystemPrompt(
       ? googleAccountsBlock({ secrets: input.secrets, orgsDir: input.config.DIR_ORGS as string | undefined })
       : '',
   ])
+  const agent = agentIdentity(readSkyConfigFile()?.parsed.agent)
   const { output } = renderPromptFile(template, 'chat.prompt.md', {
+    agent: agent && { name: agent.name, role: agent.role },
     context: input.clock,
     entities: { block: formatPeopleBlock(people), groups: formatGroupsBlock(groups) },
     memory: { block: renderPreferenceBlock(memories) },
     google: { block: google },
   })
-  const isAgent = Boolean(agentIdentity(readSkyConfigFile()?.parsed.agent))
-  const baseOutput = isAgent ? stripNativeMacTasks(output) : output
+  const baseOutput = agent ? stripNativeMacTasks(output) : output
   return {
     prompt: [
-      await withAgentAutonomy(baseOutput),
+      await withAgentOperations(baseOutput),
       notebookBlock(input.config),
       profile,
       WRITING_VOICE_CHAT_INSTRUCTIONS,
       LEGAL_REVIEW_CHAT_INSTRUCTIONS,
-      isAgent ? AGENT_VM_TOOLS_INSTRUCTIONS : '',
+      agent ? AGENT_VM_TOOLS_INSTRUCTIONS : '',
     ]
       .filter(Boolean)
       .join('\n\n'),

@@ -2070,6 +2070,52 @@ test('ChatSession - a chat saved before the count was kept answers with its last
   }
 })
 
+test('revocable guidance reaches the current request and stays out of restored chat state', async () => {
+  const model = requestRecorder()
+  const first = 'Prefer a proof of the cover.'
+  const second = 'Begin with the index.'
+  let current = first
+  const options = {
+    contextTokens: 0,
+    invokeModel: model.invokeModel,
+    turnGuidance: async () => current,
+  }
+  const { session, tmp } = await makeSession(options)
+  try {
+    await session.start()
+    await session.send('Review the first draft.')
+    current = second
+    const voice = await session.conversationTools()
+    await session.send('Review the second draft.')
+    const snapshot = path.join(tmp, 'autosave.md')
+    const prompt = await readChatPrompt(snapshot)
+    const { state } = await loadResumeSession(snapshot, { baseDir: BASE_DIR, snapshot: true })
+    current = ''
+    const restored = await makeSession({ ...options, prompt, restore: state })
+    try {
+      await restored.session.start()
+      await restored.session.send('Continue.')
+      const base = 'You are a test assistant.'
+      const saved = JSON.stringify([prompt, state, model.requests.map((request) => request.messages)])
+      assert({
+        given: 'a preference that changes during a chat and is withdrawn before restart',
+        should: 'refresh voice and text without caching private instructions beside the thread or in its messages',
+        actual: [
+          model.requests.map((request) => request.instructions[0]),
+          voice.systemInstructions,
+          prompt?.system,
+          saved.includes(first) || saved.includes(second),
+        ],
+        expected: [[first + '\n\n' + base, second + '\n\n' + base, base], second + '\n\n' + base, base, false],
+      })
+    } finally {
+      await rm(restored.tmp, { recursive: true, force: true })
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true })
+  }
+})
+
 test('a thread brought back after a restart sends the prompt it sent before, counted with the same ratio', async () => {
   const before = requestRecorder()
   const first = await makeSession({ invokeModel: before.invokeModel, tokenRatio: 1.5, contextTokens: 300_000 })

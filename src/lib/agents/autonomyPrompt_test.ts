@@ -205,6 +205,16 @@ test('Direct guest chat labels About Me as the agent profile, trims Native Mac t
     const guest = await render()
 
     assert({
+      given: 'a personal installation and a guest using the same chat template',
+      should: 'give the guest its own identity without changing the personal assistant',
+      actual: [
+        personal.includes('You are Sky,'),
+        guest.includes('You are Sky,'),
+        guest.includes('You are Atlas. Your role is Writer.'),
+      ],
+      expected: [true, false, true],
+    })
+    assert({
       given: 'a notebook with me/about.md rendered in personal mode versus agent mode',
       should:
         'label About Me as the agent profile in agent mode, strip Native Mac tasks, describe guest VM tools and keep personal chat unchanged',
@@ -214,7 +224,7 @@ test('Direct guest chat labels About Me as the agent profile, trims Native Mac t
         personal.includes('## Guest VM tools'),
         guest.includes('## About the person you are helping'),
         guest.includes('## Your agent profile (About Me)'),
-        guest.includes('This is your own role, responsibilities, and operating guidance.'),
+        guest.includes('Your responsibilities, success criteria and role-specific instructions follow.'),
         guest.includes('Atlas prepares weekly library digests.'),
         guest.includes('## Native Mac tasks'),
         guest.includes('delegate_to_terminal_agent'),

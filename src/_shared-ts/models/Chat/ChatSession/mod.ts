@@ -294,6 +294,8 @@ export interface ChatSessionOptions {
   ambient: AmbientContext
   /** Rendered once per session, concurrently with the baseline gather */
   systemPrompt: () => Promise<string>
+  /** Re-read for each turn, including on resume. Never save revocable guidance in a prompt or message. */
+  turnGuidance?: () => Promise<string>
   tools: ToolFactory
   approvalHandler: ApprovalHandler
   /** The durable approval keys the host holds — snapshotted and saved with the transcript */
@@ -749,7 +751,9 @@ export default class ChatSession {
     images: ChatImage[] = [],
     research?: ResearchTracker,
   ) {
-    const instructions = this.systemPrompt || (await this.opts.systemPrompt())
+    const base = this.systemPrompt || (await this.opts.systemPrompt())
+    const guidance = await this.opts.turnGuidance?.()
+    const instructions = guidance ? guidance + '\n\n' + base : base
     const turn = Math.max(1, Math.ceil(conversation.length / 2))
     let clips: AttachmentRead[] | undefined
     const built = await this.opts.tools({
@@ -1233,8 +1237,14 @@ export default class ChatSession {
     const report: TurnReport = { context, sourceUrls: [], approvalRoundsExhausted: false }
     const replyImages: ChatImage[] = this.voiceImages.splice(0)
     try {
-      const { tools, toolApproval, instructions, referenceData } = abortSignal?.aborted
-        ? { tools: {}, toolApproval: {}, instructions: undefined, referenceData: undefined }
+      const { tools, toolApproval, systemInstructions, instructions, referenceData } = abortSignal?.aborted
+        ? {
+            tools: {},
+            toolApproval: {},
+            systemInstructions: this.systemPrompt,
+            instructions: undefined,
+            referenceData: undefined,
+          }
         : await this.conversationTools(
             this.turns.map((turn) => ({ ...turn })),
             replyImages,
@@ -1254,7 +1264,7 @@ export default class ChatSession {
         abortSignal,
         research: this.research,
         shouldYield: this.shouldYield,
-        instructions: [this.systemPrompt, this.contextPrompt, ...(instructions ? [instructions] : [])],
+        instructions: [systemInstructions, this.contextPrompt, ...(instructions ? [instructions] : [])],
         notebook: {
           instructions: this.contextPrompt,
           tokens: this.context.log.findLast((entry) => entry.stats)?.stats?.docTokens ?? 0,

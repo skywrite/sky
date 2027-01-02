@@ -276,11 +276,15 @@ Stop cancels the wait, and an explicit model `maxRetries` also bounds these retr
 
 Both providers cache a request as a prefix, in the order tools, system prompt, messages, and the newest models tie a
 reply's reasoning to everything sent before it.
-So a request only grows at its end.
+So a request normally grows only at its end.
 The system prompt has three parts: the base prompt, the notebook documents and the host's standing instructions.
-Each stays as it was first sent.
+The session preserves these parts as first sent.
 
-Whatever changes while a conversation runs rides with a message instead.
+One exception is `turnGuidance`, which supplies [inherited principles](../../../../lib/agents/docs/README.md#agent-mode).
+The session resolves this prefix for the current request and leaves it out of the saved prompt and transcript.
+A changed or withdrawn preference invalidates the cached prefix so a resumed chat cannot replay the old guidance.
+
+Ordinary changes while a conversation runs ride with a message instead.
 Documents a later turn admits arrive at the head of the person's message.
 Data a host keeps current, such as the drafts list, the live plan or a linked legal review, is the tool factory's
 `referenceData`: the session sends it with the message that follows a change, ahead of the person's words, and leaves

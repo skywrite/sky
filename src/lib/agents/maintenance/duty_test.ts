@@ -21,6 +21,7 @@ const failure: UpdateEvent = {
 }
 function scenario(install: Installation) {
   const actions: string[] = []
+  const scopes: (string | undefined)[] = []
   const host: MaintenanceHost = {
     install,
     identity: { name: 'Atlas', role: 'Writer' },
@@ -34,7 +35,8 @@ function scenario(install: Installation) {
       await delegate({ mode: 'repair', request: { objective: 'Restore the prerequisite.' } })
       return { action: 'retry', summary: 'Repaired prerequisite.' }
     },
-    terminal: async (mission) => {
+    terminal: async (mission, _signal, _progress, _job, context) => {
+      scopes.push(context?.soul)
       actions.push(mission.objective)
       return {
         outcome: 'completed',
@@ -50,12 +52,12 @@ function scenario(install: Installation) {
     },
     healthy: async () => false,
   }
-  return { host, actions }
+  return { host, actions, scopes }
 }
 
 test('Only an authorized guest can initiate one repair and resume verification on a later Heartbeat', async () => {
   await fixture(async ({ install }) => {
-    const { host, actions } = scenario(install)
+    const { host, actions, scopes } = scenario(install)
     await maintain(host)
     await setDuty(install, true)
     await maintain({ ...host, authorized: async () => false })
@@ -82,6 +84,12 @@ test('Only an authorized guest can initiate one repair and resume verification o
     host.healthy = async () => true
     await maintain(host)
     const last = await readDuty(install)
+    assert({
+      given: 'maintenance delegates inspection and repair',
+      should: 'exclude notebook preferences from both coding sessions',
+      actual: scopes,
+      expected: ['universal', 'universal'],
+    })
     assert({
       given: 'a clean terminal result, then a new build, then a healthy service',
       should: 'request a single retry and require the independent check after restart',

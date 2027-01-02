@@ -199,7 +199,7 @@ export async function maintain(host: MaintenanceHost): Promise<HeartbeatResult |
           duty.missions.push(mission)
           await save(duty)
           await check()
-          const result = await host.terminal(mission.request, signal)
+          const result = await host.terminal(mission.request, signal, undefined, undefined, { soul: 'universal' })
           mission.result = result
           await save(duty)
           return result

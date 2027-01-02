@@ -14,6 +14,7 @@ import { withAgentAutonomy } from '../autonomyPrompt.ts'
 import * as broker from '../broker/client.ts'
 import { forward } from '../inference/policy.ts'
 import { failure, ModelRejection, rejected } from '../inference/rejection.ts'
+import * as soul from '../soul.ts'
 import { runCodex } from './codex.ts'
 import * as install from './codexInstall.ts'
 import * as jobs from './jobs.ts'
@@ -98,7 +99,12 @@ test('Pi uses the current Neon effort on a saved job and when taking over from C
   const binary = spyOn(install, 'codexBinary').mockRejectedValue(new install.CodexInstallError('CLI unavailable.'))
   const notify = spyOn(broker, 'requestBroker').mockResolvedValue({ ok: true, message: 'Reported.' })
   const direct = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Called the provider directly.'))
-  const seen: { level: string; contents: string }[] = []
+  const principles = spyOn(soul, 'soulForTurn')
+    .mockResolvedValueOnce('sample-preference-first')
+    .mockImplementation(async (options) =>
+      options?.scope === 'universal' ? 'shared principles only' : 'sample-preference-next',
+    )
+  const seen: { level: string; contents: string; system: string }[] = []
   const relay = spyOn(shared, 'modelTransport').mockReturnValue((async (url: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(url, init)
     const data = Buffer.from(await request.arrayBuffer()).toString('base64')
@@ -111,6 +117,7 @@ test('Pi uses the current Neon effort on a saved job and when taking over from C
         seen.push({
           level: body.generationConfig.thinkingConfig.thinkingLevel,
           contents: JSON.stringify(body.contents),
+          system: JSON.stringify(body.systemInstruction),
         })
         const parts = [{ functionCall: { name: 'finish_mission', args: result }, thoughtSignature: 'sample' }]
         const chunk = {
@@ -148,7 +155,23 @@ test('Pi uses the current Neon effort on a saved job and when taking over from C
       AbortSignal.timeout(10000),
       undefined,
       'fresh',
+      { soul: 'universal' },
     )
+    assert({
+      given: 'a resumed Pi job with changed preferences and a separate maintenance job falling back from Codex',
+      should: 'refresh the system guidance, keep it out of history and preserve the maintenance restriction',
+      actual: seen.map(({ system, contents }) => [
+        system.includes('sample-preference-first'),
+        system.includes('sample-preference-next'),
+        system.includes('shared principles only'),
+        contents.includes('sample-preference-'),
+      ]),
+      expected: [
+        [true, false, false, false],
+        [false, true, false, false],
+        [false, false, true, false],
+      ],
+    })
     assert({
       given: 'an unavailable Codex installation on a new job',
       should: 'use the existing Pi preset and relay with only the new brief, preserving the scope',
@@ -175,6 +198,7 @@ test('Pi uses the current Neon effort on a saved job and when taking over from C
       ],
     })
   } finally {
+    principles.mockRestore()
     notify.mockRestore()
     binary.mockRestore()
     relay.mockRestore()
