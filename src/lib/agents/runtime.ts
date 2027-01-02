@@ -46,6 +46,7 @@ export async function mountPaths(roots: Roots) {
 export const guestPort = 18332
 export const vmName = 'sky-agent'
 export const stateDir = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'vm')
+export const pendingBeamFile = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'beam', 'pending.json')
 export const stageFile = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'stage.json')
 
 /** Image builders never get an agent's mounts, forwarded ports or identity. */
@@ -63,7 +64,19 @@ export function machineArgs(pack?: string, sizing: Resources = plans.Standard.ma
   ]
 }
 
-export function createArgs(port: number, [notebook, data]: string[], pack: string, sizing?: Resources) {
+export const bootCommand = [
+  '/bin/sh',
+  '-c',
+  'if [ -x /usr/local/bin/sky-boot ]; then exec /usr/local/bin/sky-boot; else exec sleep infinity; fi',
+]
+
+export function createArgs(
+  port: number,
+  [notebook, data]: string[],
+  pack: string,
+  sizing?: Resources,
+  command = bootCommand,
+) {
   return [
     ...machineArgs(pack, sizing),
     '--volume',
@@ -73,9 +86,7 @@ export function createArgs(port: number, [notebook, data]: string[], pack: strin
     '--port',
     port + ':' + guestPort,
     '--',
-    '/bin/sh',
-    '-c',
-    'if [ -x /usr/local/bin/sky-boot ]; then exec /usr/local/bin/sky-boot; else exec sleep infinity; fi',
+    ...command,
   ]
 }
 
@@ -147,6 +158,8 @@ async function sampleCpu(command: ReturnType<typeof machine>['command']) {
 }
 
 export interface MachineInfo {
+  cmd?: string[]
+  entrypoint?: string[]
   cpus?: number
   memory_mib?: number
   storage_gb?: number

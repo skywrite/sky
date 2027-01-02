@@ -44,6 +44,7 @@ import {
   health,
   machine,
   mountPaths,
+  pendingBeamFile,
   stageFile,
   stateDir,
   vmName,
@@ -146,7 +147,7 @@ const recordSchema = agentBrief.extend({
   timezone: z.string(),
 })
 type RecordData = z.infer<typeof recordSchema> & { registration: string; revision?: number; hidePortrait?: boolean }
-interface HostConfig {
+export interface HostConfig {
   DIR_SKY_LOCAL: string
   TIMEZONE?: string
   agentRoots(key: string): Roots
@@ -291,7 +292,7 @@ export function createAgentsHost(
     if (!keyPattern.test(key)) throw new AgentError('Invalid agent name.')
     return withProcessLock(path.join(config.DIR_SKY_LOCAL, 'locks', 'agent-' + key), run)
   }
-  async function withAgent<T>(key: string, run: (record: RecordData) => Promise<T>) {
+  async function withAgent<T>(key: string, run: (record: RecordData) => Promise<T>, purpose?: 'recoverBeam') {
     requireOwner()
     return locked(key, async () => {
       const record = await read(key).catch((error) => {
@@ -299,6 +300,16 @@ export function createAgentsHost(
         throw error
       })
       if (!record) throw new AgentNotFound('Agent not found. Refresh your list of agents.')
+      if (purpose !== 'recoverBeam') {
+        // A crashed Beam can leave a maintenance copy in the VM slot. Never auto-start it.
+        const interrupted = await lstat(pendingBeamFile(config.agentRoots(key))).catch((error) => {
+          if (!missing(error)) throw error
+        })
+        if (interrupted)
+          throw new AgentError(
+            'Beam was interrupted. Run sky agent:beam ' + key + ' --recover before managing this VM.',
+          )
+      }
       return run(record)
     })
   }

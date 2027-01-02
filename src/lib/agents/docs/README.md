@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2027-01-01
+updated: 2027-01-02
 ---
 
 # Agent setup
@@ -1301,3 +1301,35 @@ The host serializes registration, removal and grants by folder key outside the a
 An old confirmation cannot remove a replacement, and the old collection grants must be retired before reusing a key.
 Wait for private workers to finish their writes before moving the runtime.
 The shared image builders can continue independently.
+
+### Beam
+
+On the owner's Mac, `sky agent:beam atlas --to local` moves an idle or stopped agent to a clean local SmolVM.
+`sky agent:beam atlas --back` takes its current files and tools to a copy of the previous VM.
+Both operations keep the same registration, port, machine size, permissions and power state.
+The agent keeps using the same notebook and data folders, including changes made since the last transfer.
+This version supports local transfers on macOS with APFS.
+Running processes and memory stay behind.
+
+[Beam](../beam/mod.ts) holds the agent's lifecycle lock, checks for active work and parks the closed original disk.
+SmolVM records absolute paths, so only the machine in the registered directory may boot.
+Sky reads a copy of the source and prepares the destination with the service disabled and network controls active.
+It restores the guest home as the unprivileged guest user, including settings, browser profiles and the Sky checkout.
+The two mounts, `~/.cache`, Bun's install cache and the guest Trash stay out of the home archive.
+The destination must activate the same host-verified Flox lock.
+For a missing lock, use **Check portable tools** in **Software & Updates** and retry.
+The agent's network controls still apply to downloads.
+A clean VM starts with the base Ubuntu packages.
+Extra system packages and changes outside the home stay on the old disk.
+
+Each transfer keeps a private disk copy and a local encrypted Restic snapshot of the home, tools, notebook and data.
+Sky downloads a pinned Restic release on first use and verifies it before installation.
+The destination restores the guest home and tool definitions from the snapshot.
+The host never extracts the home archive or rewinds the mounts.
+Keep the agent's `~/.sky/agents/atlas/beam/` directory private.
+It contains the repository password alongside the backups and can grow with each transfer.
+Keep a separate backup in case the Mac is lost.
+
+If verification fails, Sky restores the original disk before releasing the agent.
+After an interruption, run `sky agent:beam atlas --recover`.
+The pending record blocks normal starts until recovery verifies the registration and the original VM directory.
