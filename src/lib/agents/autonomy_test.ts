@@ -852,6 +852,37 @@ test('an interrupted assignment handoff repairs its Today link and grant without
   }
 })
 
+test('Heartbeat replaces the last generated charter in memory without changing custom duties or schedules', async () => {
+  const f = await fixture()
+  try {
+    const current = (await readHeartbeat(f.local))!.brief
+    const previous = [
+      'Start from my brief and follow through on unfinished responsibilities.',
+      '',
+      'Review my commitments, open to-dos, reminders, projects, responsibilities in About Me and material shared with me.',
+      'Notice upcoming commitments, changed facts and opportunities that need attention.',
+      'Continue accepted work and investigate anything that has stalled. When an item needs a decision, check for independent work that can continue.',
+      'Respect explicit pauses, approvals and limits. Stay quiet when there is nothing useful to do.',
+    ].join('\n')
+    const header = '---\nkind: system\nrun: agent:heartbeat\nevery: 15m\nstatus: paused\n---\n\n'
+    const saved = header + previous + '\n'
+    await writeFile(f.charter, saved)
+    const upgraded = await readHeartbeat(f.local)
+    const untouched = await readFile(f.charter, 'utf8')
+    const edited = previous + '\nCheck new proofs on Fridays.'
+    await writeFile(f.charter, header + edited + '\n')
+    const custom = await readHeartbeat(f.local)
+    assert({
+      given: 'a paused generated charter and the same charter with a role-specific addition',
+      should: 'apply the current default only to the exact original and leave the file and owner edits alone',
+      actual: [current !== previous, upgraded?.brief, upgraded?.status, untouched, custom?.brief],
+      expected: [true, current, 'paused', saved, edited],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
 test('only Agent mode installs Heartbeat and a restart preserves a pause', async () => {
   const f = await fixture(true)
   const plan = spyOn(ai, 'planInitiative').mockResolvedValue(start)
@@ -3392,6 +3423,19 @@ test('An independent turn can commission a live app without creating tracked wor
     const system = JSON.stringify(f.model.doStreamCalls[0]?.prompt.filter((message) => message.role === 'system'))
     const { failureChecks } = JSON.parse(mission!.context!)
     assert({
+      given: 'a saved choice whose verification stops before a receipt arrives',
+      should: 'give the agent and harness a single status rule and require testing the interrupted state',
+      actual: [
+        system.split('## Live app checkout').length - 1,
+        system.split('SKY_APP_WAKE').length - 1,
+        [system, failureChecks].every((text) => text.includes('only while a current operation is confirmed running')),
+        failureChecks.includes('Interrupt an active check, then reopen the app'),
+        failureChecks.includes('outcome stays unconfirmed without a receipt'),
+        /I[’']m checking/.test(system + failureChecks),
+      ],
+      expected: [1, 1, true, true, true, false],
+    })
+    assert({
       given: 'an app brief with only a successful interaction in its checks',
       should: 'guide the owner agent on escalation and give the harness failure and recovery checks for both sizes',
       actual: [
@@ -4044,6 +4088,30 @@ test('One agent continues a Chat tool turn on Heartbeat and streams the result b
     await f.tick('10:15')
     const calls = f.model.doStreamCalls
     const prompts = calls.map(({ prompt }) => JSON.stringify(prompt))
+    const system = (index: number) =>
+      calls[index].prompt
+        .filter((part) => part.role === 'system')
+        .map((part) => part.content)
+        .join('\n')
+    assert({
+      given: 'Chat, a Heartbeat continuation and a later Chat reply',
+      should: 'send the same principles once with only the handoff and scheduling tools for the current event',
+      actual: [0, 3, 6].map((index) => {
+        const guidance = system(index)
+        return [
+          guidance.split('**Keep your word.**').length - 1,
+          guidance.includes('prepare_action'),
+          guidance.includes('track_work'),
+          guidance.includes('nextDuty'),
+          guidance.includes('finish_turn'),
+        ]
+      }),
+      expected: [
+        [1, true, false, false, true],
+        [1, false, true, true, true],
+        [1, true, false, false, true],
+      ],
+    })
     const tools = [
       'save_note',
       'workspace',

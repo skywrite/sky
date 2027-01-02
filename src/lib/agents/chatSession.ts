@@ -313,14 +313,6 @@ export async function runAgentSession(
         ),
         'Current event: ' + event + '. Use only tools available on this turn.',
         chat ? CHAT_VIEW_INSTRUCTIONS : '',
-        chat && execution
-          ? 'Use agent_broker for explicit account or host browser requests. Use only the exact targets and text in this message.'
-          : chat && guest && !managedGuest()
-            ? 'The broker intent is available for explicit account, messaging or host browser requests. Only the current message goes to the broker for independent authorization.'
-            : '',
-        chat && runtime?.apps && runtime.owner
-          ? 'Keep one-time visuals inline. Use list_apps and read_app before changing an app. You own all of your apps. Use the same tools with or without a Work link. Respect reviews and pauses.'
-          : '',
         tools.build_app ? (await import('./work/appBuilder.ts')).appGuidance : '',
       ]
         .filter(Boolean)

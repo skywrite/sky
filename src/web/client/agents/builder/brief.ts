@@ -60,8 +60,7 @@ export function manualBrief(d: Draft): Proposal {
     responsibilities:
       d.outcome.length > 1000 ? d.outcome : guide.responsibilities.map((text) => '- ' + text).join('\n'),
     success: guide.success.map((text) => '- ' + text).join('\n'),
-    approach:
-      'Work toward the outcome. Share an early result and continue independent work while decisions are pending.',
+    approach: '',
     personality: guide.voice?.[0] ?? 'Be direct and concise. Explain decisions in plain language and flag uncertainty.',
   }
   if (!last || !answer(last)) return brief
@@ -82,7 +81,10 @@ export function build(d: Draft, report: AgentsReport) {
   const fields = { ...proposal, name: d.identity?.name ?? proposal.name, ...d.edits }
   const name = fields.name.trim()
   const role = fields.role.trim()
-  const responsibilities = [fields.responsibilities.trim(), '### How to work', fields.approach.trim()].join('\n\n')
+  const approach = fields.approach.trim()
+  const responsibilities = [fields.responsibilities.trim(), ...(approach ? ['### How to work', approach] : [])].join(
+    '\n\n',
+  )
   const brief: Required<AgentBrief> = {
     name,
     role,
@@ -128,7 +130,7 @@ export function build(d: Draft, report: AgentsReport) {
     if (!available(name, report)) return 'That name is taken or reserved. Choose another.'
     if (!role || role.length > 80 || /[\r\n]/.test(role)) return 'Write the role on one line in 1–80 characters.'
     for (const k of Object.keys(sections) as Section[]) {
-      if (!fields[k].trim()) return 'Complete “' + sections[k] + '” before creating the agent.'
+      if (k !== 'approach' && !fields[k].trim()) return 'Complete “' + sections[k] + '” before creating the agent.'
     }
     if (brief.outcome.length > 1000) return 'Shorten the responsibility to 1,000 characters.'
     if (responsibilities.length > 5000)

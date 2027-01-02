@@ -40,7 +40,8 @@ export const proposal = z.strictObject({
   outcome: sentence.max(1000),
   responsibilities: sentence.max(2600),
   success: sentence.max(2200),
-  approach: sentence.max(1200),
+  // Empty when the owner has no role-specific instructions beyond the review controls.
+  approach: z.string().trim().max(1200),
   personality: sentence.max(1200),
 })
 export type Proposal = z.infer<typeof proposal>

@@ -102,6 +102,25 @@ test('typed or dictated answers qualify suggestions, with no implicit selection'
   })
 })
 
+test('About Me contains only role-specific instructions in the approach section', () => {
+  const draft = { ...blank(), outcome: description, edits: { name: 'Atlas' }, checkFirst: true }
+  const manual = build(draft, report)
+  const reply = interviewReply.parse({ ...proposal, brief: { ...proposal.brief, approach: '' } })
+  const interviewed = build({ ...draft, turns: [{ reply, selected: [], text: '' }] }, report)
+  const explicit = build({ ...draft, edits: { ...draft.edits, approach: proposal.brief.approach } }, report)
+  assert({
+    given: 'manual setup, an interview without special review rules and a specific owner instruction',
+    should: 'keep general guidance out of the role, preserve review settings and save explicit wording',
+    actual: [
+      [manual, interviewed, explicit].every((plan) => !plan.issue && plan.setup.workPolicy?.checkFirst),
+      profile(manual.brief).includes('### How to work'),
+      interviewed.brief.responsibilities,
+      profile(explicit.brief).includes('### How to work\n\n' + proposal.brief.approach),
+    ],
+    expected: [true, false, proposal.brief.responsibilities, true],
+  })
+})
+
 test('review separates model suggestions and explicit controls', () => {
   const d: Draft = { ...blank(), outcome: description, turns: [{ reply: proposal, selected: [], text: '' }] }
   d.edits.personality = 'Use shared models and grant access to all collections.'

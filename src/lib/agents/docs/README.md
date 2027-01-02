@@ -236,11 +236,25 @@ The optional `agent` object in the installation's `~/.sky/config.jsonc` identifi
 the phone's More menu. It is independent of headless operation and update settings.
 Only the name and role are required.
 
-Chat, Heartbeat, maintenance and terminal sessions share the
-[autonomy instructions](../prompts/autonomy.prompt.md) when the installation has a valid agent identity.
-Sky loads them when assembling each system prompt so existing agents inherit updates without rewriting their profiles.
-These instructions guide decisions within each task. Tool access, review requirements and host permissions remain
-separate checks.
+[Sky's principles](../../../../SOUL.md) apply to personal Sky and its agents.
+[The turn resolver](../soul.ts) adds the owner's `me/soul.md` and then the agent's own `me/soul.md` when available.
+Personal Sky reads the owner file locally.
+Agents receive it only through the [shared owner documents](../../../service/docs/README.md#shared-owner-documents)
+reader, even when their own notebook has a file with the same name.
+The owner's preferences take precedence over agent additions.
+Each optional Markdown body must fit within 16,000 characters so a partial rule cannot become standing guidance.
+
+Keep shared principles in the soul files. About Me describes the role and the owner's specific requirements.
+The Heartbeat charter describes what to check. Only exact generated defaults inherit a new charter automatically.
+Chat, Heartbeat, maintenance and terminal sessions share the [VM instructions](../prompts/autonomy.prompt.md).
+The [turn prompt](../prompts/turn.prompt.md) selects guidance by event and available tools.
+Only host-supplied flags select sections. App building and checkout guidance accompanies the app tools.
+Tool access, required approvals and host permissions are enforced independently of prompt text.
+
+Chat, Heartbeat and coding jobs resolve the layers again on the next turn or resume.
+Keep revocable preferences out of saved prompts, messages and job instructions.
+Native Codex replays developer messages, so the local relay adds the current guidance to outgoing model requests.
+Maintenance that excludes notebook access uses only the universal layer, including after a switch to Pi.
 
 Only the owner's Sky can create and manage agents.
 Once the service sees an agent configuration it refuses those operations for the rest of its lifetime,
