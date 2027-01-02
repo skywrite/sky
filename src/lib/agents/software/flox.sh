@@ -5,6 +5,10 @@ cd "$HOME"
 [ "$(id -un)" = sky-flox ] && [ "$(id -u)" != 0 ] || exit 1
 exec 9>tools.lock
 flock -w 30 9 || { echo 'A tool installation is still running. Retry shortly.' >&2; exit 1; }
+case "$1" in
+  lock) cat current/.flox/env/manifest.lock; exit ;;
+  manifest) cat current/.flox/env/manifest.toml; exit ;;
+esac
 if [ "$1" = inspect ]; then
   for attempt in {1..50}; do
     if nix store info --json 2>/dev/null | grep -q '"trusted":0'; then
@@ -33,9 +37,14 @@ mkdir -p -m 711 "$slot"
 cd "$slot"
 lock=.flox/env/manifest.lock
 case "$1" in
-  plan)
+  plan|restore)
     if [ ! -f .flox/env.json ]; then flox init --name sky-tools >&2; fi
     chmod 700 .flox
+    if [ "$1" = restore ]; then
+      cp /run/sky-beam.lock "$lock"
+      printf '%s' "$3" >.flox/env/manifest.toml
+      exit
+    fi
     if [ "$2" = install ] && [ -f "$HOME/current/$lock" ]; then
       cp "$HOME/current/$lock" "$lock"
     else

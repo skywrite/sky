@@ -116,17 +116,9 @@ for binary in /var/lib/sky-flox/current/bin/*; do
   if [ ! -e ".bin/$name" ] && [ ! -L ".bin/$name" ]; then ln -sT "$binary" ".bin/$name"; fi
 done`
 
-export async function installTools(
-  vm: Machine,
-  task: Task,
-  result: Result,
-  progress: (message: string) => Promise<void>,
-) {
-  const { entry, approved, access, roots } = task
-  await progress('Checking the private Nix installation')
-  await prepareFlox(vm, 'migrate')
+async function installer(vm: Machine, kind: string) {
   const script = await readFile(new URL('./flox.sh', import.meta.url), 'utf8')
-  const run = (step: string, ...args: string[]) =>
+  return (step: string, ...args: string[]) =>
     vm.command(
       [
         ...exec,
@@ -144,11 +136,80 @@ export async function installTools(
         script,
         'sky-tools',
         step,
-        entry.kind,
+        kind,
         ...args,
       ],
       920_000,
     )
+}
+
+async function linkTools(vm: Machine) {
+  await vm.command([
+    ...exec,
+    '--user',
+    'sky',
+    '--',
+    ...clean,
+    'HOME=/home/sky',
+    'PATH=/usr/bin:/bin',
+    '/bin/bash',
+    '-ec',
+    expose,
+  ])
+}
+
+export interface LockedTools {
+  manifest: string
+  lock: string
+  digest: string
+}
+
+export async function readLockedTools(dir: string, expected: string): Promise<LockedTools> {
+  const manifest = await readFile(join(dir, 'manifest.toml'), 'utf8')
+  const lock = await readFile(join(dir, 'manifest.lock'), 'utf8')
+  if (digest(lock) !== expected || manifest !== manifestFor(toolInventory(lock).map((t) => t.name)))
+    throw new Error('The saved Flox manifest or lock changed. Run Check portable tools before beaming.')
+  return { manifest, lock, digest: expected }
+}
+
+// The source runs only a maintenance command. Do not start the daemon or resolve anything there.
+export async function captureTools(vm: Machine, local: string) {
+  const run = await installer(vm, 'beam')
+  const lock = await run('lock')
+  const id = digest(lock)
+  const saved = await readLockedTools(join(local, 'software', 'flox', id), id).catch(() => {
+    throw new Error('The host has no verified copy of these tools. Run Check portable tools and retry Beam.')
+  })
+  if (saved.lock !== lock || saved.manifest !== (await run('manifest')))
+    throw new Error('The active environment differs from its saved copy. Run Check portable tools and retry Beam.')
+  return saved
+}
+
+// Restore the reviewed derivations verbatim. A failed replay must never re-resolve the flake.
+export async function restoreTools(vm: Machine, dir: string, expected: string) {
+  const saved = await readLockedTools(dir, expected)
+  await prepareFlox(vm, 'migrate')
+  const run = await installer(vm, 'beam')
+  await run('inspect')
+  await vm.command(['cp', '--mode', '644', join(dir, 'manifest.lock'), vmName + ':/run/sky-beam.lock'], 60_000)
+  await run('restore', saved.manifest)
+  await run('apply', expected)
+  if ((await run('inspect')) !== saved.lock || (await run('manifest')) !== saved.manifest)
+    throw new Error('Flox activation changed the locked environment. Beam could not verify the destination.')
+  await linkTools(vm)
+  return toolInventory(saved.lock)
+}
+
+export async function installTools(
+  vm: Machine,
+  task: Task,
+  result: Result,
+  progress: (message: string) => Promise<void>,
+) {
+  const { entry, approved, access, roots } = task
+  await progress('Checking the private Nix installation')
+  await prepareFlox(vm, 'migrate')
+  const run = await installer(vm, entry.kind)
   const current = await run('inspect')
   const installed = current.trim() ? toolInventory(current) : []
   result.tools = installed
@@ -196,18 +257,7 @@ export async function installTools(
   const snapshot = join(roots.DIR_SKY_LOCAL, 'software', 'flox', entry.lockDigest)
   await atomicWrite(join(snapshot, 'manifest.toml'), manifest)
   await atomicWrite(join(snapshot, 'manifest.lock'), published)
-  await vm.command([
-    ...exec,
-    '--user',
-    'sky',
-    '--',
-    ...clean,
-    'HOME=/home/sky',
-    'PATH=/usr/bin:/bin',
-    '/bin/bash',
-    '-ec',
-    expose,
-  ])
+  await linkTools(vm)
   if (entry.kind === 'tools') {
     await progress('Reclaiming unused Nix packages')
     await run('clean')

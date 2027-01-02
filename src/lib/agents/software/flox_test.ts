@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { hash } from '#lib/jobs/files.ts'
 import { assert, test } from '#test'
-import { installTools, toolInventory } from './flox.ts'
+import { captureTools, installTools, restoreTools, toolInventory } from './flox.ts'
 import { installRequest, packageSource, toolsDue, type Entry } from './policy.ts'
 import { entry, type Result } from './state.ts'
 
@@ -155,6 +156,90 @@ test('An owner approves an exact Flox lock and the agent only publishes its own 
     })
   } finally {
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Beam replays the exact host-verified Flox lock, including the other CPU architecture', async () => {
+  const local = await mkdtemp(join(tmpdir(), 'sky-flox-replay-'))
+  try {
+    const lock = JSON.stringify(locked())
+    const digest = hash(lock)
+    const dir = join(local, 'software', 'flox', digest)
+    const manifest = [
+      'schema-version = "1.19.0"',
+      '[options]',
+      'systems = ' + JSON.stringify(systems),
+      '[install]',
+      '"ffmpeg".flake = "github:NixOS/nixpkgs/nixos-26.11#ffmpeg"',
+      '',
+    ].join('\n')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'manifest.toml'), manifest)
+    await writeFile(join(dir, 'manifest.lock'), lock)
+    let active = lock
+    const calls: string[] = []
+    const vm = {
+      command: async (args: string[]) => {
+        if (args[0] === 'cp') {
+          calls.push(args.includes(join(dir, 'manifest.lock')) ? 'copy lock' : 'wrong file')
+          return ''
+        }
+        const step = args.includes('sky-tools') ? args[args.indexOf('sky-tools') + 1] : 'link'
+        calls.push(args[args.indexOf('--user') + 1] + '/' + step)
+        if (step === 'manifest') return manifest
+        if (step === 'lock' || step === 'inspect') return active
+        if (step === 'restore' && args.at(-1) !== manifest) throw new Error('wrong manifest')
+        if (step === 'apply' && args.at(-1) !== digest) throw new Error('wrong digest')
+        return ''
+      },
+    }
+    const source = await captureTools(vm, local)
+    const tools = await restoreTools(vm, dir, source.digest)
+    const verified = calls.splice(0)
+    const rejected = (p: Promise<unknown>) =>
+      p.then(
+        () => false,
+        () => true,
+      )
+    active = JSON.stringify(locked('b'))
+    const unknown = await rejected(captureTools(vm, local))
+    const changed = await rejected(restoreTools(vm, dir, digest))
+    const published = calls.includes('sky/link')
+    calls.length = 0
+    await writeFile(join(dir, 'manifest.lock'), active)
+    const broken = await rejected(restoreTools(vm, dir, digest))
+    await writeFile(join(dir, 'manifest.lock'), lock)
+    await writeFile(join(dir, 'manifest.toml'), manifest + '[hook]\n')
+    const edited = await rejected(restoreTools(vm, dir, digest))
+    assert({
+      given: 'a verified lock, a changed guest revision, a modified backup and a manifest with a hook',
+      should:
+        'never plan new versions, reject unverified inputs before contacting the destination and only link an exact replay',
+      actual: [tools, verified, unknown, changed, published, broken, edited, calls],
+      expected: [
+        [{ name: 'ffmpeg', version: '7.1' }],
+        [
+          'sky-flox/lock',
+          'sky-flox/manifest',
+          'root/migrate',
+          'sky-flox/inspect',
+          'copy lock',
+          'sky-flox/restore',
+          'sky-flox/apply',
+          'sky-flox/inspect',
+          'sky-flox/manifest',
+          'sky/link',
+        ],
+        true,
+        true,
+        false,
+        true,
+        true,
+        [],
+      ],
+    })
+  } finally {
+    await rm(local, { recursive: true, force: true })
   }
 })
 
