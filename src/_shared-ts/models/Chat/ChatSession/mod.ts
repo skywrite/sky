@@ -23,6 +23,7 @@ import type { ResolvedModel } from '#shared/ai/models.ts'
 import type { TokenUsage } from '#shared/ai/usage.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import type { ContextTurnLog, PreflightVerdict, TurnSettings } from '#shared/models/Chat/document/ContextLog/mod.ts'
+import type { ResearchRunLog } from '#shared/models/Chat/document/research.ts'
 import type { ResumeState } from '#shared/models/Chat/document/resume.ts'
 import type { ResearchContext } from '#shared/models/Chat/researchContext.ts'
 import { type Attachment, isRelativeAttachmentPath } from '#shared/models/Markdown/Document/attachment.ts'
@@ -414,6 +415,7 @@ export default class ChatSession {
   /** A host may queue user instructions while a tool is running. */
   shouldYield?: () => boolean
   research?: ResearchTracker
+  private readonly researchRuns: ResearchRunLog[]
 
   private legalReview: ResumeState['legalReview']
   private writingDrafts: NonNullable<ResumeState['writingDrafts']> = []
@@ -526,6 +528,8 @@ export default class ChatSession {
     // thread read back from a snapshot, or a branch, has turns before its
     // next message.
     const seed = this.seed
+    // A branch leaves the original reports in the chat that ran those searches.
+    this.researchRuns = seed?.researchRuns?.filter((run) => run.turn > (this.parent?.turn ?? 0)) ?? []
     this.notebookReads = mergeNotebookReads(seed?.notebookReads)
     this.legalReview = seed?.legalReview
     this.writingDrafts = seed?.writingDrafts?.map((ref) => ({ ...ref })) ?? []
@@ -673,6 +677,7 @@ export default class ChatSession {
       queries: [],
       lastTurn: 0,
       contextLog: [...this.contextLog],
+      ...(this.researchRuns.length ? { researchRuns: this.researchRuns } : {}),
       ...(this.notebookReads.length ? { notebookReads: this.notebookReads } : {}),
       ...(this.legalReview ? { legalReview: this.legalReview } : {}),
       ...(this.writingDrafts.length ? { writingDrafts: this.writingDrafts } : {}),
@@ -745,9 +750,13 @@ export default class ChatSession {
     research?: ResearchTracker,
   ) {
     const instructions = this.systemPrompt || (await this.opts.systemPrompt())
+    const turn = Math.max(1, Math.ceil(conversation.length / 2))
     let clips: AttachmentRead[] | undefined
     const built = await this.opts.tools({
       researchContext: {
+        onReports: (run) => {
+          this.researchRuns.push({ ...run, turn })
+        },
         shouldWrapUp: research ? () => research.wrapping : undefined,
         model: this.engine.resolvedModel,
         tokenRatio: this.tokenRatio,
@@ -1375,6 +1384,7 @@ export default class ChatSession {
         writingDrafts: this.writingDrafts,
         writingDraftFocus: this.writingDraftFocus,
         notebookReads: this.notebookReads,
+        ...(this.researchRuns.length ? { researchRuns: this.researchRuns } : {}),
         ...(this.pendingContext.length ? { pendingContext: [...this.pendingContext] } : {}),
         enrichment: this.enrichment,
         modelMessages: hasCompleteModelHistory(history, this.turns) ? history : undefined,
@@ -1460,6 +1470,7 @@ export default class ChatSession {
           writingDrafts: this.writingDrafts,
           writingDraftFocus: this.writingDraftFocus,
           notebookReads: this.notebookReads,
+          ...(this.researchRuns.length ? { researchRuns: this.researchRuns } : {}),
           ...(this.pendingContext.length ? { pendingContext: [...this.pendingContext] } : {}),
           enrichment: this.enrichment,
           modelMessages,

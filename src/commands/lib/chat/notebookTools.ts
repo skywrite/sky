@@ -281,7 +281,7 @@ export async function runToolCommand(
   tasks: CommandService,
   entry: Pick<DiscoveredTool, 'toolName' | 'commandName'> & { needsApproval?: boolean },
   input: Record<string, unknown>,
-  options: CreateNotebookToolsOptions = {},
+  options: CreateNotebookToolsOptions & { callId?: string } = {},
 ): Promise<Record<string, unknown>> {
   const reviewTurn =
     entry.commandName === 'legal:review' && (withoutBlankStrings(input).action ?? 'review') === 'review'
@@ -311,10 +311,11 @@ export async function runToolCommand(
   // A Stop from the host reaches the command through its context signal.
   const scoped = options.signal ? tasks.withSignal(options.signal) : tasks
   const runCommand = () => scoped.run(entry.commandName, args)
-  const run = () =>
-    entry.commandName === 'ai:research' && options.researchContext
-      ? researchContext.run(options.researchContext, runCommand)
-      : runCommand()
+  const run = () => {
+    const parent = options.researchContext
+    if (entry.commandName !== 'ai:research' || !parent) return runCommand()
+    return researchContext.run(options.callId ? { ...parent, callId: options.callId } : parent, runCommand)
+  }
   // legal:review reports a request it rejected before registering any agreement. Nothing was analyzed, so
   // that failure leaves the turn open for the corrected call; every other failure ends analysis for the turn.
   let rejected = false
@@ -456,7 +457,8 @@ export async function createNotebookTools(
       // The SDK hands each call the turn's abort signal; the command gets it as its own.
       execute: (input: Record<string, unknown>, call?: { abortSignal?: AbortSignal; toolCallId?: string }) => {
         const scoped = typeof tasks === 'function' ? tasks(call?.toolCallId) : tasks
-        const run = () => runToolCommand(scoped, entry, input, { ...options, signal: call?.abortSignal })
+        const run = () =>
+          runToolCommand(scoped, entry, input, { ...options, signal: call?.abortSignal, callId: call?.toolCallId })
         if (entry.commandName.startsWith('google:email:draft:') && options.gmailDraftFiles)
           return options.gmailDraftFiles.run(entry.toolName, input, run)
         return entry.commandName === 'calendar:schedule' ? calendarTurn.run(input, run) : run()

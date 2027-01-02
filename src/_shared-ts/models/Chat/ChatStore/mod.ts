@@ -163,6 +163,7 @@ async function loadLineage(filePath: string, options: LoadResumeOptions, seen: S
   if (recovery?.writingDrafts) own.writingDrafts = recovery.writingDrafts
   if (recovery?.writingDraftFocus) own.writingDraftFocus = recovery.writingDraftFocus
   if (recovery?.pendingContext) own.pendingContext = recovery.pendingContext
+  if (recovery?.researchRuns) own.researchRuns = recovery.researchRuns
   if (options.snapshot) {
     if (recovery?.enrichment) own.enrichment = recovery.enrichment
     else if (doc.tags.size > 0 || doc.rel.size > 0) {

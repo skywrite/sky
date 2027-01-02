@@ -196,6 +196,7 @@ export default class AiResearchTask extends Command {
         // The caller's Stop (an ended voice call, a stopped chat turn) ends every agent and the merge with it.
         signal: context.signal,
         shouldWrapUp: parent?.shouldWrapUp,
+        onReports: (reports) => parent?.onReports?.({ callId: parent.callId, question, purpose, reports }),
         onEvent: (event) => {
           // Each call in full, indented under the run: the web page reads the arrow as a call and shows it as a card.
           if (event.type === 'tool-call') {

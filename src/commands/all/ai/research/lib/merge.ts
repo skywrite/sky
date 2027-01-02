@@ -11,13 +11,14 @@
 
 import { generateText } from 'ai'
 import type { ResolvedModel } from '#shared/ai/models.ts'
+import type { ResearchReport } from '#shared/models/Chat/document/research.ts'
 import type { ResearchSource } from './sources.ts'
 
 /**
  * How an agent's turn ended: finished, out of reading room before it had read all it found, ended by the engine at
  * its step cap, stopped, or failed.
  */
-export type ReportStatus = 'complete' | 'out of room' | 'cut short' | 'stopped' | 'failed'
+export type ReportStatus = ResearchReport['status']
 
 export interface SourceReport {
   source: ResearchSource

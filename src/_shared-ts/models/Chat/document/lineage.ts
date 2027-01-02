@@ -28,6 +28,7 @@ export function prefixOf(state: ResumeState, turn: number): ResumeState {
   const drafts = state.writingDrafts?.filter((ref) => ref.turn <= turn)
   return {
     ...stateOfLog(conversation, contextLog),
+    ...(state.researchRuns ? { researchRuns: state.researchRuns.filter((run) => run.turn <= turn) } : {}),
     ...(state.notebookReads ? { notebookReads: state.notebookReads.filter((read) => read.turn <= turn) } : {}),
     ...(drafts ? { writingDrafts: drafts } : {}),
     ...(drafts?.some((ref) => ref.id === state.writingDraftFocus)
@@ -53,6 +54,7 @@ export function joinLineage(prefix: ResumeState, own: ResumeState): ResumeState 
     queries: own.queries.length > 0 ? [...own.queries] : [...prefix.queries],
     lastTurn: Math.max(prefix.lastTurn, own.lastTurn),
     contextLog,
+    ...(own.researchRuns ? { researchRuns: own.researchRuns } : {}),
     ...(prefix.notebookReads || own.notebookReads
       ? { notebookReads: mergeNotebookReads(prefix.notebookReads, own.notebookReads) }
       : {}),
@@ -72,6 +74,7 @@ export function ownOf(whole: ResumeState, inherited: number, parentTurn: number)
   const contextLog = whole.contextLog.filter((entry) => entry.turn > parentTurn)
   return {
     ...stateOfLog(conversation, contextLog),
+    ...(whole.researchRuns ? { researchRuns: whole.researchRuns.filter((run) => run.turn > parentTurn) } : {}),
     ...(whole.notebookReads ? { notebookReads: whole.notebookReads } : {}),
     ...(whole.legalReview ? { legalReview: whole.legalReview } : {}),
     ...(whole.writingDrafts ? { writingDrafts: whole.writingDrafts } : {}),

@@ -23,6 +23,7 @@ import { wrapLanguageModel } from 'ai'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import type { ChatEngineEvent } from '#shared/models/Chat/ChatEngine/mod.ts'
 import { apiErrorMessage } from '#shared/models/Chat/ChatEngine/turnErrorMessage.ts'
+import type { ResearchReport } from '#shared/models/Chat/document/research.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import truncate from '#shared/strings/truncate.ts'
 import { thrownOutcome, TimingSpan } from '#shared/timing/mod.ts'
@@ -61,6 +62,8 @@ export interface ResearchRunOptions {
   /** The caller's Stop: it ends every agent and the merge. */
   signal?: AbortSignal
   shouldWrapUp?: () => boolean
+  /** Record what each part supplied, even when the merge goes on to fail. */
+  onReports?: (reports: ResearchReport[]) => void
   /** Every agent's engine events, as they happen. */
   onEvent?: (event: ChatEngineEvent) => void
 }
@@ -184,6 +187,7 @@ export async function runResearch(opts: ResearchRunOptions): Promise<ResearchOut
 
     const ends = settled.map((result, i) => reportOf(sources[i]!, result, outOfRoom.has(sources[i]!.id)))
     const reports = ends.map((end) => end.report)
+    opts.onReports?.(reports.map(({ source, status, text }) => ({ part: source.id, status, text })))
     const failures = reports.flatMap((r) => (r.status === 'failed' ? [{ source: r.source, message: r.text }] : []))
     const unfinished = ends.flatMap((end) => (end.unfinished ? [end.unfinished] : []))
     if (failures.length === reports.length)

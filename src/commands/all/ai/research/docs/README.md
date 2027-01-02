@@ -1,6 +1,6 @@
 ---
 created: 2026-09-11
-updated: 2026-12-16
+updated: 2027-01-01
 ---
 
 # Research context limits
@@ -73,6 +73,12 @@ A Stop ends every agent and the merge and returns `Research stopped.`, never a p
 When every agent fails, research fails with the first failure's message.
 When some fail, the others are merged and Coverage names the failed parts.
 Each failed agent is logged with the stage `turn:<part>`, and a failed merge with `merge`.
+
+Chat keeps the individual reports in `session.researchRuns` in its [JSON log](../../../../../_shared-ts/models/Chat/docs/README.md#the-transcript-file).
+Each run records the turn, question, optional purpose and each part's status and full text before the merge.
+Match its `callId` to the merged tool result, since parallel calls can ask the same question.
+Keeping these reports separate from the tool result lets us check what the merge omitted without sending the
+reports to the parent model or adding them to the notebook transcript.
 
 The parent budget is fitted to the research model's declared context window
 using the shared reading-budget policy. The fit keeps 16k tokens of the window

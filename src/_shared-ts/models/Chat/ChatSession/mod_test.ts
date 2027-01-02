@@ -823,12 +823,67 @@ test('ChatSession passes current research constraints without retrieved document
   assert({
     given: 'a second turn with a changed model and reading disabled',
     should: 'pass each turn’s resolved model, token ratio, budget, and standing rules',
-    actual: seen.map(({ shouldWrapUp, ...context }) => ({ ...context, wrapping: shouldWrapUp?.() })),
+    actual: seen.map(({ shouldWrapUp, onReports: _, ...context }) => ({ ...context, wrapping: shouldWrapUp?.() })),
     expected: [
       { model: initial, tokenRatio: 1, contextTokens: 25_000, instructions, wrapping: false },
       { model: next, tokenRatio: 2, contextTokens: 0, instructions, wrapping: false },
     ],
   })
+})
+
+test('research reports survive recovery and filing outside the transcript and model history', async () => {
+  const model = requestRecorder()
+  const run = {
+    question: 'What changed for Atlas?',
+    purpose: 'Prepare an update.',
+    reports: [
+      { part: 'journal', status: 'complete' as const, text: 'Unmerged detail --> second line\nUnread: nothing' },
+      { part: 'messages', status: 'failed' as const, text: 'Example outage' },
+    ],
+  }
+  const first = await makeSession({
+    invokeModel: model.invokeModel,
+    tools: async ({ researchContext }) => {
+      researchContext?.onReports?.({ ...run, callId: 'first' })
+      researchContext?.onReports?.({ ...run, callId: 'follow-up', reports: run.reports.slice(0, 1) })
+      return { tools: {}, toolApproval: {} }
+    },
+  })
+  try {
+    await first.session.start()
+    await first.session.send('Check the project.')
+    const snapshot = await loadResumeSession(path.join(first.tmp, 'autosave.md'), { snapshot: true })
+    const expected = [
+      { ...run, turn: 1, callId: 'first' },
+      { ...run, turn: 1, callId: 'follow-up', reports: run.reports.slice(0, 1) },
+    ]
+    const restored = await makeSession({ restore: snapshot.state, invokeModel: model.invokeModel })
+    try {
+      await restored.session.start()
+      await restored.session.send('Continue.')
+      const saved = await restored.session.end({ save: true, enricher: stubEnricher })
+      const filed = await reload(saved!.path, restored.tmp)
+      assert({
+        given: 'two searches for the same question, then a restart and another turn',
+        should: 'keep both calls in the log alone and drop them when rewinding past the first turn',
+        actual: {
+          snapshot: snapshot.recovery?.researchRuns,
+          filed: filed.state.researchRuns,
+          rewound: restored.session.stateAt(0).researchRuns,
+          exposed: [
+            await readTextFile(saved!.path),
+            JSON.stringify(filed.state.modelMessages),
+            JSON.stringify(model.requests),
+          ].some((text) => text.includes('Unmerged detail')),
+        },
+        expected: { snapshot: expected, filed: expected, rewound: [], exposed: false },
+      })
+    } finally {
+      await rm(restored.tmp, { recursive: true, force: true })
+    }
+  } finally {
+    await rm(first.tmp, { recursive: true, force: true })
+  }
 })
 
 test('ChatSession - a zero budget reads nothing, and a budget after it gathers at the next message', async () => {

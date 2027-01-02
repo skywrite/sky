@@ -5,6 +5,7 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { CommandResult, type CommandService } from '#commands/mod.ts'
 import type { DocumentPageFetcher } from '#shared/models/AI/DocumentPages/client.ts'
 import { documentPage } from '#shared/models/AI/DocumentPages/mod.ts'
+import type { ResearchReport } from '#shared/models/Chat/document/research.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -360,14 +361,29 @@ test('the agents search with their model and only the merge writes with its own'
   })
 })
 
-test('research fails at the merge when the merge call fails', async () => {
+test('research logs the individual reports even when the merge fails', async () => {
+  const logged: ResearchReport[][] = []
+  const longReport = 'A finding. '.repeat(1200) + '\nUnread: nothing'
   const model = researchModel({
+    reports: { journal: longReport },
     merge: async () => {
       throw new Error('Synthetic merge outage')
     },
   })
-  const { options } = fixture(model)
+  const { options } = fixture(model, { onReports: (reports) => logged.push(reports) })
   const outcome = await runResearch(options)
+  assert({
+    given: 'five reports, including a partial search and one report longer than the returned digest limit',
+    should: 'record every input to the merge once, with its part, status and complete text',
+    actual: logged,
+    expected: [
+      RESEARCH_SOURCES.map(({ id }) => ({
+        part: id,
+        status: id === 'messages' ? 'out of room' : 'complete',
+        text: id === 'journal' ? longReport : REPORTS[id],
+      })),
+    ],
+  })
   assert({
     given: 'five reports and a merge call that fails',
     should: 'fail at the merge with its message, rather than return any one report as the answer',

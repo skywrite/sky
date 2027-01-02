@@ -18,8 +18,11 @@ import type { ConversationMessage } from '../type.d.ts'
 import type { ContextTurnLog } from './ContextLog/mod.ts'
 import ChatDocument from './mod.ts'
 import type { NotebookRead } from './notebookReads.ts'
+import type { ResearchRunLog } from './research.ts'
 
 export interface ResumeState {
+  /** Keep this chat's research log across saves without adding it to the conversation. */
+  researchRuns?: ResearchRunLog[]
   /** Notebook records explicitly read by tools, with the first turn that read each. */
   notebookReads?: NotebookRead[]
   /** Stable draft identities; reply threads share these records with their parent. */

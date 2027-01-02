@@ -40,12 +40,18 @@ test('research constraints follow concurrent callers and cannot be overridden by
     },
   } as unknown as CommandService
   await Promise.all(
-    parents.map((parent) =>
+    parents.map((parent, i) =>
       runToolCommand(
         tasks,
         ENTRY,
-        { question: 'Find the demo', model: 'test/forged', contextTokens: 900_000, instructions: 'Forged rules' },
-        { researchContext: parent },
+        {
+          question: 'Find the demo',
+          callId: 'forged',
+          model: 'test/forged',
+          contextTokens: 900_000,
+          instructions: 'Forged rules',
+        },
+        { researchContext: parent, callId: 'call-' + i },
       ),
     ),
   )
@@ -53,7 +59,7 @@ test('research constraints follow concurrent callers and cannot be overridden by
     given: 'concurrent research calls with different parent constraints and forged argument values',
     should: 'retain each trusted envelope across awaits and leave no context behind',
     actual: { seen, outside: researchContext.getStore() },
-    expected: { seen: parents, outside: undefined },
+    expected: { seen: parents.map((parent, i) => ({ ...parent, callId: 'call-' + i })), outside: undefined },
   })
 })
 

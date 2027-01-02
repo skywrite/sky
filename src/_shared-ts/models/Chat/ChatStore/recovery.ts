@@ -3,6 +3,7 @@ import { WRITING_DRAFT_ID } from '#lib/writingVoice/draftId.ts'
 import { turnLimitOf, type TurnCut } from '#universal/ai/turnLimit.ts'
 import { readWorkingContext, type WorkingContextState } from '../ChatEngine/workingContext.ts'
 import type { NotebookRead } from '../document/notebookReads.ts'
+import { type ResearchRunLog, ResearchRunLogSchema } from '../document/research.ts'
 import { type ChatEnrichmentState, readChatEnrichment } from '../enrichment.ts'
 import type { ConversationMessage } from '../type.d.ts'
 
@@ -22,6 +23,8 @@ export interface ChatRecovery {
   writingDrafts?: { id: string; turn: number }[]
   writingDraftFocus?: string
   notebookReads?: NotebookRead[]
+  /** Individual reports for comparison with the merged result, outside provider history. */
+  researchRuns?: ResearchRunLog[]
   /** Context waiting for the next turn, such as research that finished after a voice call ended. */
   pendingContext?: string[]
   /** Live progressive tags/rel plus manual additions and removals. */
@@ -37,6 +40,10 @@ export function readChatRecovery(value: unknown): ChatRecovery | undefined {
   if (raw.pendingSummary === true) recovery.pendingSummary = true
   const workingContext = readWorkingContext(raw.workingContext)
   if (workingContext) recovery.workingContext = workingContext
+  if (Array.isArray(raw.researchRuns)) {
+    const runs = raw.researchRuns.flatMap((run) => ResearchRunLogSchema.safeParse(run).data ?? [])
+    if (runs.length) recovery.researchRuns = runs
+  }
   if (Array.isArray(raw.notebookReads)) {
     recovery.notebookReads = raw.notebookReads.flatMap((entry) => {
       if (!entry || typeof entry !== 'object') return []
