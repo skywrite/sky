@@ -7,8 +7,12 @@ const prefix = 'sky:new-agent:v1'
 const link = (search = location.search) => new URLSearchParams(search).getAll('collection')
 const key = (ids = link()) => prefix + ':' + JSON.stringify(ids)
 const newDraftKey = (ids: string[], fresh = false) => 'sky:agent-setup:new:' + JSON.stringify([fresh, ...ids])
-const tabKey = (ref?: SessionRef) =>
-  ref ? 'sky:agent-setup:' + ref.id : newDraftKey(link(), new URLSearchParams(location.search).has('fresh'))
+function tabKey(ref?: SessionRef) {
+  if (ref) return 'sky:agent-setup:' + ref.id
+  // Keep an unsent handoff separate from this tab's ordinary New Agent draft.
+  if (history.state?.handoffId) return 'sky:agent-setup:handoff:' + history.state.handoffId
+  return newDraftKey(link(), new URLSearchParams(location.search).has('fresh'))
+}
 
 function clearBrowserDraft(ids: string[]) {
   sessionStorage.removeItem(key(ids))
@@ -112,7 +116,8 @@ export function readDraft(session?: BuilderSession): Snapshot {
   } catch {
     // Browsers that disable storage can still finish in one visit.
   }
-  return session ?? { data: blank(ids), step: 'outcome' }
+  const outcome = typeof history.state?.agentRequest === 'string' ? history.state.agentRequest : ''
+  return session ?? { data: { ...blank(ids), outcome }, step: 'outcome' }
 }
 export function storeDraft(data: Draft, step: Step, ref?: SessionRef) {
   try {

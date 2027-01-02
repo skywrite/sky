@@ -11,7 +11,7 @@ import { isMediaMoment } from '../../service/handler/import/readback.ts'
 import { AgentHeader } from './agents/AgentHeader.tsx'
 import { AgentsMain } from './agents/AgentsMain.tsx'
 import { Assignments } from './agents/Assignments.tsx'
-import { agentRouteOf, agentWorkHref, legacyAgentPath } from './agents/routes.ts'
+import { agentRouteOf, agentWorkHref, legacyAgentPath, newAgentHref } from './agents/routes.ts'
 import { AppsMain } from './apps/AppsMain.tsx'
 import { appsRouteOf, slidesRouteOf } from './apps/routes.ts'
 import { SlidesMain } from './apps/SlidesMain.tsx'
@@ -143,10 +143,12 @@ function App() {
   )
 }
 
+type BuilderHandoff = { automationRequest: string } | { agentRequest: string; handoffId: string }
+
 /** The path is the state: `/` is today, `/<ymd>` another day, `/thread/<id>` a conversation. */
 function useRoute(): [
   { path: string; search: string },
-  (to: string, replace?: boolean, state?: { automationRequest: string }) => void,
+  (to: string, replace?: boolean, state?: BuilderHandoff) => void,
 ] {
   const readRoute = () => {
     if (window.location.pathname === '/voice') history.replaceState(null, '', `/thread/${crypto.randomUUID()}`)
@@ -162,7 +164,7 @@ function useRoute(): [
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
-  const navigate = useCallback((to: string, replace = false, state: { automationRequest: string } | null = null) => {
+  const navigate = useCallback((to: string, replace = false, state: BuilderHandoff | null = null) => {
     if (replace) history.replaceState(state, '', to)
     else history.pushState(state, '', to)
     setRoute(readRoute())
@@ -1041,7 +1043,7 @@ function Canvas() {
               search={search}
               navigate={navigate}
               handoff={(to, request) =>
-                to === 'chat' ? askInNewChat(request) : go('/automations/new', false, { automationRequest: request })
+                to === 'chat' ? askInNewChat(request) : go(newAutomationHref(), false, { automationRequest: request })
               }
             />
           )
@@ -1065,6 +1067,12 @@ function Canvas() {
             draftId={automationDraftId}
             initialRequest={typeof history.state?.automationRequest === 'string' ? history.state.automationRequest : ''}
             navigate={navigate}
+            onOpenAgent={(agentRequest) =>
+              go(newAgentHref({ step: 'outcome', fresh: true }), false, {
+                agentRequest,
+                handoffId: crypto.randomUUID(),
+              })
+            }
             onOpenChat={askInNewChat}
           />
         ) : automationName ? (

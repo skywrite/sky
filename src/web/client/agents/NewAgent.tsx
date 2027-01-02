@@ -5,6 +5,7 @@ import { sessionId, type BuilderSession, type SessionRef, type Snapshot } from '
 import { maxExchanges, suggestedAnswers, type InterviewReply } from '#lib/agents/interview.ts'
 import type { AgentsReport } from '#lib/agents/types.ts'
 import { CollectionSelection } from '../collections/CollectionSelection.tsx'
+import { handoffText } from '../conversation/handoff.ts'
 import { useEntryDictation } from '../day/useEntryDictation.ts'
 import { taskHref } from '../settings/models/routes.ts'
 import { inPlace } from '../shell/inPlace.ts'
@@ -501,7 +502,7 @@ function Page({
   }
   const handOver = (to: 'chat' | 'automation') => {
     const { description, exchanges } = interviewInput(draft, Math.max(0, count - 1), false)
-    handoff(to, [description, ...exchanges.map(({ question, answer }) => question + '\n' + answer)].join('\n\n'))
+    handoff(to, handoffText(description, exchanges, turn && answer(turn)))
   }
   const restore = (index: number) => {
     const data = restoreProposal(draft, index)

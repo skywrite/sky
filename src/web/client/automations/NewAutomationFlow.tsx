@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { renderChatMarkdown } from '../chat/chatMarkdown.ts'
 import { BuilderComposer } from '../conversation/BuilderComposer.tsx'
 import { BuilderInterview } from '../conversation/BuilderInterview.tsx'
+import { handoffText } from '../conversation/handoff.ts'
 import { ObjectHistory } from '../conversation/ObjectHistory.tsx'
 import { useEntryDictation } from '../day/useEntryDictation.ts'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
@@ -33,6 +34,7 @@ export function NewAutomationFlow({
   draftId,
   initialRequest = '',
   navigate,
+  onOpenAgent,
   onOpenChat,
   scheduleLabel,
   titleOf,
@@ -40,6 +42,7 @@ export function NewAutomationFlow({
   draftId: string | null
   initialRequest?: string
   navigate: (to: string, replace?: boolean) => void
+  onOpenAgent: (request: string) => void
   onOpenChat?: (request: string) => void
   scheduleLabel: (trigger: string, frame: string) => string
   titleOf: (name: string) => string
@@ -427,7 +430,12 @@ export function NewAutomationFlow({
                       {data.destinationReason && <p>{data.destinationReason}</p>}
                       <div className="sky-auto-actions">
                         {data.destination === 'agent' ? (
-                          <Button variant="primary" size="sm" onClick={() => navigate('/agents/new')}>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => onOpenAgent(handoffText(data.request, data.answers, combinedReply(data)))}
+                          >
                             Set up an agent
                           </Button>
                         ) : (

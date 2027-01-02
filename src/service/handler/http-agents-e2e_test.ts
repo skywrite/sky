@@ -1637,6 +1637,105 @@ test(
 
 test(
   {
+    name: 'Automations hands off an editable request and its answers without starting an agent interview',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 30000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-agent-handoff-'))
+    const { agents, rows } = fixture()
+    const app = createTestHttpApp([path.join(root, 'time')], { agents })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const addr = server.address()
+      if (!addr || typeof addr === 'string') throw new Error('No test address')
+      const base = 'http://127.0.0.1:' + addr.port
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+      page.setDefaultTimeout(8000)
+      const request = 'Watch for new stories about Atlas.'
+      const question = 'What should happen after a match?'
+      const answer = 'Learn which stories matter and recommend a response.'
+      const original = 'Keep our research library up to date.'
+      const outcome = page.getByRole('textbox', { name: 'What would you like to hand off?' })
+      const sent: string[] = []
+      await page.route('**/agents/_api/guidance', (route) => {
+        sent.push(route.request().postData()!)
+        return route.abort()
+      })
+      await page.route('**/automations/_api/drafts', (route) =>
+        route.fulfill({ json: route.request().method() === 'GET' ? [] : { revision: 1 } }),
+      )
+      await page.route('**/automations/_api/setup', (route) => {
+        const answered = route.request().postDataJSON().answers.length > 0
+        return route.fulfill({
+          json: {
+            destination: answered ? 'agent' : 'automation',
+            understanding: request,
+            reply: 'I can help with that.',
+            gaps: [],
+            related: [],
+            question: answered ? null : { field: 'scope', prompt: question, choices: [] },
+          },
+        })
+      })
+      const fresh = base + '/agents/new?step=outcome&fresh=1'
+      await page.goto(fresh)
+      await outcome.fill(original)
+      await page.goto(base + '/automations/new')
+      const intro = page.getByRole('textbox', { name: 'Describe your automation' })
+      await intro.fill(request)
+      await intro.press('Enter')
+      await page.getByRole('heading', { name: question }).waitFor()
+      const reply = page.getByRole('textbox', { name: 'Reply to Sky' })
+      await reply.fill(answer)
+      await reply.press('Enter')
+      await page.getByRole('button', { name: 'Set up an agent' }).click()
+      await outcome.waitFor()
+      await maybeScreenshot(page, 'agent-handoff-mobile.png')
+      assert({
+        given: 'a switch from Automations with a clarification and an existing unsent agent request',
+        should: 'prefill only the conversation in the editor and leave the URL, grants and model untouched',
+        actual: [
+          await outcome.inputValue(),
+          page.url(),
+          await page.title(),
+          sent,
+          rows.length,
+          await page.locator('.sky-builder').evaluate((node) => node.scrollWidth <= node.clientWidth),
+        ],
+        expected: [request + '\n\n' + question + '\n' + answer, fresh, 'sky · New Agent', [], 0, true],
+      })
+      await outcome.fill('Handle the Atlas research brief.')
+      await page.reload()
+      const edited = await outcome.inputValue()
+      await page.goto(base + '/agents')
+      await page.getByRole('button', { name: /New agent/ }).click()
+      assert({
+        given: 'a reload and a return to the ordinary New Agent screen',
+        should: 'keep the two unsent drafts independent',
+        actual: [edited, await outcome.inputValue(), sent, rows.length],
+        expected: ['Handle the Atlas research brief.', original, [], 0],
+      })
+      await page.getByRole('button', { name: 'Configure manually' }).click()
+      await page.getByRole('button', { name: 'Edit name and role' }).waitFor()
+      assert({
+        given: 'manual setup from the opening prompt',
+        should: 'reuse the request without interviewing or creating the agent',
+        actual: [await page.locator('.builder-summary').innerText(), sent, rows.length],
+        expected: [original, [], 0],
+      })
+    } finally {
+      await browser?.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
     name: 'The agent interview follows the answers, reviews one brief and opens the new agent in Chat',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 60000,

@@ -548,11 +548,13 @@ export function NewAutomation({
   draftId = null,
   initialRequest = '',
   navigate,
+  onOpenAgent,
   onOpenChat,
 }: {
   draftId?: string | null
   initialRequest?: string
   navigate: (to: string, replace?: boolean) => void
+  onOpenAgent: (request: string) => void
   onOpenChat?: (request: string) => void
 }) {
   return (
@@ -560,6 +562,7 @@ export function NewAutomation({
       draftId={draftId}
       initialRequest={initialRequest}
       navigate={navigate}
+      onOpenAgent={onOpenAgent}
       onOpenChat={onOpenChat}
       scheduleLabel={scheduleWords}
       titleOf={titleOf}
