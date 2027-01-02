@@ -30,6 +30,7 @@ test('PlaceDocument.toPath: Japan location', () => {
     location: {
       country: 'JP',
       region: 'Tokyo',
+      city: 'Chuo City',
       subcity: 'Ginza',
       latitude: 35.6762,
       longitude: 139.6503,
@@ -40,7 +41,7 @@ test('PlaceDocument.toPath: Japan location', () => {
     given: 'Japan place',
     should: 'build correct path',
     actual: doc.toPath(),
-    expected: 'places/JP/Tokyo/Ginza/eat/Sukiyabashi-Jiro',
+    expected: 'places/JP/Tokyo/Chuo/eat/Sukiyabashi-Jiro',
   })
 })
 
@@ -95,6 +96,7 @@ test('PlaceDocument.toFilePath: Japan location (no places/ prefix)', () => {
     location: {
       country: 'JP',
       region: 'Tokyo',
+      city: 'Chuo City',
       subcity: 'Ginza',
       latitude: 35.6762,
       longitude: 139.6503,
@@ -105,7 +107,7 @@ test('PlaceDocument.toFilePath: Japan location (no places/ prefix)', () => {
     given: 'Japan place',
     should: 'build file path without places/ prefix',
     actual: doc.toFilePath(),
-    expected: 'JP/Tokyo/Ginza/eat/Sukiyabashi-Jiro',
+    expected: 'JP/Tokyo/Chuo/eat/Sukiyabashi-Jiro',
   })
 })
 

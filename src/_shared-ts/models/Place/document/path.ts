@@ -1,51 +1,5 @@
+import slugify from '#lib/string/slugify.ts'
 import type { PlaceLocation, PlacePathComponents } from './types.ts'
-
-/**
- * Place File Path Logic
- * =====================
- *
- * Places are stored in a hierarchical directory structure based on location.
- * The structure varies by country to balance navigability with usefulness.
- *
- * Google Maps provides these address components:
- *   - country: Country code (US, JP, MX, etc.)
- *   - administrative_area_level_1: State/province/prefecture
- *   - locality: City (or ward in Japan)
- *   - sublocality_level_1: Borough/district (e.g., Manhattan in NYC)
- *   - sublocality_level_2: Neighborhood (e.g., Ginza in Tokyo)
- *
- * We prefer the most granular subcity available (level_2 over level_1).
- * See tasks/all/places/_google.ts assembleGoogleAddressComponents() for parsing logic.
- *
- * Country Categories:
- * -------------------
- *
- * 1. COUNTRIES_WITH_REGIONS (English-speaking)
- *    State/province abbreviations are widely recognized.
- *    Path: places/country/state/city/subcity/type/Name.md
- *    Examples:
- *      - places/US/NY/New-York/Manhattan/drink/Ty-Bar.md
- *      - places/CA/ON/Toronto/eat/Restaurant.md
- *      - places/AU/NSW/Sydney/visit/Opera-House.md
- *      - places/GB/England/London/Soho/drink/Bar.md
- *
- * 2. COUNTRIES_USE_ADMIN_AS_CITY (Japan)
- *    Prefecture is recognizable, ward (locality) is not.
- *    Use prefecture as city, skip ward, use neighborhood as subcity.
- *    Path: places/country/prefecture/neighborhood/type/Name.md
- *    Examples:
- *      - places/JP/Tokyo/Ginza/eat/Sukiyabashi-Jiro.md
- *      - places/JP/Tokyo/Roppongi/drink/Bar.md
- *      - places/JP/Osaka/Dotonbori/eat/Restaurant.md
- *
- * 3. All Other Countries
- *    Skip region (abbreviations like Q.R., CDMX are not intuitive).
- *    Path: places/country/city/subcity/type/Name.md
- *    Examples:
- *      - places/MX/Cancun/Zona-Hotelera/drink/Coco-Bongo.md
- *      - places/FR/Paris/Le-Marais/eat/Cafe.md
- *      - places/IT/Rome/eat/Restaurant.md
- */
 
 /**
  * Known place types used in file paths.
@@ -75,11 +29,71 @@ export const PLACE_TYPES = new Set([
  */
 export const COUNTRIES_WITH_REGIONS = new Set(['US', 'CA', 'AU', 'GB', 'NZ'])
 
-/**
- * Countries where administrative_area_level_1 (prefecture) is more recognizable
- * than locality (ward). Use prefecture as city, skip ward, neighborhood becomes subcity.
- */
+/** In Japan the prefecture supplies the city segment. The locality can be a ward. */
 export const COUNTRIES_USE_ADMIN_AS_CITY = new Set(['JP'])
+
+const US_FEDERAL_DISTRICT = 'DC'
+// Google can put a borough or ward in either locality or sublocality. Check the name
+// so that a smaller neighborhood never takes its place when the district is missing.
+const NYC_BOROUGHS = new Set(['Bronx', 'Brooklyn', 'Manhattan', 'Queens', 'Staten-Island'])
+const TOKYO_WARDS = new Set([
+  'Adachi',
+  'Arakawa',
+  'Bunkyo',
+  'Chiyoda',
+  'Chuo',
+  'Edogawa',
+  'Itabashi',
+  'Katsushika',
+  'Kita',
+  'Koto',
+  'Meguro',
+  'Minato',
+  'Nakano',
+  'Nerima',
+  'Ota',
+  'Setagaya',
+  'Shibuya',
+  'Shinagawa',
+  'Shinjuku',
+  'Suginami',
+  'Sumida',
+  'Taito',
+  'Toshima',
+])
+
+function newYorkBorough(name: string): string | undefined {
+  const borough = name === 'The-Bronx' ? 'Bronx' : name
+  return NYC_BOROUGHS.has(borough) ? borough : undefined
+}
+
+function tokyoWard(name: string): string | undefined {
+  const ward = slugify(name, { preserveCase: true }).replace(/-(city|ward|ku)$/i, '')
+  return TOKYO_WARDS.has(ward) ? ward : undefined
+}
+
+/**
+ * Join a country-relative parent path and a city slug. The US federal district
+ * covers the same area as its city, so keep the distinguishing postal code
+ * on the city itself. Its saved geographic parent can still be the district.
+ */
+export function cityPath(parent: string, city: string): string {
+  const [country, region, ...rest] = parent.split('/')
+  if (country === 'US' && region === US_FEDERAL_DISTRICT && rest.length === 0 && city) {
+    const name = city.replace(/,?-D\.?C\.?$/i, '')
+    return `${country}/${name}-${region}`
+  }
+  return `${parent}/${city}`
+}
+
+function isDistrictCity(country: string, city?: string): boolean {
+  return country === 'US' && !!city?.endsWith(`-${US_FEDERAL_DISTRICT}`)
+}
+
+/** The district suffix belongs to the city slug. Restore the comma only for display. */
+export function displayCity(country: string, city: string): string {
+  return deslugify(isDistrictCity(country, city) ? city.replace(/-DC$/, ', DC') : city)
+}
 
 /**
  * De-slugify a string by replacing hyphens with spaces.
@@ -89,53 +103,46 @@ export function deslugify(slug: string): string {
   return slug.replace(/-/g, ' ')
 }
 
-/**
- * Slugify a string for use in file paths.
- * Simple version that just replaces spaces with hyphens.
- */
-function slugify(str: string): string {
-  return str.replace(/\s+/g, '-')
+/** Preserve existing country and city spellings, including accents. */
+function segment(name?: string | null): string {
+  return name?.trim().replace(/\s+/g, '-') ?? ''
 }
 
 /**
- * Build a place path from location data (without the `places/` prefix).
- *
- * Country-based rules:
- * - English-speaking (US, CA, AU, GB, NZ): country/region/city/subcity/type
- * - Japan: country/region/subcity/type (skip city/ward)
- * - Others: country/city/subcity/type (skip region)
- *
- * @example
- * buildPlacePath({ country: 'US', region: 'NY', city: 'New York', subcity: 'Manhattan', ... }, 'drink')
- * // => "US/NY/New-York/Manhattan/drink"
+ * Days and venues normally share a city directory. Keep at most one local area
+ * in New York (borough), Tokyo (ward) and London (neighborhood).
+ * More detailed address metadata can still be saved on the venue.
  */
-export function buildPlacePath(location: PlaceLocation, type: string): string {
-  const country = slugify(location.country)
-  const region = location.region ? slugify(location.region) : ''
-  const city = location.city ? slugify(location.city) : ''
-  const subcity = location.subcity ? slugify(location.subcity) : ''
+export function buildLocationPath(location: PlaceLocation): string {
+  const country = segment(location.country)
+  const region = segment(location.region)
+  const city = segment(location.city)
+  const subcity = segment(location.subcity)
 
-  let path: string
-  if (COUNTRIES_WITH_REGIONS.has(location.country)) {
-    // English-speaking: country/region/city
-    path = `${country}/${region}/${city}`
-  } else if (COUNTRIES_USE_ADMIN_AS_CITY.has(location.country)) {
-    // Japan: country/region (skip ward)
-    path = `${country}/${region}`
-  } else {
-    // Others: country/city (skip region)
-    path = `${country}/${city}`
+  if (COUNTRIES_USE_ADMIN_AS_CITY.has(country)) {
+    const prefecture = region || city
+    const ward = prefecture === 'Tokyo' ? (tokyoWard(city) ?? tokyoWard(subcity)) : undefined
+    return [country, prefecture, ward].filter(Boolean).join('/')
   }
 
-  // Append subcity if available
-  if (subcity) {
-    path = `${path}/${subcity}`
+  const parent = region && COUNTRIES_WITH_REGIONS.has(country) ? `${country}/${region}` : country
+  if (parent === 'US/NY') {
+    const nyc = city === 'New-York' || city === 'New-York-City'
+    const borough = newYorkBorough(city) ?? (!city || nyc ? newYorkBorough(subcity) : undefined)
+    if (borough) return `${parent}/New-York/${borough}`
+    if (nyc) return `${parent}/New-York`
   }
-
-  // Append type
-  path = `${path}/${type}`
-
+  const path = city ? cityPath(parent, city) : parent
+  if (country === 'GB' && city === 'London' && subcity && subcity !== city && subcity !== 'Greater-London') {
+    const neighborhood = slugify(subcity, { preserveCase: true })
+    if (neighborhood) return `${path}/${neighborhood}`
+  }
   return path
+}
+
+/** The relative directory for a venue in a geographic location. */
+export function buildPlacePath(location: PlaceLocation, type: string): string {
+  return `${buildLocationPath(location)}/${type}`
 }
 
 /**
@@ -148,70 +155,20 @@ export function buildPlacePath(location: PlaceLocation, type: string): string {
  * // => { country: "US", region: "NY", city: "New-York", subcity: "Manhattan", type: "drink", slug: "Ty-Bar" }
  */
 export function parsePlacePath(path: string): PlacePathComponents {
-  // Remove "places/" prefix if present
-  const normalized = path.replace(/^places\//, '')
-  const parts = normalized.split('/')
-
-  if (parts.length < 2) {
-    return { country: parts[0] || '' }
+  const [country = '', ...parts] = path.replace(/^places\//, '').split('/')
+  const result: PlacePathComponents = { country }
+  // Read the segments that were saved, including older neighborhoods outside the three cities.
+  const directCity = isDistrictCity(country, parts[0]) || (country === 'GB' && parts[0] === 'London')
+  if (COUNTRIES_WITH_REGIONS.has(country) && !directCity && parts.length && !PLACE_TYPES.has(parts[0])) {
+    result.region = parts.shift()
   }
+  if (parts.length && !PLACE_TYPES.has(parts[0])) result.city = parts.shift()
 
-  const country = parts[0]
-
-  // Helper to check if a segment is a known place type
-  const isType = (segment: string) => PLACE_TYPES.has(segment)
-
-  // Determine structure based on country
-  if (COUNTRIES_WITH_REGIONS.has(country)) {
-    // English-speaking: country/region/city/subcity?/type/slug?
-    const [, region, city, ...rest] = parts
-    if (rest.length === 0) {
-      return { country, region, city }
-    } else if (rest.length === 1) {
-      return { country, region, city, type: rest[0] }
-    } else if (rest.length === 2) {
-      // Check if first is type or subcity
-      if (isType(rest[0])) {
-        return { country, region, city, type: rest[0], slug: rest[1] }
-      }
-      return { country, region, city, subcity: rest[0], type: rest[1] }
-    } else {
-      // subcity/type/slug
-      return { country, region, city, subcity: rest[0], type: rest[1], slug: rest[2] }
-    }
-  } else if (COUNTRIES_USE_ADMIN_AS_CITY.has(country)) {
-    // Japan: country/region/subcity?/type/slug?
-    const [, region, ...rest] = parts
-    if (rest.length === 0) {
-      return { country, region }
-    } else if (rest.length === 1) {
-      return { country, region, type: rest[0] }
-    } else if (rest.length === 2) {
-      // Check if first is type or subcity
-      if (isType(rest[0])) {
-        return { country, region, type: rest[0], slug: rest[1] }
-      }
-      return { country, region, subcity: rest[0], type: rest[1] }
-    } else {
-      return { country, region, subcity: rest[0], type: rest[1], slug: rest[2] }
-    }
-  } else {
-    // Others: country/city/subcity?/type/slug?
-    const [, city, ...rest] = parts
-    if (rest.length === 0) {
-      return { country, city }
-    } else if (rest.length === 1) {
-      return { country, city, type: rest[0] }
-    } else if (rest.length === 2) {
-      // Check if first is type or subcity
-      if (isType(rest[0])) {
-        return { country, city, type: rest[0], slug: rest[1] }
-      }
-      return { country, city, subcity: rest[0], type: rest[1] }
-    } else {
-      return { country, city, subcity: rest[0], type: rest[1], slug: rest[2] }
-    }
-  }
+  // A day can stop at the neighborhood. Only a venue has a category and name after it.
+  if (parts.length >= 3 || (parts[0] && !PLACE_TYPES.has(parts[0]))) result.subcity = parts.shift()
+  if (parts.length) result.type = parts.shift()
+  if (parts.length) result.slug = parts.shift()
+  return result
 }
 
 /**
@@ -235,16 +192,15 @@ export function toDisplayString(location: PlacePathComponents): string {
   if (COUNTRIES_WITH_REGIONS.has(location.country)) {
     // English-speaking: include city and region abbreviation
     if (location.city) {
-      parts.push(deslugify(location.city))
+      parts.push(displayCity(location.country, location.city))
     }
     if (location.region) {
       parts.push(location.region) // Keep region as-is (it's already an abbreviation like NY)
     }
   } else if (COUNTRIES_USE_ADMIN_AS_CITY.has(location.country)) {
-    // Japan: include region (prefecture) as city
-    if (location.region) {
-      parts.push(deslugify(location.region))
-    }
+    // Raw addresses use the prefecture. Parsed paths already have it in the city segment.
+    const city = location.region || location.city
+    if (city) parts.push(deslugify(city))
     parts.push(location.country)
   } else {
     // Others: include city and country

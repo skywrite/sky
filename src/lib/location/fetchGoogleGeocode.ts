@@ -1,3 +1,5 @@
+import { buildLocationPath } from '#shared/models/Place/document/path.ts'
+
 export async function fetchGoogleGeocode(lat: number, lng: number, apiKey: string): Promise<Record<string, any>> {
   // add &fields=address_components to narrow down fields
   const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${apiKey}`
@@ -15,7 +17,7 @@ export interface GoogleAddressComponent {
 export interface GoogleAddressResult {
   country: string
   country_code: string
-  region: string // often the state (in my places task, I actually call it state)
+  region: string
   city: string
   subcity: string // e.g. Manhattan in NYC
   zip?: string
@@ -23,79 +25,43 @@ export interface GoogleAddressResult {
 }
 
 export function assembleGoogleAddressComponents(addressComponents: GoogleAddressComponent[]): GoogleAddressResult {
-  const res: GoogleAddressResult = { country: '', country_code: '', region: '', city: '', subcity: '', address: '' }
+  // Match the whole type anywhere in the array. A sublocality can never stand in for locality.
+  const part = (type: string) => addressComponents.find((item) => item.types.includes(type))
+  const name = (type: string) => part(type)?.short_name || ''
+  const country = name('country')
+  const region = name('administrative_area_level_1')
+  const locality = name('locality')
+  const town = name('postal_town')
+  const district = name('sublocality_level_1') || name('sublocality')
+  const neighborhood = name('neighborhood')
+  const area = name('sublocality_level_2')
+  let city = locality || town
+  let subcity = area || district || neighborhood
 
-  // Match exact type in the types array
-  // IMPORTANT: Must use .includes() on array, not types[0], to avoid missing matches
-  const matchTypes = (search: string) => (ac: GoogleAddressComponent) => ac.types.includes(search)
+  // Keep the borough or ward available even when Google also supplies a finer neighborhood.
+  if ((country === 'US' && region === 'NY') || (country === 'JP' && region === 'Tokyo')) {
+    subcity = district || area || neighborhood
+  } else if (country === 'GB' && (town === 'London' || locality === 'London')) {
+    // The postal town can identify the city while the locality names the neighborhood.
+    city = 'London'
+    subcity = neighborhood || area || (locality !== city && locality !== 'Greater London' ? locality : '') || district
+  }
 
-  res.country_code = addressComponents.find(matchTypes('country'))?.short_name || ''
-  res.country = addressComponents.find(matchTypes('country'))?.long_name || ''
-  res.region = addressComponents.find(matchTypes('administrative_area_level_1'))?.short_name || ''
-
-  // City: prefer locality, fall back to postal_town (UK)
-  const cityOption1 = addressComponents.find(matchTypes('locality'))?.short_name
-  const cityOption2 = addressComponents.find(matchTypes('postal_town'))?.short_name
-  res.city = cityOption1 || cityOption2 || ''
-
-  // Subcity: prefer neighborhood (level_2) over ward/borough (level_1)
-  const neighborhood = addressComponents.find(matchTypes('sublocality_level_2'))?.short_name
-  const ward = addressComponents.find(matchTypes('sublocality_level_1'))?.short_name
-  res.subcity = neighborhood || ward || ''
-
-  const zip = addressComponents.find(matchTypes('postal_code'))?.short_name
-  if (zip) res.zip = zip
-
-  const street = addressComponents.find(matchTypes('route'))?.short_name
-  const streetNumber = addressComponents.find(matchTypes('street_number'))?.short_name
-
-  if (street && streetNumber) res.address = `${streetNumber} ${street}`
-
-  return res
+  const zip = name('postal_code')
+  const street = name('route')
+  const number = name('street_number')
+  return {
+    country: part('country')?.long_name || '',
+    country_code: country,
+    region,
+    city,
+    subcity,
+    ...(zip ? { zip } : {}),
+    address: street && number ? `${number} ${street}` : '',
+  }
 }
 
-/**
- * Build a place path from location data.
- *
- * Country-based rules:
- * - English-speaking (US, CA, AU, GB, NZ, IE): places/country/state/city/subcity
- * - Japan: places/country/prefecture/subcity (skip ward)
- * - Others: places/country/city/subcity (skip region)
- *
- * @example
- * buildPlacePath({ country_code: 'US', region: 'NY', city: 'New York', subcity: 'Manhattan', ... })
- * // => "places/US/NY/New-York/Manhattan"
- */
+/** Day locations use the same geographic hierarchy as the places filed beneath them. */
 export function buildPlacePath(location: GoogleAddressResult): string {
-  const slugify = (str: string) => str.replace(/\s+/g, '-')
-
-  const country = slugify(location.country_code)
-  const region = slugify(location.region)
-  const city = slugify(location.city)
-  const subcity = slugify(location.subcity)
-
-  // English-speaking countries: state/province abbreviations are widely recognized
-  const COUNTRIES_WITH_REGIONS = new Set(['US', 'CA', 'AU', 'GB', 'NZ', 'IE'])
-
-  // Japan: prefecture (admin_level_1) is recognizable, ward (locality) is not
-  const COUNTRIES_USE_ADMIN_AS_CITY = new Set(['JP'])
-
-  let path: string
-  if (COUNTRIES_WITH_REGIONS.has(location.country_code)) {
-    // English-speaking: places/country/state/city
-    path = `places/${country}/${region}/${city}`
-  } else if (COUNTRIES_USE_ADMIN_AS_CITY.has(location.country_code)) {
-    // Japan: places/country/prefecture (skip ward)
-    path = `places/${country}/${region}`
-  } else {
-    // Others: places/country/city (skip region)
-    path = `places/${country}/${city}`
-  }
-
-  // Append subcity if available
-  if (location.subcity) {
-    path = `${path}/${subcity}`
-  }
-
-  return path
+  return `places/${buildLocationPath({ ...location, country: location.country_code })}`
 }

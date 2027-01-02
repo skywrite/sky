@@ -1,8 +1,10 @@
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import * as path from 'node:path'
-import PlaceDocument from '#shared/models/Place/mod.ts'
+import { buildPlacePath as dayPath } from '#lib/location/fetchGoogleGeocode.ts'
+import PlaceDocument, { parsePlacePath, toDisplayString } from '#shared/models/Place/mod.ts'
 import PlaceStore from '#shared/models/Store/PlaceStore/mod.ts'
 import { assert, test } from '#test'
+import { describePlace } from './describe.ts'
 import {
   ensureCityIn,
   ensureGeography,
@@ -12,6 +14,7 @@ import {
   placesNamed,
   type FoundGeography,
 } from './locations.ts'
+import { createVenueFile, placeCreationPath } from './paths.ts'
 
 const TODAY = '2026-02-12'
 
@@ -26,6 +29,110 @@ async function notebook(records: Record<string, string>, run: (dir: string, stor
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('same-named venues in different neighborhoods share a city directory without overwriting each other', async () => {
+  await notebook({}, async (dir) => {
+    const venues = ['East End', 'West End'].map((subcity) =>
+      PlaceDocument.create({ name: 'Sample Cafe', type: 'eat', location: { country: 'FR', city: 'Atlas', subcity } }),
+    )
+    const files = await Promise.all(venues.map((venue) => createVenueFile(path.join(dir, 'locations'), venue)))
+    const saved = await PlaceStore.build(dir)
+    assert({
+      given: 'two concurrent saves to the same city and category',
+      should: 'keep both records with unique filenames and preserve the neighborhoods in their metadata',
+      actual: [
+        saved.placePaths.sort(),
+        await Promise.all(
+          files.map(async ({ file }) => PlaceDocument.fromMarkdown(await readFile(file, 'utf8')).location?.subcity),
+        ),
+      ],
+      expected: [
+        ['places/FR/Atlas/eat/Sample-Cafe', 'places/FR/Atlas/eat/Sample-Cafe-2'],
+        ['East End', 'West End'],
+      ],
+    })
+  })
+})
+
+test('a neighborhood day counts toward its city even when the neighborhood has no saved record', () => {
+  const city = 'places/GB/England/London'
+  const ref = dayPath({
+    country: 'United Kingdom',
+    country_code: 'GB',
+    region: 'England',
+    city: 'London',
+    subcity: 'Sample Square',
+    address: '',
+  })
+  assert({
+    given: 'a day in a named London neighborhood',
+    should: 'match the city and only that neighborhood',
+    actual: [city, `${city}/Sample-Square`, `${city}/West-End`].map((place) =>
+      isLocatedIn(PlaceStore.empty(), ref, [place]),
+    ),
+    expected: [true, true, false],
+  })
+})
+
+test('the federal district is a single city segment in days, venues and saved geography', async () => {
+  await notebook({}, async (dir, store) => {
+    const region = { code: 'DC', name: 'Sample District' }
+    const city = { country: 'US', region: region.code, city: 'Atlas' }
+    const address = { ...city, country_code: city.country, country: 'United States', subcity: '', address: '' }
+    const ref = dayPath(address)
+    const venue = PlaceDocument.create({ name: 'Sample Cafe', type: 'eat', location: { ...city, subcity: 'East End' } })
+    const parsed = parsePlacePath(venue.toPath())
+    const before = describePlace(store, ref)
+    const saved = await ensureGeography(
+      store,
+      dir,
+      { kind: 'city', name: city.city, country: city.country, region },
+      TODAY,
+    )
+    const doc = store.findByPlacePath(saved.ref)!.value
+    const manual = await ensureCityIn(store, dir, city.city, doc.parent!, TODAY)
+    assert({
+      given: 'a federal district, a neighborhood and a venue',
+      should: 'use one city slug across entry points and keep the district parent for searches',
+      actual: [
+        ref,
+        saved.ref,
+        manual,
+        placeCreationPath(doc),
+        venue.toFilePath(),
+        placeCreationPath(venue),
+        parsed,
+        toDisplayString(parsed),
+        before,
+        describePlace(store, ref),
+        isLocatedIn(store, ref, [doc.parent!]),
+      ],
+      expected: [
+        'places/US/Atlas-DC',
+        'places/US/Atlas-DC',
+        { ref: 'places/US/Atlas-DC', created: [] },
+        'US/Atlas-DC',
+        'US/Atlas-DC/eat/Sample-Cafe',
+        'US/Atlas-DC/eat/Sample-Cafe',
+        { country: 'US', city: 'Atlas-DC', type: 'eat', slug: 'Sample-Cafe' },
+        'Atlas, DC',
+        'Atlas, DC, USA',
+        'Atlas, DC, USA',
+        true,
+      ],
+    })
+    assert({
+      given: 'a city with the same name in another state, an already qualified name and an Irish county',
+      should: 'apply the district suffix only once and follow the shared hierarchy elsewhere',
+      actual: [
+        dayPath({ ...address, region: 'VT' }),
+        dayPath({ ...address, city: 'Atlas, D.C.' }),
+        dayPath({ ...address, country_code: 'IE', region: 'Example County' }),
+      ],
+      expected: ['places/US/VT/Atlas', ref, 'places/IE/Atlas'],
+    })
+  })
+})
 
 const VERMONT = {
   'US.md': 'name: United States\nkind: country\nref: places/US\nlocation:\n  country: US',

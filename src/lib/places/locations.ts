@@ -1,5 +1,6 @@
 import { slugify } from '#lib/string/mod.ts'
 import PlaceDocument, {
+  cityPath,
   COUNTRIES_WITH_REGIONS,
   normalizePlaceRef,
   type GeographicKind,
@@ -46,6 +47,7 @@ export interface EnsuredLocation {
 
 const geographic = (choice: PlaceChoice) => choice.kind !== 'venue'
 const slug = (value: string) => slugify(value, { preserveCase: true }).slice(0, 100) || 'Place'
+const cityRef = (parent: string, name: string) => `places/${cityPath(parent.slice('places/'.length), slug(name))}`
 const sameName = (a: string, b: string) => normalizePlaceName(a) === normalizePlaceName(b)
 const named = (entry: PlaceEntry, name: string) =>
   [entry.value.name, ...entry.value.aliases].some((alias) => sameName(alias, name))
@@ -255,7 +257,7 @@ export async function ensureGeography(
 
   const cityName = found.kind === 'city' ? found.name : found.city
   if (cityName) {
-    const ref = `${parent}/${slug(cityName)}`
+    const ref = cityRef(parent, cityName)
     const existing = onlyOne(
       store,
       store.getEntries().filter((entry) => {
@@ -323,7 +325,7 @@ export async function ensureCityIn(
     ? await countryEntry(store, placesDir, country.location!.country, today, created)
     : store.findByPlacePath(inside)
   if (!parent || parent.value.kind === 'venue') throw new Error('Choose the country, region, or area this city is in.')
-  const ref = `${parent.placePath}/${slug(value)}`
+  const ref = cityRef(parent.placePath, value)
   const existing = onlyOne(
     store,
     store

@@ -1,4 +1,4 @@
-import { COUNTRIES_WITH_REGIONS, normalizePlaceRef, PLACE_TYPES } from '#shared/models/Place/mod.ts'
+import { COUNTRIES_WITH_REGIONS, displayCity, normalizePlaceRef, PLACE_TYPES } from '#shared/models/Place/mod.ts'
 import type PlaceStore from '#shared/models/Store/PlaceStore/mod.ts'
 import type { PlaceEntry } from '#shared/models/Store/PlaceStore/mod.ts'
 import { countryEnding, countryPlace } from './geography.ts'
@@ -67,9 +67,9 @@ function describeRef(ref: string): string {
   const [first = '', ...rest] = ref.slice('places/'.length).split('/')
   const code = COUNTRY_CODE.test(first) ? countryEnding(first) : undefined
   const parts = (code ? rest : [first, ...rest])
+    .map((segment, index) => (index === 0 ? displayCity(first, segment) : segment.replace(/-/g, ' ')))
     .filter((segment) => !PLACE_TYPES.has(segment))
     .reverse()
-    .map((segment) => segment.replace(/-/g, ' '))
   return distinct(code ? [...parts, code] : parts).join(', ')
 }
 

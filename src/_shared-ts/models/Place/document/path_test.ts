@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { buildPlacePath, deslugify, parsePlacePath, toDisplayString } from './path.ts'
+import { buildLocationPath, buildPlacePath, deslugify, parsePlacePath, toDisplayString } from './path.ts'
 import type { PlaceLocation, PlacePathComponents } from './types.ts'
 
 // deslugify fixtures
@@ -37,7 +37,7 @@ const buildPathFixtures: Array<{ location: PlaceLocation; type: string; expected
     expected: 'US/NY/New-York/Manhattan/drink',
   },
   {
-    description: 'Japan location',
+    description: 'Tokyo neighborhood with no known ward',
     location: {
       country: 'JP',
       region: 'Tokyo',
@@ -46,7 +46,7 @@ const buildPathFixtures: Array<{ location: PlaceLocation; type: string; expected
       longitude: 139.6503,
     },
     type: 'eat',
-    expected: 'JP/Tokyo/Ginza/eat',
+    expected: 'JP/Tokyo/eat',
   },
   {
     description: 'Mexico location',
@@ -58,7 +58,7 @@ const buildPathFixtures: Array<{ location: PlaceLocation; type: string; expected
       longitude: -86.8515,
     },
     type: 'stay',
-    expected: 'MX/Cancun/Zona-Hotelera/stay',
+    expected: 'MX/Cancun/stay',
   },
   {
     description: 'Poland location without subcity',
@@ -84,15 +84,50 @@ for (const { description, location, type, expected } of buildPathFixtures) {
   })
 }
 
+for (const path of ['US/Atlas-DC', 'US/NY/New-York/Manhattan', 'JP/Tokyo/Shibuya', 'GB/England/London/West-End']) {
+  test(`a day path round trips through its geographic components: ${path}`, () => {
+    assert({
+      given: 'a canonical day path',
+      should: 'preserve the city and at most one local area',
+      actual: buildLocationPath(parsePlacePath(path)),
+      expected: path,
+    })
+  })
+}
+
 // parsePlacePath fixtures
 const parsePathFixtures: Array<{ input: string; expected: PlacePathComponents }> = [
+  {
+    input: 'places/US/Atlas-DC/East-End',
+    expected: { country: 'US', city: 'Atlas-DC', subcity: 'East-End' },
+  },
+  {
+    input: 'places/US/DC/Atlas/eat/Sample-Cafe',
+    expected: { country: 'US', region: 'DC', city: 'Atlas', type: 'eat', slug: 'Sample-Cafe' },
+  },
+  {
+    input: 'places/US/VT/visit/Sample-Museum',
+    expected: { country: 'US', region: 'VT', type: 'visit', slug: 'Sample-Museum' },
+  },
+  {
+    input: 'places/GB/England/London/West-End',
+    expected: { country: 'GB', region: 'England', city: 'London', subcity: 'West-End' },
+  },
+  {
+    input: 'places/GB/London/eat/Sample-Cafe',
+    expected: { country: 'GB', city: 'London', type: 'eat', slug: 'Sample-Cafe' },
+  },
+  {
+    input: 'places/US/VT/Atlas/eat',
+    expected: { country: 'US', region: 'VT', city: 'Atlas', type: 'eat' },
+  },
   {
     input: 'places/US/NY/New-York/Manhattan/drink/Ty-Bar',
     expected: { country: 'US', region: 'NY', city: 'New-York', subcity: 'Manhattan', type: 'drink', slug: 'Ty-Bar' },
   },
   {
     input: 'places/JP/Tokyo/Ginza/eat/Sukiyabashi-Jiro',
-    expected: { country: 'JP', region: 'Tokyo', subcity: 'Ginza', type: 'eat', slug: 'Sukiyabashi-Jiro' },
+    expected: { country: 'JP', city: 'Tokyo', subcity: 'Ginza', type: 'eat', slug: 'Sukiyabashi-Jiro' },
   },
   {
     input: 'places/MX/Cancun/Zona-Hotelera/stay/Hotel',

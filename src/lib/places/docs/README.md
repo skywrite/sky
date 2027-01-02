@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-12-18
+updated: 2027-01-01
 ---
 
 # Places
@@ -20,6 +20,12 @@ Geographic records use `kind: country | region | city | neighborhood | area`,
 an explicit `ref`, and an optional `parent` reference. They need no coordinates
 or Maps account. Venue records retain their existing `type` categories and
 location data; a missing `kind` means venue.
+
+New day and venue paths share the same [geographic segments](../../../_shared-ts/models/Place/document/path.ts).
+Paths normally stop at the city before any venue category and name.
+Keep one local area when known in New York City (borough), Tokyo (ward) and London (neighborhood).
+The US federal district code belongs to the city slug.
+Venue metadata may carry finer detail, and existing references keep their original segments.
 
 `places/locations/FR.md` can represent `places/FR` while the adjacent `FR/`
 directory holds cities and venues. `places:ensure places/FR` creates that
