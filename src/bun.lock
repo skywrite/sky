@@ -5,7 +5,7 @@
     "": {
       "name": "sky",
       "dependencies": {
-        "@1password/sdk": "0.5.0",
+        "@1password/sdk": "0.6.0",
         "@ai-sdk/anthropic": "4.0.127",
         "@ai-sdk/cerebras": "3.0.112",
         "@ai-sdk/google": "^4.0.148",
@@ -109,9 +109,9 @@
     "ws": "8.23.4",
   },
   "packages": {
-    "@1password/sdk": ["@1password/sdk@0.5.0", "", { "dependencies": { "@1password/sdk-core": "0.5.0" } }, "sha512-k6kov3pcA7PRg2tev9CgTfEf/3JSyAp11BPQNCEsqAD32QbqM032OXC1rfjyC8Ba0sfH+NHYZxcifUZToyGyYA=="],
+    "@1password/sdk": ["@1password/sdk@0.6.0", "", { "dependencies": { "@1password/sdk-core": "0.6.0" } }, "sha512-DepkV5h/qW0WtZIDrLJkBvbHnu+Fow80k0Ap3OJil+8C72EF7nRtHDmTgv8+HtQgohUf81k7D6MTw7mx9bR8qA=="],
 
-    "@1password/sdk-core": ["@1password/sdk-core@0.5.0", "", {}, "sha512-9g7LWOKRKdePZ85evVgE9xEom3DAg3hRIyQdOwLPvpL/F7KpDXmUHMi72rsqJxKaDbWApXmrYjDExMSPqUg7xw=="],
+    "@1password/sdk-core": ["@1password/sdk-core@0.6.0", "", {}, "sha512-2I+0iM+J3vbYeFMWnErO6nNImDt5lf+4vzpSIzmvYNb6zMgW+PcKUoUgqy5aDkM905aHgDKEp0DWG3kSBnGJ6g=="],
 
     "@ai-sdk/anthropic": ["@ai-sdk/anthropic@4.0.127", "", { "dependencies": { "@ai-sdk/provider": "4.0.43", "@ai-sdk/provider-utils": "5.0.98" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-xo74LjBLk4HirzCS8GmQSqngZv8+CXQ9MEsYVFlfAFew2y8PQhFnmNdmtSDC+ehcxWWMBj2l41c5lsy+c5GSdg=="],
 
