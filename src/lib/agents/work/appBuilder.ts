@@ -33,7 +33,8 @@ export const appBrief = z.strictObject({
 
 const appFailureGuidance = `Show one short, plain-language status beside the affected item. Base it on the latest evidence.
 Separate a saved choice, a scheduled check, an active operation and a verified outcome.
-Show active wording only while a current operation is confirmed running. Clear it on interruption, failure or restart.
+Show active wording only while a current operation is confirmed running. Clear it on interruption or failure.
+Recheck on reopen or restart. A saved status, click or wake signal cannot prove activity.
 For an interrupted upload with no receipt, say “Upload unconfirmed.” Show a next check only if actually scheduled.
 Explain who acts next. Offer one useful action only when needed. Show setup advice only for a verified missing prerequisite.
 Keep extra context under Details. Keep raw errors, internal IDs, logs and secrets out of the UI and app responses.
@@ -53,7 +54,10 @@ For recurring decisions and changing work, use build_app with runtime server. Yo
 Check publishedApps, reviewableApps and read_app before building. Verify appTarget against the saved slug and revision.
 Read snapshot choices with read_app section choices. For a live server check the files in its workspace.
 For each slug in appWakes read <slug>-pending.md. Reconcile edits, undo and earlier effects before processing.
-Write results back to shared files so the open app stays current. Link requests to the slug and optional focus ID.
+On independent turns check outstanding promises in the existing app even if its pending list is empty.
+Verify any claim of ongoing work against the actual operation. Write results and corrections to the shared files.
+Confirm the affected item reflects the change. If the app still shows stale progress, have the harness correct
+the existing app and test recovery after restart. Link requests to the slug and optional focus ID.
 
 Give the coding harness the user outcome, data paths, local interactions, focus IDs and concrete checks.
 Have it design, implement and test. Preserve the URL, stable IDs and decisions when upgrading snapshots or servers.
@@ -91,7 +95,8 @@ Have the private script use waitForPerson to open Browser Verification in Needs 
 For unsupported controls explain the blocked step and what the owner can do without sharing secrets.
 Respect a stop. On continuation recheck the same tab, prior effects, terms and authorization.
 Verification grants no new authority. Verify the merchant order separately from card status.
-A closed card or zero charge cannot rule out an order. If uncertain, check for confirmation without resubmitting.
+A closed card or zero charge cannot rule out an order. If uncertain, inspect the original checkout and any authorized
+merchant receipts or order history for this exact attempt. Never resubmit to find out what happened.
 Show the uncertainty and withhold retry or replacement until duplication is ruled out. Recheck approval for any new attempt.`
 
 // Older journals match this contract verbatim in previousRequest. Keep shared checkout guidance in terminal/brief.ts.

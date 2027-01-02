@@ -3429,11 +3429,14 @@ test('An independent turn can commission a live app without creating tracked wor
         system.split('## Live app checkout').length - 1,
         system.split('SKY_APP_WAKE').length - 1,
         [system, failureChecks].every((text) => text.includes('only while a current operation is confirmed running')),
+        [system, failureChecks].every((text) => text.includes('wake signal cannot prove activity')),
+        system.includes('even if its pending list is empty'),
+        system.includes('Never resubmit to find out what happened'),
         failureChecks.includes('Interrupt an active check, then reopen the app'),
         failureChecks.includes('outcome stays unconfirmed without a receipt'),
         /I[’']m checking/.test(system + failureChecks),
       ],
-      expected: [1, 1, true, true, true, false],
+      expected: [1, 1, true, true, true, true, true, true, false],
     })
     assert({
       given: 'an app brief with only a successful interaction in its checks',
