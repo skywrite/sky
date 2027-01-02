@@ -21,7 +21,7 @@ import { createOwnerNotebook } from '#lib/agents/ownerNotebook.ts'
 import { createAgentSoftware } from '#lib/agents/software/manager.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { createAssignmentHost } from '#lib/agents/work/host.ts'
-import { dispatchAppWake } from '#lib/agents/worker.ts'
+import { dispatchAppWake, dispatchRepair } from '#lib/agents/worker.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
 import type { BeeperNotice } from '#lib/beeper/mod.ts'
 import { herdrDesktop } from '#lib/coding/herdr.ts'
@@ -844,6 +844,7 @@ export default async function run() {
 
     // A later tick, including after a restart, reads the detached pass before starting the next.
     const checkAutomations: ScheduleCheck = async (tick, release) => {
+      if (guestMonitor) void dispatchRepair(config).catch(() => {})
       release.update('scheduled automation status check')
       const automationJob = await automationProcess.status().catch(async (error) => {
         await guestMonitor?.automation(null, true)

@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { PassSummary } from '#lib/automations/runDue.ts'
-import { hash, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
+import { hash, ownerAlive, ownerToken, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import type { JobRecord } from '#lib/jobs/mod.ts'
 import { retiredProjectCommand } from '#shared/models/Automation/loadAutomationDir.ts'
 import { readDay } from '#shared/nbfs/mod.ts'
@@ -35,6 +35,28 @@ const problem = z.object({
   model: modelFailure.optional(),
 })
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
+const workerOwner = z.string().regex(/^\d+:.+$/)
+export const heartbeatSignal = z.enum([
+  'connection',
+  'deadline',
+  'worker',
+  'operation',
+  ...modelFailure.shape.rule.options,
+])
+export const assistance = z.enum(['reconnect', 'official', 'checkpoints', 'request', 'runtime'])
+export type Assistance = z.infer<typeof assistance>
+export const repairStatus = z.strictObject({
+  phase: z.enum(['investigating', 'verifying', 'failed', 'interrupted', 'unverified', 'guided']),
+  at: z.number().int().nonnegative(),
+  help: assistance.optional(),
+})
+export type RepairStatus = z.infer<typeof repairStatus>
+export const needsHost = (repair?: RepairStatus) =>
+  repair && !repair.help && ['failed', 'interrupted', 'unverified'].includes(repair.phase)
+
+export function stalledRepair(issue: OperationalIssue, now: number) {
+  return issue.component !== 'assignment' && !issue.repair && now - (issue.readyAt ?? issue.at) >= 15 * 60_000
+}
 const progress = z.enum(['terminal', 'todo', 'action', 'deliverable'])
 const proofText = {
   terminal: 'a verified terminal result',
@@ -79,6 +101,10 @@ const failure = z.object({
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
   code: operationalCode.optional(),
+  signals: z.array(heartbeatSignal).max(failureThreshold).optional(),
+  repair: repairStatus.optional(),
+  readyAt: z.number().int().nonnegative().optional(),
+  repairOwner: workerOwner.optional(),
   problem: problem.optional(),
   // Hashed assignment and run IDs. Several assignments can encounter one fault.
   affected: z.record(digest, digest).optional(),
@@ -94,6 +120,7 @@ type Failure = z.infer<typeof failure>
 // can issue a receipt. Retain a bounded history for the agent to inspect on a later pass.
 const recovery = failure.extend({ recoveredAt: z.number().int().nonnegative() })
 const state = z.object({
+  inFlight: z.object({ source: digest, owner: workerOwner }).optional(),
   failures: z.array(failure),
   recoveries: z.array(recovery).default([]),
   lastPass: z
@@ -124,6 +151,8 @@ function describe(item: Failure) {
     unproven,
     incomplete: _incomplete,
     problem,
+    repairOwner,
+    repair,
     ...record
   } = item
   const { component, day, firstAt, code, attempts } = record
@@ -140,6 +169,12 @@ function describe(item: Failure) {
     }[problem.kind]
   return {
     ...record,
+    ...(repair && {
+      repair:
+        repair.phase === 'investigating' && (!repairOwner || !ownerAlive(repairOwner))
+          ? { ...repair, phase: 'interrupted' as const }
+          : repair,
+    }),
     id: incidentId(item),
     message: unproven
       ? 'The affected assignment saved three more checkpoints without evidence that the failed work advanced.'
@@ -165,6 +200,22 @@ function activeIssues(saved: State, today: string) {
 
 export async function operationalIssues(local: string, today = PlainDate.today().ymd) {
   return activeIssues(await read(local), today)
+}
+
+// Health owns the attempt receipt. The original operation alone can clear the incident.
+// Check under the same lock as observe so a delayed answer cannot revive an old failure.
+export async function recordRepair(local: string, issue: OperationalIssue, repair: RepairStatus, owner?: string) {
+  return withProcessLock(file(local) + '.lock', async () => {
+    const saved = await read(local)
+    const item = saved.failures.find((f) => incidentId(f) === issue.id && actionable(f))
+    if (!item || item.component === 'assignment') return false
+    const current = describe(item)
+    if (JSON.stringify(current.repair) !== JSON.stringify(issue.repair)) return false
+    item.repair = repairStatus.parse(repair)
+    item.repairOwner = owner
+    await writeJson(file(local), saved, undefined, { sync: true })
+    return true
+  })
 }
 
 /** One snapshot keeps an incident from appearing both active and resolved across a concurrent retry. */
@@ -235,7 +286,7 @@ export async function operationStatus(
 
 function observe(
   saved: State,
-  item: Pick<Failure, 'component' | 'source' | 'day' | 'code' | 'command'>,
+  item: Pick<Failure, 'component' | 'source' | 'day' | 'code' | 'command' | 'signals'>,
   failed: boolean,
   at: number,
 ) {
@@ -258,7 +309,10 @@ function observe(
   if (matches) {
     previous.at = at
     previous.attempts++
+    if (previous.attempts >= failureThreshold) previous.readyAt ??= at
     previous.code = item.code
+    if (item.signals) previous.signals = [...(previous.signals ?? []), ...item.signals].slice(-failureThreshold)
+    if (previous.repair?.phase === 'verifying') previous.repair = { ...previous.repair, phase: 'unverified', at }
   } else {
     const next = { ...item, at, firstAt: at, attempts: 1 }
     if (previous) saved.failures[index] = next
@@ -273,6 +327,22 @@ export function operationalMonitor(local: string, now = epochMillisecondsNow) {
       await withProcessLock(file(local) + '.lock', async () => {
         const saved = await read(local)
         const before = JSON.stringify(saved)
+        // A killed worker cannot record its own failure. Count the lost turn once on the next
+        // observation, using the boot as well as the PID. A running or deferred turn is not a failure.
+        if (saved.inFlight && !ownerAlive(saved.inFlight.owner)) {
+          observe(
+            saved,
+            {
+              component: 'heartbeat',
+              source: saved.inFlight.source,
+              command: hash('agent:heartbeat'),
+              signals: ['worker'],
+            },
+            true,
+            now(),
+          )
+          delete saved.inFlight
+        }
         update(saved)
         if (JSON.stringify(saved) !== before) await writeJson(file(local), saved)
       })
@@ -369,10 +439,28 @@ export function operationalMonitor(local: string, now = epochMillisecondsNow) {
       await change((s) => observe(s, { component: 'day-start', day }, false, now()))
     },
     // A detached Heartbeat reports its own outcome. Its scheduler pass only acknowledged the wake.
-    async heartbeat(name: string, failed: boolean) {
-      await change((s) =>
-        observe(s, { component: 'heartbeat', source: hash(name), command: hash('agent:heartbeat') }, failed, now()),
-      )
+    async beginHeartbeat(name: string) {
+      await change((s) => {
+        s.inFlight = { source: hash(name), owner: ownerToken() }
+      })
+    },
+    async heartbeat(name: string, failed: boolean | 'deferred', error?: unknown) {
+      const signal = heartbeatSignal.safeParse((error as { heartbeatSignal?: unknown } | undefined)?.heartbeatSignal)
+      await change((s) => {
+        if (s.inFlight?.source === hash(name)) delete s.inFlight
+        if (failed === 'deferred') return
+        observe(
+          s,
+          {
+            component: 'heartbeat',
+            source: hash(name),
+            command: hash('agent:heartbeat'),
+            ...(failed && { code: errorCode(error), signals: [signal.data ?? 'operation'] }),
+          },
+          failed,
+          now(),
+        )
+      })
     },
     async automation(job: JobRecord<PassSummary> | null, launchFailed = false) {
       if (!launchFailed && (!job || job.status === 'running')) return

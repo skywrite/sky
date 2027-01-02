@@ -7,7 +7,15 @@ import { history, remoteCheckFailed, updateProblem } from '#lib/upgrade/status.t
 import { Id } from '#lib/workstreams/types.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import { currentDuty, dutyId, grant } from './duty.ts'
-import { failureThreshold, operationalCode, operationalComponent, operationalHistory } from './health.ts'
+import {
+  failureThreshold,
+  heartbeatSignal,
+  operationalCode,
+  operationalComponent,
+  operationalHistory,
+  repairStatus,
+  stalledRepair,
+} from './health.ts'
 import { readRecovery, recoveryReason } from './recovery.ts'
 
 // Guest text, terminal output, URLs and file names stay out of automatic reports.
@@ -20,6 +28,9 @@ const incident = z
     component: z.enum([...operationalComponent.options, 'watchdog', 'update', 'updater', 'records']),
     attempts: z.number().int().nonnegative().optional(),
     code: operationalCode.optional(),
+    repair: repairStatus.optional(),
+    stalled: z.literal(true).optional(),
+    signals: z.array(heartbeatSignal).max(failureThreshold).optional(),
     reason: recoveryReason.optional(),
     retiredLocal: z.literal(true).optional(),
     workId: Id.optional(),
@@ -28,7 +39,17 @@ const incident = z
       .regex(/^[a-f0-9]{40}$/)
       .optional(),
   })
-  .refine(({ component, attempts, reason, retiredLocal, target, workId, code, state }) => {
+  .refine(({ component, attempts, reason, retiredLocal, target, workId, code, state, repair, signals, stalled }) => {
+    if (signals && component !== 'heartbeat') return false
+    if (stalled && (repair || state !== 'blocked')) return false
+    if (
+      (repair || stalled) &&
+      (workId ||
+        !operationalComponent.safeParse(component).success ||
+        component === 'assignment' ||
+        component === 'projects')
+    )
+      return false
     if (component === 'watchdog')
       return !!reason && attempts !== undefined && attempts <= 2 && state !== 'decision' && !target && !workId && !code
     if (reason || retiredLocal) return false
@@ -68,13 +89,20 @@ export async function guestReport(
     const { active, resolved } = await operationalHistory(local, store.today())
     const recent = resolved.filter((item) => now - item.recoveredAt < 7 * 24 * 60 * minute)
     if (!active.length && !recent.length) return
-    const investigations = new Map((await store.list()).map((work) => [repairIncident(work), work]))
+    // Preserve links to historical evidence. Neither an unavailable Work index nor an old link
+    // can hide a new repair or prevent Heartbeat from escalating.
+    const historical = (item: (typeof active)[number]) => !item.repair && item.component !== 'heartbeat'
+    const investigations = new Map(
+      [...active, ...recent].some(historical)
+        ? (await store.list().catch(() => [])).map((work) => [repairIncident(work), work] as const)
+        : [],
+    )
     for (const item of [...active, ...recent]) {
       const { id, component, code, attempts } = item
-      const work = investigations.get(id)
+      const work = historical(item) ? investigations.get(id) : undefined
       const task = work?.activities.find((a) => a.id === draftActivity)
       const recoveredAt = 'recoveredAt' in item && typeof item.recoveredAt === 'number' ? item.recoveredAt : undefined
-      const elapsed = now - item.firstAt
+      const elapsed = now - (work ? item.firstAt : (item.readyAt ?? item.firstAt))
       // Give Heartbeat a chance to take the case. A failed or paused scheduler must
       // never be responsible for telling the owner that it could not start a repair.
       let state: Incident['state'] = 'checking'
@@ -89,14 +117,33 @@ export async function guestReport(
       )
         state = 'decision'
       else if (recoveredAt !== undefined) state = 'verified'
-      else if (
+      else if (item.repair) {
+        const { phase, help } = item.repair
+        if (
+          help &&
+          (['failed', 'interrupted', 'unverified'].includes(phase) ||
+            (phase === 'guided' && now - item.repair.at >= 15 * minute))
+        )
+          state = 'blocked'
+      } else if (
         work?.sky?.error ||
         work?.state === 'paused' ||
         work?.state === 'canceled' ||
         elapsed >= (work ? 60 : 15) * minute
       )
         state = 'blocked'
-      add({ id, component, attempts, code, state, workId: work?.id, at: recoveredAt ?? item.firstAt })
+      add({
+        id,
+        component,
+        attempts,
+        code,
+        state,
+        repair: item.repair,
+        signals: item.signals,
+        ...(!work && state === 'blocked' && stalledRepair(item, now) && { stalled: true }),
+        workId: work?.id,
+        at: recoveredAt ?? item.firstAt,
+      })
     }
   }
   const service = async () => {

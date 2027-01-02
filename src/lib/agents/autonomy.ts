@@ -690,8 +690,9 @@ async function reviewInitiative(
   // The only pending signal may belong to a paused workspace. Do not consume it or wake discovery for it.
   if (host.waitForTurn && turn && !turn.appWakes.length) return quiet('No available app requests.')
   const due = !!(turn && previous && review.nextDuty && review.nextDuty <= clock)
-  const resuming = turn?.resuming || due || !!(turn && host.followUp)
   const issues = job.status === 'active' ? await host.issues?.().catch(() => undefined) : undefined
+  const retryHeartbeat = turn && issues?.some((issue) => issue.component === 'heartbeat')
+  const resuming = turn?.resuming || due || !!(turn && host.followUp) || retryHeartbeat
   const current = async () => {
     const identity = host.identity()
     const live = await host.heartbeat()
@@ -997,6 +998,9 @@ async function reviewInitiative(
       review.summary = error.message.slice(0, 800)
     } else if (refusal) {
       review.summary = describeFailure(refusal)
+    } else if (planning?.aborted) {
+      review.summary =
+        'The agent reached its time limit for this turn. Heartbeat will check saved progress before continuing.'
     } else if (sharedModelsConnecting) {
       if (!resuming) review.checks = Math.max(0, review.checks - 1)
       review.summary = 'Waiting for the shared model connection. Heartbeat will retry shortly.'
@@ -1020,7 +1024,10 @@ async function reviewInitiative(
       .normalize()
       .toString()
     await save()
-    throw new WorkstreamError(review.summary)
+    throw Object.assign(new WorkstreamError(review.summary), {
+      heartbeatSignal:
+        refusal?.rule ?? (planning?.aborted ? 'deadline' : sharedModelsConnecting ? 'connection' : 'operation'),
+    })
   }
 }
 

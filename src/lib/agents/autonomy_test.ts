@@ -67,7 +67,7 @@ import * as jobs from './terminal/jobs.ts'
 import * as terminal from './terminal/mod.ts'
 import { observedOutcome } from './terminal/outcome.ts'
 import { assignmentActions } from './work/assignmentActions.ts'
-import runWake, { agentWorker, dispatchAppWake } from './worker.ts'
+import runWake, { agentWorker, dispatchAppWake, dispatchRepair } from './worker.ts'
 import { defaultWorkPolicy, type WorkPolicy } from './workPolicy.ts'
 
 const waitForRequest = 'Check the upcoming agenda when asked.'
@@ -3402,6 +3402,119 @@ async function directFixture(...steps: Parameters<typeof chatStep>[0][]) {
     },
   }
 }
+
+test('A broken reasoning loop gets a coding turn and an independent Heartbeat retry, without tracked work', async () => {
+  const f = await directFixture(finishTurn('The worker can reason again.'))
+  const { local } = f
+  local.HEADLESS = true
+  const dir = local.DIR_SKY_LOCAL
+  const health = operationalMonitor(dir)
+  const harness = spyOn(terminal, 'delegateToTerminalAgent').mockResolvedValue({
+    outcome: 'completed',
+    report: 'Private repair findings',
+    evidence: ['Reproduced locally'],
+    checks: ['Regression passed'],
+    changes: ['Isolated worker fix'],
+    rollback: 'Restore the official build',
+    outstanding: [],
+  })
+  try {
+    const job = (await readHeartbeat(local))!
+    const wake = {
+      now: day + ' 10:00',
+      stateDir: f.store.stateDir,
+      trigger: 'scheduled' as const,
+      heartbeat: { revision: job.revision },
+    }
+    const launches: Parameters<typeof runWake>[0][] = []
+    const worker: ReturnType<typeof agentWorker> = {
+      ...agentWorker(local),
+      start: async (now, trigger = 'scheduled', heartbeat) => {
+        const input = { ...wake, now, trigger, heartbeat }
+        launches.push(input)
+        return { id: 'job', owner: 1, status: 'running', input }
+      },
+    }
+    const fail = (heartbeatSignal: string) =>
+      health.heartbeat(job.name, true, Object.assign(new Error('Private trace'), { heartbeatSignal }))
+    await fail('connection')
+    await fail('connection')
+    await dispatchRepair(local, worker)
+    const before = launches.length
+    await fail('deadline')
+    await dispatchRepair(local, worker)
+    const charter = await readFile(f.charter, 'utf8')
+    await writeFile(f.charter, charter.replace('status: active', 'status: paused'))
+    const paused = await runWake(launches[0]!, local)
+    await writeFile(f.charter, charter)
+    await withLock(turnLock(f.store), async () => {
+      await runWake(launches[0]!, local).catch(() => {})
+    })
+    const busy = harness.mock.calls.length
+    await runWake(launches[0]!, local)
+    await runWake(launches[0]!, local)
+    await dispatchRepair(local, worker)
+    const report = async () =>
+      (
+        await guestReport('atlas', dir, installation(local.DIR_CODE, local.DIR_BASE, dir, true), {
+          list: async () => {
+            throw new Error('Unavailable work index')
+          },
+          today: () => day,
+        })
+      ).items[0]
+    const waiting = await report()
+    const reasoning = f.model.doStreamCalls.length
+    const [mission, , , key, context] = harness.mock.calls[0]!
+    await runWake(wake, local)
+    const verified = await report()
+    assert({
+      given: 'two connection failures, a timed out turn, a pause, contention and duplicate wakes',
+      should: 'use the existing lock, preserve evidence privately and verify only when the normal agent succeeds',
+      actual: [
+        before,
+        paused,
+        busy,
+        launches.length,
+        harness.mock.calls.length,
+        key,
+        context?.soul,
+        mission.expectedOutcome?.includes('propose_sky_improvement'),
+        JSON.stringify(waiting).includes('Private'),
+        waiting?.signals,
+        waiting?.repair?.phase,
+        waiting?.state,
+        reasoning,
+        f.model.doStreamCalls.length,
+        verified?.id === waiting?.id,
+        verified?.state,
+        (await f.store.list()).length,
+      ],
+      expected: [
+        0,
+        'inactive',
+        0,
+        1,
+        1,
+        'repair-' + waiting?.id,
+        'universal',
+        true,
+        false,
+        ['connection', 'connection', 'deadline'],
+        'verifying',
+        'checking',
+        0,
+        1,
+        true,
+        'verified',
+        0,
+      ],
+    })
+  } finally {
+    harness.mockRestore()
+    await f.close()
+  }
+})
 
 test('An independent turn can commission a live app without creating tracked work', async () => {
   const f = await directFixture(

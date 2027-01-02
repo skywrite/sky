@@ -8,7 +8,7 @@ import { installation } from '#lib/upgrade/state.ts'
 import { serviceStatusRoutes } from '#service/health.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { operationalIssues, operationalMonitor, operationStatus } from './health.ts'
+import { needsHost, operationalIssues, operationalMonitor, operationStatus, recordRepair } from './health.ts'
 
 async function fixture(check: (local: string) => Promise<void>) {
   const local = await mkdtemp(join(tmpdir(), 'sky-guest-health-'))
@@ -310,6 +310,42 @@ test('A scheduled handoff defers health to the real Heartbeat worker', async () 
       should: 'record and clear the same Heartbeat incident',
       actual: [failed.map((item) => item.component), await operationalIssues(local)],
       expected: [['heartbeat'], []],
+    })
+  })
+})
+
+test('A dead worker and a dead repair are distinct from running or deferred work', async () => {
+  await fixture(async (local) => {
+    const name = 'sample'
+    const file = join(local, 'agent-health.json')
+    const monitor = operationalMonitor(local)
+    for (let i = 0; i < 2; i++) await monitor.heartbeat(name, true)
+    await monitor.beginHeartbeat(name)
+    await monitor.heartbeat(name, 'deferred')
+    await monitor.beginHeartbeat(name)
+    const disk = JSON.parse(await readFile(file, 'utf8'))
+    const stale = process.pid + ':earlier-boot-' + crypto.randomUUID()
+    disk.inFlight.owner = stale
+    await writeFile(file, JSON.stringify(disk))
+    await operationalMonitor(local).heartbeat(name, 'deferred')
+    await operationalMonitor(local).heartbeat(name, 'deferred')
+    const [issue] = await operationalIssues(local)
+    await recordRepair(local, issue!, { phase: 'investigating', at: 1 }, stale)
+    const [lost] = await operationalIssues(local)
+    await monitor.heartbeat(name, false)
+    const late = await recordRepair(local, lost!, { phase: 'guided', help: 'runtime', at: 2 })
+    assert({
+      given: 'a reboot during a turn, repeated polls, a lost harness and a late owner reply after success',
+      should: 'count the lost turn once, request help only for the interrupted repair and reject a stale response',
+      actual: [
+        issue?.attempts,
+        issue?.signals,
+        !!needsHost(issue?.repair),
+        lost?.repair?.phase,
+        needsHost(lost?.repair),
+        late,
+      ],
+      expected: [3, ['operation', 'operation', 'worker'], false, 'interrupted', true, false],
     })
   })
 })

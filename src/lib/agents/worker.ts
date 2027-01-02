@@ -10,6 +10,7 @@ import { pendingAppWakes } from './appWake.ts'
 import { runHeartbeat, type HeartbeatResult } from './autonomy.ts'
 import { readHeartbeat } from './heartbeat.ts'
 import { operationalMonitor } from './maintenance/health.ts'
+import { pendingRepair, repairTurn } from './maintenance/selfRepair.ts'
 import { managedGuest } from './managedGuest.ts'
 import { createAssignmentStore } from './work/runtime.ts'
 
@@ -18,7 +19,22 @@ type Wake = {
   now: string
   stateDir: string
   trigger: WakeTrigger
-  heartbeat?: { revision: string; invocation?: Omit<AutomationInvocation, 'now'> & { now: string }; appWake?: string }
+  heartbeat?: {
+    revision: string
+    invocation?: Omit<AutomationInvocation, 'now'> & { now: string }
+    appWake?: string
+    repair?: string
+  }
+}
+
+/** The service can still wake the agent if scheduling or the reasoning model itself is failing. */
+export async function dispatchRepair(local: typeof config, worker = agentWorker(local)) {
+  if (!managedGuest()) return
+  const issue = await pendingRepair(local.DIR_SKY_LOCAL)
+  if (!issue) return
+  const job = await readHeartbeat(local)
+  if (job?.status !== 'active') return
+  await worker.start(workstreamNow(), 'scheduled', { revision: job.revision, repair: issue.id })
 }
 
 /** An existing worker may have already read its inputs. On collision, recheck the files after it exits. */
@@ -68,7 +84,12 @@ export default async function runWake({ now, stateDir, trigger, heartbeat }: Wak
   if (!managedGuest() || job?.status !== 'active' || (heartbeat && job.revision !== heartbeat.revision))
     return 'inactive'
   if (heartbeat?.appWake && !(await pendingAppWakes(local.DIR_SKY_LOCAL)).length) return 'nothing'
+  if (heartbeat?.repair) {
+    await repairTurn(local, createAssignmentStore(local), job, heartbeat.repair)
+    return 'nothing'
+  }
   const monitor = operationalMonitor(local.DIR_SKY_LOCAL)
+  await monitor.beginHeartbeat(job.name)
   try {
     const result = await runHeartbeat(
       local,
@@ -80,10 +101,13 @@ export default async function runWake({ now, stateDir, trigger, heartbeat }: Wak
         followUp: trigger === 'context',
       },
     )
-    if (!result.deferred) await monitor.heartbeat(job.name, false)
+    const current = await readHeartbeat(local, job.name).catch(() => undefined)
+    const completed =
+      !result.deferred && managedGuest() && current?.status === 'active' && current.revision === job.revision
+    await monitor.heartbeat(job.name, completed ? false : 'deferred')
     return result.outcome
   } catch (error) {
-    await monitor.heartbeat(job.name, true)
+    await monitor.heartbeat(job.name, true, error)
     throw error
   }
 }
