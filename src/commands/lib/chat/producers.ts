@@ -8,7 +8,12 @@
  */
 
 import type { CommandService } from '#commands/mod.ts'
+import { inVoiceCall } from '#shared/ai/voiceCall.ts'
 import type { ContextProducers } from '#shared/models/Chat/ChatContext/mod.ts'
+import type { TaskId } from '#universal/ai/tasks.ts'
+
+/** The By Task entry for the model that writes a chat’s first notebook query. */
+const SEARCH_TASK: TaskId = 'chat-search'
 
 export function contextProducers(tasks: CommandService): ContextProducers {
   return {
@@ -16,6 +21,8 @@ export function contextProducers(tasks: CommandService): ContextProducers {
       const r = await tasks.run('ai:context:files', {
         question: userMessage,
         server: true,
+        // Someone on a voice call is waiting, so its query keeps the speed tier ai:context:sel picks with no task named.
+        ...(!inVoiceCall() && { modelTask: SEARCH_TASK }),
       })
       return r.status === 'success'
         ? {

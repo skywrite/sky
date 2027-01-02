@@ -5,6 +5,7 @@ import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import { CommandResult } from '#commands/mod.ts'
 import * as config from '#config'
+import { duringVoiceCall } from '#shared/ai/voiceCall.ts'
 import { assert, test } from '#test'
 import { contextProducers } from './producers.ts'
 
@@ -56,6 +57,32 @@ test('chat context commands receive each new question over inherited arguments',
         },
         evolved: { ok: true, value: { queries: ['{ meetings { id } }'], changed: true } },
       },
+    })
+  } finally {
+    load.mockRestore()
+  }
+})
+
+test('a chat names its search task and leaves it out while a voice call waits', async () => {
+  const named: (string | undefined)[] = []
+  class CaptureInitial extends AIContextFilesTask {
+    override async run({ args }: Parameters<AIContextFilesTask['run']>[0]) {
+      named.push(args.modelTask)
+      return CommandResult.success({ question: args.question, query: '{ days { id } }', paths: [], count: 0 })
+    }
+  }
+
+  const tasks = new CommandService(CommandContext.test(config), { _: ['test:parent'] })
+  const load = spyOn(tasks, 'get').mockImplementation(async () => CaptureInitial)
+  try {
+    const producers = contextProducers(tasks)
+    await producers.produceInitialQuery('Find Atlas notes')
+    await duringVoiceCall(() => producers.produceInitialQuery('Find Atlas notes'))
+    assert({
+      given: 'a first message typed in a chat, then one asked during a voice call',
+      should: 'name the chat search task for the typed one and leave the call on its own model',
+      actual: named,
+      expected: ['chat-search', undefined],
     })
   } finally {
     load.mockRestore()

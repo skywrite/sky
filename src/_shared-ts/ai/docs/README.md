@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-29
+updated: 2027-01-01
 ---
 
 # Model registry — roles, profiles, providers
@@ -265,6 +265,9 @@ recorded verdicts. See the [2026-09-17](2026-09-17-typesafe-jev.md) note.
   `inVoiceCall()`; the notebook query `ai:context:sel` writes is the one that
   does. What a save or an import files runs on `OPUS`, the Opus 5.6 profile,
   named by profile so repointing the reasoning role does not move it.
+  A chat's first notebook query follows the `chat-search` task in By Task, which starts on that same profile.
+  During a voice call the chat names no task (`commands/lib/chat/producers.ts`),
+  so the call keeps its speed tier whatever the task is set to.
 - Superseded profiles stay in the catalog unless explicitly retired: a
   person's config or a command flag may still name them. The retired
   built-ins are OpenRouter’s Qwen3 Coder Next, GPT-OSS 120B, DeepSeek V3.2 and Kimi K2.5 (2026-12-23),

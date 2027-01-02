@@ -12,6 +12,8 @@ import { PROVIDER_KEYS } from './llm/providerKeys.ts'
 import {
   aiModel,
   aiModelByProfile,
+  aiModelFor,
+  aiModelForTask,
   aiModelId,
   defineProfile,
   getAllProfiles,
@@ -19,6 +21,7 @@ import {
   getRoles,
   getToolAssignments,
   KNOWN_PROVIDERS,
+  OPUS,
   resolveProfile,
   roleProfile,
   taskProfile,
@@ -210,6 +213,32 @@ test('Frontier defaults to Astra at xhigh without changing shared Astra presets 
       { reasoningEffort: 'high', serviceTier: 'fast' },
       'default-fable-5.2',
     ],
+  })
+})
+
+test('a chat’s notebook search starts on the pinned Opus preset, follows a new choice, and resets', () => {
+  const flash = 'default-openrouter-deepseek-v4.1-flash-1214'
+  const config: SkyConfig['ai'] = {
+    models: { strong: '', fast: '', transcription: '' },
+    roles: { reasoning: 'default-gpt-6.3-astra' },
+  }
+  const current = () => {
+    const model = aiModelForTask('chat-search', config)
+    return [taskProfile('chat-search', config), modelId(model.model), model.providerOptions]
+  }
+  const initial = current()
+  config.taskAssignments = { 'chat-search': { kind: 'preset', value: flash } }
+  const chosen = current()
+  config.taskAssignments = { 'chat-search': { kind: 'role', value: 'reasoning' } }
+  const following = current()
+  config.taskAssignments = {}
+  const pinned = aiModelFor(OPUS)
+  const opus = ['default-opus-5.6', modelId(pinned.model), pinned.providerOptions]
+  assert({
+    given: 'a Reasoning role moved off Opus, then a preset and a role chosen for the search, then a reset',
+    should: 'start on the profile filing is pinned to, use each choice on the next call, and return to it',
+    actual: [initial, chosen.slice(0, 2), following.slice(0, 2), current()],
+    expected: [opus, [flash, 'deepseek/deepseek-v4.1-flash-1214'], ['default-gpt-6.3-astra', 'gpt-6.3-astra'], opus],
   })
 })
 

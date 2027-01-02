@@ -34,6 +34,7 @@ import {
 import {
   assignmentFor,
   MODEL_TASKS,
+  OPUS_PROFILE,
   taskEffort,
   type TaskAssignment,
   type TaskAssignments,
@@ -576,8 +577,9 @@ export const SOL_ULTRAFAST_LOW: ModelChoice = { profile: 'default-gpt-6.1-sol-ul
 
 /**
  * Opus 5.6 handles tags, capture links, references to dated records, memory and people-profile updates.
- * It also writes notebook queries outside voice calls and task-specific searches.
+ * Outside voice calls it also writes the notebook queries whose caller names no task.
+ * A chat names `chat-search`, which starts on this same profile until the owner picks another in By Task.
  * Pinning this profile keeps background filing independent of changes to the Reasoning role.
  * Nobody waits on filing, so a speed tier buys nothing there (Chat docs, 2026-11-30).
  */
-export const OPUS: ModelChoice = { profile: 'default-opus-5.6' }
+export const OPUS: ModelChoice = { profile: OPUS_PROFILE }

@@ -1,6 +1,8 @@
 import { effortLevels, type Effort, type EffortProfile } from './effort.ts'
 
 export const ASTRA_PROFILE = 'default-gpt-6.3-astra'
+/** The Opus 5.6 preset that filing is pinned to, and that a chat’s notebook search starts on. */
+export const OPUS_PROFILE = 'default-opus-5.6'
 
 /** Settings and runtime model selection share the same task definitions. */
 export const SUMMARY_TASKS = [
@@ -101,6 +103,16 @@ export const TASK_GROUPS = [
   {
     label: 'Chat',
     tasks: [
+      {
+        id: 'chat-search',
+        label: 'Chat notebook search',
+        description: 'Find notebook documents for the first message of a chat',
+        instructions:
+          'Turn the first message into a notebook query. The reply waits for this step, so a faster model starts replies sooner. Voice calls keep their own fast model.',
+        role: 'reasoning',
+        preset: OPUS_PROFILE,
+        prompt: 'commands/all/ai/context/prompts/context-sel.prompt.md',
+      },
       {
         id: 'chat-enrichment',
         label: 'Live chat links & tags',
