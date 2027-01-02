@@ -1,16 +1,44 @@
 import { join } from 'node:path'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
 import type { AgentSummary, MaintenanceItem } from '../types.ts'
+import { escalated, type HostPhase } from './hostRepair.ts'
 import type { Incident, MaintenanceReport } from './report.ts'
 
 const minute = 60_000
 type Registration = Pick<AgentSummary, 'key' | 'registration'>
-type Saved = { registration: string; items: MaintenanceItem[]; offlineSince?: number }
+type Saved = { registration: string; items: MaintenanceItem[]; offlineSince?: number; phases?: Record<string, string> }
 export type Reachability = 'online' | 'offline' | 'exhausted' | 'credentials' | 'stopped'
 export type ReadMaintenance = (port: number, key: string) => Promise<MaintenanceReport | undefined>
 
-function describe(item: Incident): MaintenanceItem {
-  const { id, at, state, workId, target, component, attempts, code } = item
+const hostMessages: Record<HostPhase, string> = {
+  queued: 'Sky will check the VM when the agent is active and idle.',
+  investigating: 'Sky is investigating with its own Pi connection.',
+  unavailable: 'Sky could not finish its recovery check and will retry automatically.',
+  attention:
+    'Sky could not complete repeated recovery checks. Check the VM and the Agent recovery model. Sky will keep retrying.',
+  limit: 'The daily shared model limit was reached. Sky will check again when requests are available.',
+  applied: 'Sky sent a recovery action. Waiting for the original operation to succeed.',
+  blocked: 'Sky found no safe automatic fix. Review the connection and recent activity.',
+}
+
+function repairMessage(item: Incident, parent?: HostPhase) {
+  if (parent) return hostMessages[parent]
+  if (item.state === 'blocked') return 'The repair did not restore service. Review the latest activity.'
+  switch (item.repair?.phase) {
+    case 'investigating':
+      return 'The agent is investigating with its coding harness.'
+    case 'guided':
+      return 'Sky has given the agent a recovery step to check.'
+    case 'verifying':
+      return 'Waiting for a successful retry of the original operation.'
+    default:
+      return 'The agent needs help from Sky to recover.'
+  }
+}
+
+function describe(item: Incident, parent?: HostPhase): MaintenanceItem {
+  const { id, at, workId, target, component, attempts, code } = item
+  let state = item.state
   const name = {
     'day-start': 'Day startup',
     'automation-worker': 'The automation worker',
@@ -60,6 +88,20 @@ function describe(item: Incident): MaintenanceItem {
           : state === 'decision'
             ? 'Update' + build + ' needs your answer. Review the evidence in Profile.'
             : 'Sky could not confirm update' + build + '. Review the report, Heartbeat and update settings.'
+  } else if (state !== 'verified' && (item.repair || parent)) {
+    const reason = item.signals?.at(-1)
+    const details: Partial<Record<NonNullable<Incident['signals']>[number], string>> = {
+      deadline: ' The last turn reached its time limit.',
+      connection: ' The shared model connection was unavailable.',
+      worker: ' The worker stopped mid-turn.',
+      disabled: ' Shared model access is off.',
+      disconnected: ' The model provider is disconnected.',
+    }
+    const detail = (reason && details[reason]) ?? ''
+    const status = repairMessage(item, parent)
+    if (parent) state = ['blocked', 'limit', 'attention'].includes(parent) ? 'blocked' : 'checking'
+    message = name + ' failed ' + attempts + ' times.' + detail + ' ' + status
+    if (state === 'blocked') open = 'automations'
   } else {
     if (state === 'blocked' && !workId) open = 'automations'
     const failed =
@@ -76,10 +118,10 @@ function describe(item: Incident): MaintenanceItem {
           : state === 'blocked'
             ? workId
               ? 'Recovery is unconfirmed. Review the repair in Work.'
-              : 'No repair has started. Check Heartbeat and the failed automation.'
+              : 'Recovery is unconfirmed. Check whether Heartbeat is active.'
             : workId
               ? 'Follow the investigation in Work.'
-              : 'Waiting for Heartbeat to investigate.')
+              : 'Waiting for the agent to investigate.')
   }
   return { id, at, state, message, ...(workId && { workId }), ...(target && { target }), ...(open && { open }) }
 }
@@ -119,6 +161,7 @@ export function maintenanceNotices() {
       now: number,
       state: Reachability,
       read: () => Promise<MaintenanceReport | undefined>,
+      assist?: (incident: Incident) => Promise<HostPhase | undefined>,
     ) {
       const { key, registration } = record
       if (state === 'stopped') return stopped(key, local)
@@ -129,13 +172,22 @@ export function maintenanceNotices() {
       const previous = saved?.registration === registration && Array.isArray(saved.items) ? saved : undefined
       const before = previous?.items ?? []
       let items = before.filter((item) => item.id !== 'offline')
+      let phases = previous?.phases ?? {}
       const offlineSince = previous?.offlineSince ?? now
       let unavailable = state !== 'online'
       if (!unavailable) {
         try {
           const report = await read()
-          if (report?.agent === key) items = report.items.map(describe)
-          else if (report) unavailable = true
+          if (report?.agent === key) {
+            phases = {}
+            items = []
+            for (const item of report.items) {
+              const parent = escalated(item) ? await assist?.(item).catch(() => 'unavailable' as const) : undefined
+              if (parent) phases[item.id] = 'host-' + parent
+              else if (item.repair) phases[item.id] = item.repair.phase
+              items.push(describe(item, parent))
+            }
+          } else if (report) unavailable = true
         } catch {
           unavailable = true
         }
@@ -151,19 +203,25 @@ export function maintenanceNotices() {
                 : 'Sky has not answered for ten minutes. Check the VM and service logs before restarting.'
         items.unshift({ id: 'offline', at: offlineSince, state: 'blocked', message })
       }
-      const next: Saved = { registration, items, ...(unavailable && { offlineSince }) }
+      const next: Saved = { registration, items, phases, ...(unavailable && { offlineSince }) }
       // An Activity or storage failure should not hide a current decision from Needs You.
       current.set(key, { ...next, checked: now })
       if ((previous || items.length || unavailable) && JSON.stringify(previous) !== JSON.stringify(next)) {
         const { logEvent } = await import('../broker/state.ts')
         for (const item of items) {
-          if (before.some((old) => old.id === item.id && old.state === item.state)) continue
-          const offline = item.id === 'offline'
+          if (
+            before.some(
+              (old) =>
+                old.id === item.id && old.state === item.state && previous?.phases?.[item.id] === phases[item.id],
+            )
+          )
+            continue
+          const observed = item.id === 'offline' || phases[item.id]?.startsWith('host-')
           const status = item.state === 'verified' ? 'complete' : item.state === 'checking' ? 'started' : 'review'
           await logEvent(local, 'work', status, item.message, undefined, {
             operation: 'maintenance',
-            actor: offline ? 'system' : 'agent',
-            evidence: offline ? 'observed' : 'reported',
+            actor: observed ? 'system' : 'agent',
+            evidence: observed ? 'observed' : 'reported',
             workId: item.workId,
           })
         }

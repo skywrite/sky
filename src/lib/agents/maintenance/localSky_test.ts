@@ -1,6 +1,7 @@
 import { spyOn } from 'bun:test'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import * as config from '#config'
 import { writeJson } from '#lib/jobs/files.ts'
 import { checkoutState } from '#lib/upgrade/discovery.ts'
 import { advance, fixture, note, problem } from '#lib/upgrade/fixtures.ts'
@@ -8,8 +9,11 @@ import { pausePath } from '#lib/upgrade/gate.ts'
 import { gitText } from '#lib/upgrade/git.ts'
 import { switchBuild } from '#lib/upgrade/switch.ts'
 import { assert, test } from '#test'
+import { agentHeartbeatSetup } from '../heartbeat.ts'
 import * as guests from '../managedGuest.ts'
+import { operationalIssues, operationalMonitor, recordRepair } from './health.ts'
 import { localService, localSky, retireLocalService, watchLocalSky } from './localSky.ts'
+import { rescueGuest } from './rescue.ts'
 
 const entry = 'src/commands/all/service/start.ts'
 const files = { [entry]: 'export const build = "official"', '.gitignore': 'node_modules/\n' }
@@ -125,6 +129,61 @@ test('Only managed guests can activate local Sky, with an official fallback for 
             undefined,
             undefined,
           ],
+        })
+      } finally {
+        guest.mockRestore()
+      }
+    },
+    files,
+    { headless: true },
+  )
+})
+
+test('A checked host rollback preserves private edits and cannot certify its own recovery', async () => {
+  await fixture(
+    async ({ install }) => {
+      const guest = spyOn(guests, 'managedGuest').mockReturnValue(true)
+      try {
+        const root = join(install.home, '.sky')
+        const local = {
+          ...config,
+          DIR_SKY_LOCAL: root,
+          DIR_CODE: install.code,
+          DIR_BASE: install.notebook,
+          HEADLESS: true,
+          DIR_AUTOMATIONS: join(install.notebook, 'automations'),
+          DIR_USER_DATA: join(install.home, 'data'),
+          DIR_STATE: join(install.home, 'data/state'),
+        }
+        await agentHeartbeatSetup(local, () => ({ name: 'Atlas', role: 'Review samples' }))()
+        const dir = await localSky(install, 'prepare')
+        await note(dir, entry, 'export const build = "draft"')
+        await mkdir(join(dir, 'src/node_modules'))
+        await localSky(install, 'activate')
+        await localService(install)
+        const stop = await watchLocalSky(install, join(dir, 'src'), () => {})
+        stop?.()
+        const monitor = operationalMonitor(root)
+        for (let attempt = 0; attempt < 3; attempt++) await monitor.heartbeat('heartbeat', true)
+        const [issue] = await operationalIssues(root)
+        await recordRepair(root, issue!, { phase: 'failed', at: 1 })
+        const probe = await rescueGuest(local, install, issue!.id, 'inspect')
+        const act = () => rescueGuest(local, install, issue!.id, 'official', probe?.version)
+        const applied = await act()
+        const repeated = await act()
+        const [waiting] = await operationalIssues(root)
+        assert({
+          given: 'the failed private build and a duplicate host response',
+          should: 'deselect that build exactly once, retain its changes and require a fresh retry',
+          actual: [
+            probe?.localService,
+            !!applied,
+            repeated,
+            await localService(install),
+            await readFile(join(dir, entry), 'utf8'),
+            waiting?.repair?.phase,
+          ],
+          expected: [true, true, null, undefined, 'export const build = "draft"', 'verifying'],
         })
       } finally {
         guest.mockRestore()

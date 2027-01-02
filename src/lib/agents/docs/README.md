@@ -402,11 +402,24 @@ It excludes raw errors and uses a digest to distinguish automations without copy
 Keep this state independent of the notebook and skip both Today links and focus rows for repairs.
 The failing operation can be the write to that very page.
 
-The agent gets operational issues during its turn.
-It checks current evidence and decides how to investigate within its existing permissions.
-A health observation cannot authorize an external action, change an owner's decision or edit the parent installation.
-The monitor keeps historical incident IDs and evidence. It cannot assign a second worker to an incident.
-An interrupted repair needs a check for partial changes before any more work.
+If the reasoning turn itself is broken, asking that same model to start a repair can strand the agent.
+The guest service uses the existing worker and agent turn lock to call the configured coding harness directly
+after three consecutive failures of an operation. Codex retains its normal Pi fallback.
+The worker checks for a pause or changed charter again at execution time.
+An interrupted turn is counted once using its process and boot identity.
+Repair evidence stays in the VM, keyed by incident so the harness can resume and check partial changes.
+The repair does not require a Work record or permission to discover new work.
+A tested, reusable fix goes through the normal [local Sky change review](../maintenance/localSky.ts).
+
+If the harness fails, disappears, never starts or the original operation fails again after a fix,
+the owner's existing VM monitor can investigate independently using **Agent recovery** in Models.
+Its Pi session has only the checked observations and a fixed set of recovery choices.
+It has no shell, notebook, guest transcript or general filesystem tools on the host.
+Sky can reconnect an idle broken relay, deselect a failing local service without deleting its edits, or
+give the same guest session a specific diagnostic direction.
+The host rechecks registration and mounts. The guest rechecks the incident, boot, revision and active charter.
+Neither side can grant access, change limits, approve an action or apply a patch to the owner's installation.
+If assisted repair fails, the incident stays visible for review. Ordinary scheduled retries continue.
 
 The agent releases the worker after the repair so an idle reload and the original operation can run.
 The service retries day startup every 30 seconds. Automations retry on their own schedules.

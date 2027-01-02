@@ -95,6 +95,19 @@ export async function localService(i: Installation) {
   })
 }
 
+/** Only a confirmed local process on this build and boot is a rollback candidate. */
+export async function runningLocalService(i: Installation) {
+  if (!i.headless || !managedGuest()) return
+  const saved = await selected(i)
+  if (
+    saved?.pid &&
+    saved.boot === boot &&
+    isProcessAlive(saved.pid, saved.boot) &&
+    saved.base === (await gitText(i.code, 'rev-parse', 'HEAD'))
+  )
+    return saved.pid
+}
+
 /** A copy that passed startup can still stall later. Preserve its files and any newer selection. */
 export async function retireLocalService(i: Installation, pid: number) {
   if (!i.headless || !managedGuest() || !existsSync(selection(i))) return

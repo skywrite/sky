@@ -257,6 +257,14 @@ export const TASK_GROUPS = [
         role: 'reasoning',
       },
       {
+        id: 'agent-recovery',
+        label: 'Agent recovery',
+        description: 'Diagnose recurring failures when an agent cannot repair itself',
+        instructions:
+          'Sky uses its own Pi connection to inspect VM health and select a recovery action. Choose an Anthropic, OpenAI, Gemini or OpenRouter preset supported by Pi.',
+        role: 'reasoning',
+      },
+      {
         id: 'agent-codex',
         label: 'Agent coding with Codex',
         description: 'Coding and migration reviews when the agent uses Codex',

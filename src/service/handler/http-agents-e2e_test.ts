@@ -1126,6 +1126,7 @@ test(
     const { agents, rows } = fixture()
     agents.inference = {
       harnessChanged: () => {},
+      repair: () => {},
       disconnect: () => {},
       start: () => () => {},
       prepareChat: async () => {},
@@ -2693,6 +2694,7 @@ test('Only the owner can change shared model access for an agent', async () => {
   const seen: unknown[] = []
   agents.inference = {
     harnessChanged: () => {},
+    repair: () => {},
     disconnect: () => {},
     start: () => () => {},
     prepareChat: async () => {},

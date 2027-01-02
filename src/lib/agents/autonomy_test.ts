@@ -59,7 +59,10 @@ import { createAgentsHost } from './host.ts'
 import { failure, ModelRejection } from './inference/rejection.ts'
 import { addAgentLesson, readAgentLessonsDocument, saveAgentLessons } from './lessons.ts'
 import { operationalIssues, operationalMonitor, operationStatus } from './maintenance/health.ts'
+import { hostPhase, recoverOnHost } from './maintenance/hostRepair.ts'
 import { guestReport } from './maintenance/report.ts'
+import { rescueGuest } from './maintenance/rescue.ts'
+import { repairTurn } from './maintenance/selfRepair.ts'
 import { migrateAgentState } from './migrations.ts'
 import { requestReviewWorker } from './requestReviewWorker.ts'
 import * as activity from './software/activity.ts'
@@ -3512,6 +3515,115 @@ test('A broken reasoning loop gets a coding turn and an independent Heartbeat re
     })
   } finally {
     harness.mockRestore()
+    await f.close()
+  }
+})
+
+test('An ineffective guest repair passes to Sky and resumes the same private mission', async () => {
+  const f = await directFixture(finishTurn('Checked the saved changes.'))
+  const { local, store } = f
+  local.HEADLESS = true
+  const dir = local.DIR_SKY_LOCAL
+  const owner = path.join(dir, 'owner')
+  const install = installation(local.DIR_CODE, local.DIR_BASE, dir, true)
+  const heartbeat = (await readHeartbeat(local))!
+  const monitor = operationalMonitor(dir)
+  const report = async () => (await guestReport('atlas', dir, install, store)).items[0]!
+  const jobs: string[] = []
+  try {
+    for (let count = 0; count < 3; count++) await monitor.heartbeat(heartbeat.name, true)
+    const original = await report()
+    const repair = () =>
+      repairTurn(local, store, heartbeat, original.id, async (mission, _signal, _progress, key) => {
+        jobs.push(key!)
+        if (jobs.length === 2 && !mission.context?.includes('checkpoints')) throw new Error('Missing guidance')
+        return {
+          outcome: 'completed',
+          report: 'Private findings',
+          evidence: ['Build inspected'],
+          checks: ['Smoke test passed'],
+          changes: [],
+          outstanding: [],
+        }
+      })
+    await repair()
+    const first = await report()
+    await monitor.heartbeat(
+      heartbeat.name,
+      true,
+      Object.assign(new Error('Private diagnostics'), { heartbeatSignal: 'deadline' }),
+    )
+    const failed = await report()
+    const incident = { local: owner, registration: 'sample', item: failed }
+    const inspect = () => rescueGuest(local, install, original.id, 'inspect')
+    const stale = await rescueGuest(local, install, original.id, 'checkpoints', '0'.repeat(64))
+    const charter = await readFile(f.charter, 'utf8')
+    await writeFile(f.charter, charter.replace('status: active', 'status: paused'))
+    const paused = await inspect()
+    await writeFile(f.charter, charter)
+    let sessions = 0
+    const assist = () =>
+      recoverOnHost(
+        incident,
+        {
+          inspect: async () => {
+            const probe = await inspect()
+            return (
+              probe && {
+                ...probe,
+                shared: true,
+                connected: true,
+                limitReached: false,
+                codex: false,
+                codexConnected: false,
+              }
+            )
+          },
+          apply: async (action, evidence) =>
+            !!(await rescueGuest(local, install, original.id, action, evidence.version)),
+        },
+        async (brief, read) => {
+          sessions++
+          const facts = await read()
+          if (brief.includes('Private') || 'version' in facts || !brief.includes('deadline'))
+            throw new Error('Unexpected evidence')
+          return 'checkpoints'
+        },
+      )
+    await assist()
+    await assist()
+    const guided = await report()
+    await repair()
+    const second = await report()
+    await runWake(
+      {
+        now: day + ' 10:05',
+        stateDir: store.stateDir,
+        trigger: 'scheduled',
+        heartbeat: { revision: heartbeat.revision },
+      },
+      local,
+    )
+    assert({
+      given: 'a failed verification, stale and paused requests, repeated owner polls and the next scheduled agent turn',
+      should: 'use independent evidence once, direct the same job and wait for a genuine recovery',
+      actual: [
+        first.repair?.phase,
+        failed.repair?.phase,
+        stale,
+        paused,
+        sessions,
+        await hostPhase(incident, 0),
+        guided.repair?.phase,
+        second.repair?.phase,
+        jobs.length,
+        jobs[0] === jobs[1],
+        (await report()).state,
+        await inspect(),
+      ],
+      expected: ['verifying', 'unverified', null, null, 1, 'applied', 'guided', 'verifying', 2, true, 'verified', null],
+    })
+  } finally {
     await f.close()
   }
 })

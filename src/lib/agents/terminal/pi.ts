@@ -23,6 +23,7 @@ import { presetEffort, type Effort } from '#universal/ai/effort.ts'
 import { withAgentAutonomy } from '../autonomyPrompt.ts'
 import { evidenceDescription, evidenceQuery, type InspectEvidence } from '../chatEvidence.ts'
 import { ModelRejection, readFailure, type ModelFailure } from '../inference/rejection.ts'
+import { recoveryChoice, type DiagnoseRecovery } from '../maintenance/hostRepair.ts'
 import { proposalInput } from '../maintenance/localSky.ts'
 import { codexHandoff, instructions, interrupted } from './brief.ts'
 import { openJob } from './jobs.ts'
@@ -39,7 +40,7 @@ type Connection = {
   network: (endpoint: string, options: RequestInit & { timeout: false }) => Promise<Response>
 }
 
-function codingConnection(profile: ModelProfile, taskLabel = 'Agent coding'): Connection {
+function codingConnection(profile: ModelProfile, taskLabel = 'Agent coding', owner = false): Connection {
   const { provider, model } = profile
   if (provider !== 'anthropic' && provider !== 'openai' && provider !== 'gemini' && provider !== 'openrouter')
     throw new Error(
@@ -47,13 +48,14 @@ function codingConnection(profile: ModelProfile, taskLabel = 'Agent coding'): Co
     )
   // The owner's Sky takes a shared connection down while it restarts. Hold on to it, so that Pi sees a lost connection
   // and tries again. Looking for a key at that moment would end the job.
-  const network = sharingModels(provider)
-    ? modelTransport()
-    : keychainAuthFetch(
-        new KeychainSecretsProvider(),
-        PROVIDER_KEYS[provider].secret,
-        `Connect the ${taskLabel} model in Settings → Connections or enable shared model access.`,
-      )
+  const network =
+    !owner && sharingModels(provider)
+      ? modelTransport()
+      : keychainAuthFetch(
+          new KeychainSecretsProvider(),
+          PROVIDER_KEYS[provider].secret,
+          `Connect the ${taskLabel} model in Settings → Connections or enable shared model access.`,
+        )
   // Pi otherwise restores the old session's effort or uses its own default.
   const thinkingLevel = provider === 'gemini' ? presetEffort(profile) : null
   return {
@@ -234,7 +236,7 @@ export async function verifyChatClaim(brief: string, inspect: InspectEvidence, s
   }
   const answer = await runSession(connection, signal, {
     kind: 'terminal',
-    verification: true,
+    restricted: { instructions: verificationInstructions, label: 'Agent chat verification' },
     cwd: homedir(),
     brief,
     tools: [read],
@@ -250,6 +252,47 @@ export async function verifyChatClaim(brief: string, inspect: InspectEvidence, s
     if (cited?.data.includes(quote)) return { conclusion, explanation, source: cited.source, quote }
   }
   throw new Error('The independent check did not return verifiable evidence.')
+}
+
+/** No guest session, workspace, system tools, extensions or relay. Only typed observations and a closed choice. */
+export const diagnoseRecovery: DiagnoseRecovery = async (brief, inspect, signal) => {
+  if (terminalGuest()) throw new Error('Host recovery requires the owner’s Sky.')
+  const label = 'Agent recovery'
+  const connection = codingConnection(getProfile(taskProfile('agent-recovery')), label, true)
+  const description =
+    'Check the registered VM, current build, interrupted missions and both ends of its model connections.'
+  const probe: ToolDefinition = {
+    name: 'inspect_agent',
+    label: 'Inspect agent health',
+    promptSnippet: description,
+    description,
+    parameters: z.toJSONSchema(z.strictObject({}), { target: 'draft-7' }) as ToolDefinition['parameters'],
+    executionMode: 'sequential',
+    async execute() {
+      signal.throwIfAborted()
+      return { content: [{ type: 'text', text: JSON.stringify(await inspect()) }], details: {} }
+    },
+  }
+  const instructions = [
+    'An agent could not repair its own runtime. Diagnose the failure from inspect_agent before calling choose_recovery alone.',
+    'Select reconnect for a broken authorized transport, official for a suspect private service, checkpoints for interrupted work or a deadline, request for malformed inference data, or runtime for another local fault.',
+    'The latter three direct the guest to continue the same investigation with that focus. Use blocked if there is no safe remedy or a change to authorization, credentials or limits is required.',
+    'Never infer recovery from a connection or a repair attempt. A normal successful retry is required.',
+  ].join(' ')
+  const answer = await runSession(connection, signal, {
+    kind: 'terminal',
+    cwd: homedir(),
+    restricted: { instructions, label },
+    brief,
+    tools: [probe],
+    finish: {
+      name: 'choose_recovery',
+      description: 'Choose one evidence-based action within the existing permissions.',
+      schema: recoveryChoice,
+    },
+  })
+  if ('result' in answer && answer.observed && !answer.lastFailed) return answer.result.action
+  throw new Error('Sky could not confirm the diagnostic evidence.')
 }
 
 const reviewInstructions = [
@@ -272,7 +315,7 @@ type SessionTask<T> = {
       kind: 'terminal'
       soul?: TerminalContext['soul']
       review?: 'read' | 'revise'
-      verification?: boolean
+      restricted?: { instructions: string; label: string }
       folder?: string
       progress?: TerminalProgress
       onUsage?: (stats: { tokens: { total: number }; cost: number }) => void
@@ -302,7 +345,7 @@ async function runSession<T>(
     const model = runtime.getModel(provider === 'gemini' ? 'google' : provider, id)
     if (!model || (provider === 'openrouter' && model.api !== 'openai-completions'))
       throw new Error(
-        `Pi does not support ${id}. Choose another preset under ${terminal?.verification ? 'Agent chat verification' : terminal?.review ? 'Agent review replies' : terminal ? 'Agent coding' : 'Migration review'} in Settings → AI → Models.`,
+        `Pi does not support ${id}. Choose another preset under ${terminal?.restricted?.label ?? (terminal?.review ? 'Agent review replies' : terminal ? 'Agent coding' : 'Migration review')} in Settings → AI → Models.`,
       )
     await runtime.setRuntimeApiKey(model.provider, 'sky-managed')
     const stream = runtime.streamSimple.bind(runtime)
@@ -345,8 +388,8 @@ async function runSession<T>(
       ...(terminal
         ? {
             appendSystemPrompt: [
-              terminal.verification
-                ? verificationInstructions
+              terminal.restricted
+                ? terminal.restricted.instructions
                 : terminal.review
                   ? reviewInstructions
                   : await withAgentAutonomy(instructions + ' ' + reporting, terminal.soul),
@@ -374,7 +417,7 @@ async function runSession<T>(
         }
       : undefined
     const customTools = end ? [end, ...task.tools] : [...task.tools]
-    const builtins = terminal?.verification
+    const builtins = terminal?.restricted
       ? []
       : terminal?.review === 'read'
         ? ['read', 'grep', 'find', 'ls']
@@ -390,7 +433,7 @@ async function runSession<T>(
       resourceLoader,
       sessionManager: folder ? reopen(cwd, folder) : SessionManager.inMemory(cwd),
       tools: [...builtins, ...customTools.map((t) => t.name)],
-      excludeTools: terminal && !terminal.review && !terminal.verification ? undefined : ['mcp__*'],
+      excludeTools: terminal && !terminal.review && !terminal.restricted ? undefined : ['mcp__*'],
       customTools,
     })
     const abort = () => {

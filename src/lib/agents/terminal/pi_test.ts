@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SettingsManager } from '@earendil-works/pi-coding-agent'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
+import * as auth from '#shared/ai/keychainAuthFetch.ts'
 import * as models from '#shared/ai/models.ts'
 import * as shared from '#shared/ai/sharedInference.ts'
 import * as config from '#shared/config/loader.ts'
@@ -22,7 +23,7 @@ import { legacyPublicRead, openJob } from './jobs.ts'
 import { createTerminalTools, delegateToTerminalAgent, terminalGuest, terminalMission } from './mod.ts'
 import * as terminal from './mod.ts'
 import { incomplete, observedOutcome } from './outcome.ts'
-import { piSession, runPi, runPiReview, verifyChatClaim } from './pi.ts'
+import { diagnoseRecovery, piSession, runPi, runPiReview, verifyChatClaim } from './pi.ts'
 import * as browser from './publicPage.ts'
 
 test('The terminal tool is absent outside a provisioned VM, including direct execution', async () => {
@@ -738,6 +739,79 @@ test('Chat verification uses Pi with evidence reads alone and requires a real ob
   } finally {
     relay.mockRestore()
     sharing.mockRestore()
+    settings.mockRestore()
+    guest.mockRestore()
+  }
+})
+
+test('Host recovery has its own Pi connection and only the diagnostic tools', async () => {
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(false)
+  const settings = spyOn(config, 'readSkyConfigFile')
+  const assign = (pin: boolean) =>
+    settings.mockReturnValue({
+      text: '{}',
+      parsed: {
+        ai: {
+          models: { strong: 'default-opus-5.6', fast: 'default-haiku-5.5', transcription: 'default-whisper' },
+          taskAssignments: pin ? { 'agent-recovery': { kind: 'preset', value: 'default-haiku-5.5' } } : {},
+        },
+      },
+    })
+  const relay = spyOn(shared, 'modelTransport').mockImplementation(() => {
+    throw new Error('Guest relay unavailable.')
+  })
+  const seen: { model: string; tools: string[] }[] = []
+  const key = spyOn(auth, 'keychainAuthFetch').mockReturnValue((async (url: RequestInfo | URL, init?: RequestInit) => {
+    const input = (await new Request(url, init).json()) as { model: string; tools: { name: string }[] }
+    seen.push({
+      model: input.model,
+      tools: input.tools
+        .map((t) => t.name)
+        .filter((n) => n !== '__pi_deferred_placeholder__')
+        .sort(),
+    })
+    return seen.length === 1
+      ? call('toolu_1', 'inspect_agent', {}, input.model)
+      : call('toolu_2', 'choose_recovery', { action: 'checkpoints' }, input.model)
+  }) as typeof fetch)
+  const run = () =>
+    diagnoseRecovery(
+      'Inspect a failed turn.',
+      async () => ({
+        inferenceSocket: true,
+        codexSocket: false,
+        localService: false,
+        shared: true,
+        connected: true,
+        limitReached: false,
+        codex: false,
+        codexConnected: false,
+        interruptedMissions: 1,
+      }),
+      AbortSignal.timeout(10000),
+    )
+  try {
+    assign(true)
+    const action = await run()
+    assign(false)
+    const ignored = await run().catch(() => 'rejected')
+    assert({
+      given: 'a disconnected guest, a pinned model, then a reset and an answer with no inspection',
+      should: 'use only the owner transport, enforce evidence and keep native tools unavailable',
+      actual: [action, ignored, seen.length, seen[0]?.model, seen[2]?.model, seen[0]?.tools, relay.mock.calls.length],
+      expected: [
+        'checkpoints',
+        'rejected',
+        3,
+        'claude-haiku-5-5',
+        models.getProfile(models.roleProfile('reasoning')).model,
+        ['choose_recovery', 'inspect_agent'],
+        0,
+      ],
+    })
+  } finally {
+    key.mockRestore()
+    relay.mockRestore()
     settings.mockRestore()
     guest.mockRestore()
   }

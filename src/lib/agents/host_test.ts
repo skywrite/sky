@@ -33,6 +33,8 @@ import { installIdentity } from './guestIdentity.ts'
 import { createAgentsHost, profileEdit } from './host.ts'
 import * as channel from './inference/channel.ts'
 import { createAgentInference, ledger } from './inference/manager.ts'
+import type { DiagnoseRecovery } from './maintenance/hostRepair.ts'
+import type { MaintenanceReport } from './maintenance/report.ts'
 import provision from './provision.ts'
 import { plans } from './resources.ts'
 import * as machines from './runtime.ts'
@@ -446,7 +448,7 @@ test('opening chat connects a shared model without waiting for the periodic scan
     setTimeout(() => {
       ready = true
     }, 10)
-    return { ready: () => ready, stop }
+    return { ready: () => ready, stop, busy: () => false }
   })
   try {
     const separate = await host.create({ ...pressRelations, name: 'Studio' })
@@ -1033,7 +1035,7 @@ test('old install checkpoints keep the original disk and defer only missing brow
 })
 
 /** An agent that was set up and started, with a VM that can go down in every way SmolVM tells apart. */
-async function runningAgent() {
+async function runningAgent(diagnoseRecovery?: DiagnoseRecovery) {
   const base = await fixture()
   const { key } = await base.host.create({ ...pressRelations, name: 'Atlas' })
   const roots = base.config.agentRoots(key)
@@ -1050,6 +1052,7 @@ async function runningAgent() {
   const up = () => Object.assign(vm, { state: 'running', pid: 7 })
   const host = createAgentsHost(base.config, {
     ...base.runtime,
+    diagnoseRecovery,
     lifecycle: () => ({
       status: async () => job,
       start: async (input: Operation) => {
@@ -1173,6 +1176,83 @@ test('An owner restart belongs to the confirmed profile and keeps automatic reco
     })
   } finally {
     await close()
+  }
+})
+
+test('The owner supervisor reaches its own harness and rechecks the VM after diagnosis', async () => {
+  for (const stop of [false, true]) {
+    const started = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const restored = Promise.withResolvers<void>()
+    let sessions = 0
+    let reconnects = 0
+    const { host, world, key, vm, close } = await runningAgent(async (_, inspect) => {
+      const evidence = await inspect()
+      if (!evidence.shared || evidence.inferenceSocket) throw new Error('Unexpected probe')
+      sessions++
+      started.resolve()
+      await resume.promise
+      return 'reconnect'
+    })
+    Object.assign(host, {
+      inference: {
+        prepareChat: async () => {},
+        settings: async () => ({ enabled: true, connected: true, usage: { requests: 0 } }),
+        repair: () => {
+          reconnects++
+          restored.resolve()
+        },
+      },
+    })
+    world.reboot = JSON.stringify({
+      version: 'a'.repeat(64),
+      localService: false,
+      codexSocket: false,
+      inferenceSocket: false,
+    })
+    const report: MaintenanceReport = {
+      agent: key,
+      protocol: 1,
+      items: [
+        {
+          id: 'b'.repeat(64),
+          at: 1,
+          state: 'checking',
+          component: 'heartbeat',
+          attempts: 3,
+          signals: ['connection'],
+          repair: { phase: 'failed', at: 2 },
+        },
+      ],
+    }
+    const check = (n: number) => host.keepRunning(1_000_000_000 + n * 60_000, async () => report)
+    try {
+      vm.port_mappings = []
+      await check(0)
+      const wrongMachine = sessions
+      delete vm.port_mappings
+      await check(1)
+      await Promise.race([started.promise, delay(1500)])
+      await check(2)
+      const message = (await host.list()).agents[0]?.maintenance?.[0]?.message
+      if (stop) await host.control(key, 'stop')
+      resume.resolve()
+      await Promise.race([restored.promise, delay(stop ? 100 : 1500)])
+      await delay(30)
+      await check(3)
+      assert({
+        given: stop
+          ? 'the owner stops the agent during diagnosis'
+          : 'a failed guest harness and a stale socket on the verified VM',
+        should:
+          'keep the registration available, avoid overlapping investigations and act only on the original running VM',
+        actual: [wrongMachine, sessions, message?.includes('own Pi connection'), reconnects],
+        expected: [0, 1, true, stop ? 0 : 1],
+      })
+    } finally {
+      resume.resolve()
+      await close()
+    }
   }
 })
 
@@ -1800,6 +1880,7 @@ test('The owner can grant and revoke Codex without granting general shared infer
   const binary = spyOn(machines, 'findSmolvm').mockResolvedValue('/mock/smolvm')
   const connect = spyOn(channel, 'connect').mockImplementation(async (_binary, _roots, _usage, stop) => ({
     ready: () => true,
+    busy: () => false,
     stop,
   }))
   try {

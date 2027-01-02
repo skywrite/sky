@@ -165,6 +165,15 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
   }
   return {
     disconnect,
+    // Called under the registration lock. Rebuild only a broken transport, never interrupt a model call.
+    repair(key: string, sockets: { inferenceSocket: boolean; codexSocket: boolean }) {
+      for (const [channel, socket] of [
+        [channels.get(key), sockets.inferenceSocket],
+        [codex.get(key), sockets.codexSocket],
+      ] as const)
+        if (channel && !channel.busy() && (!channel.ready() || !socket)) channel.stop()
+      void Promise.resolve(connecting.get(key)).then(() => reconcile(key))
+    },
     harnessChanged(key: string) {
       codex.get(key)?.stop()
       // Called under the profile lock. Reconcile after any prior in-flight connection has settled.

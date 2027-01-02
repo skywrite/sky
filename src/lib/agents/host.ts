@@ -20,8 +20,10 @@ import type { Heartbeat } from './heartbeat.ts'
 import { warmImage } from './images.ts'
 import type { AgentInference } from './inference/manager.ts'
 import type { LessonCommand } from './lessons.ts'
+import { hostPhase, recoverOnHost, type DiagnoseRecovery } from './maintenance/hostRepair.ts'
 import { maintenanceNotices, type ReadMaintenance, type Reachability } from './maintenance/notices.ts'
-import type { MaintenanceReport } from './maintenance/report.ts'
+import type { Incident, MaintenanceReport } from './maintenance/report.ts'
+import { rescueRequest } from './maintenance/rescue.ts'
 import type { UpdateAnswer, UpdateReview } from './maintenance/review.ts'
 import { migrateBuiltBrief, storedWorkPolicy } from './policyMigration.ts'
 import {
@@ -219,6 +221,7 @@ async function canGeneratePortrait() {
 }
 
 export type AgentsHostRuntime = {
+  diagnoseRecovery?: DiagnoseRecovery
   calendars?: DiscoverCalendars
   findSmolvm: typeof findSmolvm
   lifecycle: typeof lifecycle
@@ -235,6 +238,7 @@ export function createAgentsHost(
   let hostRef: { inference?: AgentInference } | undefined
   const directory = path.join(config.DIR_SKY_LOCAL, AGENTS_FOLDER)
   const maintenance = maintenanceNotices()
+  const assisting = new Set<string>()
   // Provisioning can happen after startup. Once identified, a guest cannot become a host
   // because its settings are temporarily missing or its display fields are incomplete.
   let guest = false
@@ -435,6 +439,50 @@ export function createAgentsHost(
           : 'Two restarts within an hour didn’t bring the VM back for good. Sky left it stopped.',
     )
     return step === 'start' ? 'offline' : 'exhausted'
+  }
+  async function assist(record: RecordData, binary: string, item: Incident, inference: AgentInference) {
+    const { key, registration } = record
+    const roots = config.agentRoots(key)
+    // Recheck after inference. A stop, replacement, pause or finished operation invalidates the repair.
+    const visit = async (step: Parameters<typeof rescueRequest>[2], version?: string) =>
+      withAgent(key, async (current) => {
+        if (current.registration !== registration || current.revision !== record.revision) return null
+        const job = await runtime.lifecycle(roots).status()
+        if (
+          job?.status !== 'complete' ||
+          job.input.action === 'stop' ||
+          (await taskStatus(roots, 'browser')) === 'running'
+        )
+          return null
+        const machine = runtime.machine(binary, roots)
+        const vm = await machine.inspect()
+        if (vm?.state !== 'running' || vm.credentials?.length) return null
+        checkMachine(vm, current.port, await mountPaths(roots))
+        const saved = await rescueRequest(machine.command, item.id, step, version)
+        if (saved && step === 'reconnect') inference.repair(key, saved)
+        return saved
+      })
+    await recoverOnHost(
+      { local: roots.DIR_SKY_LOCAL, registration, item },
+      {
+        minutes: record.plan?.work.minutes,
+        async inspect() {
+          const probe = await visit('inspect')
+          if (!probe) return null
+          const access = await inference.settings(key)
+          return {
+            ...probe,
+            shared: access.enabled,
+            connected: access.connected,
+            codex: record.harness === 'codex',
+            codexConnected: !!access.codexConnected,
+            limitReached: access.dailyRequests !== undefined && access.usage.requests >= access.dailyRequests,
+          }
+        },
+        apply: async (action, observed) => !!(await visit(action, observed.version)),
+      },
+      runtime.diagnoseRecovery,
+    )
   }
   async function waitForSetup(key: string, id: string) {
     const roots = config.agentRoots(key)
@@ -845,22 +893,47 @@ export function createAgentsHost(
       if (!binary) return
       const keys = await registered()
       maintenance.retain(keys)
-      for (const key of keys)
+      for (const key of keys) {
+        let startRepair: (() => Promise<void>) | undefined
         await withAgent(key, async (record) => {
           const state = await restart(record, binary, now)
           if (state === 'online') void hostRef?.inference?.prepareChat(record.key, false).catch(() => {})
           if (!state || !pull) return
           const roots = config.agentRoots(key)
-          await maintenance.refresh(record, roots.DIR_SKY_LOCAL, now, state, async () => {
-            const vm = await runtime.machine(binary, roots).inspect()
-            if (vm?.state !== 'running') return
-            checkMachine(vm, record.port, await mountPaths(roots))
-            const report = await pull(record.port, key)
-            // Proposals have their own bounded channel. A failed exchange is not an outage.
-            if (report?.agent === key && sync) await sync(record).catch(() => {})
-            return report
-          })
+          await maintenance.refresh(
+            record,
+            roots.DIR_SKY_LOCAL,
+            now,
+            state,
+            async () => {
+              const vm = await runtime.machine(binary, roots).inspect()
+              if (vm?.state !== 'running') return
+              checkMachine(vm, record.port, await mountPaths(roots))
+              const report = await pull(record.port, key)
+              // Proposals have their own bounded channel. A failed exchange is not an outage.
+              if (report?.agent === key && sync) await sync(record).catch(() => {})
+              return report
+            },
+            async (item) => {
+              const inference = hostRef?.inference
+              if (!inference) return
+              const phase = await hostPhase(
+                { local: roots.DIR_SKY_LOCAL, registration: record.registration, item },
+                now,
+              )
+              if (phase) return phase
+              if (!startRepair && !assisting.has(key)) startRepair = () => assist(record, binary, item, inference)
+              return 'queued'
+            },
+          )
         }).catch(() => {})
+        if (startRepair) {
+          assisting.add(key)
+          void startRepair()
+            .catch(() => {})
+            .finally(() => assisting.delete(key))
+        }
+      }
     },
     async remove(key: string, registration: string, move: (roots: Roots) => Promise<void>) {
       await withAgent(key, async (record) => {

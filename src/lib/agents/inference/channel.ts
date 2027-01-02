@@ -176,5 +176,5 @@ export function serveChannel(
       }
     }
   })
-  return { stop, ready: () => ready && !stopped }
+  return { stop, ready: () => ready && !stopped, busy: () => active.size > 0 }
 }
