@@ -119,6 +119,38 @@ function Section({
   )
 }
 
+/** Copies the document's notebook-relative path with brief inline confirmation. */
+function CopyPathButton({ path }: { path: string }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    setCopied(false)
+  }, [path])
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1800)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(path)
+      setCopied(true)
+    } catch {
+      // Clipboard unavailable in this context.
+    }
+  }
+  return (
+    <button
+      type="button"
+      className="sky-rail-copy"
+      aria-label="Copy file path"
+      title={copied ? 'Copied' : 'Copy file path'}
+      onClick={() => void copy()}
+    >
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  )
+}
+
 export function DocumentRail({
   state,
   file,
@@ -133,6 +165,9 @@ export function DocumentRail({
   onRenamed,
   outline,
   onToggle,
+  className,
+  headerTitle,
+  showCopyPath = false,
 }: {
   state: FrontmatterState
   file: string
@@ -156,6 +191,12 @@ export function DocumentRail({
   outline: OutlineItem[]
   /** Folds the rail away — the chevron in its corner. Absent where the rail sits inline, under a heading of its own. */
   onToggle?: () => void
+  /** Optional extra class to scope surface-specific styling without affecting other rails. */
+  className?: string
+  /** Optional subtle title rendered beside the fold toggle in the rail header. */
+  headerTitle?: string
+  /** Show a one-click Copy button beside the Document path row. */
+  showCopyPath?: boolean
 }) {
   const dir = file.split('/')[0] ?? ''
   const [face, setFace] = useState<Face>(rememberedFace)
@@ -261,10 +302,15 @@ export function DocumentRail({
   const shownBacklinks = allBacklinks ? backlinks.items : backlinks.items.slice(0, BACKLINKS_SHOWN)
 
   return (
-    <aside className="sky-rail" data-readonly={readOnly ? 'true' : undefined} aria-label="Details">
+    <aside
+      className={className ? `sky-rail ${className}` : 'sky-rail'}
+      data-readonly={readOnly ? 'true' : undefined}
+      aria-label="Details"
+    >
       {onToggle ? (
         <div className="sky-rail-head">
           <RailToggle open onClick={onToggle} />
+          {headerTitle ? <span className="sky-rail-title">{headerTitle}</span> : null}
         </div>
       ) : null}
       {tags.length > 0 ? <Section title="Tags">{tags.map(row)}</Section> : null}
@@ -393,7 +439,14 @@ export function DocumentRail({
             <div className="sky-prop" data-key="path" data-kind="auto">
               <span className="sky-prop-key">path</span>
               <div className="sky-prop-value">
-                <span className="sky-prop-text auto">{file || 'Not saved yet'}</span>
+                {showCopyPath && file ? (
+                  <div className="sky-rail-path-row">
+                    <span className="sky-prop-text auto">{file}</span>
+                    <CopyPathButton path={file} />
+                  </div>
+                ) : (
+                  <span className="sky-prop-text auto">{file || 'Not saved yet'}</span>
+                )}
               </div>
             </div>
             {!showFilesSection && day ? (

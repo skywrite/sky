@@ -15,7 +15,9 @@ export function useOutline(scrollRef: RefObject<HTMLElement | null>, deps: unkno
     if (!scroller) return
     let timer: number | undefined
     const read = () => {
-      const headings = [...scroller.querySelectorAll<HTMLElement>(`.sky-doc-body :is(${HEADINGS})`)]
+      const headings = [
+        ...scroller.querySelectorAll<HTMLElement>(`:is(.sky-doc-header, .sky-doc-body) :is(${HEADINGS})`),
+      ]
       const top = scroller.getBoundingClientRect().top
       let currentIndex = -1
       headings.forEach((heading, index) => {

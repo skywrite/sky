@@ -40,6 +40,7 @@ const KINDS: Record<string, RowKind> = {
   created: 'auto',
   updated: 'auto',
   firstVisited: 'auto',
+  follow: 'auto',
   medium: 'picker',
   type: 'picker',
   status: 'picker',

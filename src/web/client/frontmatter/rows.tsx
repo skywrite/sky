@@ -38,6 +38,24 @@ const SEARCH_DEBOUNCE_MS = 80
 const FOLD_LENGTH = 160
 const URL_RE = /^https?:\/\/\S+$/i
 
+/** Readable label for a frontmatter URL (`https://…slack.com/…` → `Open in Slack ↗`), keeping the full href intact. */
+export function shortUrlLabel(raw: string): string {
+  try {
+    const parsed = new URL(raw)
+    const host = parsed.hostname.replace(/^www\./i, '').toLowerCase()
+    if (host === 'slack.com' || host.endsWith('.slack.com')) return 'Open in Slack ↗'
+    if (host === 'mail.google.com') return 'Open in Gmail ↗'
+    if (host === 'docs.google.com') return 'Open in Google Docs ↗'
+    if (host === 'calendar.google.com') return 'Open in Calendar ↗'
+    const tail = parsed.pathname.replace(/\/+$/, '')
+    const compact = tail && tail !== '/' ? `${host}${tail}` : host
+    const trimmed = compact.length > 42 ? `${compact.slice(0, 41)}…` : compact
+    return `${trimmed} ↗`
+  } catch {
+    return raw
+  }
+}
+
 /** The page for a notebook path: moments and saved chats open in their views; other files open in Explorer. */
 export function hrefOf(path: string): string {
   return momentHrefOf(path) ?? chatHref(path) ?? `/explorer/${path.split('/').map(encodeURIComponent).join('/')}`
@@ -615,8 +633,8 @@ export function TextRow({
     return (
       <span className={`sky-prop-text${row.kind === 'auto' ? ' auto' : ''}`}>
         {URL_RE.test(value) ? (
-          <a href={value} target="_blank" rel="noreferrer">
-            {value}
+          <a className="sky-prop-url" href={value} target="_blank" rel="noreferrer" title={value}>
+            {shortUrlLabel(value)}
           </a>
         ) : (
           value || <span className="sky-prop-empty">—</span>

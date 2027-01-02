@@ -137,6 +137,7 @@ function readerRuns(root: HTMLElement): Run[] {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
     if (node.data.length === 0) continue
+    if (node.parentElement?.closest('[data-doc-chrome]')) continue
     const found = node.parentElement?.closest<HTMLElement>(BLOCKS)
     const block = found && root.contains(found) ? found : null
     // The line breaks between blocks are no one's text.
