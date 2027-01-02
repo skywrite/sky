@@ -1,12 +1,11 @@
-import * as path from 'node:path'
 import { SelectPrompt } from '@clack/core'
 import * as p from '@clack/prompts'
 import colors from 'picocolors'
 import { Arg, Command, type CommandArgs, type CommandDescription, CommandResult, Flag } from '#commands/mod.ts'
 import type { InferParams } from '#commands/mod.ts'
+import { createVenueFile } from '#lib/places/paths.ts'
 import openEditor from '#lib/shell/openEditor.ts'
 import { latinize } from '#lib/string/mod.ts'
-import outputFile from '#shared/fs/outputFile.ts'
 import { PlaceDocument, PLACE_TYPES } from '#shared/models/Place/mod.ts'
 import type { PlaceCreateInput } from '#shared/models/Place/mod.ts'
 import {
@@ -133,11 +132,9 @@ export default class PlacesSearchTask extends Command {
     }
 
     const placeDoc = PlaceDocument.create(placeInput)
-    const placeFile = path.join(config.DIR_PLACES_LOCATIONS, placeDoc.toFilePath() + '.md')
-
-    await writeAndOpenPlace(placeFile, placeDoc)
-
-    output.log(`\nSuccessfully created ${placeFile}.\n`)
+    const created = await createVenueFile(config.DIR_PLACES_LOCATIONS, placeDoc)
+    openEditor([created])
+    output.log(`\nSuccessfully created ${created.file}.\n`)
     output.log(`Location: ${placeDoc.toLocationDisplayString()}`)
 
     return CommandResult.success()
@@ -240,10 +237,4 @@ function pickType(
   })
 
   return prompt.prompt()
-}
-
-async function writeAndOpenPlace(file: string, doc: PlaceDocument): Promise<void> {
-  const markdown = doc.toMarkdown()
-  await outputFile(file, markdown)
-  openEditor([{ file, line: markdown.split('\n').length }])
 }

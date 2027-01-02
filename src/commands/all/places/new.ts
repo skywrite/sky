@@ -1,9 +1,8 @@
-import * as path from 'node:path'
 import { ArgOrFlag, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { fetchGoogleGeocode } from '#lib/location/fetchGoogleGeocode.ts'
+import { createVenueFile } from '#lib/places/paths.ts'
 import openEditor from '#lib/shell/openEditor.ts'
-import { exists, outputFile } from '#shared/fs/mod.ts'
 import { PlaceDocument, PLACE_TYPES } from '#shared/models/Place/mod.ts'
 import type { PlaceCreateInput } from '#shared/models/Place/mod.ts'
 import { assembleGoogleAddressComponents } from './_google.ts'
@@ -117,25 +116,12 @@ export default class PlacesNewTask extends Command {
 
     const placeDoc = PlaceDocument.create(placeInput)
 
-    // 4. Resolve the file path, avoiding collisions (never clobber existing notes).
-    let placeFile = path.join(config.DIR_PLACES_LOCATIONS, placeDoc.toFilePath() + '.md')
-    const baseFile = placeFile
-    let counter = 2
-    while (await exists(placeFile)) {
-      const baseName = path.basename(baseFile, '.md')
-      const dir = path.dirname(baseFile)
-      placeFile = path.join(dir, `${baseName}-${counter}.md`)
-      counter++
-    }
-
-    // 5. Write and open.
-    const markdown = placeDoc.toMarkdown()
-    await outputFile(placeFile, markdown)
-    openEditor([{ file: placeFile, line: markdown.split('\n').length }])
-
-    output.log(`\nSuccessfully created ${placeFile}.`)
+    // 4. Write and open.
+    const created = await createVenueFile(config.DIR_PLACES_LOCATIONS, placeDoc)
+    openEditor([created])
+    output.log(`\nSuccessfully created ${created.file}.`)
     output.log(`Location: ${placeDoc.toLocationDisplayString()}`)
 
-    return CommandResult.success({ filePath: placeFile, name })
+    return CommandResult.success({ filePath: created.file, name })
   }
 }

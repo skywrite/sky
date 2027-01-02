@@ -1,3 +1,5 @@
+import * as path from 'node:path'
+import { createDayFile } from '#lib/nbfs/createDayFile.ts'
 import { slugify } from '#lib/string/mod.ts'
 import { buildPlacePath, type PlaceDocument } from '#shared/models/Place/mod.ts'
 
@@ -14,4 +16,14 @@ export function placeCreationPath(
           .filter(Boolean)
           .join('/')
   return [directory, slug(place.name) || 'Place'].filter(Boolean).join('/')
+}
+
+/** Same-named venues in different neighborhoods can now share a directory. Claim each filename atomically. */
+export async function createVenueFile(locationsDir: string, venue: PlaceDocument) {
+  const base = path.join(locationsDir, venue.toFilePath())
+  const markdown = venue.toMarkdown()
+  for (let suffix = 1; ; suffix++) {
+    const file = `${base}${suffix === 1 ? '' : `-${suffix}`}.md`
+    if (await createDayFile(file, markdown)) return { file, line: markdown.split('\n').length }
+  }
 }
