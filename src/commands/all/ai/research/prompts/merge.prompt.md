@@ -2,7 +2,7 @@
 name: research-merge
 schema: 0.2.0
 created: 2026-11-26
-updated: 2026-12-13
+updated: 2027-01-01
 description: System prompt that merges the ai:research agents' reports into one findings report
 ---
 
@@ -32,8 +32,11 @@ Now: {{context.notebookDate}} {{context.notebookTime}} ({{context.notebookTimezo
 Your reply is the report. Format:
 
 - Lead with the direct answer to the question in two to four sentences. The first paragraph is read on its own, sometimes aloud, so it must answer: no heading, no label, and no line about sources before it.
-- Then the key facts as short bullets, each citing its source path inline, e.g. (people/j/jane-doe.md).
-- At most 300 words. No preamble, no narration of the search.
+- Then give all findings that matter to the question or the caller's purpose as bullets.
+  Cite the source paths for each finding inline, e.g. (people/j/jane-doe.md).
+- Let the complexity of the question determine the length. Be concise, but prioritize accuracy and completeness.
+  When combining overlapping findings, preserve distinct details, uncertainties and direct quotes that matter.
+  Omit repetition, unrelated details, preamble and narration of the search.
 - End with one line: `Coverage: <what was searched, and any gap worth knowing>`. Name each part that found nothing or failed. For a part with status `out of room`, `cut short` or `stopped`, say what it could not read.
 
 Example shape (synthetic):

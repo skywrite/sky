@@ -36,7 +36,7 @@ import { createResearchTools, type ResearchToolsOptions, type ResearchTrace } fr
 
 /** Tool steps each agent may take: its part needs a query or two, a read, and a repair. */
 const AGENT_MAX_STEPS = 6
-/** Hard cap on the returned report. The merge prompt asks for far less. */
+/** Hard cap on the returned report. */
 const DIGEST_MAX_CHARS = 12_000
 /** A failure's message is clamped as a turn error is, before it travels to a log or a caller. */
 const MAX_ERROR_CHARS = 2000
