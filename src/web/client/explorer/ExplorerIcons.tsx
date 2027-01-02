@@ -22,6 +22,12 @@ const PATHS: Record<ExplorerIconName, ReactNode> = {
     </>
   ),
   chart: <path d="M4 19h16M7 15v-4M12 15V7M17 15v-7" />,
+  chat: (
+    <>
+      <path d="M7 4h10a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4H9l-5 3v-5a4 4 0 0 1-1-2V8a4 4 0 0 1 4-4Z" />
+      <path d="M7 9h10M7 13h6" />
+    </>
+  ),
   chevronRight: <path d="m9 6 6 6-6 6" />,
   collapse: <path d="M7 9l5-4 5 4M7 15l5 4 5-4" />,
   collections: <path d="m2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5" />,

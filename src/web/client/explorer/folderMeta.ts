@@ -8,6 +8,7 @@ export type ExplorerIconName =
   | 'book'
   | 'calendar'
   | 'chart'
+  | 'chat'
   | 'chevronRight'
   | 'collapse'
   | 'collections'
@@ -208,8 +209,14 @@ export function folderMetaOf(slug: string): FolderMeta {
   }
 }
 
+const COUNT_FORMAT = new Intl.NumberFormat('en-US')
+
+export function formatCount(count: number): string {
+  return COUNT_FORMAT.format(count)
+}
+
 export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
-  return `${count} ${count === 1 ? singular : plural}`
+  return `${formatCount(count)} ${count === 1 ? singular : plural}`
 }
 
 export function folderCountLabel(slug: string, count: number): string {

@@ -233,18 +233,23 @@ test(
     await mkdir(path.join(base, 'projects', 'open', 'Atlas'), { recursive: true })
     await mkdir(path.join(base, 'people'), { recursive: true })
     await mkdir(path.join(base, 'library'), { recursive: true })
+    await mkdir(path.join(base, 'time', '2026', 'W32', '08-05', 'actions', 'images'), { recursive: true })
     await writeFile(
       path.join(base, 'projects', 'open', 'Atlas', 'overview.md'),
       '---\ntitle: Atlas Brief\ntags: atlas; launch\nupdated: 2026-08-05\n---\n\n# Atlas Brief\n',
     )
     await writeFile(
       path.join(base, 'people', 'Jane-Doe.md'),
-      '---\nname: Jane Doe\nrole: Design Lead\norg: Acme Labs\n---\n\nPartner.\n',
+      '---\ntitle: Head of Ops\nname: Jane Doe\norg: Acme Labs\n---\n\nPartner.\n',
     )
     await writeFile(path.join(base, 'library', 'Calm-Tools.md'), '# Designing Calm Tools\n')
+    await writeFile(
+      path.join(base, 'time', '2026', 'W32', '08-05', 'actions', 'images', '09-30_image_Beach-house.md'),
+      '---\ntitle: Beach house poster\ncreated: 2026-08-05 09:30\n---\n\n**Prompt:** Sunset postcard.\n',
+    )
 
     const roots = notebookPaths('self', base, base)
-    const markdownDirs = ['projects', 'people', 'library'].map((name) => path.join(base, name))
+    const markdownDirs = ['projects', 'people', 'library', 'time'].map((name) => path.join(base, name))
     const store = await MarkdownStore.buildFromAll(roots)
     const app = createExplorerRoutes({
       markdownBaseDir: base,
@@ -256,14 +261,18 @@ test(
     const overview = await json<ExplorerOverview>(app, 'http://localhost/overview')
     const peopleMeta = await json<ExplorerListing>(app, 'http://localhost/dir?path=people&meta=1')
     const atlasMeta = await json<ExplorerListing>(app, 'http://localhost/dir?path=projects%2Fopen%2FAtlas&meta=1')
+    const janeRecent = overview.recent.find((item) => item.path === 'people/Jane-Doe.md')
 
     assert({
-      given: 'a notebook with indexed projects, people, and library folders',
-      should: 'return unified root folders with counts, recent items, and enriched directory entries',
+      given:
+        'a notebook with indexed projects, people (carrying both name and job title), library, and an image prompt sidecar',
+      should:
+        'prefer person name over job title, keep image sidecars out of Recently Updated, and enrich folder metadata',
       actual: {
         folderNames: overview.folders.map((folder) => folder.name),
         totalNotes: overview.totalNotes,
-        recentCount: overview.recent.length,
+        recentPaths: overview.recent.map((item) => item.path).toSorted(),
+        janeRecentTitle: janeRecent?.title,
         canReveal: overview.canReveal,
         revealLabel: overview.revealLabel,
         janeEntry: {
@@ -276,14 +285,15 @@ test(
         },
       },
       expected: {
-        folderNames: ['library', 'people', 'projects'],
-        totalNotes: 3,
-        recentCount: 3,
+        folderNames: ['library', 'people', 'projects', 'time'],
+        totalNotes: 4,
+        recentPaths: ['library/Calm-Tools.md', 'people/Jane-Doe.md', 'projects/open/Atlas/overview.md'],
+        janeRecentTitle: 'Jane Doe',
         canReveal: true,
         revealLabel: 'Show in Finder',
         janeEntry: {
           title: 'Jane Doe',
-          subtitle: 'Design Lead · Acme Labs',
+          subtitle: 'Head of Ops · Acme Labs',
         },
         atlasEntry: {
           title: 'Atlas Brief',

@@ -4,7 +4,7 @@ import type { ExplorerOverview } from '../../../service/handler/explorer/mod.ts'
 import { openSearch } from '../search/search.tsx'
 import { inPlace } from '../shell/inPlace.ts'
 import { ExplorerIcon } from './ExplorerIcons.tsx'
-import { folderCountLabel, folderMetaOf, formatUpdated, pluralize, recencyKey } from './folderMeta.ts'
+import { folderCountLabel, folderMetaOf, formatCount, formatUpdated, pluralize, recencyKey } from './folderMeta.ts'
 import { NewNoteModal } from './NewNoteModal.tsx'
 import { fileHref } from './routes.ts'
 
@@ -254,7 +254,7 @@ export function ExplorerOverviewView({ overview, go, onReveal, statusNote }: Exp
             <section className="sky-exp-section" aria-label="Folders">
               <div className="sky-exp-section-head">
                 <h2 className="sky-exp-section-title">
-                  Folders <span className="sky-exp-section-count">{folders.length}</span>
+                  Folders <span className="sky-exp-section-count">{formatCount(folders.length)}</span>
                 </h2>
               </div>
 

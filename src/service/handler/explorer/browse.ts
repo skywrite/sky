@@ -76,6 +76,8 @@ interface StoreSnapshot {
 }
 
 const HEADING_RE = /^#{1,6}\s+(.+?)\s*$/m
+const ENTITY_ROOTS = new Set(['people', 'people-old', 'orgs', 'places', 'groups'])
+const RECENT_SIDECAR_RE = /(?:^|\/)actions\/images\//
 const LONG_MONTHS = [
   'January',
   'February',
@@ -108,7 +110,9 @@ function cleanHeading(raw: string): string {
 
 /** Human-readable display title for an indexed markdown document. */
 export function displayTitleOf(doc: Document, relativePath: string): string {
-  for (const key of ['title', 'summary', 'name']) {
+  const root = relativePath.split('/')[0] ?? ''
+  const titleKeys = ENTITY_ROOTS.has(root) ? ['name', 'title', 'summary'] : ['title', 'summary', 'name']
+  for (const key of titleKeys) {
     const value = doc.yaml[key]
     if (typeof value === 'string' && value.trim().length > 0) return value.trim()
   }
@@ -130,8 +134,9 @@ export function displayTitleOf(doc: Document, relativePath: string): string {
   return path.basename(relativePath, '.md')
 }
 
-function subtitleOf(doc: Document, title: string): string | undefined {
+function subtitleOf(doc: Document, title: string, root: string): string | undefined {
   const parts = [
+    ...(ENTITY_ROOTS.has(root) ? strings(doc.yaml['title']) : []),
     ...strings(doc.yaml['role']),
     ...strings(doc.yaml['org']),
     ...strings(doc.yaml['organization']),
@@ -175,7 +180,7 @@ function snapshotStore(store: MarkdownStore, base: string, allowedRoots: string[
 
       const root = relativePath.split('/')[0] ?? ''
       const title = displayTitleOf(doc, relativePath)
-      const subtitle = subtitleOf(doc, title)
+      const subtitle = subtitleOf(doc, title, root)
       const tags = [...doc.tags].slice(0, 3)
 
       let updatedDate: string | undefined
@@ -324,13 +329,15 @@ const STAT_CANDIDATE_CAP = 40
 
 async function collectRecent(snap: StoreSnapshot | null, base: string): Promise<ExplorerRecentItem[]> {
   if (!snap || snap.all.length === 0) return []
+  const eligible = snap.all.filter((item) => !RECENT_SIDECAR_RE.test(item.relativePath))
+  if (eligible.length === 0) return []
 
   // For small notebooks, stat every indexed file so brand-new undated files rank immediately.
   // For large notebooks, pre-rank by frontmatter/time date and stat only the top slice.
   const candidates =
-    snap.all.length <= STAT_ALL_THRESHOLD
-      ? snap.all
-      : [...snap.all]
+    eligible.length <= STAT_ALL_THRESHOLD
+      ? eligible
+      : [...eligible]
           .sort((a, b) => (b.updatedDate ?? '').localeCompare(a.updatedDate ?? ''))
           .slice(0, STAT_CANDIDATE_CAP)
 

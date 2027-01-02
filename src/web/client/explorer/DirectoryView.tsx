@@ -4,7 +4,7 @@ import type { ExplorerEntry } from '../../../service/handler/explorer/mod.ts'
 import type { FileRemoval } from '../lib/useFileRemoval.ts'
 import { inPlace } from '../shell/inPlace.ts'
 import { ExplorerIcon } from './ExplorerIcons.tsx'
-import { folderMetaOf, formatUpdated, pluralize, recencyKey } from './folderMeta.ts'
+import { folderMetaOf, formatCount, formatUpdated, pluralize, recencyKey } from './folderMeta.ts'
 import { NewNoteModal } from './NewNoteModal.tsx'
 import { fileHref } from './routes.ts'
 
@@ -297,7 +297,7 @@ export function DirectoryView({
               {files.length > 0 && (
                 <div className="sky-exp-section-head">
                   <h2 className="sky-exp-section-title">
-                    Folders <span className="sky-exp-section-count">{dirs.length}</span>
+                    Folders <span className="sky-exp-section-count">{formatCount(dirs.length)}</span>
                   </h2>
                 </div>
               )}
@@ -309,7 +309,7 @@ export function DirectoryView({
               {dirs.length > 0 && (
                 <div className="sky-exp-section-head">
                   <h2 className="sky-exp-section-title">
-                    Notes <span className="sky-exp-section-count">{files.length}</span>
+                    Notes <span className="sky-exp-section-count">{formatCount(files.length)}</span>
                   </h2>
                 </div>
               )}

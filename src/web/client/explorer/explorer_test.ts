@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { folderCountLabel, folderMetaOf, formatUpdated, titleCaseSlug } from './folderMeta.ts'
+import { folderCountLabel, folderMetaOf, formatCount, formatUpdated, pluralize, titleCaseSlug } from './folderMeta.ts'
 import { chatAboutMessage } from './routes.ts'
 
 test({ name: 'explorer - a chat about a file opens with its link and room for the question' }, () => {
@@ -44,14 +44,20 @@ test({ name: 'explorer - folderMeta maps known Sky folders and title-cases custo
       automations: { label: folderMetaOf('automations').label, tone: folderMetaOf('automations').tone },
       custom: { label: folderMetaOf('reading-and-notes').label, icon: folderMetaOf('reading-and-notes').icon },
       titleCase: titleCaseSlug('field_notes-of-atlas'),
-      counts: [folderCountLabel('people', 1), folderCountLabel('people', 4), folderCountLabel('projects', 2)],
+      counts: [
+        folderCountLabel('people', 1),
+        folderCountLabel('people', 1240),
+        folderCountLabel('projects', 2),
+        pluralize(12345, 'note'),
+        formatCount(100000),
+      ],
     },
     expected: {
       orgs: { label: 'Organizations', icon: 'orgs' },
       automations: { label: 'Automations', tone: 'orange' },
       custom: { label: 'Reading and Notes', icon: 'folder' },
       titleCase: 'Field Notes of Atlas',
-      counts: ['1 profile', '4 profiles', '2 notes'],
+      counts: ['1 profile', '1,240 profiles', '2 notes', '12,345 notes', '100,000'],
     },
   })
 })
