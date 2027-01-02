@@ -3826,9 +3826,10 @@ test('A pause during direct work stops later tools and an owner review setting r
           ?.tools?.some((t) =>
             ['linked_folders', 'delegate_to_terminal_agent', 'build_app', 'save_app'].includes(t.name),
           ),
+        JSON.stringify(f.model.doStreamCalls.at(-1)?.prompt).includes('sky day:items'),
         !!saved && saved.assignment?.awaitingGoAhead,
       ],
-      expected: [true, false, true, false, true],
+      expected: [true, false, true, false, false, true],
     })
   } finally {
     await f.close()
@@ -4097,6 +4098,22 @@ test('One agent continues a Chat tool turn on Heartbeat and streams the result b
         .map((part) => part.content)
         .join('\n')
     assert({
+      given: 'a promise in Chat followed by a Heartbeat with no Work record',
+      should: 'keep the Day commitment with the agent and recover missed promises on independent turns',
+      actual: [0, 3].map((index) => {
+        const guidance = system(index)
+        return {
+          record: guidance.includes('your own Day file under Commitments') && guidance.includes('sky day:items'),
+          verify: guidance.includes('Keep uncertain outcomes open'),
+          recover: guidance.includes('even without a new message or Work record'),
+        }
+      }),
+      expected: [
+        { record: true, verify: true, recover: false },
+        { record: true, verify: true, recover: true },
+      ],
+    })
+    assert({
       given: 'Chat, a Heartbeat continuation and a later Chat reply',
       should: 'send the same principles once with only the handoff and scheduling tools for the current event',
       actual: [0, 3, 6].map((index) => {
@@ -4211,17 +4228,22 @@ test('A pause after a direct Chat effect leaves a resumable receipt without repl
 })
 
 test('A Day reminder and a scheduled return share tools and progress beyond a discovery limit', async () => {
+  const commitment = 'Verify the revised headline in the second proof.'
   const f = await directFixture(
     { name: 'save_note', input: { note: 'Checked the first proof.' } },
     {
       name: 'finish_turn',
       input: { summary: 'Check the second proof later.', resume: false, nextDuty: { on: day, at: '10:00' } },
     },
+    { name: 'inspect_state', input: { source: 'day' } },
     finishTurn('Both proofs checked.'),
   )
   try {
     await mkdir(path.dirname(f.dayPath), { recursive: true })
-    await writeFile(f.dayPath, '## Reminders\n\n- Check the latest proof.\n')
+    await writeFile(
+      f.dayPath,
+      '## Reminders\n\n- Check the latest proof.\n\n## Professional Commitments\n\n- ' + commitment + '\n',
+    )
     await writeFile(
       f.identity,
       JSON.stringify({
@@ -4234,6 +4256,17 @@ test('A Day reminder and a scheduled return share tools and progress beyond a di
     await f.tick('10:00')
     await f.tick('10:05')
     const prompts = f.model.doStreamCalls.map(({ prompt }) => JSON.stringify(prompt))
+    const evidence = f.model.doStreamCalls[3]?.prompt.findLast((part) => part.role === 'tool')
+    assert({
+      given: 'a promise already seen on the first check',
+      should: 'let the agent recover the unchanged commitment from its Day file when it returns',
+      actual: [
+        prompts[0].includes(commitment),
+        prompts[2].includes(commitment),
+        JSON.stringify(evidence).includes(commitment),
+      ],
+      expected: [true, false, true],
+    })
     assert({
       given: 'a reminder in the notebook and an explicit return time after using the last discovery check',
       should: 'continue at the chosen time, sharing the note without additional polling or an assignment',
@@ -4245,7 +4278,7 @@ test('A Day reminder and a scheduled return share tools and progress beyond a di
         prompts[2]?.includes('Checked the first proof.'),
         (await f.store.list()).length,
       ],
-      expected: [2, 3, true, true, true, 0],
+      expected: [2, 4, true, true, true, 0],
     })
   } finally {
     await f.close()
